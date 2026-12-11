@@ -138,6 +138,12 @@ function checkText(message: string, messages: Messages): string {
 
 /** A list item of the assessment parts, in the interface language. */
 function assessmentText(section: string, text: string, messages: Messages): string {
+  if (section === "Facts") {
+    // A fact the analysis built from a field starts with its name; other facts were said.
+    return text.replace(/^\w+(?=: )/, (name) =>
+      Object.hasOwn(messages.fields, name) ? messages.fields[name] : name,
+    );
+  }
   if (section === "Open Questions and Uncertainties") {
     const missing = /^Required field `(\w+)` is still missing\.$/.exec(text);
     return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
@@ -51,5 +52,20 @@ describe("DocumentPanel", () => {
     resolve([version(1, "First take."), version(2, "Second take.")]);
     expect(await screen.findByText("Second take.")).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("keeps the version being read while a newer revision loads", async () => {
+    let resolve: (versions: StepDocument[]) => void = () => {};
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take."), version(2, "Second take.")])
+      .mockImplementationOnce(() => new Promise((done) => (resolve = done)));
+    const { rerender } = render(panel(0));
+    await userEvent.selectOptions(await screen.findByLabelText("Version"), "1");
+    expect(screen.getByText("First take.")).toBeVisible();
+
+    rerender(panel(1));
+    expect(screen.getByText("First take.")).toBeVisible();
+    resolve([version(1, "First take."), version(2, "Second take."), version(3, "Third take.")]);
+    expect(await screen.findByText("Third take.")).toBeVisible();
   });
 });

@@ -91,8 +91,9 @@ export function DocumentPanel({
   if (!latest) {
     return <Updating />;
   }
+  // A choice holds for the versions it was made among, including while newer ones load.
   const selectedVersion =
-    selection?.key === key
+    selection?.key === shown.key
       ? (versions.find((version) => version.version === selection.version) ?? latest)
       : latest;
   const previous = versions.find((version) => version.version === selectedVersion.version - 1);
@@ -111,7 +112,9 @@ export function DocumentPanel({
             aria-label={t.version}
             className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-card pr-7 pl-2.5 text-[13px]"
             value={selectedVersion.version}
-            onChange={(event) => setSelection({ key, version: Number(event.target.value) })}
+            onChange={(event) =>
+              setSelection({ key: shown.key, version: Number(event.target.value) })
+            }
           >
             {versions.map((version) => (
               <option key={version.version} value={version.version}>

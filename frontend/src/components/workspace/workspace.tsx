@@ -354,7 +354,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         </div>
       ) : null}
       <div
-        role="tablist"
+        // Toggle buttons, not tabs: side by side, every panel shows at once.
+        role="group"
         aria-label={t.workspace.panels}
         className="mx-3 mb-2 grid shrink-0 grid-cols-3 gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"
       >
@@ -362,11 +363,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           <button
             key={id}
             type="button"
-            role="tab"
-            aria-selected={view === id}
+            aria-pressed={view === id}
             aria-controls={`${id}-panel`}
             onClick={() => setView(id)}
-            className="h-9 cursor-pointer rounded-sm text-[13px] text-muted-foreground aria-selected:bg-card aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs"
+            className="h-9 cursor-pointer rounded-sm text-[13px] text-muted-foreground aria-pressed:bg-card aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-xs"
           >
             {t.workspace.views[id]}
           </button>

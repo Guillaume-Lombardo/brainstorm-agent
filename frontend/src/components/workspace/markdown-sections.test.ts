@@ -183,6 +183,13 @@ describe("translateDocument", () => {
     expect(translateDocument(missing, MESSAGES.fr)).toContain("Keep `toString` and `not_a_field`.");
   });
 
+  it("names the field a generated fact starts with, and leaves other facts alone", () => {
+    const facts = "### Facts\n\n- clear_points: weekly plan\n- toString: kept\n- Budget: 15k";
+    expect(translateDocument(facts, MESSAGES.en)).toBe(
+      "### Facts\n\n- What is clear: weekly plan\n- toString: kept\n- Budget: 15k",
+    );
+  });
+
   it("translates the delivery plan", () => {
     const plan = `| Slice | Goal | Backlog |
 | --- | --- | --- |

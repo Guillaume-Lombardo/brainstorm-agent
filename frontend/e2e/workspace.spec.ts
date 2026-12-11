@@ -704,14 +704,14 @@ test("on a phone one panel shows at a time and the composer stays in view", asyn
   await expect(button).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 
-  const panels = page.getByRole("tablist", { name: "Panels" });
+  const panels = page.getByRole("group", { name: "Panels" });
   const conversation = page.getByRole("region", { name: "Conversation" });
-  await panels.getByRole("tab", { name: "Document" }).click();
+  await panels.getByRole("button", { name: "Document" }).click();
   await expect(conversation).toBeHidden();
   await expect(page.getByTestId("stage-document")).toBeInViewport();
-  await panels.getByRole("tab", { name: "Stages" }).click();
+  await panels.getByRole("button", { name: "Stages" }).click();
   await expect(page.getByTestId("stage-details")).toBeInViewport();
-  await panels.getByRole("tab", { name: "Chat" }).click();
+  await panels.getByRole("button", { name: "Chat" }).click();
   await expect(button).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: `${SCREENSHOTS}/11-phone.png` });
 });

@@ -125,6 +125,34 @@ describe("StageDetails", () => {
     expect(within(events).getByText("optional")).toBeInTheDocument();
   });
 
+  it("does not call a field optional once a rule of the stage requires it", () => {
+    const base = stage2Session();
+    const session = stage2Session({
+      stage_states: {
+        ...base.stage_states,
+        stage_3_event_storming: stageStateFixture("stage_3_event_storming", {
+          readiness: [
+            {
+              id: "field:domain_events",
+              message: "Required field domain_events: missing",
+              passed: false,
+            },
+          ],
+        }),
+      },
+    });
+    render(
+      <StageDetails
+        session={session}
+        stage="stage_3_event_storming"
+        readOnly={false}
+        onEditField={vi.fn()}
+      />,
+    );
+    const events = document.querySelector('[data-field="domain_events"]') as HTMLElement;
+    expect(within(events).queryByText("optional")).not.toBeInTheDocument();
+  });
+
   it("warns that a stale stage must be revalidated", () => {
     const session = stage2Session();
     session.stage_states = {

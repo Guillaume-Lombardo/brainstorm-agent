@@ -74,15 +74,13 @@ export function SessionsList() {
           {t.sessions.title}
         </h1>
         <div className="flex items-center gap-2">
-          {sessions?.length === 0 && !includeArchived ? null : (
-            <Button
-              variant="outline"
-              aria-pressed={includeArchived}
-              onClick={() => setIncludeArchived((value) => !value)}
-            >
-              {t.sessions.archives}
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            aria-pressed={includeArchived}
+            onClick={() => setIncludeArchived((value) => !value)}
+          >
+            {t.sessions.archives}
+          </Button>
           {sessions?.length ? (
             <Button onClick={() => setDialog({ mode: "create" })}>
               <PlusIcon />

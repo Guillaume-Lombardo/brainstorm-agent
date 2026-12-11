@@ -176,14 +176,14 @@ describe("Workspace layout", () => {
   it("shows one panel at a time on small screens, the conversation first", async () => {
     stored({ session: pitching, messages: pitchTurns });
     render(<Workspace sessionId={pitching.session_id} />);
-    const panels = await screen.findByRole("tablist", { name: "Panels" });
+    const panels = await screen.findByRole("group", { name: "Panels" });
     const conversation = screen.getByRole("region", { name: "Conversation" });
-    const chat = within(panels).getByRole("tab", { name: "Chat" });
-    expect(chat).toHaveAttribute("aria-selected", "true");
+    const chat = within(panels).getByRole("button", { name: "Chat" });
+    expect(chat).toHaveAttribute("aria-pressed", "true");
     expect(conversation).not.toHaveClass("max-lg:hidden");
 
-    await userEvent.click(within(panels).getByRole("tab", { name: "Document" }));
-    expect(chat).toHaveAttribute("aria-selected", "false");
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    expect(chat).toHaveAttribute("aria-pressed", "false");
     expect(conversation).toHaveClass("max-lg:hidden");
     expect(document.getElementById("document-panel")!.closest("aside")).not.toHaveClass(
       "max-lg:hidden",
