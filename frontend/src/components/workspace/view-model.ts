@@ -177,10 +177,17 @@ export function currentQuestions(
   answeredIds: readonly string[] = [],
 ): OpenQuestionItem[] {
   const state = stageState(session, session.current_stage);
-  // Questions the user asked help for come first, as in the reply, so the help stays in sight.
-  const helped = new Set((state?.question_help ?? []).map((item) => item.question));
+  // Questions the user asked help for come first, the help given last first, as in the reply,
+  // so the help just given stays in sight.
+  const help = state?.question_help ?? [];
+  const helpRank = (question: OpenQuestionItem) => {
+    const index = help.findIndex(
+      (item) => item.question === question.question && sameField(item.field, question.field),
+    );
+    return index < 0 ? help.length : index;
+  };
   const rank = (question: OpenQuestionItem) =>
-    (helped.has(question.question) ? 0 : QUESTION_PRIORITIES.length) +
+    helpRank(question) * QUESTION_PRIORITIES.length +
     QUESTION_PRIORITIES.indexOf(question.priority);
   return (state?.open_questions ?? [])
     .filter((question) => question.status !== "resolved")
@@ -215,24 +222,50 @@ export function keptTurn(turns: ConversationTurn[], turnId: string | null): bool
   return turnId !== null && turns.some((turn) => turn.role === "user" && turn.id === turnId);
 }
 
+/** Longest question wording shown whole (`QUESTION_TEXT_LIMIT` of the backend). */
+const QUESTION_TEXT_LIMIT = 2000;
+
+/** Two questions may target the same stage field: an unknown field never differs. */
+function sameField(first?: string | null, second?: string | null): boolean {
+  return !first || !second || first === second;
+}
+
 /**
- * Answers whose question is still open, by id or wording, on the stage they were chosen on, and
- * still offers the option chosen. A help option the question no longer offers was answered.
+ * The open question an answer is for, found as the backend does: by id, or else by its wording
+ * when the answer names its stage, for the same field, shown whole and held by one question only.
+ */
+function answeredQuestion(
+  open: OpenQuestionItem[],
+  answer: QuestionAnswer,
+): OpenQuestionItem | undefined {
+  const byId = open.find((question) => question.id === answer.question_id);
+  if (byId || !answer.stage) {
+    return byId;
+  }
+  const same = open.filter(
+    (question) =>
+      question.question.trim() === answer.question.trim() &&
+      (question.field ?? null) === (answer.field ?? null) &&
+      question.question.length < QUESTION_TEXT_LIMIT,
+  );
+  return same.length === 1 ? same[0] : undefined;
+}
+
+/**
+ * Answers whose question is still open on the stage they were chosen on and still offers the
+ * option chosen. A help option the question no longer offers was answered.
  */
 export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
   const open = (stageState(session, session.current_stage)?.open_questions ?? []).filter(
     (question) => question.status !== "resolved",
   );
-  return answers.filter(
-    (answer) =>
-      (!answer.stage || answer.stage === session.current_stage) &&
-      open.some(
-        (question) =>
-          (question.id === answer.question_id ||
-            question.question.trim() === answer.question.trim()) &&
-          (question.options ?? []).some((option) => option.trim() === answer.option.trim()),
-      ),
-  );
+  return answers.filter((answer) => {
+    if (answer.stage && answer.stage !== session.current_stage) {
+      return false;
+    }
+    const question = answeredQuestion(open, answer);
+    return (question?.options ?? []).some((option) => option.trim() === answer.option.trim());
+  });
 }
 
 /** Slices of stage 7 as last analysed (draft until the plan passes its checks). */

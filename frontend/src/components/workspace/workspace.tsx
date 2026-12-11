@@ -350,7 +350,17 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   function answer(answered: OpenQuestionItem[], option: string) {
     const stage = session.current_stage;
     const answers = answered.flatMap((question) =>
-      question.id ? [{ question_id: question.id, question: question.question, option, stage }] : [],
+      question.id
+        ? [
+            {
+              question_id: question.id,
+              question: question.question,
+              option,
+              stage,
+              ...(question.field ? { field: question.field } : {}),
+            },
+          ]
+        : [],
     );
     setView("conversation");
     if (runningRef.current) {

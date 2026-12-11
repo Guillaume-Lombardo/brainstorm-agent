@@ -99,4 +99,16 @@ def test_questions_the_user_asked_help_for_are_shown_first():
         OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", priority=QuestionPriority.SCOPE) for n in range(4)
     ]
     # The fourth question got help: it must stay in sight with its suggestions.
-    assert [q.id for q in selected_questions(questions, {"q-3"})] == ["q-3", "q-0", "q-1"]
+    assert [q.id for q in selected_questions(questions, ["q-3"])] == ["q-3", "q-0", "q-1"]
+
+
+def test_the_question_helped_last_is_shown_first():
+    questions = [
+        OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", priority=QuestionPriority.SCOPE) for n in range(4)
+    ]
+    # Every question got help, the fourth one last: its help must not stay hidden.
+    assert [q.id for q in selected_questions(questions, ["q-3", "q-0", "q-1", "q-2"])] == [
+        "q-3",
+        "q-0",
+        "q-1",
+    ]

@@ -2573,6 +2573,19 @@
         "additionalProperties": false,
         "description": "Option the user chose for one open question, as sent by a client.",
         "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stage field of the question: the wording finds it again only for the same field.",
+            "title": "Field"
+          },
           "option": {
             "maxLength": 20000,
             "minLength": 1,

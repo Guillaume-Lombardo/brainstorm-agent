@@ -28,6 +28,7 @@ from brainstorm_agent.core.models import (
     PartialField,
     QuestionHelp,
     StageState,
+    StageValidationResult,
 )
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
@@ -222,7 +223,31 @@ def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
     })["assistant_output"]
     output = AssistantTurnOutput.model_validate(result)
     assert (output.next_stage, output.current_stage) == (None, Stage.STAGE_0_PITCH)
-    assert not output.stage_clear_enough
+
+
+def test_a_turn_that_only_asks_for_help_keeps_the_stage_verdict_in_its_document():
+    question = OpenQuestionItem(id="q-1", question="Optional detail?")
+    analysis = AssistantAnalysis(stage=Stage.STAGE_1_PROBLEM_FRAMING, summary="", assistant_message="")
+    update = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        "session_state": {
+            "stage_states": {
+                "stage_1_problem_framing": {
+                    "stage_is_clear_enough": True,
+                    "transition_decision_reason": "Ready.",
+                },
+            },
+        },
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    # The document is rendered from this verdict: it must be the one the stage keeps.
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (True, "Ready.")
+    assert AssistantAnalysis.model_validate(update["analysis"]).stage_is_clear_enough
 
 
 def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture) -> None:
@@ -937,3 +962,45 @@ def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
     )
     merged = merge_analysis(previous=previous, patch=patch)
     assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_help_goes_to_the_question_clicked_when_two_share_a_wording():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"], field="stakeholders")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
+    update = _help(
+        [first, second],
+        [_chosen(second, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
+    assert [(item.id, item.question) for item in _questions(update)] == [
+        ("q-1", "Who decides?"),
+        ("q-2", "Simply put: Who decides?"),
+    ]
+    assert [item["field"] for item in update["question_help"]] == ["constraints"]
+
+
+def test_help_given_last_is_shown_first_even_after_three_others():
+    questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", options=["A", "B"]) for n in range(4)]
+    kept = [QuestionHelp(asked=f"Q{n}?", question=f"Simply put: Q{n}?", options=["A", "B"]) for n in range(3)]
+    update = _help(
+        questions,
+        [_chosen(questions[3], SIMPLER_OPTION[Language.EN])],
+        kept=kept,
+        language="In English.",
+    )
+    assert [item["asked"] for item in update["question_help"]] == ["Q3?", "Q0?", "Q1?", "Q2?"]
+    analysis = AssistantAnalysis.model_validate(update["analysis"])
+    output = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [],
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+        "question_help": update["question_help"],
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    shown = AssistantTurnOutput.model_validate(output).open_questions
+    assert [item.id for item in shown] == ["q-3", "q-0", "q-1"]

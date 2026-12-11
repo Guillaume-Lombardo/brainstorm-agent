@@ -137,9 +137,11 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
     }
     const answer = item as Record<string, unknown>;
     const stage = answer.stage;
+    const field = answer.field;
     return (
-      fields.every((field) => typeof answer[field] === "string") &&
-      (stage === undefined || stage === null || (typeof stage === "string" && isStage(stage)))
+      fields.every((key) => typeof answer[key] === "string") &&
+      (stage === undefined || stage === null || (typeof stage === "string" && isStage(stage))) &&
+      (field === undefined || field === null || typeof field === "string")
     );
   };
   if (!Array.isArray(value) || !value.every(valid)) {
@@ -153,6 +155,7 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
     question: String(item.question),
     option: String(item.option),
     ...(item.stage ? { stage: requireStage(item.stage) } : {}),
+    ...(item.field ? { field: String(item.field) } : {}),
   }));
 }
 

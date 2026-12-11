@@ -18,6 +18,7 @@ from brainstorm_agent.core.enums import (
     Stage,
 )
 from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION
+from brainstorm_agent.core.models import QUESTION_TEXT_LIMIT
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
@@ -74,6 +75,11 @@ class QuestionAnswer(BaseModel):
         default=None,
         description="Stage the question was asked for: an answer kept from another stage answers nothing.",
     )
+    field: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Stage field of the question: the wording finds it again only for the same field.",
+    )
 
 
 class ChosenAnswer(BaseModel):
@@ -89,17 +95,41 @@ class ChosenAnswer(BaseModel):
     field: str | None = None
 
 
-def help_for(question: str, help_items: list[QuestionHelp]) -> QuestionHelp | None:
+def same_field(first: str | None, second: str | None) -> bool:
+    """Tell whether two questions may target the same stage field: an unknown field never differs.
+
+    Args:
+        first (str | None): Field of one question.
+        second (str | None): Field of the other.
+
+    Returns:
+        bool: False only for two different known fields.
+    """
+    return first is None or second is None or first == second
+
+
+def help_for(question: str, help_items: list[QuestionHelp], field: str | None = None) -> QuestionHelp | None:
     """Find the help given to a question, under its original or its rewritten wording.
+
+    Two questions may share a wording on different fields: help given for one field never
+    goes to a question of another.
 
     Args:
         question (str): Question wording.
         help_items (list[QuestionHelp]): Help kept for the stage.
+        field (str | None): Stage field of the question.
 
     Returns:
         QuestionHelp | None: Matching help.
     """
-    return next((item for item in help_items if question in {item.asked, item.question}), None)
+    return next(
+        (
+            item
+            for item in help_items
+            if question in {item.asked, item.question} and same_field(field, item.field)
+        ),
+        None,
+    )
 
 
 def _offered(question: OpenQuestionItem, option: str, kind: AnswerKind) -> bool:
@@ -125,7 +155,8 @@ def match_answers(
     """Match each answer with an open question, by id then by the wording that was shown.
 
     Gate questions get new ids on every turn, so an answer chosen while a turn ran can only be
-    found again by its wording, and only when it names the stage it was chosen on. An answer
+    found again by its wording, and only when it names the stage it was chosen on, the same
+    field, and the wording was shown whole and is the only one of its kind. An answer
     counts only for an open question of the current stage, with an option that question offers:
     anything else is dropped, so it can neither resolve a question nor reach the model. When
     several answers reach the same question, the last one chosen wins.
@@ -147,12 +178,19 @@ def match_answers(
         kind = AnswerKind.of(answer.option)
         question = next((q for q in questions if q.id == answer.question_id), None)
         if question is None and answer.stage is not None:
-            # Questions may get new ids every turn: the wording finds one again, if only one has it.
-            same = [q for q in questions if q.question.strip() == answer.question]
+            # Questions may get new ids every turn: the wording finds one again, if only one has it
+            # for the same field. A wording cut to its display limit may hide a change: never.
+            same = [
+                q
+                for q in questions
+                if q.question.strip() == answer.question
+                and q.field == answer.field
+                and len(q.question) < QUESTION_TEXT_LIMIT
+            ]
             question = same[0] if len(same) == 1 else None
         if question is None or not _offered(question, answer.option, kind):
             continue
-        given = help_for(question.question, help_items)
+        given = help_for(question.question, help_items, question.field)
         chosen.pop(question.id, None)
         chosen[question.id] = ChosenAnswer(
             question_id=question.id,
@@ -204,13 +242,14 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
 
     Args:
         questions (list[OpenQuestionItem]): Open questions, updated in place.
-        help_items (list[QuestionHelp]): Help kept for the stage.
+        help_items (list[QuestionHelp]): Help kept for the stage, most recent first.
 
     Returns:
-        list[QuestionHelp]: Help matching an open question.
+        list[QuestionHelp]: Help matching an open question, in the order given.
     """
-    kept: dict[str, QuestionHelp] = {}
-    matches = [(question, help_for(question.question, help_items)) for question in questions]
+    # Two questions worded alike on different fields each keep their own help.
+    kept: dict[tuple[str, str | None], QuestionHelp] = {}
+    matches = [(question, help_for(question.question, help_items, question.field)) for question in questions]
     for question, worded in matches:
         found = worded
         if found is None and question.field is not None:
@@ -219,17 +258,17 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
                     item
                     for item in help_items
                     if item.field == question.field
-                    and item.asked not in kept
+                    and (item.asked, item.field) not in kept
                     and all(other is not item for _, other in matches)
                 ),
                 None,
             )
-        if found is not None and found.asked not in kept:
+        if found is not None and (found.asked, found.field) not in kept:
             question.question = found.question
             question.options = list(found.options)
             question.recommended_option = found.recommended_option
-            kept[found.asked] = found
-    return list(kept.values())
+            kept[found.asked, found.field] = found
+    return [item for item in help_items if kept.get((item.asked, item.field)) is item]
 
 
 def answers_context(answers: list[ChosenAnswer]) -> str:

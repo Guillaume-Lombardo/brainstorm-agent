@@ -58,8 +58,9 @@ def _answer(
     question: str,
     option: str,
     stage: Stage | None = None,
+    field: str | None = None,
 ) -> QuestionAnswer:
-    return QuestionAnswer(question_id=question_id, question=question, option=option, stage=stage)
+    return QuestionAnswer(question_id=question_id, question=question, option=option, stage=stage, field=field)
 
 
 def test_answers_find_their_question_by_id_then_by_wording():
@@ -71,7 +72,7 @@ def test_answers_find_their_question_by_id_then_by_wording():
         [
             _answer("q-1", "Which goal?", "More leads"),
             # Gate ids change every turn: the wording finds the question again.
-            _answer("gate:1", "Who uses it? ", "Sales", PITCH),
+            _answer("gate:1", "Who uses it? ", "Sales", PITCH, "target_users"),
             _answer("gate:9", "Which budget?", "None", PITCH),
             _answer("gate:8", "Which deadline?", SUGGEST_OPTION[Language.EN], PITCH),
         ],
@@ -250,3 +251,57 @@ def test_a_shown_question_is_short_enough_to_be_answered():
     assert len(question.question) <= 2000
     assert question.question.endswith("…")
     QuestionAnswer(question_id=question.id, question=question.question, option=question.options[0])
+
+
+def test_the_wording_finds_a_question_again_only_for_the_same_field():
+    other = OpenQuestionItem(id="q-7", question="Who decides?", options=["The CEO"], field="stakeholders")
+    # Same wording, same option, another field: the click answered another question.
+    assert (
+        match_answers([_answer("q-1", "Who decides?", "The CEO", PITCH, "budget")], [other], [], PITCH) == []
+    )
+    [found] = match_answers(
+        [_answer("q-1", "Who decides?", "The CEO", PITCH, "stakeholders")],
+        [other],
+        [],
+        PITCH,
+    )
+    assert found.question_id == "q-7"
+
+
+def test_a_wording_cut_to_its_limit_finds_no_other_question():
+    def contradiction(last: str) -> OpenQuestionItem:
+        # Only the end differs, beyond what is shown.
+        text = "Which is right? " + "x" * 2500 + last
+        return OpenQuestionItem(
+            id=f"gate:{last}",
+            question=text,
+            options=["The first"],
+            field="contradictions",
+        )
+
+    old, new = contradiction("old"), contradiction("new")
+    assert old.question == new.question
+    answer = _answer(old.id, old.question, "The first", PITCH, "contradictions")
+    assert match_answers([answer], [new], [], PITCH) == []
+    assert [item.question_id for item in match_answers([answer], [old], [], PITCH)] == [old.id]
+
+
+def test_help_goes_only_to_the_question_of_its_field():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A"], field="stakeholders")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["B"], field="budget")
+    given = QuestionHelp(
+        asked="Who decides?",
+        question="Simply put: who pays?",
+        options=["B"],
+        field="budget",
+    )
+    assert apply_help([first, second], [given]) == [given]
+    assert [item.question for item in (first, second)] == ["Who decides?", "Simply put: who pays?"]
+
+
+def test_help_is_kept_in_the_order_given():
+    help_items = [
+        QuestionHelp(asked=f"Q{n}?", question=f"Simply put: Q{n}?", options=["A"]) for n in (3, 1, 2)
+    ]
+    questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?") for n in (1, 2, 3)]
+    assert [item.asked for item in apply_help(questions, help_items)] == ["Q3?", "Q1?", "Q2?"]

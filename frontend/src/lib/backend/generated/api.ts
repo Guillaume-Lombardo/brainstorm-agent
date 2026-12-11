@@ -2114,6 +2114,11 @@ export interface components {
      * @description Option the user chose for one open question, as sent by a client.
      */
     QuestionAnswer: {
+      /**
+       * Field
+       * @description Stage field of the question: the wording finds it again only for the same field.
+       */
+      field?: string | null;
       /** Option */
       option: string;
       /**

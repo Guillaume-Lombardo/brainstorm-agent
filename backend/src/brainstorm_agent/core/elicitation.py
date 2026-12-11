@@ -8,7 +8,7 @@ from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
 from brainstorm_agent.core.models import AssistantAnalysis, OpenQuestionItem, QuestionPriority
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Sequence
 
 QUESTION_BUDGET = 3
 # Only optional analytical gaps may be defaults; business-critical fields never default.
@@ -20,14 +20,14 @@ DEFAULTABLE_FIELDS = {
 
 def selected_questions(
     questions: list[OpenQuestionItem],
-    first: Collection[str] = (),
+    first: Sequence[str] = (),
 ) -> list[OpenQuestionItem]:
     """Select up to three active questions in domain priority order.
 
     Args:
         questions (list[OpenQuestionItem]): Full retained question collection.
-        first (Collection[str]): Ids of questions shown before the others, such as those the user
-            asked help for, so the help is seen.
+        first (Sequence[str]): Ids of questions shown before the others in this order, such as
+            those the user asked help for, most recent first, so the help just given is seen.
 
     Returns:
         list[OpenQuestionItem]: Stable, prioritized selection.
@@ -35,7 +35,7 @@ def selected_questions(
     priorities = list(QuestionPriority)
     return sorted(
         (q for q in questions if q.status is OpenQuestionStatus.OPEN),
-        key=lambda q: (q.id not in first, priorities.index(q.priority)),
+        key=lambda q: (first.index(q.id) if q.id in first else len(first), priorities.index(q.priority)),
     )[:QUESTION_BUDGET]
 
 

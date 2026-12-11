@@ -673,8 +673,8 @@ A chosen option is sent as a structured answer (ADR 0013). A business option res
 question and becomes the clarification. The two help options never resolve a question: the
 `help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
 options, none recommended) or for a plainer wording (options kept). That help is stored in the
-stage's `question_help` list, keyed by the wording first asked with the question's stage field,
-and applied again when the gate rebuilds the question with a new id or the model words it
+stage's `question_help` list, most recent first, keyed by the wording first asked with the
+question's stage field, and applied again when the gate rebuilds the question with a new id or the model words it
 differently for the same field; it is dropped once the question is no longer open. Options saved
 by older versions ("Not decided yet…") are removed when a session loads and no longer answer.
 
@@ -759,8 +759,8 @@ user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
-`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"..."}]}`
-(either may be empty, not both; at most 20 answers; `stage` optional; the legacy message endpoints
+`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
+(either may be empty, not both; at most 20 answers; `stage` and `field` optional; the legacy message endpoints
 accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
@@ -769,13 +769,14 @@ optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized
 that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
-an answer that names its stage, by the wording shown when exactly one open question has it. An answer counts only on the stage it names and with an
+an answer that names its stage, by the wording shown when exactly one open question of the same
+`field` has it and that wording was not cut to the display limit. An answer counts only on the stage it names and with an
 option its question offers (help options always count); any other answer is dropped and never
 reaches the model. When several answers reach the same question, the last one wins. A turn with
 nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
 leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
-session to the next stage; the stage keeps its last readiness verdict. Questions given help are
-shown first among the three shown. Shown questions and options are cut to 2,000 characters (the
+session to the next stage; the stage keeps its last readiness verdict, in the document as in the transition. Questions given
+help are shown first among the three shown, the help given last first. Shown questions and options are cut to 2,000 characters (the
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.

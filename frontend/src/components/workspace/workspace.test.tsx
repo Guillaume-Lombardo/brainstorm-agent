@@ -167,7 +167,7 @@ describe("Workspace layout", () => {
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {
-    const question = questionFixture();
+    const question = questionFixture({ field: "target_users" });
     const asking: SessionOverview = {
       ...pitching,
       stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
@@ -184,7 +184,16 @@ describe("Workspace layout", () => {
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
     expect(sendMessage.mock.calls[0].slice(1, 3)).toEqual([
       "",
-      [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
+      [
+        {
+          question_id: question.id,
+          question: question.question,
+          option: "No",
+          stage: PITCH,
+          // The field lets the backend find the question again under a new id, never another.
+          field: "target_users",
+        },
+      ],
     ]);
   });
 

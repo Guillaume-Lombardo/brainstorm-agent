@@ -14,11 +14,12 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 
 ## Decision
 
-- A turn accepts `answers: [{question_id, question, option}]` next to the typed `content`
-  (either may be empty, not both). The service matches each answer with an open question of the
-  current stage by id, then by the wording shown, because gate questions get new ids every turn;
-  the wording is only trusted for an answer that names the stage it was chosen on, and only when
-  exactly one open question has it. It never parses
+- A turn accepts `answers: [{question_id, question, option, stage?, field?}]` next to the typed
+  `content` (either may be empty, not both). The service matches each answer with an open question
+  of the current stage by id, then by the wording shown, because gate questions get new ids every
+  turn; the wording is only trusted for an answer that names the stage it was chosen on, for an
+  open question of the same stage field, shown whole (not cut to the display limit, where a change
+  could hide), and only when exactly one open question has it. It never parses
   the message text again. An answer counts only on that stage, with an option the question
   offers: any other answer is dropped before the model sees it, so a click kept in the queue
   across a stage change confirms nothing on the next stage. One answer per question is kept, the
@@ -31,15 +32,19 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   change on it: contradictions and uncertainties are carried over, the contradiction challenge
   does not run, the stage keeps the readiness verdict of its last analysed turn, the turn never
   moves the session to the next stage nor asks for a review, and pending section comments wait
-  for the next analysed turn. Questions given help are shown first in the reply and the panel
-  (within the three shown), so the help stays in sight.
+  for the next analysed turn. The kept verdict is set before the document is rendered, so the
+  document and the transition agree. Questions given help are shown first in the reply and the
+  panel (within the three shown), the help given last first, so the help just asked for is
+  always in sight.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
-  no recommended one; a rewrite keeps the options. The help is stored in
-  `StageState.question_help`, keyed by the wording first asked with the question's stage field,
-  applied again when the gate rebuilds the question or the model words it differently for the
-  same field, and dropped once no open question matches.
+  no recommended one; a rewrite keeps the options. The help goes to the question clicked (by id,
+  then by wording for the same field, then by field). It is stored in `StageState.question_help`,
+  most recent first, keyed by the wording first asked and the question's stage field, so two
+  questions worded alike on different fields each keep their own; it is applied again when the
+  gate rebuilds the question or the model words it differently for the same field, and dropped
+  once no open question matches.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies

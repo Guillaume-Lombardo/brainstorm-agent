@@ -57,7 +57,8 @@ def clipped(text: str, limit: int = QUESTION_TEXT_LIMIT) -> str:
     Returns:
         str: The text, or its start followed by an ellipsis.
     """
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    # Always exactly the limit when cut: a text that long may have lost its end.
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 class QuestionPriority(StrEnum):
