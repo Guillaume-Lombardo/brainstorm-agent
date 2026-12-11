@@ -199,7 +199,7 @@ def export_markdown(
     """
     return ExportMarkdownResponse(
         session_id=session_id,
-        markdown=session_service.export_markdown(session_id),
+        markdown=session_service.exports.export_markdown(session_id),
     )
 
 
@@ -219,7 +219,7 @@ def export_json(
     """
     return ExportJsonResponse(
         session_id=session_id,
-        payload=session_service.export_json(session_id),
+        payload=session_service.exports.export_json(session_id),
     )
 
 

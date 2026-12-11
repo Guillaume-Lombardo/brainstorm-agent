@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.answers import QuestionAnswer
     from brainstorm_agent.core.application import TurnEvent
     from brainstorm_agent.core.research import Benchmark
+    from brainstorm_agent.services.research_service import ResearchService
     from brainstorm_agent.services.session_service import SessionService
 
 # Longest silence on a turn stream before a keepalive goes out. It stays well under
@@ -97,21 +98,21 @@ async def stream_in_worker(
                 executor.shutdown(wait=False)
 
 
-async def research_in_worker(service: SessionService, session_id: str) -> Benchmark:
+async def research_in_worker(service: ResearchService, session_id: str) -> Benchmark:
     """Keep synchronous database and lock acquisition off the HTTP event loop.
 
     Cancellation waits for the worker before the request-scoped database is closed.
     The research operation itself has a deadline shorter than its lock lease.
 
     Args:
-        service (SessionService): Owner-authorized request service.
+        service (ResearchService): Owner-authorized request service.
         session_id (str): Owned session id.
 
     Returns:
         Benchmark: Committed execution.
     """
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="session-research") as executor:
-        worker = executor.submit(lambda: asyncio.run(service.research(session_id)))
+        worker = executor.submit(lambda: asyncio.run(service.run(session_id)))
         try:
             return await asyncio.shield(asyncio.wrap_future(worker))
         finally:
@@ -120,14 +121,14 @@ async def research_in_worker(service: SessionService, session_id: str) -> Benchm
 
 
 async def stream_research_in_worker(
-    service: SessionService,
+    service: ResearchService,
     session_id: str,
     keepalive_seconds: float | None = None,
 ) -> AsyncGenerator[Benchmark | Keepalive]:
     """Relay one research result with keepalives during silent provider calls.
 
     Args:
-        service (SessionService): Authorized request-scoped service.
+        service (ResearchService): Authorized request-scoped service.
         session_id (str): Owned session id.
         keepalive_seconds (float | None): Heartbeat interval; defaults to the turn interval.
 

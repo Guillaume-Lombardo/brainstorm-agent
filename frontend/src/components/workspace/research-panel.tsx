@@ -6,9 +6,8 @@ import { useEffect, useState } from "react";
 import { useMessages } from "@/components/preferences/provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { components } from "@/lib/backend/generated/api";
-
-type Benchmark = components["schemas"]["Benchmark"];
+import { api } from "@/lib/api/client";
+import type { Benchmark } from "@/lib/backend/types";
 
 /** Error texts of the panel, by key of `messages.research`. */
 type ResearchError = "unreadable" | "unavailable" | "failed" | "saveFailed";
@@ -34,11 +33,8 @@ export function ResearchPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ResearchError | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const base = `/api/backend/sessions/${encodeURIComponent(sessionId)}/research`;
   async function load() {
-    const response = await fetch(base);
-    if (!response.ok) throw new Error("unreadable");
-    const data = (await response.json()) as { enabled: boolean; benchmarks: Benchmark[] };
+    const data = await api.getResearch(sessionId);
     setEnabled(data.enabled);
     setHistory(data.benchmarks);
     setSelected(data.benchmarks.at(-1)?.selected_ids ?? []);
@@ -46,10 +42,9 @@ export function ResearchPanel({
   useEffect(() => {
     let active = true;
     if (available)
-      fetch(base)
-        .then(async (response) => {
-          if (!response.ok) throw new Error("unreadable");
-          const data = (await response.json()) as { enabled: boolean; benchmarks: Benchmark[] };
+      api
+        .getResearch(sessionId)
+        .then((data) => {
           if (active) {
             setEnabled(data.enabled);
             setHistory(data.benchmarks);
@@ -63,20 +58,18 @@ export function ResearchPanel({
     return () => {
       active = false;
     };
-  }, [base, available]);
+  }, [sessionId, available]);
   if (!available || (!enabled && !error)) return null;
   const latest = history.at(-1);
   async function run() {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(base, { method: "POST" });
-      if (!response.ok) {
-        setError("unavailable");
-        return;
+      let completed = false;
+      for await (const event of api.startResearch(sessionId)) {
+        if (event.type === "research.completed") completed = true;
       }
-      const events = await response.text();
-      if (!events.includes("event: research.completed")) {
+      if (!completed) {
         setError("failed");
         return;
       }
@@ -94,15 +87,7 @@ export function ResearchPanel({
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`${base}/${latest.id}/selection`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ selected_ids: selected }),
-      });
-      if (!response.ok) {
-        setError("saveFailed");
-        return;
-      }
+      await api.selectFeatures(sessionId, latest.id, { selected_ids: selected });
       await load();
       setCollapsed(true);
       await onChanged();

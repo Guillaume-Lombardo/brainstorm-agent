@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture  # noqa: TC002
 
 from brainstorm_agent.core.application import TurnEvent, TurnStarted
 from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.streaming import (
     Keepalive,
@@ -139,22 +140,22 @@ def test_research_uses_dedicated_worker() -> None:
         worker_threads.append(threading.get_ident())
         return Mock()
 
-    service = Mock()
-    service.research = AsyncMock(side_effect=research)
+    service = Mock(spec=ResearchService)
+    service.run = AsyncMock(side_effect=research)
     asyncio.run(research_in_worker(service, "session"))
     assert worker_threads
     assert worker_threads[0] != main_thread
 
 
 def test_research_keeps_connection_alive_until_completion(mocker: MockerFixture) -> None:
-    service = mocker.Mock(spec=SessionService)
+    service = mocker.Mock(spec=ResearchService)
     result = mocker.Mock()
 
     async def slow_research(_session_id: str) -> object:
         await asyncio.sleep(0.12)
         return result
 
-    service.research = mocker.AsyncMock(side_effect=slow_research)
+    service.run = mocker.AsyncMock(side_effect=slow_research)
 
     async def collect() -> list[object]:
         return [
@@ -165,4 +166,4 @@ def test_research_keeps_connection_alive_until_completion(mocker: MockerFixture)
     assert events[-1] is result
     assert len(events) >= 3
     assert all(isinstance(event, Keepalive) for event in events[:-1])
-    service.research.assert_awaited_once_with("session")
+    service.run.assert_awaited_once_with("session")

@@ -17,6 +17,7 @@ from brainstorm_agent.api.routes.application import router as application_router
 from brainstorm_agent.api.routes.auth import router as auth_router
 from brainstorm_agent.api.routes.openai import router as openai_router
 from brainstorm_agent.api.routes.sessions import router as session_router
+from brainstorm_agent.api.schemas import ResearchEvent
 from brainstorm_agent.core.application import TurnEvent
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError, NotFoundError
@@ -177,10 +178,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def application_openapi() -> dict[str, Any]:
         schema = original_openapi()
-        event = TypeAdapter(TurnEvent).json_schema(ref_template="#/components/schemas/{model}")
-        schema["components"]["schemas"].update(event.pop("$defs", {}))
         components = schema["components"]["schemas"]
-        components["TurnEvent"] = event
+        for name, event_type in (("TurnEvent", TurnEvent), ("ResearchEvent", ResearchEvent)):
+            event = TypeAdapter(event_type).json_schema(ref_template="#/components/schemas/{model}")
+            components.update(event.pop("$defs", {}))
+            components[name] = event
         concrete_fields = []
         for model in STAGE_MODELS.values():
             fields = model.model_json_schema(ref_template="#/components/schemas/{model}")  # noqa: RUF027

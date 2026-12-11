@@ -31,6 +31,8 @@ Selection targets the latest execution; stale or unknown feature ids are rejecte
 and selection creates a stage 1 document version. Benchmark selections are explicit decisions and
 candidate context for stage 2; they never populate stage fields or change the completeness gate.
 Their decision ids start with `benchmark:` and their rationale is written in the session language.
+The history response and the research events are typed in OpenAPI (`ResearchHistory`,
+`ResearchEvent`), so the frontend reads them through the generated client and its SSE parser.
 Markdown and JSON exports include the benchmark and evidence history.
 
 SearXNG has no published port and uses a repository settings file with JSON enabled, three general

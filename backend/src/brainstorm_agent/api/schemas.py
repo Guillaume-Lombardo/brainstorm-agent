@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - Pydantic resolves it at runtime
 from brainstorm_agent.core.enums import HumanReviewDecision, Modality, Stage
@@ -22,6 +22,50 @@ from brainstorm_agent.core.models import (
     SessionOverview,
     StepDocument,
 )
+from brainstorm_agent.core.research import Benchmark  # noqa: TC001 - Pydantic resolves it at runtime
+
+
+class ResearchHistory(BaseModel):
+    """Search availability and the session's ordered benchmarks."""
+
+    enabled: bool
+    benchmarks: list[Benchmark]
+
+
+class ResearchStartedData(BaseModel):
+    """Empty payload sent when research begins."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ResearchStarted(BaseModel):
+    """Research has begun."""
+
+    type: Literal["research.started"] = "research.started"
+    data: ResearchStartedData
+
+
+class ResearchCompleted(BaseModel):
+    """Research committed a new benchmark version."""
+
+    type: Literal["research.completed"] = "research.completed"
+    data: Benchmark
+
+
+class ResearchErrorData(BaseModel):
+    """Public research failure message."""
+
+    message: str
+
+
+class ResearchError(BaseModel):
+    """Research ended without committing a benchmark."""
+
+    type: Literal["error"] = "error"
+    data: ResearchErrorData
+
+
+ResearchEvent = Annotated[ResearchStarted | ResearchCompleted | ResearchError, Field(discriminator="type")]
 
 
 class CreateSessionResponse(BaseModel):

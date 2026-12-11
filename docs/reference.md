@@ -826,6 +826,8 @@ are blocked and Bing returns off-topic pages. SearXNG reads them at startup, so 
 `searxng` container after changing them (a Dockhand redeploy does not recreate it).
 For dev, set the secret, `SEARCH_PROVIDER=searxng`, and use `docker compose --profile search`.
 
-Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns availability/history; `POST` streams
-`research.started` and `research.completed` or `error`; `PATCH /research/{benchmark_id}/selection`
+Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
+(`{"enabled": bool, "benchmarks": [...]}`); `POST` streams `research.started` and
+`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`), all described
+in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
 replaces `selected_ids`. Empty results are valid. No search result page is downloaded.

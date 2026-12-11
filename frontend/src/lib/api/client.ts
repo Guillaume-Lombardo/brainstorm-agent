@@ -1,9 +1,13 @@
 import type {
   BacklogExport,
+  Benchmark,
   CreateSessionResponse,
   DocumentDiff,
   ExportFormat,
+  FeatureSelection,
   QuestionAnswer,
+  ResearchEvent,
+  ResearchHistory,
   ReviewAction,
   SessionOverview,
   SessionPage,
@@ -15,7 +19,7 @@ import type {
 } from "@/lib/backend/types";
 
 import { apiErrorFromResponse } from "./errors";
-import { parseTurnEvents } from "./sse";
+import { parseResearchEvents, parseTurnEvents } from "./sse";
 
 const BASE = "/api/backend/sessions";
 
@@ -41,25 +45,30 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const sessionPath = (sessionId: string) => `${BASE}/${encodeURIComponent(sessionId)}`;
 const stagePath = (sessionId: string, stage: Stage) =>
   `${sessionPath(sessionId)}/stages/${encodeURIComponent(stage)}`;
+const researchPath = (sessionId: string) => `${sessionPath(sessionId)}/research`;
 
-/** Browser-side client of the Next.js proxy (`/api/backend/*`). */
-async function* streamEvents(
+async function* streamEvents<T>(
   path: string,
-  body: object,
+  parse: (stream: ReadableStream<Uint8Array>) => AsyncGenerator<T>,
   signal?: AbortSignal,
-): AsyncGenerator<TurnEvent> {
+  body?: object,
+): AsyncGenerator<T> {
   const response = await fetch(path, {
     method: "POST",
-    headers: { accept: "text/event-stream", "content-type": "application/json" },
-    body: JSON.stringify(body),
+    headers: {
+      accept: "text/event-stream",
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
     signal,
   });
   if (!response.ok || !response.body) {
     throw await apiErrorFromResponse(response);
   }
-  yield* parseTurnEvents(response.body);
+  yield* parse(response.body);
 }
 
+/** Browser-side client of the Next.js proxy (`/api/backend/*`). */
 export const api = {
   listSessions(includeArchived: boolean): Promise<SessionPage> {
     return request(`${BASE}${includeArchived ? "?archived=include" : ""}`);
@@ -131,10 +140,29 @@ export const api = {
     answers: QuestionAnswer[],
     signal?: AbortSignal,
   ): AsyncGenerator<TurnEvent> {
-    return streamEvents(`${sessionPath(sessionId)}/turns`, { message, answers }, signal);
+    return streamEvents(`${sessionPath(sessionId)}/turns`, parseTurnEvents, signal, {
+      message,
+      answers,
+    });
   },
   /** Let the assistant start a stage; same events as a message. */
   openStage(sessionId: string, stage: Stage, signal?: AbortSignal): AsyncGenerator<TurnEvent> {
-    return streamEvents(`${sessionPath(sessionId)}/stages/${stage}/opening`, {}, signal);
+    return streamEvents(`${stagePath(sessionId, stage)}/opening`, parseTurnEvents, signal, {});
+  },
+  getResearch(sessionId: string): Promise<ResearchHistory> {
+    return request(researchPath(sessionId));
+  },
+  startResearch(sessionId: string, signal?: AbortSignal): AsyncGenerator<ResearchEvent> {
+    return streamEvents(researchPath(sessionId), parseResearchEvents, signal);
+  },
+  selectFeatures(
+    sessionId: string,
+    benchmarkId: string,
+    selection: FeatureSelection,
+  ): Promise<Benchmark> {
+    return request(`${researchPath(sessionId)}/${encodeURIComponent(benchmarkId)}/selection`, {
+      method: "PATCH",
+      body: JSON.stringify(selection),
+    });
   },
 };

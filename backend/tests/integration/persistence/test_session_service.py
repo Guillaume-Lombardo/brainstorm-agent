@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import event
 
 from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnError
 from brainstorm_agent.core.enums import LLMMode, MessageRole, Stage
@@ -33,6 +34,45 @@ def _build_settings(tmp_path: Path) -> Settings:
         llm_mode=LLMMode.FAKE,
         redis_url="redis://localhost:6399/0",
     )
+
+
+def test_list_sessions_query_count_is_independent_of_page_size(tmp_path: Path) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        expected = {}
+        for index in range(5):
+            session_id = service.create_session(title=f"Project {index}").session_id
+            service.process_user_message(
+                session_id=session_id,
+                content="pitch: A project framing service for teams.",
+            )
+            overview = service.get_session(session_id)
+            assert overview.open_questions
+            expected[session_id] = overview
+
+        query_count = 0
+
+        def count_query(*_args: object) -> None:
+            nonlocal query_count
+            query_count += 1
+
+        event.listen(engine, "before_cursor_execute", count_query)
+        try:
+            first = service.list_sessions(offset=0, limit=1, include_archived=False)
+            first_count = query_count
+            query_count = 0
+            full = service.list_sessions(offset=0, limit=5, include_archived=False)
+        finally:
+            event.remove(engine, "before_cursor_execute", count_query)
+
+        assert first.total == full.total == len(full.items) == 5
+        assert first.items == full.items[:1]
+        assert all(item == expected[item.session_id] for item in full.items)
+        assert query_count == first_count == 3
 
 
 def test_session_service_persists_versions_and_resolves_open_questions(tmp_path: Path) -> None:
@@ -96,7 +136,7 @@ def test_chat_keeps_every_message_while_the_model_window_stays_bounded(tmp_path:
 
         stored = [item.content for item in service.list_messages(session_id) if item.role is MessageRole.USER]
         assert stored == sent
-        assert len(service.sessions.to_state(service._require_owned(session_id)).transcript) == 8
+        assert len(service.sessions.to_state(service.require_owned(session_id)).transcript) == 8
         # Three neutral answers fit in the stored window: the questions keep the session language.
         assert outputs[3].open_questions[0].question.startswith("Quel")
 

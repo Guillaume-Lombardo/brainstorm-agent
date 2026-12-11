@@ -426,6 +426,6 @@ ADR impact: ADR 0013 added (structured answers and question help); ADR 0011 and 
       and the rationale of decisions kept from the benchmark, now marked by their id instead of an
       English sentence. The phone "Read the document" button hides once the document is shown, and
       the research panel uses English punctuation in English.
-- [ ] `SessionService` hands research and exports to their own services; the sessions list reads
+- [x] `SessionService` hands research and exports to their own services; the sessions list reads
       its rows without one query per session; the research API is typed end to end (history
       response, SSE events in OpenAPI, the research panel on the typed client and SSE parser).

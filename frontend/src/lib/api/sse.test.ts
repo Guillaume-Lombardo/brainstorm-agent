@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TurnEvent } from "@/lib/backend/types";
 
-import { parseTurnEvents } from "./sse";
+import { parseResearchEvents, parseTurnEvents } from "./sse";
 
 function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -86,5 +86,43 @@ describe("parseTurnEvents", () => {
       streamOf(['data: {"type":"error","code":"turn_failed","message":"x"}']),
     );
     expect(events).toEqual([{ type: "error", code: "turn_failed", message: "x" }]);
+  });
+});
+
+describe("parseResearchEvents", () => {
+  it("uses the SSE event name for the start and completed payloads", async () => {
+    const benchmark = {
+      id: "b1",
+      version: 1,
+      queries: [],
+      results: [],
+      synthesis: { products: [], features: [], assumptions: [], open_questions: [] },
+    };
+    const events = await Array.fromAsync(
+      parseResearchEvents(
+        streamOf([
+          "event: research.star",
+          "ted\r\ndata: {}\r\n\r\n: keepalive\n\n",
+          `event: research.completed\ndata: ${JSON.stringify(benchmark)}\n\n`,
+        ]),
+      ),
+    );
+    expect(events).toEqual([
+      { type: "research.started", data: {} },
+      { type: "research.completed", data: benchmark },
+    ]);
+  });
+
+  it("parses an error and ignores other events and invalid JSON", async () => {
+    const events = await Array.fromAsync(
+      parseResearchEvents(
+        streamOf([
+          "event: other\ndata: {}\n\n",
+          "event: research.completed\ndata: invalid\n\n",
+          'event: error\ndata: {"message":"Research failed."}\n\n',
+        ]),
+      ),
+    );
+    expect(events).toEqual([{ type: "error", data: { message: "Research failed." } }]);
   });
 });
