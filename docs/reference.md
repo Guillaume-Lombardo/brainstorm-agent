@@ -507,7 +507,8 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
 ## Workflow principles
 
 - Facts, assumptions, decisions, risks, and open questions stay separated.
-- A failed coded gate check becomes a question with answer options and a recommended one, worded
+- A failed coded gate check becomes a question with two help options, "Suggest a few answers I
+  can choose from" (recommended) and "Ask me a simpler question about it", worded
   deterministically in the session language (French or English, detected from the user's
   messages; English otherwise). The gate skips a field the model already asks about (`field` on
   the question), and the workspace shows at most three questions.
@@ -668,6 +669,13 @@ technical, with `why_it_matters`, optional `options` and `recommended_option`. T
 collection stays in session JSON and continues to block gates. Resolved question ids append a
 server-timestamped question/answer entry to the document's `Clarifications` log.
 
+A chosen option is sent as a structured answer (ADR 0013). A business option resolves its
+question and becomes the clarification. The two help options never resolve a question: the
+`help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
+options, none recommended) or for a plainer wording (options kept). That help is stored in the
+stage's `question_help` list, keyed by the wording first asked, and applied again when the gate
+rebuilds the question with a new id; it is dropped once the question is no longer open.
+
 D5 defaults are proposals in assumptions (`default_field`, `to_confirm`), allowed only for stage 2
 `functional_gaps`/`edge_cases` and stage 3 `complexity_hotspots`. They render as **to confirm**;
 no default populates stage fields or satisfies a required gate. Critical fields never default.
@@ -748,10 +756,15 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes.
 
-`POST /sessions/{id}/turns` (under `/api/v1`) accepts `{"content":"..."}` and returns
+`POST /sessions/{id}/turns` (under `/api/v1`) accepts
+`{"content":"...","answers":[{"question_id":"...","question":"...","option":"..."}]}` (either may be
+empty, not both; at most 20 answers; the legacy message endpoints accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error`.
+Answers are matched with the open questions by id, then by the wording shown; a turn whose
+answers only ask for help on questions that are no longer open is refused with a `conflict`.
+The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
 are unchanged. OpenAPI documents the full event union.

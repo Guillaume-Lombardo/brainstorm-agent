@@ -65,9 +65,12 @@ the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The
 options of the retained questions are buttons under the last assistant message; the reply itself
-asks the questions without listing them. Questions offering the same options share one row of
-buttons: one click answers each of them, in one message. What is sent then joins a queue, in browser memory only,
-and goes as one message when the turn completes, so several answers cost one turn. Answered
+asks the questions without listing the options. Questions offering the same options share one row of
+buttons: one click answers each of them, in one turn. When they all share it and the reply already
+words them, the buttons do not repeat the questions. A click is sent as structured answers
+(ADR 0013), and the conversation shows it as one line per option. What is sent while a turn runs
+joins a queue, in browser memory only, and goes as one turn when the running one completes, so
+several answers cost one turn. Answered
 questions leave to the next retained ones, never more than three at a time. The queue stays for the user to send or remove when the turn
 fails, a review is pending or the stage changed: an answer never moves to another stage on its own,
 and later turns do not send it either. A message whose stream was cut comes back to the composer

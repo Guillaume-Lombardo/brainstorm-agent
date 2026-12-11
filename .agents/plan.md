@@ -415,14 +415,14 @@ ADR impact: ADR 0011 updated.
 Validated scope: steps 1 to 3 of the third project-state review.
 ADR impact: ADR 0013 added (structured answers and question help); ADR 0011 and ADR 0012 updated.
 
-- [ ] A clicked option travels as a structured answer (`answers: [{question_id, question, option}]`),
+- [x] A clicked option travels as a structured answer (`answers: [{question_id, question, option}]`),
       not as text the server cuts up again: a business option is recorded as the clarification as
       is; "Suggest a few answers" asks a bounded model task for 2 to 4 candidate answers that become
       the question's options; "Ask me a simpler question" rewrites the question. Neither help request
       resolves the question nor is recorded as an answer. The "Not decided yet" option is dropped: a
       default never satisfies a gate (D5), so it never moved a stage forward. The chat shows one
       line per chosen option, and the questions panel no longer repeats the questions the reply lists.
-- [ ] Server sentences shown to the user follow the session language: the human validation notice
+- [x] Server sentences shown to the user follow the session language: the human validation notice
       and the rationale of decisions kept from the benchmark, now marked by their id instead of an
       English sentence. The phone "Read the document" button hides once the document is shown, and
       the research panel uses English punctuation in English.
