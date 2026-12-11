@@ -28,7 +28,8 @@ export function ReviewBar({
   selected: Stage;
   disabled: boolean;
   /** Decides on the review shown, which the backend refuses once a newer one replaced it. */
-  onReview: (shown: PendingHumanReview, action: ReviewAction, note?: string) => Promise<void>;
+  /** Resolves whether the decision was recorded. */
+  onReview: (shown: PendingHumanReview, action: ReviewAction, note?: string) => Promise<boolean>;
   onReopen: (stage: Stage) => Promise<void>;
   /** Shows the document under review; side by side, it is already on screen. */
   onRead?: (stage: Stage) => void;
@@ -130,7 +131,10 @@ export function ReviewBar({
               }
               const action = noteAction;
               setNoteAction(null);
-              void onReview(noteReview, action, note.trim() || undefined).then(() => setNote(""));
+              // A refused decision keeps the note for the next attempt.
+              void onReview(noteReview, action, note.trim() || undefined).then(
+                (recorded) => recorded && setNote(""),
+              );
             }}
           >
             <Label htmlFor="review-note">{t.review.note}</Label>

@@ -29,6 +29,7 @@ from brainstorm_agent.core.stage_contracts import (
     RiskFields,
 )
 from brainstorm_agent.graph.nodes import (
+    answer_to,
     apply_stage_rules,
     decide_transition,
     make_extract_node,
@@ -530,3 +531,28 @@ def test_a_clicked_answer_records_only_the_answer_to_each_question():
         ("Who uses it?", "Sales teams"),
         ("Which goal?", "More leads"),
     ]
+
+
+def test_an_item_updated_into_a_duplicate_keeps_its_update():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False)],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_an_answer_is_found_under_a_question_written_on_two_lines():
+    question = "Who uses it?\nThink of daily users."
+    text = f"Which goal?\nMore leads\n\n{question}\nSales teams"
+    assert answer_to(question, text) == "Sales teams"
+    assert answer_to("Unknown?", text) == text

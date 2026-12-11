@@ -232,6 +232,10 @@ Alors it is saved`);
     expect(translateDocument(lines, MESSAGES.en, { hideOptions: true })).toBe(
       "## Open Questions\n\n- Who buys? (blocking)\n- Which price?: Sets the margin.",
     );
+    // The questions panel shows the options: the French mark still reads in French.
+    expect(translateDocument(lines, MESSAGES.fr, { hideOptions: true })).toContain(
+      "- Who buys? (bloquante)\n",
+    );
   });
 
   it("leaves the options of the current questions to the questions panel", () => {

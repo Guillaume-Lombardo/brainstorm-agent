@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { SessionOverview, SessionSnapshot, Stage, TurnEvent } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
@@ -213,6 +214,34 @@ describe("Workspace layout", () => {
       note: undefined,
       requested_at: review.requested_at,
     });
+  });
+
+  it("shows the current review when a decision on an older one is refused", async () => {
+    const shown = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    const current = { ...shown, requested_at: "2026-12-11T20:07:00.000000Z" };
+    stored(
+      { session: { ...pitching, pending_human_review: shown }, messages: pitchTurns },
+      { session: { ...pitching, pending_human_review: current }, messages: pitchTurns },
+    );
+    const submitReview = vi
+      .spyOn(api, "submitReview")
+      .mockRejectedValueOnce(new ApiError(409, "conflict", "The stage changed."))
+      .mockResolvedValueOnce(framing);
+    vi.spyOn(api, "openStage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Opened"));
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(submitReview.mock.calls.map(([, input]) => input.requested_at)).toEqual([
+      shown.requested_at,
+      current.requested_at,
+    ]);
   });
 
   it("shows one panel at a time on small screens, the conversation first", async () => {

@@ -240,7 +240,7 @@ export const fr: Messages = {
     sections: {
       "Open Questions": [
         [/ \(blocking\): /, " (bloquante)\u00a0: "],
-        [/ \(blocking\)(?= \| Options: )/, " (bloquante)"],
+        [/ \(blocking\)(?= \| Options: |$)/, " (bloquante)"],
         [/^([^?`]*\?): /, "$1\u00a0: "],
         [/ \| Options: none \| Recommended: none$/, ""],
         [/ \| Options: (?=.* \| Recommended: )/, " | Options\u00a0: "],

@@ -19,7 +19,7 @@ const shown = pending.pending_human_review;
 
 describe("ReviewBar", () => {
   it("approves the pending stage", async () => {
-    const onReview = vi.fn(async () => undefined);
+    const onReview = vi.fn(async () => true);
     render(
       <ReviewBar
         session={pending}
@@ -35,7 +35,7 @@ describe("ReviewBar", () => {
   });
 
   it("asks for a note before requesting changes", async () => {
-    const onReview = vi.fn(async () => undefined);
+    const onReview = vi.fn(async () => true);
     render(
       <ReviewBar
         session={pending}
@@ -51,8 +51,26 @@ describe("ReviewBar", () => {
     expect(onReview).toHaveBeenCalledWith(shown, "request_changes", "Split the backbone");
   });
 
+  it("keeps the note when the decision is refused", async () => {
+    const onReview = vi.fn(async () => false);
+    render(
+      <ReviewBar
+        session={pending}
+        selected="stage_2_user_story_mapping"
+        disabled={false}
+        onReview={onReview}
+        onReopen={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    await userEvent.type(await screen.findByLabelText("Note"), "Split the backbone");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(await screen.findByLabelText("Note")).toHaveValue("Split the backbone");
+  });
+
   it("rejects with an optional note", async () => {
-    const onReview = vi.fn(async () => undefined);
+    const onReview = vi.fn(async () => true);
     render(
       <ReviewBar
         session={pending}

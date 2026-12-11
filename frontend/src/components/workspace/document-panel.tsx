@@ -36,6 +36,7 @@ export function DocumentPanel({
   comments,
   readOnly,
   onComment,
+  onUpdating,
 }: {
   sessionId: string;
   stage: Stage;
@@ -46,6 +47,8 @@ export function DocumentPanel({
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
+  /** Whether the latest revision of the stage is not on screen yet. */
+  onUpdating?: (updating: boolean) => void;
 }) {
   const messages = useMessages();
   const t = messages.document;
@@ -71,6 +74,11 @@ export function DocumentPanel({
       ? loaded
       : null;
   const updating = shown !== null && shown.key !== key;
+  const outdated = shown === null || shown.key !== key;
+  useEffect(() => {
+    onUpdating?.(outdated);
+  }, [onUpdating, outdated]);
+  useEffect(() => () => onUpdating?.(false), [onUpdating]);
 
   if (!shown) {
     return (

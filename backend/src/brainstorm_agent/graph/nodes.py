@@ -293,33 +293,36 @@ def answer_to(question: str, text: str) -> str:
     Returns:
         str: The answer under that question, or the whole text when it does not repeat it.
     """
-    for paragraph in text.split("\n\n"):
-        first, _, rest = paragraph.strip().partition("\n")
-        if first.strip() == question.strip() and rest.strip():
-            return rest.strip()
-    return text
+    text = text.strip()
+    asked = question.strip()
+    if text.startswith(asked + "\n"):
+        rest = text[len(asked) + 1 :]
+    elif f"\n\n{asked}\n" in text:
+        rest = text.split(f"\n\n{asked}\n", 1)[1]
+    else:
+        return text
+    return rest.split("\n\n", 1)[0].strip() or text
 
 
 def _statement_key(statement: str) -> str:
     return " ".join(statement.casefold().split()).rstrip(" .!;")
 
 
-def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](items: list[T]) -> list[T]:
-    seen: set[str] = set()
-    kept: list[T] = []
+def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](items: list[T], updated: set[str]) -> list[T]:
+    kept: dict[str, T] = {}
     for item in items:
         key = _statement_key(item.statement)
-        if key not in seen:
-            seen.add(key)
-            kept.append(item)
-    return kept
+        # An item the turn updated by id wins over another one with the same text.
+        if key not in kept or (item.id in updated and kept[key].id not in updated):
+            kept[key] = item
+    return list(kept.values())
 
 
-def _drop_repeated_statements(analysis: AssistantAnalysis) -> AssistantAnalysis:
+def _drop_repeated_statements(analysis: AssistantAnalysis, updated: set[str]) -> AssistantAnalysis:
     # Providers give a new id to a fact they already listed, so the text identifies it.
-    analysis.facts = _distinct(analysis.facts)
-    analysis.assumptions = _distinct(analysis.assumptions)
-    analysis.decisions = _distinct(analysis.decisions)
+    analysis.facts = _distinct(analysis.facts, updated)
+    analysis.assumptions = _distinct(analysis.assumptions, updated)
+    analysis.decisions = _distinct(analysis.decisions, updated)
     return analysis
 
 
@@ -339,7 +342,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
-        return _drop_repeated_statements(patch)
+        return _drop_repeated_statements(patch, set())
+    # Items the turn changed by their known id; a known text under a new id is only a repeat.
+    updated = {
+        item.id
+        for collection in ("facts", "assumptions", "decisions")
+        for item in getattr(patch, collection)
+        if item.id in {known.id for known in getattr(previous, collection)}
+    }
     patch.clarifications = [*previous.clarifications, *patch.clarifications]
     fields = previous.extracted_fields.model_dump(exclude_none=True)
     updates = patch.extracted_fields.model_dump(exclude_none=True)
@@ -383,4 +393,4 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    return _drop_repeated_statements(patch)
+    return _drop_repeated_statements(patch, updated)

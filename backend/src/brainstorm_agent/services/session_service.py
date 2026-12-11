@@ -53,6 +53,7 @@ from brainstorm_agent.core.models import (
     StageState,
     StageValidationResult,
     StepDocument,
+    utc_now,
 )
 from brainstorm_agent.core.research import Benchmark, FeatureSelection, escape_markdown, render_benchmark
 from brainstorm_agent.core.stage_contracts import DeliveryFields
@@ -1397,6 +1398,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 risks=current.risks,
             ),
         )
+        if state.pending_human_review is not None and state.pending_human_review.from_stage is stage:
+            # The review now covers a new document version: a decision on the older one is refused.
+            state.pending_human_review = state.pending_human_review.model_copy(
+                update={"requested_at": utc_now()},
+            )
         self.sessions.save_state(session_id, state)
 
     def _render_benchmark_stage(self, current: StageState, history: list[Benchmark]) -> None:

@@ -718,8 +718,12 @@ test("on a phone the review opens the document it asks to validate", async ({ pa
   await send(page, PITCH);
   await (await turn).text();
 
-  // The conversation shows first; the review bar leads to what is being validated.
+  // The review bar leads to what is being validated, even from the delivery tab.
   await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+  const panels = page.getByRole("group", { name: "Panels" });
+  await panels.getByRole("button", { name: "Document" }).click();
+  await page.getByRole("tab", { name: "Delivery" }).click();
+  await panels.getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "Read the document" }).click();
   await expect(page.getByRole("region", { name: "Conversation" })).toBeHidden();
   await expect(page.getByTestId("stage-document")).toBeInViewport();

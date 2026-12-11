@@ -135,6 +135,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
+  // A review decides on the document on screen: not while a newer version is still loading.
+  const [documentUpdating, setDocumentUpdating] = useState(false);
   const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -326,9 +328,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */
-  async function review(shown: PendingHumanReview, action: ReviewAction, note?: string) {
+  async function review(
+    shown: PendingHumanReview,
+    action: ReviewAction,
+    note?: string,
+  ): Promise<boolean> {
     let reviewed: SessionOverview | null = null;
-    await act(async () => {
+    const done = await act(async () => {
       reviewed = await api.submitReview(sessionId, {
         stage: shown.from_stage,
         action,
@@ -337,7 +343,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       });
       return reviewed;
     }, true);
+    if (!done) {
+      // Another tab may have replaced the review: show the current one under the error.
+      await refresh();
+      return false;
+    }
     openStage(reviewed);
+    return true;
   }
 
   /** Lets the assistant start the current stage when nobody worked on it yet. */
@@ -361,10 +373,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       <ReviewBar
         session={session}
         selected={stage}
-        disabled={busy || archived}
+        disabled={busy || archived || documentUpdating}
         onReview={review}
         onRead={(target) => {
           setSelectedStage(target);
+          setTab("document");
           setView("document");
         }}
         onReopen={async (target) => {
@@ -498,6 +511,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 onComment={(section, body) =>
                   act(() => api.addComment(sessionId, { stage, section, body }))
                 }
+                onUpdating={setDocumentUpdating}
               />
             </TabsContent>
             <TabsContent value="delivery" className="min-h-0 overflow-y-auto">

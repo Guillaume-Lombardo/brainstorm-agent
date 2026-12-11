@@ -19,7 +19,7 @@ function version(number: number, summary: string): StepDocument {
   };
 }
 
-function panel(revision: number) {
+function panel(revision: number, onUpdating?: (updating: boolean) => void) {
   return (
     <DocumentPanel
       sessionId={SESSION}
@@ -29,6 +29,7 @@ function panel(revision: number) {
       comments={[]}
       readOnly={false}
       onComment={vi.fn(async () => true)}
+      onUpdating={onUpdating}
     />
   );
 }
@@ -54,6 +55,23 @@ describe("DocumentPanel", () => {
     resolve([version(1, "First take."), version(2, "Second take.")]);
     expect(await screen.findByText("Second take.")).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("tells while the latest revision is not on screen yet", async () => {
+    let resolve: (versions: StepDocument[]) => void = () => {};
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockImplementationOnce(() => new Promise((done) => (resolve = done)));
+    const onUpdating = vi.fn();
+    const { rerender } = render(panel(0, onUpdating));
+    await screen.findByText("First take.");
+    expect(onUpdating).toHaveBeenLastCalledWith(false);
+
+    rerender(panel(1, onUpdating));
+    expect(onUpdating).toHaveBeenLastCalledWith(true);
+    resolve([version(1, "First take."), version(2, "Second take.")]);
+    await screen.findByText("Second take.");
+    expect(onUpdating).toHaveBeenLastCalledWith(false);
   });
 
   it("keeps the version being read while a newer revision loads", async () => {
