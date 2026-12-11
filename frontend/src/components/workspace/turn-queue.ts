@@ -40,8 +40,14 @@ export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
  * option chosen, with the number of questions it answers. The questions are in the reply above.
  */
 export function shownMessage({ message, answers }: TurnMessage): string {
-  const counts = new Map<string, number>();
+  // The backend keeps the last answer chosen for each question, in the order last chosen.
+  const last = new Map<string, QuestionAnswer>();
   for (const answer of answers) {
+    last.delete(answer.question_id);
+    last.set(answer.question_id, answer);
+  }
+  const counts = new Map<string, number>();
+  for (const answer of last.values()) {
     counts.set(answer.option.trim(), (counts.get(answer.option.trim()) ?? 0) + 1);
   }
   const lines = [...counts].map(([option, count]) =>

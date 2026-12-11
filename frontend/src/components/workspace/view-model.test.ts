@@ -20,9 +20,11 @@ import {
   deliverySlices,
   draftFromValue,
   fieldLines,
+  keptTurn,
   lastUserTurnId,
   stageFields,
   stageStatus,
+  stillOpen,
   valueFromDraft,
 } from "./view-model";
 
@@ -193,5 +195,29 @@ describe("delivery slicing", () => {
     expect(contractMatrix(SLICES)).toEqual([
       { id: "C1", specification: "Plan API", owner: "S1", consumers: ["S2"] },
     ]);
+  });
+});
+
+describe("turn recovery", () => {
+  it("finds the turn this browser sent after the last one it knew", () => {
+    const turns = [
+      turnFixture({ id: "u1", content: "Later" }),
+      turnFixture({ id: "u2", content: "From another tab" }),
+    ];
+    expect(keptTurn(turns, "u1", "Later")).toBe(false);
+    expect(keptTurn(turns, "u1", "From another tab")).toBe(true);
+    expect(keptTurn(turns, undefined, "Later")).toBe(true);
+  });
+
+  it("keeps the answers whose question is still open on their stage", () => {
+    const open = questionFixture({ id: "gate:2", question: "Who uses it?" });
+    const session = sessionFixture({
+      stage_states: {
+        stage_0_pitch: stageStateFixture("stage_0_pitch", { open_questions: [open] }),
+      },
+    });
+    const answer = { question_id: "gate:1", question: "Who uses it? ", option: "Sales" };
+    expect(stillOpen(session, [answer, { ...answer, question: "Which goal?" }])).toEqual([answer]);
+    expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
   });
 });

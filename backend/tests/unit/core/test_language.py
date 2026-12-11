@@ -39,3 +39,12 @@ def test_session_language_falls_back_to_the_assistant_replies() -> None:
         {"role": "user", "content": "B"},
     ]
     assert session_language("ok", transcript) is Language.FR
+
+
+def test_chosen_options_do_not_decide_the_session_language() -> None:
+    transcript = [
+        {"role": "user", "content": "Je veux cadrer un outil pour les équipes de vente."},
+        # The option chosen came from an earlier English question; nothing was typed.
+        {"role": "user", "content": "Sales teams and their managers", "typed": ""},
+    ]
+    assert session_language("", transcript) is Language.FR

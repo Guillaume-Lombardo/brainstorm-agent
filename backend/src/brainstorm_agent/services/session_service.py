@@ -487,7 +487,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             for comment in comments:
                 comment.consumed = True
             if content is not None:
-                state.transcript.append({"role": "user", "content": turn.shown})
+                state.transcript.append({"role": "user", "content": turn.shown, "typed": turn.typed})
                 self.messages.add(
                     ConversationTurn(
                         session_id=session_id,

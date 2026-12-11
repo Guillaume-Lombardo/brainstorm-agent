@@ -27,6 +27,7 @@ from brainstorm_agent.core.models import (
     Clarification,
     DecisionItem,
     FactItem,
+    OpenQuestionItem,
     PartialField,
     QuestionHelp,
     StageState,
@@ -103,19 +104,26 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         session_state = BrainstormSessionState.model_validate(state["session_state"])
         stage = Stage(state["current_stage"])
         current_stage_state = session_state.stage_states.get(stage.value)
-        analysis = await llm.analyze(
-            stage=stage,
-            user_message=state["user_message"],
-            session_state=session_state,
-            language=turn_language(state),
-            current_stage_state=StageState.model_validate(current_stage_state)
-            if current_stage_state
-            else None,
-        )
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-        values = {
-            item.question_id: item for item in answers if item.kind is AnswerKind.VALUE and item.current
-        }
+        typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
+        values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
+        if current_stage_state and answers and not typed and not values:
+            # Only help was asked for: nothing the user said can change the stage.
+            analysis = AssistantAnalysis(
+                stage=stage,
+                summary=current_stage_state.summary,
+                assistant_message="",
+            )
+        else:
+            analysis = await llm.analyze(
+                stage=stage,
+                user_message=state["user_message"],
+                session_state=session_state,
+                language=turn_language(state),
+                current_stage_state=StageState.model_validate(current_stage_state)
+                if current_stage_state
+                else None,
+            )
         helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
         # A chosen option answers its question; asking for help on one never does, whatever
         # the model says: the stored question stays as it was.
@@ -126,7 +134,6 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
-        typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
         if current_stage_state:
             analysis.clarifications = [
                 Clarification(
@@ -212,6 +219,22 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     }
 
 
+def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
+    """Find the open question a help request is about, even reworded for the same field.
+
+    Args:
+        request (ChosenAnswer): Help request.
+        questions (list[OpenQuestionItem]): Open questions after the stage rules.
+
+    Returns:
+        OpenQuestionItem | None: Question to help, if it is still open.
+    """
+    return next(
+        (q for q in questions if q.question in {request.asked, request.question}),
+        None,
+    ) or next((q for q in questions if request.field is not None and q.field == request.field), None)
+
+
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
     """Create the node giving the open questions the help the user asked for.
 
@@ -231,11 +254,16 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             item.asked: item
             for item in (QuestionHelp.model_validate(raw) for raw in previous.get("question_help", []))
         }
+        targets = {
+            item.question_id: question
+            for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
+            if item.kind is not AnswerKind.VALUE
+            and (question := _help_target(item, analysis.open_questions)) is not None
+        }
         requests = [
             item
             for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
-            if item.kind is not AnswerKind.VALUE
-            and any(q.question in {item.asked, item.question} for q in analysis.open_questions)
+            if item.question_id in targets
         ]
         prepared = (
             {
@@ -252,9 +280,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         )
         for request in requests:
             item = prepared.get(request.question_id)
-            question = next(
-                q for q in analysis.open_questions if q.question in {request.asked, request.question}
-            )
+            question = targets[request.question_id]
             known = given.get(request.asked)
             if item is None:
                 continue
@@ -266,6 +292,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                         asked=request.asked,
                         question=known.question if known else question.question,
                         options=[*options, SIMPLER_OPTION[language]],
+                        field=question.field,
                     )
             elif wording := " ".join(item.question.split()):
                 given[request.asked] = QuestionHelp(
@@ -273,6 +300,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                     question=wording,
                     options=known.options if known else question.options,
                     recommended_option=known.recommended_option if known else question.recommended_option,
+                    field=question.field,
                 )
             # The question may carry an earlier rewrite: give it the original wording again, so
             # the help found next matches it whatever it became.

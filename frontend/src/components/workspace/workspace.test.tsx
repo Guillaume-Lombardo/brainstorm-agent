@@ -219,7 +219,7 @@ describe("Workspace layout", () => {
       ...pitching,
       stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
     };
-    stored({ session: asking, messages: pitchTurns });
+    stored({ session: asking, messages: pitchTurns }, { session: asking, messages: pitchTurns });
     const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
       yield { type: "error", code: "turn_failed", message: "The model failed." } as const;
     });
@@ -237,6 +237,35 @@ describe("Workspace layout", () => {
       "",
       [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
     ]);
+  });
+
+  it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
+    const shared = { options: ["Yes", "Later"] };
+    const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });
+    const second = questionFixture({ id: "q-2", question: "Which goal?", ...shared });
+    const asking = (...questions: (typeof first)[]): SessionOverview => ({
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: questions }) },
+    });
+    const otherTab = [
+      turnFixture({ id: "u2", content: "Sent from another tab" }),
+      turnFixture({ id: "a2", role: "assistant", content: "Goal noted" }),
+    ];
+    stored(
+      { session: asking(first, second), messages: pitchTurns },
+      // The other tab's turn answered the goal; this turn was not kept.
+      { session: asking(first), messages: [...pitchTurns, ...otherTab] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-cut", stage: PITCH } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+
+    const queue = await screen.findByRole("region", { name: "Waiting answers" });
+    expect(queue).toHaveTextContent("Who uses it? Later");
+    expect(queue).not.toHaveTextContent("Which goal?");
   });
 
   it("offers to read the reviewed document only while it is not on screen", async () => {

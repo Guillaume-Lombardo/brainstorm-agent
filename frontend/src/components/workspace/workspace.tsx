@@ -42,7 +42,7 @@ import {
   useTurnQueue,
   type TurnMessage,
 } from "./turn-queue";
-import { canOpen, currentQuestions, lastUserTurnId } from "./view-model";
+import { canOpen, currentQuestions, keptTurn, lastUserTurnId, stillOpen } from "./view-model";
 
 /** What a turn starts from: a message, or the assistant opening a new stage. */
 type TurnInput = (TurnMessage & { stage: Stage }) | { opening: Stage };
@@ -163,16 +163,20 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  async function refresh(): Promise<SessionOverview | null> {
+  async function reload(): Promise<SessionSnapshot | null> {
     try {
       const snapshot = await api.getSession(sessionId);
       storedTurnRef.current = lastUserTurnId(snapshot.messages);
       dispatch({ type: "snapshot.loaded", snapshot });
-      return snapshot.session;
+      return snapshot;
     } catch (error) {
       setActionError(error);
       return null;
     }
+  }
+
+  async function refresh(): Promise<SessionOverview | null> {
+    return (await reload())?.session ?? null;
   }
 
   /** Runs one turn; returns the stored session only after a completed turn. */
@@ -195,10 +199,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         },
       });
     }
-    /** The turn kept nothing: its chosen options wait in the queue for the user. */
-    const keepAnswers = () => {
+    /**
+     * The turn kept nothing: its chosen options wait in the queue for the user, those whose
+     * question is still open when the stored session is known.
+     */
+    const keepAnswers = (stored?: SessionOverview | null) => {
       if ("answers" in input) {
-        for (const answer of input.answers) {
+        for (const answer of stored ? stillOpen(stored, input.answers) : input.answers) {
           add({ content: `${answer.question}\n${answer.option}`, answer });
         }
       }
@@ -220,21 +227,23 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       if (terminal === null) {
         dispatch({ type: "turn.closed" });
       }
+      // Questions, completed stages and message ids are only final in the stored state.
+      const stored = await reload();
+      if (terminal === "completed") {
+        return controller.signal.aborted ? null : (stored?.session ?? null);
+      }
       if (terminal === "failed") {
-        keepAnswers();
-      } else {
-        // Questions, completed stages and message ids are only final in the stored state.
-        const stored = await refresh();
-        if (terminal === "completed") {
-          return controller.signal.aborted ? null : stored;
+        keepAnswers(stored?.session);
+      } else if (
+        "message" in input &&
+        !(stored && keptTurn(stored.messages, previousTurn, shownMessage(input)))
+      ) {
+        // The backend kept nothing, or could not say so, even if another tab posted meanwhile:
+        // do not lose the text nor the clicks.
+        if (input.message) {
+          dispatch({ type: "draft.restored", content: input.message });
         }
-        if ("message" in input && storedTurnRef.current === previousTurn) {
-          // The backend kept nothing, or could not say so: do not lose the text nor the clicks.
-          if (input.message) {
-            dispatch({ type: "draft.restored", content: input.message });
-          }
-          keepAnswers();
-        }
+        keepAnswers(stored?.session);
       }
     } catch (error) {
       if (!controller.signal.aborted) {

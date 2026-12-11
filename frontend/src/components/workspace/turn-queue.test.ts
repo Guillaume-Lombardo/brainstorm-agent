@@ -36,6 +36,13 @@ describe("turn queue", () => {
     expect(shownMessage({ message: " A note ", answers: answers.slice(1, 2) })).toBe(
       "A note\n\nSpeed",
     );
+    const changed = [
+      { question_id: "q1", question: "Who?", option: "Families" },
+      { question_id: "q2", question: "Why?", option: "Speed" },
+      { question_id: "q1", question: "Who?", option: "Teams" },
+    ];
+    // Like the backend: the last answer to a question wins, in the order last chosen.
+    expect(shownMessage({ message: "", answers: changed })).toBe("Speed\nTeams");
   });
 
   it("goes on only when the turn stayed on its stage and input is accepted", () => {

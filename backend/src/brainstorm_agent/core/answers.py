@@ -69,7 +69,7 @@ class QuestionAnswer(BaseModel):
 
 
 class ChosenAnswer(BaseModel):
-    """A structured answer matched with the question it answers."""
+    """A structured answer matched with the open question it answers."""
 
     question_id: str
     question: str
@@ -77,8 +77,8 @@ class ChosenAnswer(BaseModel):
     asked: str
     option: str
     kind: AnswerKind
-    # The question is still open on the stage, so the answer can resolve it.
-    current: bool
+    # Stage field the question targets, which follows it when the model rewords it.
+    field: str | None = None
 
 
 def help_for(question: str, help_items: list[QuestionHelp]) -> QuestionHelp | None:
@@ -117,9 +117,10 @@ def match_answers(
     """Match each answer with an open question, by id then by the wording that was shown.
 
     Gate questions get new ids on every turn, so an answer chosen while a turn ran can only be
-    found again by its wording. An answer only resolves a question of the stage it was chosen
-    for, with an option that question offers. Otherwise a business answer still informs the
-    model, and a help request is dropped.
+    found again by its wording, and only when it names the stage it was chosen on. An answer
+    counts only for an open question of the current stage, with an option that question offers:
+    anything else is dropped, so it can neither resolve a question nor reach the model. When
+    several answers reach the same question, the last one chosen wins.
 
     Args:
         answers (list[QuestionAnswer]): Answers sent by the client.
@@ -128,34 +129,29 @@ def match_answers(
         stage (Stage): Current stage.
 
     Returns:
-        list[ChosenAnswer]: Answers to keep, in the order they were sent.
+        list[ChosenAnswer]: Answers to keep, in the order they were last chosen.
     """
-    chosen = []
+    chosen: dict[str, ChosenAnswer] = {}
     for answer in answers:
-        kind = AnswerKind.of(answer.option)
-        question = (
-            None
-            if answer.stage not in {None, stage}
-            else next((q for q in questions if q.id == answer.question_id), None)
-            or next((q for q in questions if q.question.strip() == answer.question), None)
-        )
-        if question is not None and not _offered(question, answer.option, kind):
-            question = None
-        if question is None and kind is not AnswerKind.VALUE:
+        if answer.stage not in {None, stage}:
             continue
-        wording = question.question if question else answer.question
-        given = help_for(wording, help_items)
-        chosen.append(
-            ChosenAnswer(
-                question_id=question.id if question else answer.question_id,
-                question=wording,
-                asked=given.asked if given else wording,
-                option=answer.option,
-                kind=kind,
-                current=question is not None,
-            ),
+        kind = AnswerKind.of(answer.option)
+        question = next((q for q in questions if q.id == answer.question_id), None)
+        if question is None and answer.stage is not None:
+            question = next((q for q in questions if q.question.strip() == answer.question), None)
+        if question is None or not _offered(question, answer.option, kind):
+            continue
+        given = help_for(question.question, help_items)
+        chosen.pop(question.id, None)
+        chosen[question.id] = ChosenAnswer(
+            question_id=question.id,
+            question=question.question,
+            asked=given.asked if given else question.question,
+            option=answer.option,
+            kind=kind,
+            field=question.field,
         )
-    return chosen
+    return list(chosen.values())
 
 
 def answers_text(answers: list[ChosenAnswer]) -> str:
@@ -179,6 +175,9 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
 def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
     """Give the open questions the help kept for them, and keep only the help still in use.
 
+    Help follows its question by wording, or by the stage field when the model worded the
+    question differently. Each help goes to one question.
+
     Args:
         questions (list[OpenQuestionItem]): Open questions, updated in place.
         help_items (list[QuestionHelp]): Help kept for the stage.
@@ -187,8 +186,21 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
         list[QuestionHelp]: Help matching an open question.
     """
     kept: dict[str, QuestionHelp] = {}
-    for question in questions:
-        if (found := help_for(question.question, help_items)) is not None:
+    matches = [(question, help_for(question.question, help_items)) for question in questions]
+    for question, worded in matches:
+        found = worded
+        if found is None and question.field is not None:
+            found = next(
+                (
+                    item
+                    for item in help_items
+                    if item.field == question.field
+                    and item.asked not in kept
+                    and all(other is not item for _, other in matches)
+                ),
+                None,
+            )
+        if found is not None and found.asked not in kept:
             question.question = found.question
             question.options = list(found.options)
             question.recommended_option = found.recommended_option

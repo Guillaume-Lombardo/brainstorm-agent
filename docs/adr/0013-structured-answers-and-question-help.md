@@ -16,27 +16,35 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 
 - A turn accepts `answers: [{question_id, question, option}]` next to the typed `content`
   (either may be empty, not both). The service matches each answer with an open question of the
-  current stage by id, then by the wording shown, because gate questions get new ids every turn.
-  It never parses the message text again. An answer names the stage it was chosen on: it only
-  resolves a question of that stage, with an option the question offers, so a click kept in the
-  queue across a stage change confirms nothing on the next stage. Clients that send no answers
+  current stage by id, then by the wording shown, because gate questions get new ids every turn;
+  the wording is only trusted when the answer names the stage it was chosen on. It never parses
+  the message text again. An answer counts only on that stage, with an option the question
+  offers: any other answer is dropped before the model sees it, so a click kept in the queue
+  across a stage change confirms nothing on the next stage. One answer per question is kept, the
+  last chosen, so "confirm all" then "change some" cannot both apply. Clients that send no answers
   can still confirm proposals with the question and the option as two lines of text.
 - An option is either a business answer (`AnswerKind.VALUE`) or a help request (`SUGGEST`,
   `SIMPLER`), recognized from the fixed help wordings in any supported language. A business answer
-  resolves its question and becomes its clarification. A help request never resolves anything.
+  resolves its question and becomes its clarification. A help request never resolves anything,
+  and a turn made only of help requests skips the model's analysis, so nothing in the stage can
+  change on it.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
   no recommended one; a rewrite keeps the options. The help is stored in
-  `StageState.question_help`, keyed by the wording first asked, applied again when the gate
-  rebuilds the question, and dropped once no open question matches.
+  `StageState.question_help`, keyed by the wording first asked with the question's stage field,
+  applied again when the gate rebuilds the question or the model words it differently for the
+  same field, and dropped once no open question matches.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
-- Default options are now only the two help options: "Not decided yet" is removed.
-- When a turn fails or keeps nothing, the interface puts its clicks back in the queue, held for the
-  user, and gives back only the typed text to the composer.
+- Default options are now only the two help options: "Not decided yet" is removed, and the copies
+  stored in older sessions are dropped when a question loads, so they no longer answer anything.
+- When a turn fails or keeps nothing, the interface reloads the session and puts back in the queue
+  the clicks whose question is still open, held for the user, and gives back only the typed text to
+  the composer. A turn counts as kept when the stored conversation shows its message after the last
+  turn the browser knew, so a turn posted meanwhile from another tab does not hide the loss.
 - Server texts a session shows (the human-validation notice, the benchmark rationale) follow the
-  session language.
+  session language, which is read from what the user typed, never from the options chosen.
 
 ## Alternatives considered
 
@@ -53,5 +61,5 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   per click.
 - Negatives: one more model call on turns that ask for help; the help node and the state carry a
   small extra list.
-- Risks: a wording changed by the model between turns loses its help; it is rebuilt on the next
-  request. Old clients that only send `content` keep working.
+- Risks: a question reworded for another field, or two questions on one field, may lose their
+  help; it is rebuilt on the next request. Old clients that only send `content` keep working.

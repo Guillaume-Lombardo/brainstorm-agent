@@ -407,13 +407,6 @@ def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
         ],
     )
     assert analysis.partial_fields == []
-    stale = _extract(
-        _user_patch(),
-        previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.FR][0], current=False)],
-    )
-    # A confirmation kept from another stage confirms nothing here.
-    assert {item.field for item in stale.partial_fields} == {"problem_statement", "users_actors"}
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -552,13 +545,12 @@ def test_merge_keeps_one_fact_per_statement():
     assert [item.id for item in first.facts] == ["fact-2", "fact-3"]
 
 
-def _chosen(question: OpenQuestionItem, option: str, *, current: bool = True) -> ChosenAnswer:
+def _chosen(question: OpenQuestionItem, option: str) -> ChosenAnswer:
     """Build the answer a click on an option sends for a question.
 
     Args:
         question (OpenQuestionItem): Question answered.
         option (str): Option chosen.
-        current (bool): Whether the question is still open.
 
     Returns:
         ChosenAnswer: Matched answer.
@@ -569,7 +561,7 @@ def _chosen(question: OpenQuestionItem, option: str, *, current: bool = True) ->
         asked=question.question,
         option=option,
         kind=AnswerKind.of(option),
-        current=current,
+        field=question.field,
     )
 
 
@@ -609,6 +601,24 @@ def test_asking_for_help_never_answers_the_question():
     )
     assert analysis.clarifications == []
     assert [item.id for item in analysis.open_questions] == ["q-1", "q-2"]
+
+
+def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, summary="Before", open_questions=[who])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="Guessed",
+            assistant_message="",
+            # Read as information, the help request would let the model fill the field.
+            extracted_fields=ProblemFields(users_actors=["Who uses it?"]),
+        ),
+        previous=previous,
+        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_defaults=True) == {}
+    assert (analysis.summary, [item.id for item in analysis.open_questions]) == ("Before", ["q-1"])
 
 
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
@@ -673,7 +683,7 @@ def test_an_answer_to_a_closed_question_resolves_nothing():
     analysis = _extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(gone, "More leads", current=False)],
+        answers=[_chosen(gone, "More leads")],
     )
     assert analysis.clarifications == []
     assert [item.id for item in analysis.open_questions] == ["q-1"]
@@ -803,7 +813,6 @@ def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
         asked="Who uses it?",
         option=SIMPLER_OPTION[Language.EN],
         kind=AnswerKind.SIMPLER,
-        current=True,
     )
     update = _help([shown], [again], kept=kept, language="I answer in English.")
     [helped] = _questions(update)
@@ -812,6 +821,20 @@ def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
     assert [(item["asked"], item["question"]) for item in update["question_help"]] == [
         ("Who uses it?", second),
     ]
+
+
+def test_help_follows_a_question_the_model_reworded_for_the_same_field():
+    asked = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    reworded = OpenQuestionItem(
+        id="gate:3",
+        question="Who are the users?",
+        options=["A", "B"],
+        field="users_actors",
+    )
+    update = _help([reworded], [_chosen(asked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    [helped] = _questions(update)
+    assert (helped.id, helped.question, helped.options) == ("gate:3", "Simply put: Who uses it?", ["A", "B"])
+    assert [item["asked"] for item in update["question_help"]] == ["Who uses it?"]
 
 
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:

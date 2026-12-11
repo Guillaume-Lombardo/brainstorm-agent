@@ -36,6 +36,13 @@ class CoverageStatus(StrEnum):
     MISSING = "missing"
 
 
+# Answer options offered before lot 18 and still stored in older sessions: never offered again.
+RETIRED_OPTIONS = frozenset({
+    "Not decided yet: note it as an assumption to confirm",
+    "Pas encore décidé : note-le comme hypothèse à confirmer",
+})
+
+
 class QuestionPriority(StrEnum):
     """Ordered elicitation topics."""
 
@@ -118,6 +125,18 @@ class OpenQuestionItem(BaseModel):
     blocking: bool = True
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
 
+    @model_validator(mode="after")
+    def drop_retired_options(self) -> OpenQuestionItem:
+        """Remove answer options that are no longer offered from questions saved before.
+
+        Returns:
+            OpenQuestionItem: Question without the retired options.
+        """
+        self.options = [option for option in self.options if option.strip() not in RETIRED_OPTIONS]
+        if self.recommended_option and self.recommended_option.strip() in RETIRED_OPTIONS:
+            self.recommended_option = None
+        return self
+
 
 class QuestionHelp(BaseModel):
     """Wording and options the server gave an open question at the user's request."""
@@ -127,6 +146,8 @@ class QuestionHelp(BaseModel):
     question: str
     options: list[str]
     recommended_option: str | None = None
+    # Stage field of the question, which follows it when the model words it differently.
+    field: str | None = None
 
 
 class RiskItem(BaseModel):

@@ -558,7 +558,7 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
     asked = set(PROPOSAL_QUESTION.question.values())
     return typed_confirmation or any(
-        answer.current and answer.option in confirming and answer.asked in asked for answer in answers
+        answer.option in confirming and answer.asked in asked for answer in answers
     )
 
 

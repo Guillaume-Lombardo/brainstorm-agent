@@ -9,6 +9,7 @@ import {
   type CoverageStatus,
   type DeliverySlice,
   type OpenQuestionItem,
+  type QuestionAnswer,
   type SessionOverview,
   type Stage,
   type StageState,
@@ -208,6 +209,31 @@ export function chatMessages(turns: ConversationTurn[]): ChatMessage[] {
 /** Latest user turn the backend kept: it changes once a sent message is stored. */
 export function lastUserTurnId(turns: ConversationTurn[]): string | undefined {
   return turns.findLast((turn) => turn.role === "user")?.id;
+}
+
+/** Whether the stored conversation has, after `previousTurn`, a user turn showing `shown`. */
+export function keptTurn(
+  turns: ConversationTurn[],
+  previousTurn: string | undefined,
+  shown: string,
+): boolean {
+  const start = turns.findIndex((turn) => turn.id === previousTurn) + 1;
+  return turns.slice(start).some((turn) => turn.role === "user" && turn.content === shown);
+}
+
+/** Answers whose question is still open, by id or wording, on the stage they were chosen on. */
+export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
+  const open = (stageState(session, session.current_stage)?.open_questions ?? []).filter(
+    (question) => question.status !== "resolved",
+  );
+  return answers.filter(
+    (answer) =>
+      (!answer.stage || answer.stage === session.current_stage) &&
+      open.some(
+        (question) =>
+          question.id === answer.question_id || question.question.trim() === answer.question.trim(),
+      ),
+  );
 }
 
 /** Slices of stage 7 as last analysed (draft until the plan passes its checks). */

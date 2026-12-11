@@ -9,6 +9,7 @@ from brainstorm_agent.core.answers import (
     QuestionAnswer,
     answers_context,
     answers_text,
+    apply_help,
     clean_suggestions,
     match_answers,
 )
@@ -63,27 +64,46 @@ def _answer(
 
 def test_answers_find_their_question_by_id_then_by_wording():
     questions = [
-        OpenQuestionItem(id="gate:2", question="Who uses it?", options=["Sales"]),
+        OpenQuestionItem(id="gate:2", question="Who uses it?", options=["Sales"], field="target_users"),
         OpenQuestionItem(id="q-1", question="Which goal?", options=["More leads"]),
     ]
     chosen = match_answers(
         [
             _answer("q-1", "Which goal?", "More leads"),
             # Gate ids change every turn: the wording finds the question again.
-            _answer("gate:1", "Who uses it? ", "Sales"),
-            _answer("gate:9", "Which budget?", "None"),
-            _answer("gate:8", "Which deadline?", SUGGEST_OPTION[Language.EN]),
+            _answer("gate:1", "Who uses it? ", "Sales", PITCH),
+            _answer("gate:9", "Which budget?", "None", PITCH),
+            _answer("gate:8", "Which deadline?", SUGGEST_OPTION[Language.EN], PITCH),
         ],
         questions,
         [],
         PITCH,
     )
-    assert [(item.question_id, item.option, item.current) for item in chosen] == [
-        ("q-1", "More leads", True),
-        ("gate:2", "Sales", True),
-        # A business answer to a closed question still informs the model.
-        ("gate:9", "None", False),
+    assert [(item.question_id, item.option, item.field) for item in chosen] == [
+        ("q-1", "More leads", None),
+        ("gate:2", "Sales", "target_users"),
     ]
+
+
+def test_an_answer_without_its_stage_is_found_only_by_id():
+    questions = [OpenQuestionItem(id="gate:2", question="Who uses it?", options=["Sales"])]
+    # Without the stage, the same wording may come from another stage: it does not count.
+    assert match_answers([_answer("gate:1", "Who uses it?", "Sales")], questions, [], PITCH) == []
+
+
+def test_the_last_answer_to_a_question_wins():
+    questions = [OpenQuestionItem(id="q-1", question="Which goal?", options=["A", "B"])]
+    chosen = match_answers(
+        [
+            _answer("q-1", "Which goal?", "A", PITCH),
+            _answer("q-2", "Other?", "B", PITCH),
+            _answer("q-1", "Which goal?", "B", PITCH),
+        ],
+        questions,
+        [],
+        PITCH,
+    )
+    assert [(item.question_id, item.option) for item in chosen] == [("q-1", "B")]
 
 
 def test_a_rewritten_question_keeps_the_wording_its_help_is_kept_under():
@@ -98,13 +118,13 @@ def test_a_rewritten_question_keeps_the_wording_its_help_is_kept_under():
     assert (chosen.question, chosen.asked) == ("Simply put: who?", "Who uses it?")
 
 
-def test_an_answer_resolves_only_with_an_offered_option_of_its_stage():
+def test_an_answer_counts_only_with_an_offered_option_of_its_stage():
     questions = [OpenQuestionItem(id="q-1", question="Who uses it?", options=["Sales", "Support"])]
     chosen = match_answers(
         [
             _answer("q-1", "Who uses it?", "Sales", PITCH),
-            _answer("q-1", "Who uses it?", "Anyone"),
-            # Kept from another stage, where the same wording meant something else.
+            # Neither a typed answer nor one kept from another stage reaches the model.
+            _answer("q-2", "Where?", "Anyone"),
             _answer("q-1", "Who uses it?", "Support", Stage.STAGE_1_PROBLEM_FRAMING),
             _answer("q-1", "Who uses it?", SUGGEST_OPTION[Language.EN], Stage.STAGE_1_PROBLEM_FRAMING),
         ],
@@ -112,11 +132,26 @@ def test_an_answer_resolves_only_with_an_offered_option_of_its_stage():
         [],
         PITCH,
     )
-    assert [(item.option, item.current) for item in chosen] == [
-        ("Sales", True),
-        ("Anyone", False),
-        ("Support", False),
-    ]
+    assert [item.option for item in chosen] == ["Sales"]
+    assert match_answers([_answer("q-1", "Who uses it?", "Anyone")], questions, [], PITCH) == []
+
+
+@pytest.mark.parametrize(
+    "retired",
+    [
+        "Not decided yet: note it as an assumption to confirm",
+        "Pas encore décidé : note-le comme hypothèse à confirmer",
+    ],
+)
+def test_a_retired_option_saved_in_an_older_session_is_no_answer(retired: str):
+    question = OpenQuestionItem.model_validate({
+        "id": "gate:1",
+        "question": "Who uses it?",
+        "options": ["Sales", retired],
+        "recommended_option": retired,
+    })
+    assert (question.options, question.recommended_option) == (["Sales"], None)
+    assert match_answers([_answer("gate:1", "Who uses it?", retired, PITCH)], [question], [], PITCH) == []
 
 
 def _chosen(question: str, option: str) -> ChosenAnswer:
@@ -126,7 +161,6 @@ def _chosen(question: str, option: str) -> ChosenAnswer:
         asked=question,
         option=option,
         kind=AnswerKind.of(option),
-        current=True,
     )
 
 
@@ -159,3 +193,20 @@ def test_the_model_reads_each_answer_with_its_question():
 )
 def test_suggestions_are_distinct_and_bounded(options: list[str], expected: list[str]):
     assert clean_suggestions(options) == expected
+
+
+def test_help_follows_its_question_reworded_for_the_same_field():
+    given = QuestionHelp(asked="Who uses it?", question="Simply put: who?", options=["A", "B"], field="users")
+    reworded = OpenQuestionItem(id="gate:4", question="Who are the users?", field="users")
+    # Another question already carries the wording the help was given under.
+    other = OpenQuestionItem(id="gate:5", question="Which goal?", field="goals")
+    assert apply_help([reworded, other], [given]) == [given]
+    assert (reworded.question, reworded.options) == ("Simply put: who?", ["A", "B"])
+    assert other.options == []
+    twice = [
+        OpenQuestionItem(id="a", question="Who uses it?", field="users"),
+        OpenQuestionItem(id="b", question="Who else?", field="users"),
+    ]
+    apply_help(twice, [given])
+    # The help goes to the question it was given to, once.
+    assert [item.question for item in twice] == ["Simply put: who?", "Who else?"]

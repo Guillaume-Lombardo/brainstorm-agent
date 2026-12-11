@@ -673,8 +673,10 @@ A chosen option is sent as a structured answer (ADR 0013). A business option res
 question and becomes the clarification. The two help options never resolve a question: the
 `help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
 options, none recommended) or for a plainer wording (options kept). That help is stored in the
-stage's `question_help` list, keyed by the wording first asked, and applied again when the gate
-rebuilds the question with a new id; it is dropped once the question is no longer open.
+stage's `question_help` list, keyed by the wording first asked with the question's stage field,
+and applied again when the gate rebuilds the question with a new id or the model words it
+differently for the same field; it is dropped once the question is no longer open. Options saved
+by older versions ("Not decided yet…") are removed when a session loads and no longer answer.
 
 D5 defaults are proposals in assumptions (`default_field`, `to_confirm`), allowed only for stage 2
 `functional_gaps`/`edge_cases` and stage 3 `complexity_hotspots`. They render as **to confirm**;
@@ -763,10 +765,12 @@ accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error`.
-Answers are matched with the open questions by id, then by the wording shown. An answer resolves
-a question only on the stage it names and with an option that question offers; otherwise it is
-passed to the model as information, or dropped when it asks for help. A turn whose answers only ask
-for help on questions that are no longer open is refused with a `conflict`. Text in the form
+Answers are matched with the open questions of the current stage by id, then, when the answer
+names its stage, by the wording shown. An answer counts only on the stage it names and with an
+option its question offers (help options always count); any other answer is dropped and never
+reaches the model. When several answers reach the same question, the last one wins. A turn with
+nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
+leaves the stage as it was: the model does not analyse it. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
 Deltas are tentative until completion. While the turn is silent, the stream sends a

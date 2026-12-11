@@ -486,6 +486,18 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
     ]
 
 
+def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    first, *_ = _open_questions(client, sid)
+    changed = [_answer(first, SUGGEST_OPTION[Language.FR]), _answer(first, SIMPLER_OPTION[Language.FR])]
+    assert client.post(base + "/messages", json={"answers": changed}).status_code == 200
+    shown = client.get(base + "/messages").json()["items"][-2]
+    assert shown["content"] == SIMPLER_OPTION[Language.FR]
+
+
 def test_a_turn_needs_text_or_a_question_still_open(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
