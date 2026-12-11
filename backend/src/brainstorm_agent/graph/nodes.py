@@ -20,8 +20,11 @@ from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
+    AssumptionItem,
     BrainstormSessionState,
     Clarification,
+    DecisionItem,
+    FactItem,
     PartialField,
     StageState,
     StageValidationResult,
@@ -109,7 +112,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 Clarification(
                     question_id=q.id,
                     question=q.question,
-                    answer=state.get("user_text", state["user_message"]),
+                    answer=answer_to(q.question, state.get("user_text", state["user_message"])),
                 )
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids
@@ -277,6 +280,56 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     return {"assistant_output": output.model_dump(mode="json")}
 
 
+def answer_to(question: str, text: str) -> str:
+    """Find what the user answered to one question.
+
+    An answer picked in the questions panel repeats its question on the line above it, and
+    several picked answers are sent together, one paragraph each.
+
+    Args:
+        question (str): Question that the turn resolved.
+        text (str): What the user sent.
+
+    Returns:
+        str: The answer under that question, or the whole text when it does not repeat it.
+    """
+
+    def lines(value: str) -> str:
+        return "\n".join(line.rstrip() for line in value.strip().splitlines())
+
+    sent = lines(text)
+    asked = lines(question)
+    if sent.startswith(asked + "\n"):
+        rest = sent[len(asked) + 1 :]
+    elif f"\n\n{asked}\n" in sent:
+        rest = sent.split(f"\n\n{asked}\n", 1)[1]
+    else:
+        return text
+    return rest.split("\n\n", 1)[0].strip() or text
+
+
+def _statement_key(statement: str) -> str:
+    return " ".join(statement.casefold().split()).rstrip(" .!;")
+
+
+def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](items: list[T], updated: set[str]) -> list[T]:
+    kept: dict[str, T] = {}
+    for item in items:
+        key = _statement_key(item.statement)
+        # An item the turn updated by id wins over another one with the same text.
+        if key not in kept or (item.id in updated and kept[key].id not in updated):
+            kept[key] = item
+    return list(kept.values())
+
+
+def _drop_repeated_statements(analysis: AssistantAnalysis, updated: set[str]) -> AssistantAnalysis:
+    # Providers give a new id to a fact they already listed, so the text identifies it.
+    analysis.facts = _distinct(analysis.facts, updated)
+    analysis.assumptions = _distinct(analysis.assumptions, updated)
+    analysis.decisions = _distinct(analysis.decisions, updated)
+    return analysis
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -293,7 +346,15 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
-        return patch
+        return _drop_repeated_statements(patch, set())
+    # Items the turn changed under their known id; a known text under a new id, or an item
+    # repeated as it was, is only a repeat.
+    updated: set[str] = set()
+    for collection in ("facts", "assumptions", "decisions"):
+        known = {item.id: item for item in getattr(previous, collection)}
+        updated |= {
+            item.id for item in getattr(patch, collection) if item.id in known and item != known[item.id]
+        }
     patch.clarifications = [*previous.clarifications, *patch.clarifications]
     fields = previous.extracted_fields.model_dump(exclude_none=True)
     updates = patch.extracted_fields.model_dump(exclude_none=True)
@@ -337,4 +398,4 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    return patch
+    return _drop_repeated_statements(patch, updated)

@@ -166,3 +166,16 @@ def session_language(user_message: str, transcript: Iterable[dict[str, str]]) ->
         if turn.get("role") == role
     ]
     return detect_language([user_message, *earlier])
+
+
+# First assistant message of a session; it also sets the language until the user's own is clear.
+WELCOME = {
+    Language.EN: (
+        "Describe your project in a few sentences: what it is, who it is for and why now. "
+        "Free-form notes are fine."
+    ),
+    Language.FR: (
+        "Présentez votre projet en quelques phrases : ce que c'est, pour qui et pourquoi maintenant. "
+        "Des notes en vrac conviennent."
+    ),
+}

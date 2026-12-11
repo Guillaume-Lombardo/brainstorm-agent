@@ -593,6 +593,17 @@
       "CreateSessionInput": {
         "description": "Optional creation metadata.",
         "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Language"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Interface language; the welcome message uses it until the user's own is clear."
+          },
           "title": {
             "default": "Untitled session",
             "maxLength": 200,
@@ -1414,6 +1425,15 @@
         },
         "title": "IntegrationScenario",
         "type": "object"
+      },
+      "Language": {
+        "description": "Languages with deterministic gate wording; other languages fall back to English.",
+        "enum": [
+          "en",
+          "fr"
+        ],
+        "title": "Language",
+        "type": "string"
       },
       "MessageDelta": {
         "description": "An incremental conversational provider delta.",
@@ -2657,6 +2677,19 @@
               }
             ],
             "title": "Note"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`requested_at` of the pending review that was shown; refused once it was replaced.",
+            "title": "Requested At"
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"

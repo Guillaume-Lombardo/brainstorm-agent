@@ -1,3 +1,5 @@
+import type { Locale } from "@/lib/i18n/locale";
+
 import { BackendError, codeForStatus } from "./errors";
 import type { paths } from "./generated/api";
 import { signBackendToken, type BackendJwtSettings } from "./jwt";
@@ -157,8 +159,13 @@ export class HttpBackend {
     });
   }
 
-  async createSession(caller: Caller, title: string): Promise<CreateSessionResponse> {
-    return this.json({ caller }, "post", "/api/v1/sessions", { body: { title } });
+  /** `language` words the welcome message, and the session until the user's own is clear. */
+  async createSession(
+    caller: Caller,
+    title: string,
+    language: Locale,
+  ): Promise<CreateSessionResponse> {
+    return this.json({ caller }, "post", "/api/v1/sessions", { body: { title, language } });
   }
 
   async getSession(caller: Caller, sessionId: string): Promise<SessionOverview> {

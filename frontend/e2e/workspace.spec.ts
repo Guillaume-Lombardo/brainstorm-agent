@@ -506,15 +506,17 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   await page.screenshot({ path: `${SCREENSHOTS}/06-markdown-reply.png` });
 
   // Questions are phrased in the session language, with options and a recommendation, in
-  // the conversation itself.
+  // the conversation itself. The three gate questions offer the same options: one row of
+  // buttons answers them all instead of three identical rows.
   const panel = page
     .getByRole("region", { name: "Conversation" })
     .getByRole("region", { name: "Questions to answer" });
-  await expect(panel.getByRole("listitem")).toHaveCount(3);
+  await expect(panel.locator("li li")).toHaveCount(3);
+  await expect(panel).toContainText("One answer for these 3 questions:");
   await expect(panel).toContainText("Quels points de l'idée sont déjà clairs et arrêtés ?");
   await expect(panel).not.toContainText("Please clarify");
   await expect(panel).not.toContainText("scope");
-  await expect(panel.locator('[data-recommended="true"]')).toHaveCount(3);
+  await expect(panel.locator('[data-recommended="true"]')).toHaveCount(1);
   await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 });
@@ -528,7 +530,8 @@ test("questions are answered while a turn runs and leave together in the next on
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await pitch).text();
   const panel = page.getByRole("region", { name: "Questions to answer" });
-  await expect(panel.getByRole("listitem")).toHaveCount(3);
+  await expect(panel.locator("li li")).toHaveCount(3);
+  const questions = await panel.locator("li li").allInnerTexts();
 
   // Hold the next turn open, as a slow model would.
   let release = () => {};
@@ -543,21 +546,12 @@ test("questions are answered while a turn runs and leave together in the next on
     }
     await route.continue();
   });
-  const answer = async () => {
-    const question = panel.getByRole("listitem").first();
-    const text = await question.locator("p").first().innerText();
-    await question.locator('[data-recommended="true"]').click();
-    await expect(panel.getByText(text)).toHaveCount(0);
-    return text;
-  };
-  const first = await answer();
+  await send(page, "Une précision de plus");
   await expect(panel).toContainText("sent together when it ends");
-  const second = await answer();
-  const third = await answer();
+  // One click answers the three questions; each answer waits in the queue on its own.
+  await panel.locator('[data-recommended="true"]').click();
   // Every question is answered: nothing is left to choose from.
   await expect(panel).toHaveCount(0);
-  await page.getByLabel("Message").fill("Une précision de plus");
-  await page.getByRole("button", { name: "Queue", exact: true }).click();
   const queue = page.getByRole("region", { name: "Waiting answers" });
   await expect(queue.getByRole("listitem")).toHaveCount(3);
   await page.screenshot({ path: `${SCREENSHOTS}/08-queued-answers.png` });
@@ -567,8 +561,8 @@ test("questions are answered while a turn runs and leave together in the next on
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   expect(sent).toHaveLength(2);
-  expect(sent[0]).toContain(first);
-  for (const text of [second, third, "Une précision de plus"]) {
+  expect(sent[0]).toBe("Une précision de plus");
+  for (const text of questions) {
     expect(sent[1]).toContain(text);
   }
 });
@@ -714,6 +708,28 @@ test("on a phone one panel shows at a time and the composer stays in view", asyn
   await panels.getByRole("button", { name: "Chat" }).click();
   await expect(button).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: `${SCREENSHOTS}/11-phone.png` });
+});
+
+test("on a phone the review opens the document it asks to validate", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await signIn(page, "layout@example.com");
+  await createSession(page, `Phone review ${Date.now()}`);
+  const turn = page.waitForResponse((response) => response.url().endsWith("/turns"));
+  await send(page, PITCH);
+  await (await turn).text();
+
+  // The review bar leads to what is being validated, even from the delivery tab.
+  await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+  const panels = page.getByRole("group", { name: "Panels" });
+  await panels.getByRole("button", { name: "Document" }).click();
+  await page.getByRole("tab", { name: "Delivery" }).click();
+  await panels.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "Read the document" }).click();
+  await expect(page.getByRole("region", { name: "Conversation" })).toBeHidden();
+  await expect(page.getByTestId("stage-document")).toBeInViewport();
+  await expect(page.getByTestId("document-stage")).toHaveText("Pitch");
+  await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
+  await page.screenshot({ path: `${SCREENSHOTS}/12-phone-review.png` });
 });
 
 test("a French browser gets the French interface by default", async ({ browser }) => {

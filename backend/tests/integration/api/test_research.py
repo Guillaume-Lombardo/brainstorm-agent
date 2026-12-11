@@ -6,12 +6,14 @@ import os
 from pathlib import Path  # noqa: TC003
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from brainstorm_agent.api.main import create_app
-from brainstorm_agent.core.enums import LLMMode
-from brainstorm_agent.core.models import StageState  # noqa: TC001
+from brainstorm_agent.core.enums import LLMMode, Stage
+from brainstorm_agent.core.models import PendingHumanReview, StageState
 from brainstorm_agent.core.research import Benchmark  # noqa: TC001
+from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.persistence.session import upgrade_database
 from brainstorm_agent.services.research import execute_research
 from brainstorm_agent.services.search import SearchProviderName
@@ -95,3 +97,68 @@ def test_research_runs_as_soon_as_stage_one_starts(tmp_path: Path) -> None:
     assert client.get(base + "/research").json()["benchmarks"][-1]["id"] == benchmark["id"]
     documents = client.get(base + "/stages/stage_1_problem_framing/documents").json()
     assert "## Benchmark" in documents[-1]["markdown"]
+
+
+def test_failed_research_reports_an_english_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API speaks English; the interface translates its own error text."""
+    database_url = f"sqlite:///{tmp_path / 'research-error.db'}"
+    upgrade_database(database_url=database_url)
+    settings = Settings(
+        llm_mode=LLMMode.FAKE,
+        search_provider=SearchProviderName.FAKE,
+        database_url=database_url,
+        redis_url="redis://localhost:6399/0",
+    )
+    client = TestClient(create_app(settings))
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    pitch = "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target"
+    assert client.post(base + "/messages", json={"content": pitch}).status_code == 200
+
+    async def failing_research(*_: object) -> Benchmark:
+        await asyncio.sleep(0)
+        message = "provider down"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("brainstorm_agent.services.session_service.execute_research", failing_research)
+    stream = client.post(base + "/research")
+
+    error = stream.text.split("event: error\ndata: ", 1)[1].split("\n", 1)[0]
+    assert json.loads(error) == {"message": "Research failed. Check the search provider or try again."}
+
+
+def test_a_benchmark_version_renews_the_pending_review_of_its_stage(tmp_path: Path) -> None:
+    """Approving what was shown before the benchmark would validate a document nobody read."""
+    database_url = f"sqlite:///{tmp_path / 'research-review.db'}"
+    upgrade_database(database_url=database_url)
+    settings = Settings(
+        llm_mode=LLMMode.FAKE,
+        search_provider=SearchProviderName.FAKE,
+        database_url=database_url,
+        redis_url="redis://localhost:6399/0",
+    )
+    client = TestClient(create_app(settings))
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    pitch = "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target"
+    assert client.post(base + "/messages", json={"content": pitch}).status_code == 200
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.pending_human_review = PendingHumanReview(
+            from_stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            to_stage=Stage.STAGE_2_USER_STORY_MAPPING,
+            summary="Framed.",
+            transition_decision_reason="Gate passed.",
+        )
+        repository.save_state(sid, state)
+        db.commit()
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
+
+    assert "event: research.completed" in client.post(base + "/research").text
+
+    renewed = client.get(base).json()["pending_human_review"]["requested_at"]
+    assert renewed != shown
+    stale = {"stage": "stage_1_problem_framing", "action": "reject", "requested_at": shown}
+    assert client.post(base + "/review", json=stale).status_code == 409

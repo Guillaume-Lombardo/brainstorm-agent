@@ -19,7 +19,7 @@ function version(number: number, summary: string): StepDocument {
   };
 }
 
-function panel(revision: number) {
+function panel(revision: number, onBehind?: (updating: boolean) => void) {
   return (
     <DocumentPanel
       sessionId={SESSION}
@@ -29,6 +29,7 @@ function panel(revision: number) {
       comments={[]}
       readOnly={false}
       onComment={vi.fn(async () => true)}
+      onBehind={onBehind}
     />
   );
 }
@@ -43,6 +44,8 @@ describe("DocumentPanel", () => {
       .mockImplementationOnce(() => new Promise((done) => (resolve = done)));
     const { rerender } = render(panel(0));
     expect(await screen.findByText("First take.")).toBeVisible();
+    // The panel names the stage it shows.
+    expect(screen.getByTestId("document-stage")).toHaveTextContent("Pitch");
 
     rerender(panel(1));
     // No blank skeleton: the previous version stays, with a quiet notice.
@@ -52,6 +55,29 @@ describe("DocumentPanel", () => {
     resolve([version(1, "First take."), version(2, "Second take.")]);
     expect(await screen.findByText("Second take.")).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("tells while the latest version is not on screen", async () => {
+    let resolve: (versions: StepDocument[]) => void = () => {};
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockImplementationOnce(() => new Promise((done) => (resolve = done)));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    await screen.findByText("First take.");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    rerender(panel(1, onBehind));
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+    resolve([version(1, "First take."), version(2, "Second take.")]);
+    await screen.findByText("Second take.");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    // Reading an older version is behind too: a decision would be about another one.
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "1");
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "2");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
   });
 
   it("keeps the version being read while a newer revision loads", async () => {

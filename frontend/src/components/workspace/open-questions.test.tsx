@@ -23,7 +23,28 @@ describe("OpenQuestions", () => {
     expect(screen.getByRole("button", { name: "No" })).not.toHaveAttribute("data-recommended");
 
     await userEvent.click(screen.getByRole("button", { name: "No" }));
-    expect(onAnswer).toHaveBeenCalledWith(question, "No");
+    expect(onAnswer).toHaveBeenCalledWith([question], "No");
+  });
+
+  it("offers shared options once for the questions that all propose them", async () => {
+    const generic = {
+      options: ["Suggest answers", "Later"],
+      recommended_option: "Suggest answers",
+    };
+    const questions = [
+      questionFixture({ id: "q-1", question: "Who uses it?", ...generic }),
+      questionFixture({ id: "q-2", question: "Which goal?" }),
+      questionFixture({ id: "q-3", question: "Which budget?", ...generic }),
+    ];
+    const onAnswer = vi.fn();
+    render(<OpenQuestions questions={questions} disabled={false} onAnswer={onAnswer} />);
+    // One row of shared buttons instead of the same three buttons under each question.
+    expect(screen.getAllByRole("button", { name: /^Suggest answers/ })).toHaveLength(1);
+    expect(screen.getByText("One answer for these 2 questions:")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "No" })).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(onAnswer).toHaveBeenCalledWith([questions[0], questions[2]], "Later");
   });
 
   it("speaks the language of the interface without exposing internal priority codes", () => {

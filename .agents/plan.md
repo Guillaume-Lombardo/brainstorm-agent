@@ -393,3 +393,19 @@ ADR impact: ADR 0011 updated.
       stays shown while a newer version loads.
 - [x] One panel at a time on phones with the composer in view, flush panes on desktop, brand mark
       and tagline on sign-in and on the empty sessions list.
+
+### Lot 17: Lighter questions, safer reviews
+
+Validated scope: steps 1 to 3 of the project-state review. Answer options and documents read
+lighter, a review decision and the delivery exports can only use what was validated, and a new
+session speaks the interface language.
+ADR impact: ADR 0011 updated.
+
+- [x] Questions with the same options share one row of buttons; facts are not repeated; clarified
+      answers keep only the answer, with a readable date; question lines drop the generic reason and
+      Python lists; the document panel names its stage.
+- [x] A review decision is bound to the review shown (`requested_at`); delivery exports require a
+      passing stage gate; mutations must prove they are same-origin; a phone review leads to the
+      document.
+- [x] Session creation takes the interface language for its welcome message; the research error
+      is English like the rest of the API.

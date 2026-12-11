@@ -1214,6 +1214,8 @@ export interface components {
      * @description Optional creation metadata.
      */
     CreateSessionInput: {
+      /** @description Interface language; the welcome message uses it until the user's own is clear. */
+      language?: components["schemas"]["Language"] | null;
       /**
        * Title
        * @default Untitled session
@@ -1578,6 +1580,12 @@ export interface components {
        */
       when: string;
     };
+    /**
+     * Language
+     * @description Languages with deterministic gate wording; other languages fall back to English.
+     * @enum {string}
+     */
+    Language: "en" | "fr";
     /**
      * MessageDelta
      * @description An incremental conversational provider delta.
@@ -2144,6 +2152,11 @@ export interface components {
       action: components["schemas"]["ReviewAction"];
       /** Note */
       note?: string | null;
+      /**
+       * Requested At
+       * @description `requested_at` of the pending review that was shown; refused once it was replaced.
+       */
+      requested_at?: string | null;
       stage: components["schemas"]["Stage"];
     };
     /**

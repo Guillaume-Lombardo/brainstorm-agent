@@ -1,12 +1,13 @@
 """Application API contracts; domain validation remains in stage rules."""
 
+from datetime import datetime  # noqa: TC003
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.delivery import DeliverySlice
-from brainstorm_agent.core.enums import Stage  # noqa: TC001
+from brainstorm_agent.core.enums import Language, Stage  # noqa: TC001
 from brainstorm_agent.core.models import (  # noqa: TC001
     AssistantTurnOutput,
     PendingHumanReview,
@@ -37,6 +38,10 @@ class CreateSessionInput(BaseModel):
     """Optional creation metadata."""
 
     title: str = Field(default="Untitled session", min_length=1, max_length=200)
+    language: Language | None = Field(
+        default=None,
+        description="Interface language; the welcome message uses it until the user's own is clear.",
+    )
 
 
 class SessionPage(BaseModel):
@@ -76,6 +81,10 @@ class ReviewInput(BaseModel):
     stage: Stage
     action: ReviewAction
     note: str | None = Field(default=None, max_length=10000)
+    requested_at: datetime | None = Field(
+        default=None,
+        description="`requested_at` of the pending review that was shown; refused once it was replaced.",
+    )
 
 
 class DocumentDiff(BaseModel):

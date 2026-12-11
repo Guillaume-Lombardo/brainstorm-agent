@@ -14,6 +14,7 @@ import { api } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
+  type PendingHumanReview,
   type ReviewAction,
   type SessionOverview,
   type SessionSnapshot,
@@ -21,7 +22,7 @@ import {
 } from "@/lib/backend/types";
 
 import { ChatPanel } from "./chat-panel";
-import { CollapsibleColumn } from "./collapsible-column";
+import { CollapsibleColumn, useLargeScreen } from "./collapsible-column";
 import { useSideColumns, type ColumnSpec } from "./column-layout";
 import { DeliveryView } from "./delivery-view";
 import { DocumentPanel } from "./document-panel";
@@ -134,6 +135,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
+  const [documentBehind, setDocumentBehind] = useState(false);
   const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -146,6 +148,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const storedTurnRef = useRef(lastUserTurnId(initialSnapshot.messages));
   const abortRef = useRef<AbortController | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const largeScreen = useLargeScreen();
   const [stagesColumn, documentColumn] = useSideColumns(gridRef, STAGES_COLUMN, DOCUMENT_COLUMN);
   const { session } = state;
   const sessionId = session.session_id;
@@ -259,14 +262,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string, questionId?: string) {
+  function sendMessage(message: string, questionIds: string[] = []) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message, questionId });
+      add({ content: message, questionId: questionIds[0] });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, stage: session.current_stage }, questionId ? [questionId] : []);
+    void runTurns({ message, stage: session.current_stage }, questionIds);
   }
 
   function sendQueue() {
@@ -299,6 +302,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   const busy = running || acting;
+  // The document of the stage under review is on screen, but not its latest version yet: a
+  // decision now would be about a version nobody read. Without it on screen, the user chose
+  // to decide without reading, as from the chat on a phone.
+  const documentOnScreen =
+    tab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
+  const reviewBehind =
+    documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
   const pendingReview = session.pending_human_review ?? null;
   const archived = session.archived === true;
   const blockedReason = archived
@@ -308,17 +318,45 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       : null;
   const questions = currentQuestions(session, [...answeringIds, ...queuedQuestionIds(queue)]);
 
-  function answer(question: OpenQuestionItem, option: string) {
-    sendMessage(answerMessage(question, option), question.id);
+  /** One option answers each question it was offered for, in a single turn. */
+  function answer(answered: OpenQuestionItem[], option: string) {
+    if (runningRef.current) {
+      // Queued one by one, so each answer can still be removed before it leaves.
+      setView("conversation");
+      for (const question of answered) {
+        add({ content: answerMessage(question, option), questionId: question.id });
+      }
+      return;
+    }
+    sendMessage(
+      answered.map((question) => answerMessage(question, option)).join("\n\n"),
+      answered.flatMap((question) => question.id ?? []),
+    );
   }
 
-  async function review(target: Stage, action: ReviewAction, note?: string) {
+  /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */
+  async function review(
+    shown: PendingHumanReview,
+    action: ReviewAction,
+    note?: string,
+  ): Promise<boolean> {
     let reviewed: SessionOverview | null = null;
-    await act(async () => {
-      reviewed = await api.submitReview(sessionId, { stage: target, action, note });
+    const done = await act(async () => {
+      reviewed = await api.submitReview(sessionId, {
+        stage: shown.from_stage,
+        action,
+        note,
+        requested_at: shown.requested_at,
+      });
       return reviewed;
     }, true);
+    if (!done) {
+      // Another tab may have replaced the review: show the current one under the error.
+      await refresh();
+      return false;
+    }
     openStage(reviewed);
+    return true;
   }
 
   /** Lets the assistant start the current stage when nobody worked on it yet. */
@@ -343,7 +381,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         session={session}
         selected={stage}
         disabled={busy || archived}
+        reviewBehind={reviewBehind}
         onReview={review}
+        onRead={(target) => {
+          setSelectedStage(target);
+          setTab("document");
+          setView("document");
+        }}
         onReopen={async (target) => {
           await act(() => api.reopenStage(sessionId, target), true);
         }}
@@ -475,6 +519,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 onComment={(section, body) =>
                   act(() => api.addComment(sessionId, { stage, section, body }))
                 }
+                onBehind={setDocumentBehind}
               />
             </TabsContent>
             <TabsContent value="delivery" className="min-h-0 overflow-y-auto">

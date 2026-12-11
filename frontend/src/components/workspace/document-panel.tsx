@@ -36,6 +36,7 @@ export function DocumentPanel({
   comments,
   readOnly,
   onComment,
+  onBehind,
 }: {
   sessionId: string;
   stage: Stage;
@@ -46,6 +47,8 @@ export function DocumentPanel({
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
+  /** Whether the latest version of the stage is not on screen: still loading, or an older one read. */
+  onBehind?: (behind: boolean) => void;
 }) {
   const messages = useMessages();
   const t = messages.document;
@@ -71,6 +74,17 @@ export function DocumentPanel({
       ? loaded
       : null;
   const updating = shown !== null && shown.key !== key;
+  const shownVersions = shown && !("error" in shown) ? shown.versions : [];
+  const readingOlder =
+    selection !== null &&
+    selection.key === shown?.key &&
+    selection.version !== shownVersions.at(-1)?.version &&
+    shownVersions.some((version) => version.version === selection.version);
+  const behind = shown === null || shown.key !== key || readingOlder;
+  useEffect(() => {
+    onBehind?.(behind);
+  }, [onBehind, behind]);
+  useEffect(() => () => onBehind?.(false), [onBehind]);
 
   if (!shown) {
     return (
@@ -107,6 +121,10 @@ export function DocumentPanel({
   return (
     <div className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
+        {/* Names the stage shown, which may not be the current one; not a heading of the document. */}
+        <p data-testid="document-stage" className="mr-auto text-sm font-semibold">
+          {messages.stages[stage]}
+        </p>
         <div className="relative">
           <select
             aria-label={t.version}

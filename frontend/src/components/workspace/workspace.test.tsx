@@ -3,13 +3,24 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { SessionOverview, SessionSnapshot, Stage, TurnEvent } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
 import { Workspace } from "./workspace";
 
 vi.mock("./research-panel", () => ({ ResearchPanel: () => null }));
-vi.mock("./document-panel", () => ({ DocumentPanel: () => null }));
+/** What the document panel reports: the latest version of its stage is not on screen. */
+const documentBehind = vi.hoisted(() => ({ value: false }));
+vi.mock("./document-panel", async () => {
+  const { useEffect } = await import("react");
+  return {
+    DocumentPanel: ({ onBehind }: { onBehind?: (behind: boolean) => void }) => {
+      useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
+      return null;
+    },
+  };
+});
 
 const PITCH = "stage_0_pitch";
 const PROBLEM = "stage_1_problem_framing";
@@ -152,6 +163,7 @@ describe("Workspace stage opening", () => {
 describe("Workspace layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    documentBehind.value = false;
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {
@@ -171,6 +183,96 @@ describe("Workspace layout", () => {
 
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
     expect(sendMessage.mock.calls[0][1]).toBe(`${question.question}\nNo`);
+  });
+
+  it("answers every question sharing an option with one click, in one turn", async () => {
+    const shared = { options: ["Suggest answers", "Later"], recommended_option: "Suggest answers" };
+    const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });
+    const second = questionFixture({ id: "q-2", question: "Which goal?", ...shared });
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [first, second] }) },
+    };
+    stored({ session: asking, messages: pitchTurns }, { session: pitching, messages: pitchTurns });
+    const sendMessage = vi
+      .spyOn(api, "sendMessage")
+      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(sendMessage.mock.calls[0][1]).toBe("Who uses it?\nLater\n\nWhich goal?\nLater");
+  });
+
+  it("approves the review that was on screen", async () => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(framing);
+    vi.spyOn(api, "openStage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Opened"));
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(submitReview).toHaveBeenCalledWith(pitching.session_id, {
+      stage: PITCH,
+      action: "approve",
+      note: undefined,
+      requested_at: review.requested_at,
+    });
+  });
+
+  it("shows the current review when a decision on an older one is refused", async () => {
+    const shown = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    const current = { ...shown, requested_at: "2026-12-11T20:07:00.000000Z" };
+    stored(
+      { session: { ...pitching, pending_human_review: shown }, messages: pitchTurns },
+      { session: { ...pitching, pending_human_review: current }, messages: pitchTurns },
+    );
+    const submitReview = vi
+      .spyOn(api, "submitReview")
+      .mockRejectedValueOnce(new ApiError(409, "conflict", "The stage changed."))
+      .mockResolvedValueOnce(framing);
+    vi.spyOn(api, "openStage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Opened"));
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(submitReview.mock.calls.map(([, input]) => input.requested_at)).toEqual([
+      shown.requested_at,
+      current.requested_at,
+    ]);
+  });
+
+  it("holds a decision while an older version of the reviewed document is on screen", async () => {
+    documentBehind.value = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    // From the chat on a phone, the document is not on screen: deciding stays possible.
+    expect(approve).toBeEnabled();
+
+    const panels = screen.getByRole("group", { name: "Panels" });
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    expect(approve).toBeDisabled();
   });
 
   it("shows one panel at a time on small screens, the conversation first", async () => {

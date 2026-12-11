@@ -29,6 +29,7 @@ from brainstorm_agent.core.stage_contracts import (
     RiskFields,
 )
 from brainstorm_agent.graph.nodes import (
+    answer_to,
     apply_stage_rules,
     decide_transition,
     make_extract_node,
@@ -480,3 +481,103 @@ def test_proposals_are_confirmed_with_one_question():
     assert gate[0].question == PROPOSAL_QUESTION.question[Language.FR]
     assert gate[0].options == list(PROPOSAL_QUESTION.options[Language.FR])
     assert not {"problem_statement", "users_actors"} & {q.field for q in gate}
+
+
+def test_merge_keeps_one_fact_per_statement():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        facts=[FactItem(id="fact-1", statement="Sales teams lose leads.")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        facts=[
+            FactItem(id="fact-2", statement="  sales teams   lose leads "),
+            FactItem(id="fact-3", statement="Leads come from the website"),
+            FactItem(id="fact-4", statement="Leads come from the website."),
+        ],
+        decisions=[
+            DecisionItem(id="d-1", statement="Web first"),
+            DecisionItem(id="d-2", statement="web first"),
+        ],
+    )
+    first = merge_analysis(previous=None, patch=patch.model_copy(deep=True))
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in merged.facts] == ["fact-1", "fact-3"]
+    assert [item.id for item in merged.decisions] == ["d-1"]
+    assert [item.id for item in first.facts] == ["fact-2", "fact-3"]
+
+
+def test_a_clicked_answer_records_only_the_answer_to_each_question():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[
+            OpenQuestionItem(id="q-1", question="Who uses it?"),
+            OpenQuestionItem(id="q-2", question="Which goal?"),
+        ],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-1", "q-2"],
+        ),
+        previous=previous,
+        user_text="Who uses it?\nSales teams\n\nWhich goal?\nMore leads",
+    )
+    assert [(item.question, item.answer) for item in analysis.clarifications] == [
+        ("Who uses it?", "Sales teams"),
+        ("Which goal?", "More leads"),
+    ]
+
+
+def test_an_item_updated_into_a_duplicate_keeps_its_update():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False)],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_an_answer_is_found_under_a_question_written_on_two_lines():
+    question = "Who uses it?\nThink of daily users."
+    text = f"Which goal?\nMore leads\n\n{question}\nSales teams"
+    assert answer_to(question, text) == "Sales teams"
+    assert answer_to("Unknown?", text) == text
+
+
+def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_an_answer_is_found_under_a_question_ending_with_spaces():
+    assert answer_to("Who? ", "Who? \r\nSales\r\n\r\nWhy?\nSpeed") == "Sales"

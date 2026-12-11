@@ -38,8 +38,9 @@ function expectedOrigin(request: Request): string | null {
 
 /**
  * Cross-site request forgery guard for mutating routes. The session cookie is
- * `SameSite=Lax`; on top of it, a mutating request must come from this origin and,
- * when it has a body, be JSON (which a cross-site form cannot send without CORS).
+ * `SameSite=Lax`; on top of it, a mutating request must prove it comes from this origin
+ * (fetch metadata, else the `Origin` header: browsers send one of them on every mutation)
+ * and, when it has a body, be JSON (which a cross-site form cannot send without CORS).
  */
 export function checkMutation(request: Request): BackendError | null {
   if (SAFE_METHODS.has(request.method)) {
@@ -47,7 +48,8 @@ export function checkMutation(request: Request): BackendError | null {
   }
   const site = request.headers.get("sec-fetch-site");
   const origin = request.headers.get("origin");
-  if ((site && site !== "same-origin") || (origin && origin !== expectedOrigin(request))) {
+  const sameSite = site ? site === "same-origin" : origin !== null;
+  if (!sameSite || (origin && origin !== expectedOrigin(request))) {
     return new BackendError("forbidden", "Cross-site requests are not allowed.");
   }
   const length = request.headers.get("content-length");

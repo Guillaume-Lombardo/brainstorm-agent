@@ -21,7 +21,9 @@ from brainstorm_agent.api.schemas import (
     PostMessageResponse,
     SessionResponse,
 )
-from brainstorm_agent.core.application import CreateSessionInput  # noqa: TC001
+from brainstorm_agent.core.application import CreateSessionInput
+from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.language import WELCOME
 from brainstorm_agent.core.models import StepDocument  # noqa: TC001
 from brainstorm_agent.services.session_service import SessionService  # noqa: TC001
 
@@ -45,11 +47,13 @@ def create_session(
     Returns:
         CreateSessionResponse: Newly created session payload.
     """
-    overview = session_service.create_session(title=payload.title if payload else "Untitled session")
+    payload = payload or CreateSessionInput()
+    language = payload.language or Language.EN
+    overview = session_service.create_session(title=payload.title, language=language)
     return CreateSessionResponse(
         session_id=overview.session_id,
         current_stage=overview.current_stage,
-        message="Please share your initial project pitch. Keep it free-form if needed.",
+        message=WELCOME[language],
     )
 
 

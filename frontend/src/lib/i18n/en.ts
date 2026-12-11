@@ -158,6 +158,7 @@ export const en = {
     send: "Send",
     reopen: (stage: string) => `Reopen ${stage}`,
     reopenHint: "Reopening it marks the later stages as stale.",
+    read: "Read the document",
   },
   chat: {
     empty: "Pitch your project.",
@@ -207,6 +208,7 @@ export const en = {
     region: "Questions to answer",
     queueing: "Analysis running. The answers you pick now are sent together when it ends.",
     recommended: "recommended",
+    together: (count: number) => `One answer for these ${count} questions:`,
   },
   research: {
     region: "Benchmark",

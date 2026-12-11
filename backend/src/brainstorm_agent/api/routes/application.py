@@ -365,7 +365,7 @@ async def research_products(session_id: str, service: Service) -> StreamingRespo
             # The client only gets a generic error: keep the cause in the server logs.
             get_logger(__name__).exception("research_failed", session_id=session_id)
             await run_in_threadpool(service.db_session.rollback)
-            yield 'event: error\ndata: {"message":"La recherche a échoué. Vérifiez le fournisseur ou réessayez."}\n\n'
+            yield 'event: error\ndata: {"message":"Research failed. Check the search provider or try again."}\n\n'
 
     return StreamingResponse(
         events(),

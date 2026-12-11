@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
-from brainstorm_agent.core.gate_questions import PROPOSED_REASON
+from brainstorm_agent.core.gate_questions import MISSING_WHY, PROPOSED_REASON
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.session_service import SessionService
@@ -201,13 +201,27 @@ def test_edit_rebuilds_pending_review(tmp_path: Path) -> None:
     client.app.state.settings.require_human_validation_for_transitions = True
     sid = client.post("/api/v1/sessions").json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    client.post(base + "/messages", json={"content": PITCH})
+    shown = client.post(base + "/messages", json={"content": PITCH})
+    reviewed = client.get(base).json()["pending_human_review"]["requested_at"]
+    assert shown.json()["requires_human_review"]
     edited = client.patch(
         base + f"/stages/{STAGE}/fields/pitch_summary",
         json={"value": "Updated project framing service for teams"},
     )
-    assert edited.json()["pending_human_review"] is not None
-    assert client.post(base + "/review", json={"stage": STAGE, "action": "approve"}).status_code == 200
+    pending = edited.json()["pending_human_review"]
+    assert pending is not None
+    # Approving what was shown before the edit would validate a document nobody reviewed.
+    stale = client.post(
+        base + "/review",
+        json={"stage": STAGE, "action": "approve", "requested_at": reviewed},
+    )
+    assert stale.status_code == 409
+    assert (
+        stale.json()["detail"]
+        == "The stage changed since this review was shown. Read it again before deciding."
+    )
+    current = {"stage": STAGE, "action": "approve", "requested_at": pending["requested_at"]}
+    assert client.post(base + "/review", json=current).status_code == 200
 
 
 def test_identical_edit_preserves_partial_coverage(tmp_path: Path) -> None:
@@ -228,6 +242,16 @@ def test_identical_edit_preserves_partial_coverage(tmp_path: Path) -> None:
     result = client.patch(base + f"/stages/{STAGE}/fields/pitch_summary", json={"value": original}).json()
     assert result["stage_states"][STAGE]["coverage"]["pitch_summary"] == "partial"
     assert result["pending_human_review"] is None
+
+
+def _set_ready(client: TestClient, sid: str, *, ready: bool) -> None:
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.stage_states[Stage.STAGE_7_DELIVERY_SLICING].stage_is_clear_enough = ready
+        repository.save_state(sid, state)
+        db.commit()
 
 
 def _set_partial(client: TestClient, sid: str, partial_fields: dict[str, str]) -> None:
@@ -306,6 +330,7 @@ def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: 
             state.stage_states[stage] = StageState.model_validate({
                 "stage": stage,
                 "extracted_fields": fields,
+                "stage_is_clear_enough": stage == "stage_7_delivery_slicing",
             })
         state.current_stage = Stage.STAGE_7_DELIVERY_SLICING
         repository.save_state(sid, state)
@@ -332,6 +357,12 @@ def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: 
     assert client.get(base + "/export/backlog_json").status_code == 409
     assert set(_archive(client, sid)) == {"framing.md"}
     _set_partial(client, sid, {})
+    # A plan whose stage gate still fails is not a delivery plan yet.
+    _set_ready(client, sid, ready=False)
+    assert client.get(base + "/export/slice_specs").status_code == 409
+    assert client.get(base + "/export/backlog_json").status_code == 409
+    _set_ready(client, sid, ready=True)
+    assert client.get(base + "/export/slice_specs").status_code == 200
     assert (
         client.patch(base + "/stages/stage_7_delivery_slicing", json={"fields": {"slices": []}}).status_code
         == 200
@@ -385,3 +416,18 @@ def test_stage_opening_is_refused_while_a_review_is_pending(tmp_path: Path) -> N
     assert client.post(opening).status_code == 409
     client.post(base + "/review", json={"stage": STAGE, "action": "approve"})
     assert client.post(opening).status_code == 200
+
+
+def test_new_session_welcomes_in_the_interface_language(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    created = client.post("/api/v1/sessions", json={"language": "fr"})
+    assert created.json()["message"].startswith("Présentez votre projet")
+    sid = created.json()["session_id"]
+    messages = client.get(f"/api/v1/sessions/{sid}/messages").json()["items"]
+    assert messages[0]["content"] == created.json()["message"]
+    # A first message in no clear language follows the interface instead of English.
+    client.post(f"/api/v1/sessions/{sid}/messages", json={"content": "pitch: SaaS B2B"})
+    questions = client.get(f"/api/v1/sessions/{sid}").json()["stage_states"][STAGE]["open_questions"]
+    assert MISSING_WHY[Language.FR] in {item["why_it_matters"] for item in questions}
+    english = client.post("/api/v1/sessions").json()["message"]
+    assert english.startswith("Describe your project")
