@@ -42,8 +42,9 @@ export function StageDetails({
   const t = useMessages();
   const status = stageStatus(session, stage);
   const readiness = stageState(session, stage)?.readiness ?? [];
-  const missing = new Set(
-    readiness.filter((check) => !check.passed).map((check) => check.id.replace("field:", "")),
+  // A rule of the stage can require a field the contract leaves optional.
+  const checked = new Set(
+    readiness.filter((check) => check.id.startsWith("field:")).map((check) => check.id.slice(6)),
   );
   // Field rules show on the fields below: only the other failing rules need their text.
   const failing = readiness.filter((check) => !check.passed && !check.id.startsWith("field:"));
@@ -71,7 +72,7 @@ export function StageDetails({
           <FieldRow
             key={field.name}
             field={field}
-            required={missing.has(field.name)}
+            optional={!field.required && !checked.has(field.name)}
             editable={editable && isEditable(field.kind)}
             readOnly={readOnly}
             onSave={onEditField}
@@ -84,14 +85,14 @@ export function StageDetails({
 
 function FieldRow({
   field,
-  required,
+  optional,
   editable,
   readOnly,
   onSave,
 }: {
   field: FieldView;
-  /** The stage still needs this field. */
-  required: boolean;
+  /** Neither the contract nor a rule of the stage requires the field. */
+  optional: boolean;
   editable: boolean;
   readOnly: boolean;
   onSave: (field: string, value: unknown) => Promise<boolean>;
@@ -128,7 +129,10 @@ function FieldRow({
         <span className={cn("flex-1", field.lines.length > 0 && "font-semibold")}>
           {field.label}
         </span>
-        {required ? <span className="text-xs text-warn">{t.stageDetails.required}</span> : null}
+        {/* The coverage icon shows what is missing: only optional fields need a word. */}
+        {optional ? (
+          <span className="text-xs text-muted-foreground">{t.stageDetails.optional}</span>
+        ) : null}
         {editable && !readOnly && draft === null ? (
           <Button
             variant="ghost"

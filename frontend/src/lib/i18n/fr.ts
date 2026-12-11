@@ -2,6 +2,10 @@ import type { Messages } from "./en";
 
 /** French interface texts. */
 export const fr: Messages = {
+  brand: {
+    name: "Brainstorm Agent",
+    tagline: "Cadrez un projet en huit étapes validées, du premier pitch aux lots de livraison.",
+  },
   common: {
     cancel: "Annuler",
     save: "Enregistrer",
@@ -37,8 +41,10 @@ export const fr: Messages = {
     rename: "Renommer la session",
     archives: "Archives",
     loading: "Chargement des sessions",
-    empty: "Aucune session",
-    start: "Démarrer une première session",
+    empty: "Aucune session pour l'instant",
+    emptyHint:
+      "Une session mène un projet de son pitch à un backlog découpé en lots de livraison. Vous validez chaque étape avant d'ouvrir la suivante.",
+    start: "Démarrer une session",
     columns: { title: "Titre", stage: "Étape", updated: "Modifiée" },
     archived: "Archivée",
     reviewPending: "À valider",
@@ -46,6 +52,7 @@ export const fr: Messages = {
     archiveOne: (title) => `Archiver ${title}`,
     restoreOne: (title) => `Restaurer ${title}`,
     titleField: "Titre",
+    titlePlaceholder: "Ex.\u00a0: planificateur de repas pour familles pressées",
     createSubmit: "Créer",
   },
   stages: {
@@ -78,14 +85,14 @@ export const fr: Messages = {
     dependencies: "Dépendances",
     functional_gaps: "Manques fonctionnels",
     edge_cases: "Cas limites",
-    event_storming_relevant: "Event storming pertinent",
+    event_storming_relevant: "L'event storming est-il utile ici\u00a0?",
     domain_events: "Événements métier",
     commands: "Commandes",
     actors: "Acteurs",
     business_rules: "Règles métier",
     complexity_hotspots: "Points de complexité",
     aggregates: "Agrégats",
-    not_relevant_reason: "Raison de non-pertinence",
+    not_relevant_reason: "Pourquoi il n'est pas utile",
     business_goal: "Objectif métier",
     influential_actors: "Acteurs influents",
     expected_behaviors: "Comportements attendus",
@@ -111,7 +118,8 @@ export const fr: Messages = {
     stagesPanel: "Étapes",
     conversation: "Conversation",
     panels: "Panneaux",
-    tabs: { document: "Document", questions: "Questions", delivery: "Livraison" },
+    views: { conversation: "Conversation", stages: "Étapes", document: "Document" },
+    tabs: { document: "Document", delivery: "Livraison" },
     blocked: {
       archived: "Session archivée, en lecture seule.",
       review: "Validez l'étape pour continuer.",
@@ -126,8 +134,8 @@ export const fr: Messages = {
   },
   stageDetails: {
     stale: "Une étape précédente a été rouverte. Revalidez celle-ci avant de vous y fier.",
-    required: "requis",
-    readiness: "Avancement",
+    optional: "facultatif",
+    checks: (passed, total) => `${passed} contrôles réussis sur ${total}`,
     coverage: { clear: "clair", partial: "partiel", missing: "manquant" },
     edit: (field) => `Modifier ${field}`,
     value: (field) => `Valeur de ${field}`,
@@ -139,7 +147,7 @@ export const fr: Messages = {
   },
   review: {
     region: "Validation",
-    ready: (stage) => `${stage}\u00a0: à valider`,
+    ready: (stage) => `Prêt à valider\u00a0: ${stage}`,
     approve: "Valider",
     requestChanges: "Faire corriger",
     reject: "Refuser",
@@ -147,7 +155,7 @@ export const fr: Messages = {
     note: "Note",
     send: "Envoyer",
     reopen: (stage) => `Rouvrir ${stage}`,
-    reopenHint: "Les étapes suivantes deviendront périmées.",
+    reopenHint: "La rouvrir rend les étapes suivantes périmées.",
   },
   chat: {
     empty: "Présentez votre projet.",
@@ -163,6 +171,7 @@ export const fr: Messages = {
     sendNow: "Envoyer maintenant",
     kept: "Conservé",
     remove: "Retirer de l'attente",
+    retry: "Réessayer",
     status: {
       sending: "Envoi…",
       analyzing: "Analyse de votre message…",
@@ -172,6 +181,7 @@ export const fr: Messages = {
   },
   document: {
     loading: "Chargement du document",
+    updating: "Mise à jour du document…",
     empty: "Pas encore de document pour cette étape.",
     version: "Version",
     latest: "dernière",
@@ -179,6 +189,7 @@ export const fr: Messages = {
     loadingDiff: "Chargement des différences",
     noChange: "Aucune différence entre ces versions.",
     reviewNotes: "Notes de validation",
+    stillMissing: (field: string) => `Encore manquant\u00a0: ${field}`,
     record: "Champs et contrôles",
     commentOn: (heading) => `Commenter ${heading}`,
     addComment: "Ajouter le commentaire",
@@ -261,10 +272,8 @@ export const fr: Messages = {
     },
   },
   questions: {
-    none: "Aucune question ouverte.",
-    noneWaiting: "Aucune autre question en attendant la fin de l'analyse.",
-    queueing: "Analyse en cours\u00a0: vos réponses partiront ensemble à la fin.",
-    blocking: "Bloquante",
+    region: "Questions à traiter",
+    queueing: "Analyse en cours. Les réponses choisies maintenant partiront ensemble à la fin.",
     recommended: "recommandé",
   },
   research: {

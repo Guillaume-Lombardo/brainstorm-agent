@@ -31,6 +31,7 @@ describe("StageStepper", () => {
     render(<StageStepper session={session} selected={session.current_stage} onSelect={vi.fn()} />);
     const items = within(screen.getByRole("navigation", { name: "Stages" })).getAllByRole("button");
     expect(items[2]).toHaveTextContent("1/4");
+    expect(within(items[2]).getByTitle("1 of 4 checks passed")).toBeInTheDocument();
   });
 });
 
@@ -52,7 +53,9 @@ describe("StageDetails", () => {
     expect(within(mvp).getByText("Release boundary unclear.")).toBeInTheDocument();
     const personas = document.querySelector('[data-field="actors_personas"]') as HTMLElement;
     expect(within(personas).getByText("missing")).toBeInTheDocument();
-    expect(within(personas).getByText("required")).toBeInTheDocument();
+    // The coverage icon says it is missing: no extra tag on required fields.
+    expect(within(personas).queryByText("required")).not.toBeInTheDocument();
+    expect(within(personas).queryByText("optional")).not.toBeInTheDocument();
     expect(screen.queryByText(/Required field/)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Edit MVP scope" }));
@@ -102,6 +105,52 @@ describe("StageDetails", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+
+  it("marks the fields the gate does not require as optional", () => {
+    const session = stage2Session();
+    render(
+      <StageDetails
+        session={session}
+        stage="stage_3_event_storming"
+        readOnly={false}
+        onEditField={vi.fn()}
+      />,
+    );
+    const relevant = document.querySelector(
+      '[data-field="event_storming_relevant"]',
+    ) as HTMLElement;
+    const events = document.querySelector('[data-field="domain_events"]') as HTMLElement;
+    expect(within(relevant).queryByText("optional")).not.toBeInTheDocument();
+    expect(within(events).getByText("optional")).toBeInTheDocument();
+  });
+
+  it("does not call a field optional once a rule of the stage requires it", () => {
+    const base = stage2Session();
+    const session = stage2Session({
+      stage_states: {
+        ...base.stage_states,
+        stage_3_event_storming: stageStateFixture("stage_3_event_storming", {
+          readiness: [
+            {
+              id: "field:domain_events",
+              message: "Required field domain_events: missing",
+              passed: false,
+            },
+          ],
+        }),
+      },
+    });
+    render(
+      <StageDetails
+        session={session}
+        stage="stage_3_event_storming"
+        readOnly={false}
+        onEditField={vi.fn()}
+      />,
+    );
+    const events = document.querySelector('[data-field="domain_events"]') as HTMLElement;
+    expect(within(events).queryByText("optional")).not.toBeInTheDocument();
   });
 
   it("warns that a stale stage must be revalidated", () => {

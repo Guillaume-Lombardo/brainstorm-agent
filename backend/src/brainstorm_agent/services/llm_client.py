@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
 from brainstorm_agent.core.gate_questions import field_question
-from brainstorm_agent.core.language import detect_language, session_language
+from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssumptionItem,
@@ -27,6 +27,7 @@ from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_A
 from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.logging import get_logger
+from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -63,7 +64,6 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
 })
 RISK_PART_COUNT = 5
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
-RECOMMENDED_LABEL = {Language.EN: "recommended", Language.FR: "recommandé"}
 
 
 def _split_items(raw: str) -> list[str]:
@@ -291,7 +291,7 @@ class FakeBrainstormLLM:
         extracted_fields = {**previous, **extracted_fields}
         extracted_fields = self._backlog_fields(stage, extracted_fields)
         facts = [
-            FactItem(statement=f"{field_name}: {value}")
+            FactItem(statement=f"{field_name}: {format_field_value(value)}")
             for field_name, value in extracted_fields.items()
             if field_name not in {"hypotheses", "risks_by_category"}
         ]
@@ -455,25 +455,19 @@ class FakeBrainstormLLM:
     ) -> str:
         """Return the scripted reply and the selected questions as a Markdown list.
 
+        The answer options are left out: the interface shows them as buttons under the reply.
+
         Args:
             stage (Stage): Processed stage.
             analysis (AssistantAnalysis): Validated state with the selected questions.
-            user_message (str): Latest user text, which sets the reply language.
-            language (Language | None): Session language, detected from the text when absent.
+            user_message (str): Latest user text, unused by the scripted reply.
+            language (Language | None): Session language, unused by the scripted reply.
 
         Returns:
             str: Deterministic Markdown reply.
         """
-        del stage
-        recommended = RECOMMENDED_LABEL[language or detect_language([user_message])]
-        questions = [
-            f"- **{item.question}** "
-            + " / ".join(
-                f"{option} *({recommended})*" if option == item.recommended_option else option
-                for option in item.options
-            )
-            for item in analysis.open_questions
-        ]
+        del stage, user_message, language
+        questions = [f"- **{item.question}**" for item in analysis.open_questions]
         return "\n\n".join([analysis.assistant_message, *(["\n".join(questions)] if questions else [])])
 
 
@@ -746,7 +740,7 @@ class OpenAICompatibleBrainstormLLM:
                     {
                         "role": "system",
                         "content": self.prompt_loader.system_prompt()
-                        + " Respond conversationally in the user's language. Ask only the supplied selected questions (at most three), preserve their priority, reasons and options; do not invent answers or claim an unapproved transition."
+                        + " Respond conversationally in the user's language. Ask only the supplied selected questions (at most three) and preserve their priority and reasons. Do not list their answer options: the interface shows them as buttons under your reply. Do not invent answers or claim an unapproved transition."
                         + " This is a conversational reply, not a structured task: write prose only, never output JSON, code blocks or the internal analysis itself."
                         + "".join(f" {rule}" for rule in _language_rule(language)),
                     },

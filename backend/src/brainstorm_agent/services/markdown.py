@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from brainstorm_agent.core.elicitation import selected_questions
@@ -13,6 +13,29 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
     from brainstorm_agent.core.models import AssistantAnalysis, StageValidationResult
     from brainstorm_agent.services.prompt_loader import PromptLoader
+
+
+def format_field_value(value: object) -> str:
+    """Write an extracted field value as plain text for a document line.
+
+    Lists become `a; b`, mappings `key: value, key: value` and booleans `yes` or `no`, so a
+    document never shows Python reprs such as `['a', 'b']`.
+
+    Args:
+        value (object): Field value as stored in the stage contract.
+
+    Returns:
+        str: Readable one-line text.
+    """
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return "; ".join(format_field_value(item) for item in cast("list[object]", value))
+    if isinstance(value, dict):
+        return ", ".join(
+            f"{key}: {format_field_value(item)}" for key, item in cast("dict[str, object]", value).items()
+        )
+    return str(value)
 
 
 class MarkdownRenderer:
@@ -150,7 +173,7 @@ class MarkdownRenderer:
             "### Stage Fields",
             "",
             *[
-                f"- {name}: {value}"
+                f"- {name}: {format_field_value(value)}"
                 for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
             ],
             "",

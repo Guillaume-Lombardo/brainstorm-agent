@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import type { SessionOverview, SessionSnapshot, Stage, TurnEvent } from "@/lib/backend/types";
-import { sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
+import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
 import { Workspace } from "./workspace";
 
@@ -146,5 +146,47 @@ describe("Workspace stage opening", () => {
     await userEvent.click(start);
     expect(await screen.findByText("Prepared proposals")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Start this stage" })).toBeNull();
+  });
+});
+
+describe("Workspace layout", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("offers the answer options in the conversation and answers with one", async () => {
+    const question = questionFixture();
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: pitchTurns }, { session: pitching, messages: pitchTurns });
+    const sendMessage = vi
+      .spyOn(api, "sendMessage")
+      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    const conversation = await screen.findByRole("region", { name: "Conversation" });
+    const options = within(conversation).getByRole("region", { name: "Questions to answer" });
+    expect(screen.queryByRole("tab", { name: /Questions/ })).not.toBeInTheDocument();
+
+    await userEvent.click(within(options).getByRole("button", { name: "No" }));
+    expect(sendMessage.mock.calls[0][1]).toBe(`${question.question}\nNo`);
+  });
+
+  it("shows one panel at a time on small screens, the conversation first", async () => {
+    stored({ session: pitching, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const panels = await screen.findByRole("group", { name: "Panels" });
+    const conversation = screen.getByRole("region", { name: "Conversation" });
+    const chat = within(panels).getByRole("button", { name: "Chat" });
+    expect(chat).toHaveAttribute("aria-pressed", "true");
+    expect(conversation).not.toHaveClass("max-lg:hidden");
+
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    expect(chat).toHaveAttribute("aria-pressed", "false");
+    expect(conversation).toHaveClass("max-lg:hidden");
+    expect(document.getElementById("document-panel")!.closest("aside")).not.toHaveClass(
+      "max-lg:hidden",
+    );
   });
 });

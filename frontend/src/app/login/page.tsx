@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { LoginForm } from "@/components/auth/login-form";
+import { Brand } from "@/components/brand";
 import { PreferenceControls } from "@/components/preferences/preference-controls";
 import { signInError } from "@/lib/auth/messages";
 import { readOidcSettings } from "@/lib/auth/oidc";
@@ -23,6 +24,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
     redirect(target);
   }
   const oidc = readOidcSettings(process.env);
+  const { brand } = await getMessages();
 
   return (
     <main className="flex flex-1 flex-col">
@@ -30,7 +32,12 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         <PreferenceControls />
       </div>
       <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-4 px-4 pb-24">
-        <h1 className="text-[22px] leading-none font-bold">Brainstorm Agent</h1>
+        <div className="flex flex-col gap-2">
+          <h1>
+            <Brand name={brand.name} className="text-[22px] leading-none" />
+          </h1>
+          <p className="text-pretty text-muted-foreground">{brand.tagline}</p>
+        </div>
         <div className="rounded-lg border bg-card p-4">
           <LoginForm
             callbackUrl={target}

@@ -97,9 +97,17 @@ export function SessionsList() {
       ) : null}
 
       {sessions?.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-lg border bg-card p-10">
-          <p className="text-muted-foreground">{t.sessions.empty}</p>
-          <Button onClick={() => setDialog({ mode: "create" })}>
+        <div className="flex max-w-xl flex-col items-start gap-3 py-8">
+          <h2 className="text-base font-semibold">{t.sessions.empty}</h2>
+          <p className="text-pretty text-muted-foreground">{t.sessions.emptyHint}</p>
+          <ol className="flex flex-wrap gap-x-1.5 gap-y-1 text-[13px] text-muted-foreground">
+            {STAGES.map((stage, index) => (
+              <li key={stage} className="after:ml-1.5 after:content-['→'] last:after:content-none">
+                <span className="tabular-nums">{index}.</span> {t.stages[stage]}
+              </li>
+            ))}
+          </ol>
+          <Button className="mt-2" onClick={() => setDialog({ mode: "create" })}>
             <PlusIcon />
             {t.sessions.start}
           </Button>
@@ -265,6 +273,7 @@ function SessionTitleDialog({
               name="title"
               required
               maxLength={200}
+              placeholder={dialog?.mode === "rename" ? undefined : t.sessions.titlePlaceholder}
               defaultValue={dialog?.mode === "rename" ? dialog.session.title : ""}
               autoFocus
             />

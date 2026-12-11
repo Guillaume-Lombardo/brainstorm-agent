@@ -16,10 +16,11 @@ describe("resolveLocale", () => {
   });
 });
 
-describe("French messages", () => {
-  it("label every field of the stage contracts", () => {
+describe("field labels", () => {
+  it("are written for every field of the stage contracts, in each language", () => {
     const names = Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name }) => name));
     expect(names.filter((name) => !MESSAGES.fr.fields[name])).toEqual([]);
+    expect(names.filter((name) => !MESSAGES.en.fields[name])).toEqual([]);
   });
 });
 
