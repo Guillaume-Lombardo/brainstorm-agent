@@ -2721,9 +2721,9 @@ export interface components {
       /**
        * Code
        * @default turn_failed
-       * @constant
+       * @enum {string}
        */
-      code: "turn_failed";
+      code: "turn_failed" | "conflict";
       /**
        * Message
        * @default The turn failed; retry the request.

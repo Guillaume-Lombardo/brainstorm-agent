@@ -605,7 +605,13 @@ def test_asking_for_help_never_answers_the_question():
 
 def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
-    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, summary="Before", open_questions=[who])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        summary="Before",
+        open_questions=[who],
+        contradictions=["Sales or support?"],
+        uncertainties=["Budget"],
+    )
     analysis = _extract(
         AssistantAnalysis(
             stage=previous.stage,
@@ -619,6 +625,8 @@ def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
     )
     assert analysis.extracted_fields.model_dump(exclude_defaults=True) == {}
     assert (analysis.summary, [item.id for item in analysis.open_questions]) == ("Before", ["q-1"])
+    # A contradiction still blocks the gate: help cannot clear it.
+    assert (analysis.contradictions, analysis.uncertainties) == (["Sales or support?"], ["Budget"])
 
 
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():

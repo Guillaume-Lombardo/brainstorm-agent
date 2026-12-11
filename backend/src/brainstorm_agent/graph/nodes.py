@@ -6,7 +6,13 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, apply_help, clean_suggestions
+from brainstorm_agent.core.answers import (
+    AnswerKind,
+    ChosenAnswer,
+    apply_help,
+    asks_only_help,
+    clean_suggestions,
+)
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -107,12 +113,15 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
         typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
-        if current_stage_state and answers and not typed and not values:
-            # Only help was asked for: nothing the user said can change the stage.
+        if current_stage_state and asks_only_help(typed, answers):
+            # Only help was asked for: nothing the user said can change the stage, so the patch
+            # carries over what a merge would otherwise replace.
             analysis = AssistantAnalysis(
                 stage=stage,
                 summary=current_stage_state.summary,
                 assistant_message="",
+                contradictions=list(current_stage_state.contradictions),
+                uncertainties=list(current_stage_state.uncertainties),
             )
         else:
             analysis = await llm.analyze(

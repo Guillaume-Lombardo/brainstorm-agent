@@ -183,7 +183,8 @@ class TurnError(BaseModel):
     """Terminal failure; tentative deltas must be discarded."""
 
     type: Literal["error"] = "error"
-    code: Literal["turn_failed"] = "turn_failed"
+    # `conflict`: the request cannot succeed as sent; read the current state before another one.
+    code: Literal["turn_failed", "conflict"] = "turn_failed"
     message: str = "The turn failed; retry the request."
 
 

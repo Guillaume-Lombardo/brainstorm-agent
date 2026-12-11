@@ -13,7 +13,7 @@ from brainstorm_agent.core.answers import (
     clean_suggestions,
     match_answers,
 )
-from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, SIMPLER_OPTION, SUGGEST_OPTION
 from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 
@@ -210,3 +210,14 @@ def test_help_follows_its_question_reworded_for_the_same_field():
     apply_help(twice, [given])
     # The help goes to the question it was given to, once.
     assert [item.question for item in twice] == ["Simply put: who?", "Who else?"]
+
+
+def test_a_resolved_question_takes_no_answer():
+    resolved = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        options=["Sales"],
+        status=OpenQuestionStatus.RESOLVED,
+    )
+    # Resolved from another tab, the question is still shown in this one.
+    assert match_answers([_answer("q-1", "Who uses it?", "Sales", PITCH)], [resolved], [], PITCH) == []

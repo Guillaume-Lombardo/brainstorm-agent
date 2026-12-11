@@ -21,7 +21,6 @@ import {
   draftFromValue,
   fieldLines,
   keptTurn,
-  lastUserTurnId,
   stageFields,
   stageStatus,
   stillOpen,
@@ -166,20 +165,6 @@ describe("currentQuestions", () => {
   });
 });
 
-describe("lastUserTurnId", () => {
-  it("tells a stored message from an interrupted one with the same text", () => {
-    const turns = [
-      turnFixture({ id: "u1", role: "user", content: "Yes" }),
-      turnFixture({ id: "a1", role: "assistant", content: "reply" }),
-    ];
-    expect(lastUserTurnId(turns)).toBe("u1");
-    expect(
-      lastUserTurnId([...turns, turnFixture({ id: "u2", role: "user", content: "Yes" })]),
-    ).toBe("u2");
-    expect(lastUserTurnId([])).toBeUndefined();
-  });
-});
-
 describe("delivery slicing", () => {
   it("reads the slices of stage 7 and builds the contract matrix", () => {
     const session = sessionFixture({
@@ -199,18 +184,20 @@ describe("delivery slicing", () => {
 });
 
 describe("turn recovery", () => {
-  it("finds the turn this browser sent after the last one it knew", () => {
+  it("finds the user message stored under the id the turn announced", () => {
     const turns = [
       turnFixture({ id: "u1", content: "Later" }),
-      turnFixture({ id: "u2", content: "From another tab" }),
+      turnFixture({ id: "t-2", role: "assistant", content: "Reply" }),
     ];
-    expect(keptTurn(turns, "u1", "Later")).toBe(false);
-    expect(keptTurn(turns, "u1", "From another tab")).toBe(true);
-    expect(keptTurn(turns, undefined, "Later")).toBe(true);
+    expect(keptTurn(turns, "u1")).toBe(true);
+    // Same text from another tab, or an assistant message: not this turn.
+    expect(keptTurn(turns, "u9")).toBe(false);
+    expect(keptTurn(turns, "t-2")).toBe(false);
+    expect(keptTurn(turns, null)).toBe(false);
   });
 
   it("keeps the answers whose question is still open on their stage", () => {
-    const open = questionFixture({ id: "gate:2", question: "Who uses it?" });
+    const open = questionFixture({ id: "gate:2", question: "Who uses it?", options: ["Sales"] });
     const session = sessionFixture({
       stage_states: {
         stage_0_pitch: stageStateFixture("stage_0_pitch", { open_questions: [open] }),
@@ -219,5 +206,7 @@ describe("turn recovery", () => {
     const answer = { question_id: "gate:1", question: "Who uses it? ", option: "Sales" };
     expect(stillOpen(session, [answer, { ...answer, question: "Which goal?" }])).toEqual([answer]);
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
+    // Options replaced meanwhile, by candidates for instance: the old choice is no answer.
+    expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
   });
 });

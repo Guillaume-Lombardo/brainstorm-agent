@@ -18,6 +18,7 @@ from brainstorm_agent.core.answers import (
     answers_context,
     answers_text,
     apply_help,
+    asks_only_help,
     match_answers,
 )
 from brainstorm_agent.core.application import (
@@ -145,6 +146,53 @@ class TurnText:
         )
         return cls(answers=chosen, typed=typed, shown=shown, model_input=model_input)
 
+    @property
+    def asks_only_help(self) -> bool:
+        """Whether the user typed nothing and only asked for help on questions.
+
+        Returns:
+            bool: True when the turn has nothing for the model to analyse.
+        """
+        return asks_only_help(self.typed, self.answers)
+
+
+def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
+    """Log why a streamed turn failed and build the error the client may see.
+
+    Args:
+        exc (Exception): Failure of the turn.
+        session_id (str): Session identifier.
+        turn_id (str): Turn identifier.
+
+    Returns:
+        TurnError: Terminal event; generic unless the client can act on the cause.
+    """
+    # The client only gets a generic error: keep the cause in the server logs.
+    logger = get_logger(__name__)
+    if isinstance(exc, LLMResponseError):
+        # The chained validation error quotes model output, hence user content: log
+        # controlled fields only (the plain ValueError messages are the adapter's own).
+        cause = exc.__cause__
+        # No traceback: it would quote model output.
+        logger.error(
+            "turn_failed",
+            session_id=session_id,
+            turn_id=turn_id,
+            error="LLMResponseError",
+            stage=exc.stage,
+            reason=exc.message,
+            cause=type(cause).__name__ if cause else None,
+            cause_message=str(cause) if type(cause) is ValueError else None,
+        )
+    else:
+        logger.error("turn_failed", session_id=session_id, turn_id=turn_id, exc_info=exc)
+    if isinstance(exc, LockAcquisitionError):
+        return TurnError(message=TURN_LOCKED_MESSAGE)
+    if isinstance(exc, ConflictError):
+        # Retrying the same request cannot help: the user must read the current state.
+        return TurnError(code="conflict", message=str(exc))
+    return TurnError()
+
 
 class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
     """Orchestrate session creation and message processing."""
@@ -270,7 +318,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         record = self.require_owned(session_id)
         return self.sessions.overview(record, self.sessions.to_state(record), [])
 
-    async def aprocess_user_message(
+    async def aprocess_user_message(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
         session_id: str,
@@ -278,6 +326,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         modality: Modality = Modality.TEXT,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         answers: list[QuestionAnswer] | None = None,
+        turn_id: str | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -287,6 +336,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             modality: Input modality.
             on_delta: Optional async reply delta consumer.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
+            turn_id (str | None): Id the stored user message takes, as announced to the client.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -297,6 +347,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             modality=modality,
             on_delta=on_delta,
             answers=answers or [],
+            turn_id=turn_id,
         )
 
     async def aopen_stage(
@@ -378,7 +429,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             )
         return context
 
-    async def _process_turn(
+    async def _process_turn(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
         session_id: str,
@@ -386,6 +437,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         modality: Modality,
         on_delta: Callable[[str], Awaitable[None]] | None,
         answers: list[QuestionAnswer],
+        turn_id: str | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -395,6 +447,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             modality (Modality): Input modality.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
             answers (list[QuestionAnswer]): Options chosen for open questions.
+            turn_id (str | None): Id the stored user message takes, as announced to the client.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -413,7 +466,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
-            comments = [item for item in state.comments if not item.consumed]
+            # A turn that only asks for help is not analysed: the comments wait for one that is.
+            comments = [] if turn.asks_only_help else [item for item in state.comments if not item.consumed]
             graph_output = await self._invoke_graph(
                 {
                     "session_id": session_id,
@@ -490,6 +544,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 state.transcript.append({"role": "user", "content": turn.shown, "typed": turn.typed})
                 self.messages.add(
                     ConversationTurn(
+                        id=turn_id or str(uuid4()),
                         session_id=session_id,
                         role=MessageRole.USER,
                         content=turn.shown,
@@ -1083,6 +1138,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 content=content,
                 on_delta=on_delta,
                 answers=answers,
+                turn_id=turn_id,
             ),
         )
         waiter: asyncio.Task[str] | None = None
@@ -1112,29 +1168,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             yield TurnCompleted(turn_id=turn_id, output=output)
         except Exception as exc:
             self.db_session.rollback()
-            # The client only gets a generic error: keep the cause in the server logs.
-            logger = get_logger(__name__)
-            if isinstance(exc, LLMResponseError):
-                # The chained validation error quotes model output, hence user content: log
-                # controlled fields only (the plain ValueError messages are the adapter's own).
-                cause = exc.__cause__
-                logger.error(  # noqa: TRY400 - the traceback would quote model output
-                    "turn_failed",
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    error="LLMResponseError",
-                    stage=exc.stage,
-                    reason=exc.message,
-                    cause=type(cause).__name__ if cause else None,
-                    cause_message=str(cause) if type(cause) is ValueError else None,
-                )
-            else:
-                logger.exception("turn_failed", session_id=session_id, turn_id=turn_id)
-            yield (
-                TurnError(message=TURN_LOCKED_MESSAGE)
-                if isinstance(exc, LockAcquisitionError)
-                else TurnError()
-            )
+            yield _turn_error(exc, session_id, turn_id)
         finally:
             if waiter is not None and not waiter.done():
                 waiter.cancel()

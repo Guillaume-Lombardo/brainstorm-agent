@@ -206,22 +206,15 @@ export function chatMessages(turns: ConversationTurn[]): ChatMessage[] {
   }));
 }
 
-/** Latest user turn the backend kept: it changes once a sent message is stored. */
-export function lastUserTurnId(turns: ConversationTurn[]): string | undefined {
-  return turns.findLast((turn) => turn.role === "user")?.id;
+/** Whether the stored conversation has the user message of the turn the backend announced. */
+export function keptTurn(turns: ConversationTurn[], turnId: string | null): boolean {
+  return turnId !== null && turns.some((turn) => turn.role === "user" && turn.id === turnId);
 }
 
-/** Whether the stored conversation has, after `previousTurn`, a user turn showing `shown`. */
-export function keptTurn(
-  turns: ConversationTurn[],
-  previousTurn: string | undefined,
-  shown: string,
-): boolean {
-  const start = turns.findIndex((turn) => turn.id === previousTurn) + 1;
-  return turns.slice(start).some((turn) => turn.role === "user" && turn.content === shown);
-}
-
-/** Answers whose question is still open, by id or wording, on the stage they were chosen on. */
+/**
+ * Answers whose question is still open, by id or wording, on the stage they were chosen on, and
+ * still offers the option chosen. A help option the question no longer offers was answered.
+ */
 export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
   const open = (stageState(session, session.current_stage)?.open_questions ?? []).filter(
     (question) => question.status !== "resolved",
@@ -231,7 +224,9 @@ export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): 
       (!answer.stage || answer.stage === session.current_stage) &&
       open.some(
         (question) =>
-          question.id === answer.question_id || question.question.trim() === answer.question.trim(),
+          (question.id === answer.question_id ||
+            question.question.trim() === answer.question.trim()) &&
+          (question.options ?? []).some((option) => option.trim() === answer.option.trim()),
       ),
   );
 }

@@ -3833,8 +3833,11 @@
         "description": "Terminal failure; tentative deltas must be discarded.",
         "properties": {
           "code": {
-            "const": "turn_failed",
             "default": "turn_failed",
+            "enum": [
+              "turn_failed",
+              "conflict"
+            ],
             "title": "Code",
             "type": "string"
           },

@@ -117,7 +117,11 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         streaming: null,
       };
     case "error":
-      return failTurn(state, { code: "llm_error", message: event.message });
+      return failTurn(state, {
+        // A conflict needs the user to read the current questions; anything else can be retried.
+        code: event.code === "conflict" ? "conflict" : "llm_error",
+        message: event.message,
+      });
   }
 }
 

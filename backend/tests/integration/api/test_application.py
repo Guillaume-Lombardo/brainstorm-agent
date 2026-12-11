@@ -5,10 +5,12 @@ import json
 import zipfile
 from collections.abc import Iterator  # noqa: TC003
 from pathlib import Path  # noqa: TC003
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response  # noqa: TC002
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
@@ -496,6 +498,46 @@ def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -
     assert client.post(base + "/messages", json={"answers": changed}).status_code == 200
     shown = client.get(base + "/messages").json()["items"][-2]
     assert shown["content"] == SIMPLER_OPTION[Language.FR]
+
+
+def _events(response: Response) -> list[dict[str, Any]]:
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def test_a_streamed_turn_stores_the_user_message_under_the_announced_turn_id(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    events = _events(client.post(base + "/turns", json={"content": "pitch: SaaS B2B"}))
+    assert events[-1]["type"] == "turn.completed"
+    stored = client.get(base + "/messages").json()["items"]
+    # The client recognises its own turn after a cut stream, even if another tab posted.
+    assert stored[-2]["id"] == events[0]["turn_id"]
+
+
+def test_a_streamed_turn_on_closed_questions_says_to_read_them_again(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    gone = {"question_id": "gone", "question": "Gone?", "option": SUGGEST_OPTION[Language.EN]}
+    events = _events(client.post(f"/api/v1/sessions/{sid}/turns", json={"answers": [gone]}))
+    assert events[-1] == {
+        "type": "error",
+        "code": "conflict",
+        "message": "These questions are no longer open. Read the latest questions before answering.",
+    }
+
+
+def test_a_turn_that_only_asks_for_help_leaves_the_comments_for_the_next_analysis(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Check adoption"})
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
+    assert not client.get(base).json()["comments"][0]["consumed"]
+    client.post(base + "/messages", json={"content": "Les équipes de vente"})
+    assert client.get(base).json()["comments"][0]["consumed"]
 
 
 def test_a_turn_needs_text_or_a_question_still_open(tmp_path: Path) -> None:

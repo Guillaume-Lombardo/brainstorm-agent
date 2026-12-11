@@ -764,8 +764,11 @@ user writes in a clear language. Session PATCH accepts
 accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
-optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error`.
-Answers are matched with the open questions of the current stage by id, then, when the answer
+optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
+`turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
+that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
+client whose stream broke can tell from the session whether its turn was kept.
+Answers are matched with the open (not resolved) questions of the current stage by id, then, when the answer
 names its stage, by the wording shown. An answer counts only on the stage it names and with an
 option its question offers (help options always count); any other answer is dropped and never
 reaches the model. When several answers reach the same question, the last one wins. A turn with
@@ -788,7 +791,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `items` maps facts/assumptions/decisions/risks to replacement collections.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
-- POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis.
+- POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
+  that only asks for help on questions is not analysed and leaves them pending).
 - POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.

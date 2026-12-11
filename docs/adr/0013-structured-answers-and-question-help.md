@@ -27,7 +27,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   `SIMPLER`), recognized from the fixed help wordings in any supported language. A business answer
   resolves its question and becomes its clarification. A help request never resolves anything,
   and a turn made only of help requests skips the model's analysis, so nothing in the stage can
-  change on it.
+  change on it: contradictions and uncertainties are carried over, and pending section comments
+  wait for the next analysed turn.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
@@ -39,10 +40,12 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
   stored in older sessions are dropped when a question loads, so they no longer answer anything.
-- When a turn fails or keeps nothing, the interface reloads the session and puts back in the queue
-  the clicks whose question is still open, held for the user, and gives back only the typed text to
-  the composer. A turn counts as kept when the stored conversation shows its message after the last
-  turn the browser knew, so a turn posted meanwhile from another tab does not hide the loss.
+- The user message of a streamed turn is stored under the `turn_id` that `turn.started` announces.
+  When a turn fails or its stream breaks, the interface reloads the session; unless that id is
+  stored, it puts back in the queue the clicks whose question is still open and still offers the
+  option, held for the user, and gives back only the typed text to the composer. A turn refused
+  before it started keeps everything without a reload. A turn whose answers all went stale ends
+  with an `error` of code `conflict`, which asks the user to read the questions, not to retry.
 - Server texts a session shows (the human-validation notice, the benchmark rationale) follow the
   session language, which is read from what the user typed, never from the options chosen.
 

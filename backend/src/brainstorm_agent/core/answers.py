@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from brainstorm_agent.core.enums import Stage  # noqa: TC001 - Pydantic resolves it at runtime
+from brainstorm_agent.core.enums import (
+    OpenQuestionStatus,
+    Stage,
+)
 from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION
 
 if TYPE_CHECKING:
@@ -131,6 +134,7 @@ def match_answers(
     Returns:
         list[ChosenAnswer]: Answers to keep, in the order they were last chosen.
     """
+    questions = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
     chosen: dict[str, ChosenAnswer] = {}
     for answer in answers:
         if answer.stage not in {None, stage}:
@@ -152,6 +156,19 @@ def match_answers(
             field=question.field,
         )
     return list(chosen.values())
+
+
+def asks_only_help(typed: str, answers: list[ChosenAnswer]) -> bool:
+    """Tell whether a turn only asks for help: nothing typed, no business answer.
+
+    Args:
+        typed (str): Stripped typed text.
+        answers (list[ChosenAnswer]): Answers kept for the turn.
+
+    Returns:
+        bool: True when the turn has nothing for the model to analyse.
+    """
+    return not typed and bool(answers) and all(item.kind is not AnswerKind.VALUE for item in answers)
 
 
 def answers_text(answers: list[ChosenAnswer]) -> str:

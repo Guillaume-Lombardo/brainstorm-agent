@@ -268,6 +268,34 @@ describe("Workspace layout", () => {
     expect(queue).not.toHaveTextContent("Which goal?");
   });
 
+  it("does not give back the clicks of a turn stored before its stream failed", async () => {
+    const question = questionFixture({ options: ["Yes", "Later"] });
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    const kept = turnFixture({ id: "t-kept", content: "Later" });
+    // Still open: the stored turn asked again, and only its id tells it was kept.
+    stored(
+      { session: asking, messages: pitchTurns },
+      { session: asking, messages: [...pitchTurns, kept] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PITCH } as const;
+      yield {
+        type: "error",
+        code: "turn_failed",
+        message: "The turn stopped responding.",
+      } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+
+    expect(await screen.findByText("The turn stopped responding.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Waiting answers" })).not.toBeInTheDocument();
+  });
+
   it("offers to read the reviewed document only while it is not on screen", async () => {
     const review = {
       from_stage: PITCH,

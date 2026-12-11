@@ -150,6 +150,13 @@ describe("workspaceReducer", () => {
       { type: "error", code: "turn_failed", message: "Model failed" },
     );
     expect(state.turnError).toEqual({ code: "llm_error", message: "Model failed" });
+    const conflict = apply(submitted(), {
+      type: "error",
+      code: "conflict",
+      message: "These questions are no longer open.",
+    });
+    // Nothing to retry: the user reads the current questions.
+    expect(conflict.turnError?.code).toBe("conflict");
     expect(state.draft).toBe("Hello");
     expect(state.streaming).toBeNull();
     expect(state.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
