@@ -121,6 +121,20 @@ def _only_help(state: TurnGraphState) -> bool:
     return asks_only_help(_typed(state), answers)
 
 
+def _helped(state: TurnGraphState) -> set[str]:
+    """Ids of the open questions that carry help the user asked for.
+
+    Args:
+        state (TurnGraphState): Current graph state, after the help node.
+
+    Returns:
+        set[str]: Question ids to show first.
+    """
+    analysis = AssistantAnalysis.model_validate(state["analysis"])
+    wordings = {item["question"] for item in state.get("question_help", [])}
+    return {question.id for question in analysis.open_questions if question.question in wordings}
+
+
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -367,7 +381,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
         validation = StageValidationResult.model_validate(state["validation"])
         stage = Stage(state["current_stage"])
         reply_analysis = analysis.model_copy(
-            update={"open_questions": selected_questions(analysis.open_questions)},
+            update={"open_questions": selected_questions(analysis.open_questions, _helped(state))},
         )
         callback = state.get("on_delta")
         if callback is not None and isinstance(llm, StreamingReply):
@@ -413,8 +427,14 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     """
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
-    # Help on a question says nothing about the project: it never moves the session on.
-    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _only_help(state) else None
+    if _only_help(state):
+        # Help on a question says nothing about the project: the stage keeps the verdict of its
+        # last analysed turn, and the session never moves on.
+        stored = state["session_state"].get("stage_states", {}).get(stage.value, {})
+        analysis.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
+        next_stage = None
+    else:
+        next_stage = stage.next_stage() if analysis.stage_is_clear_enough else None
     current_stage = next_stage or stage
     output = AssistantTurnOutput(
         prompt_tokens=analysis.prompt_tokens,
@@ -429,7 +449,7 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
         assumptions=analysis.assumptions,
         decisions=analysis.decisions,
         uncertainties=analysis.uncertainties,
-        open_questions=selected_questions(analysis.open_questions),
+        open_questions=selected_questions(analysis.open_questions, _helped(state)),
         coverage=state["validation"]["coverage"],
         readiness=state["validation"]["readiness"],
         risks=analysis.risks,

@@ -228,3 +228,24 @@ def test_an_answer_carries_a_long_gate_question_back():
     question = "Which is right? " + "; ".join(f"Contradiction {n}: " + "x" * 120 for n in range(20))
     assert len(question) > 2000
     assert QuestionAnswer(question_id="gate:1", question=question, option="A").question == question
+
+
+def test_the_wording_only_finds_one_gate_question_again():
+    model = OpenQuestionItem(id="q-2", question="Who uses it?", options=["Sales"], field="users")
+    gates = [OpenQuestionItem(id=f"gate:{n}", question="Which goal?", options=["Sales"]) for n in (3, 4)]
+    # A model question keeps its id: once resolved, its click answers no other question.
+    assert match_answers([_answer("q-1", "Who uses it?", "Sales", PITCH)], [model], [], PITCH) == []
+    # Two gate questions with the same wording: the click cannot tell which one it answered.
+    assert match_answers([_answer("gate:1", "Which goal?", "Sales", PITCH)], gates, [], PITCH) == []
+
+
+def test_a_shown_question_is_short_enough_to_be_answered():
+    contradictions = "; ".join(f"Contradiction {n}: " + "x" * 1200 for n in range(20))
+    question = OpenQuestionItem(
+        id="gate:1",
+        question=f"Which is right? {contradictions}",
+        options=["y" * 30_000],
+    )
+    assert len(question.question) <= 2000
+    assert question.question.endswith("…")
+    QuestionAnswer(question_id=question.id, question=question.question, option=question.options[0])

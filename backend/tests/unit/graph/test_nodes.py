@@ -214,13 +214,15 @@ def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
         "user_message": "",
         "typed_text": "",
         "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
-        "session_state": {},
+        # Reopened: the stage waits for an analysed turn to be found ready again.
+        "session_state": {"stage_states": {"stage_0_pitch": {"stage_is_clear_enough": False}}},
         "analysis": analysis.model_dump(mode="json"),
         "markdown": "",
         "validation": {"coverage": {}, "readiness": []},
     })["assistant_output"]
     output = AssistantTurnOutput.model_validate(result)
     assert (output.next_stage, output.current_stage) == (None, Stage.STAGE_0_PITCH)
+    assert not output.stage_clear_enough
 
 
 def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture) -> None:

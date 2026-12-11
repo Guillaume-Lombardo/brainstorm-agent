@@ -768,13 +768,16 @@ optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
 that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
-Answers are matched with the open (not resolved) questions of the current stage by id, then, when the answer
-names its stage, by the wording shown. An answer counts only on the stage it names and with an
+Answers are matched with the open (not resolved) questions of the current stage by id, then, for
+a gate answer (`gate:` id) that names its stage, by the wording shown when exactly one gate
+question has it. An answer counts only on the stage it names and with an
 option its question offers (help options always count); any other answer is dropped and never
 reaches the model. When several answers reach the same question, the last one wins. A turn with
 nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
 leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
-session to the next stage. The question and option wordings sent back are limited to 20,000
+session to the next stage; the stage keeps its last readiness verdict. Questions given help are
+shown first among the three shown. Shown questions and options are cut to 2,000 characters (the
+full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`).

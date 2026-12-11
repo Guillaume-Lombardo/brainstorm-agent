@@ -17,7 +17,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - A turn accepts `answers: [{question_id, question, option}]` next to the typed `content`
   (either may be empty, not both). The service matches each answer with an open question of the
   current stage by id, then by the wording shown, because gate questions get new ids every turn;
-  the wording is only trusted when the answer names the stage it was chosen on. It never parses
+  the wording is only trusted for a gate answer that names the stage it was chosen on, and only
+  when it points at exactly one gate question. It never parses
   the message text again. An answer counts only on that stage, with an option the question
   offers: any other answer is dropped before the model sees it, so a click kept in the queue
   across a stage change confirms nothing on the next stage. One answer per question is kept, the
@@ -28,8 +29,10 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   resolves its question and becomes its clarification. A help request never resolves anything,
   and a turn made only of help requests skips the model's analysis, so nothing in the stage can
   change on it: contradictions and uncertainties are carried over, the contradiction challenge
-  does not run, the turn never moves the session to the next stage nor asks for a review, and
-  pending section comments wait for the next analysed turn.
+  does not run, the stage keeps the readiness verdict of its last analysed turn, the turn never
+  moves the session to the next stage nor asks for a review, and pending section comments wait
+  for the next analysed turn. Questions given help are shown first in the reply and the panel
+  (within the three shown), so the help stays in sight.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with

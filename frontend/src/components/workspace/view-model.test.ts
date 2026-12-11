@@ -140,6 +140,27 @@ describe("currentQuestions", () => {
     expect(currentQuestions(session)).toEqual([open]);
   });
 
+  it("shows first the questions the user asked help for, like the backend", () => {
+    const questions = ["a", "b", "c", "d"].map((id) => questionFixture({ id, question: `${id}?` }));
+    const session = stage2Session();
+    session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
+      "stage_2_user_story_mapping",
+      {
+        open_questions: questions,
+        question_help: [
+          {
+            asked: "d?",
+            question: "d?",
+            options: ["One", "Two"],
+            recommended_option: null,
+            field: null,
+          },
+        ],
+      },
+    );
+    expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
+  });
+
   it("shows the backend selection: at most three, by scope, security, UX, technical", () => {
     const technical = questionFixture({ id: "technical", priority: "technical" });
     const ux = questionFixture({ id: "ux", priority: "ux" });

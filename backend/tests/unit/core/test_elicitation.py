@@ -92,3 +92,11 @@ def test_conditional_required_fields_must_be_clear(fields, partial_name):
     assert not result.stage_is_clear_enough
     assert result.coverage[partial_name] == "partial"
     assert any(item.id == f"field:{partial_name}" and not item.passed for item in result.readiness)
+
+
+def test_questions_the_user_asked_help_for_are_shown_first():
+    questions = [
+        OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", priority=QuestionPriority.SCOPE) for n in range(4)
+    ]
+    # The fourth question got help: it must stay in sight with its suggestions.
+    assert [q.id for q in selected_questions(questions, {"q-3"})] == ["q-3", "q-0", "q-1"]

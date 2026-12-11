@@ -43,6 +43,23 @@ RETIRED_OPTIONS = frozenset({
 })
 
 
+# Longest question or option shown: a click sends it back, within what a turn accepts.
+QUESTION_TEXT_LIMIT = 2000
+
+
+def clipped(text: str, limit: int = QUESTION_TEXT_LIMIT) -> str:
+    """Shorten a text to a limit, marking the cut.
+
+    Args:
+        text (str): Text to bound.
+        limit (int): Maximum length.
+
+    Returns:
+        str: The text, or its start followed by an ellipsis.
+    """
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 class QuestionPriority(StrEnum):
     """Ordered elicitation topics."""
 
@@ -127,12 +144,15 @@ class OpenQuestionItem(BaseModel):
 
     @model_validator(mode="after")
     def drop_retired_options(self) -> OpenQuestionItem:
-        """Remove answer options that are no longer offered from questions saved before.
+        """Remove options no longer offered, and bound the texts a click sends back.
 
         Returns:
-            OpenQuestionItem: Question without the retired options.
+            OpenQuestionItem: Question without the retired options, with bounded texts.
         """
-        self.options = [option for option in self.options if option.strip() not in RETIRED_OPTIONS]
+        self.question = clipped(self.question)
+        self.options = [clipped(option) for option in self.options if option.strip() not in RETIRED_OPTIONS]
+        if self.recommended_option:
+            self.recommended_option = clipped(self.recommended_option)
         if self.recommended_option and self.recommended_option.strip() in RETIRED_OPTIONS:
             self.recommended_option = None
         return self
@@ -148,6 +168,19 @@ class QuestionHelp(BaseModel):
     recommended_option: str | None = None
     # Stage field of the question, which follows it when the model words it differently.
     field: str | None = None
+
+    @model_validator(mode="after")
+    def bound_texts(self) -> QuestionHelp:
+        """Bound what the question shows, as for any open question.
+
+        Returns:
+            QuestionHelp: Help with bounded texts.
+        """
+        self.question = clipped(self.question)
+        self.options = [clipped(option) for option in self.options]
+        if self.recommended_option:
+            self.recommended_option = clipped(self.recommended_option)
+        return self
 
 
 class RiskItem(BaseModel):

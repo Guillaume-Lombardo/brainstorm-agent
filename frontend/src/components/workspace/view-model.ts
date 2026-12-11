@@ -177,7 +177,11 @@ export function currentQuestions(
   answeredIds: readonly string[] = [],
 ): OpenQuestionItem[] {
   const state = stageState(session, session.current_stage);
-  const rank = (question: OpenQuestionItem) => QUESTION_PRIORITIES.indexOf(question.priority);
+  // Questions the user asked help for come first, as in the reply, so the help stays in sight.
+  const helped = new Set((state?.question_help ?? []).map((item) => item.question));
+  const rank = (question: OpenQuestionItem) =>
+    (helped.has(question.question) ? 0 : QUESTION_PRIORITIES.length) +
+    QUESTION_PRIORITIES.indexOf(question.priority);
   return (state?.open_questions ?? [])
     .filter((question) => question.status !== "resolved")
     .filter((question) => !question.id || !answeredIds.includes(question.id))
