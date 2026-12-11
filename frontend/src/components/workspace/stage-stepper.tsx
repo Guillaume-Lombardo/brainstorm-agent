@@ -67,7 +67,8 @@ export function StageStepper({
                 {status !== "validated" && readiness.length > 0 ? (
                   <span
                     className="text-xs font-normal text-muted-foreground tabular-nums"
-                    aria-label={`${t.stageDetails.readiness} ${passed}/${readiness.length}`}
+                    aria-label={t.stageDetails.checks(passed, readiness.length)}
+                    title={t.stageDetails.checks(passed, readiness.length)}
                   >
                     {passed}/{readiness.length}
                   </span>

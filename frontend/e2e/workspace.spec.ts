@@ -23,12 +23,12 @@ async function signIn(page: Page, email: string) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Sessions" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
 }
 
 async function createSession(page: Page, title: string): Promise<string> {
   await page
-    .getByRole("button", { name: /New session|Start your first session/ })
+    .getByRole("button", { name: /New session|Start a session/ })
     .first()
     .click();
   await page.getByLabel("Title").fill(title);
@@ -120,7 +120,7 @@ test("login, new session, streamed turn, updated document, review and approval",
   await expect(details.locator('[data-field="pitch_summary"]')).toContainText("clear");
 
   // A complete pitch requires human validation: input pauses until the review.
-  await expect(page.getByText("Pitch: to review")).toBeVisible();
+  await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
   await expect(page.getByPlaceholder("Review the stage to continue.")).toBeVisible();
   await expect(page.getByLabel("Message")).toBeDisabled();
   await expect(page.getByTestId("stage-document")).toContainText("weekly meal planner");
@@ -198,7 +198,7 @@ test("a stage whose opening failed can be started by hand, once", async ({ page 
     }),
   );
   await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText("The assistant failed")).toBeVisible();
+  await expect(page.getByText("The assistant did not answer")).toBeVisible();
   await page.unroute(openings);
 
   // Nothing restarts by itself on a reload; the marker and the button stay.
@@ -226,7 +226,7 @@ test("model failure, rate limit and expired session are explained", async ({ pag
     }),
   );
   await send(page, "pitch: anything");
-  await expect(page.getByText("The assistant failed")).toBeVisible();
+  await expect(page.getByText("The assistant did not answer")).toBeVisible();
   await expect(page.getByLabel("Message")).toHaveValue("pitch: anything");
   await page.screenshot({ path: `${SCREENSHOTS}/05-llm-error.png` });
 
@@ -496,23 +496,26 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   await (await turn).text();
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
 
-  // The reply is rendered Markdown: list items and emphasis, no literal asterisks.
+  // The reply is rendered Markdown: one bold item per question, no literal asterisks, and
+  // no options written out: they are buttons below it.
   const reply = page.locator('[data-role="assistant"]').last();
   await expect(reply.locator("li")).toHaveCount(3);
-  await expect(reply.locator("em").first()).toHaveText("(recommandé)");
+  await expect(reply.locator("strong")).toHaveCount(3);
   await expect(reply).not.toContainText("*");
+  await expect(reply).not.toContainText("recommandé");
   await page.screenshot({ path: `${SCREENSHOTS}/06-markdown-reply.png` });
 
-  // Questions are phrased in the session language, with options and a recommendation.
-  await page.getByRole("tab", { name: /Questions/ }).click();
-  // The tab being left stays mounted while it exits: name the panel.
-  const panel = page.getByRole("tabpanel", { name: /Questions/ });
+  // Questions are phrased in the session language, with options and a recommendation, in
+  // the conversation itself.
+  const panel = page
+    .getByRole("region", { name: "Conversation" })
+    .getByRole("region", { name: "Questions to answer" });
   await expect(panel.getByRole("listitem")).toHaveCount(3);
   await expect(panel).toContainText("Quels points de l'idée sont déjà clairs et arrêtés ?");
   await expect(panel).not.toContainText("Please clarify");
   await expect(panel).not.toContainText("scope");
-  await expect(panel).toContainText("Blocking");
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(3);
+  await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 });
 
@@ -524,8 +527,7 @@ test("questions are answered while a turn runs and leave together in the next on
   const pitch = page.waitForResponse((response) => response.url().endsWith("/turns"));
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await pitch).text();
-  await page.getByRole("tab", { name: /Questions/ }).click();
-  const panel = page.getByRole("tabpanel", { name: /Questions/ });
+  const panel = page.getByRole("region", { name: "Questions to answer" });
   await expect(panel.getByRole("listitem")).toHaveCount(3);
 
   // Hold the next turn open, as a slow model would.
@@ -549,10 +551,11 @@ test("questions are answered while a turn runs and leave together in the next on
     return text;
   };
   const first = await answer();
-  await expect(panel).toContainText("your answers will leave together");
+  await expect(panel).toContainText("sent together when it ends");
   const second = await answer();
   const third = await answer();
-  await expect(panel).toContainText("No other question until the analysis ends.");
+  // Every question is answered: nothing is left to choose from.
+  await expect(panel).toHaveCount(0);
   await page.getByLabel("Message").fill("Une précision de plus");
   await page.getByRole("button", { name: "Queue", exact: true }).click();
   const queue = page.getByRole("region", { name: "Waiting answers" });
@@ -687,7 +690,7 @@ test("the interface switches language in place and remembers it", async ({ page 
   await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
 });
 
-test("on a phone the questions and the send button stay within reach", async ({ page }) => {
+test("on a phone one panel shows at a time and the composer stays in view", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await signIn(page, "layout@example.com");
   await createSession(page, `Phone ${Date.now()}`);
@@ -695,20 +698,22 @@ test("on a phone the questions and the send button stay within reach", async ({ 
   await send(page, Array.from({ length: 60 }, (_, line) => `Idea line ${line + 1}`).join("\n"));
   await (await turn).text();
 
+  // The page itself never scrolls: the conversation does, above a composer pinned in view.
   await page.getByLabel("Message").fill("Line\n".repeat(40));
   const button = page.getByRole("button", { name: "Send", exact: true });
-  await button.scrollIntoViewIfNeeded();
   await expect(button).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 
-  await page
-    .getByRole("navigation", { name: "Panels" })
-    .getByRole("link", { name: /Questions/ })
-    .click();
-  await expect(page.getByRole("tab", { name: /Questions/ })).toBeInViewport();
-  await expect(page.getByRole("tab", { name: /Questions/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  const panels = page.getByRole("tablist", { name: "Panels" });
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await panels.getByRole("tab", { name: "Document" }).click();
+  await expect(conversation).toBeHidden();
+  await expect(page.getByTestId("stage-document")).toBeInViewport();
+  await panels.getByRole("tab", { name: "Stages" }).click();
+  await expect(page.getByTestId("stage-details")).toBeInViewport();
+  await panels.getByRole("tab", { name: "Chat" }).click();
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `${SCREENSHOTS}/11-phone.png` });
 });
 
 test("a French browser gets the French interface by default", async ({ browser }) => {

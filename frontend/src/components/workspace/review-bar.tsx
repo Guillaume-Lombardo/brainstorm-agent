@@ -42,8 +42,9 @@ export function ReviewBar({
   return (
     <div
       className={cn(
-        "mx-3 mb-3 flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2",
-        pendingReview ? "border-primary bg-accent" : "bg-card",
+        // A band across the workspace, above its panes; a pending review tints it.
+        "flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2",
+        pendingReview ? "bg-accent" : "bg-card",
       )}
       role="region"
       aria-label={t.review.region}

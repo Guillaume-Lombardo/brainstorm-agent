@@ -201,6 +201,45 @@ describe("ChatPanel", () => {
     expect(screen.getByText("Try again in 5 s.")).toBeInTheDocument();
   });
 
+  it("offers to send the restored message again after a failed turn", async () => {
+    const onSend = vi.fn();
+    render(
+      <Harness
+        onSend={onSend}
+        error={{ code: "llm_error", message: "The language model failed." }}
+      />,
+    );
+    // Nothing to send yet: no retry.
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "My pitch");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onSend).toHaveBeenCalledWith("My pitch");
+  });
+
+  it("shows the answer options it is given after the messages", () => {
+    render(
+      <ChatPanel
+        messages={[message("assistant", "Who is it for?")]}
+        stage="stage_0_pitch"
+        streaming={null}
+        error={null}
+        blockedReason={null}
+        pending={false}
+        running={false}
+        queue={[]}
+        draft=""
+        onDraftChange={vi.fn()}
+        onSend={vi.fn()}
+        onSendQueue={vi.fn()}
+        onRemoveQueued={vi.fn()}
+        questions={<p>Options here</p>}
+      />,
+    );
+    const reply = screen.getByText("Who is it for?");
+    const options = screen.getByText("Options here");
+    expect(reply.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("renders assistant Markdown without interpreting raw HTML", () => {
     const { container } = render(
       <Harness

@@ -14,8 +14,10 @@ describe("OpenQuestions", () => {
     const question = questionFixture();
     const onAnswer = vi.fn();
     render(<OpenQuestions questions={[question]} disabled={false} onAnswer={onAnswer} />);
-    expect(screen.getByText("Blocking")).toBeInTheDocument();
-    expect(screen.getByText("It changes the data model.")).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Questions to answer" });
+    expect(region).toHaveTextContent(question.question);
+    // The reply above explains the question: the options do not repeat it.
+    expect(screen.queryByText("It changes the data model.")).not.toBeInTheDocument();
     const recommended = screen.getByRole("button", { name: /^Yes.*recommended/ });
     expect(recommended).toHaveAttribute("data-recommended", "true");
     expect(screen.getByRole("button", { name: "No" })).not.toHaveAttribute("data-recommended");
@@ -34,7 +36,7 @@ describe("OpenQuestions", () => {
         />
       </PreferencesProvider>,
     );
-    expect(screen.getByText("Bloquante")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Questions à traiter" })).toBeInTheDocument();
     expect(screen.queryByText("scope")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Yes.*recommandé/ })).toHaveAttribute(
       "data-recommended",
@@ -52,11 +54,11 @@ describe("OpenQuestions", () => {
         onAnswer={onAnswer}
       />,
     );
-    expect(screen.getByText(/your answers will leave together/)).toBeInTheDocument();
+    expect(screen.getByText(/sent together when it ends/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "No" }));
     expect(onAnswer).toHaveBeenCalledOnce();
     rerender(<OpenQuestions questions={[]} disabled={false} queueing onAnswer={onAnswer} />);
-    expect(screen.getByText(/No other question/)).toBeInTheDocument();
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 
   it("disables answers while an action or review is pending", () => {
@@ -79,8 +81,14 @@ describe("OpenQuestions", () => {
     expect(button).not.toHaveClass("whitespace-nowrap");
   });
 
-  it("shows an empty state", () => {
-    render(<OpenQuestions questions={[]} disabled={false} onAnswer={vi.fn()} />);
-    expect(screen.getByText("No open question.")).toBeInTheDocument();
+  it("shows nothing without a question to answer by choice", () => {
+    render(
+      <OpenQuestions
+        questions={[questionFixture({ options: [], recommended_option: null })]}
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 });

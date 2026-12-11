@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { useMessages } from "@/components/preferences/provider";
 import { ApiError } from "@/lib/api/errors";
@@ -46,21 +47,36 @@ export function describeError(error: unknown, messages: Messages = MESSAGES.en):
   }
 }
 
-export function ErrorState({ error, className }: { error: unknown; className?: string }) {
+export function ErrorState({
+  error,
+  className,
+  action,
+}: {
+  error: unknown;
+  className?: string;
+  /** A way out next to the explanation, such as a retry button. */
+  action?: ReactNode;
+}) {
   const messages = useMessages();
   const { title, description, signIn } = describeError(error, messages);
   return (
     <div
       role="alert"
-      className={cn("rounded-md bg-destructive-soft px-3 py-2 text-[13px]", className)}
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-destructive-soft px-3 py-2 text-[13px]",
+        className,
+      )}
     >
-      <p className="font-semibold text-destructive">{title}</p>
-      <p>{description}</p>
-      {signIn ? (
-        <Link className="font-semibold text-primary underline" href="/login">
-          {messages.errors.signIn}
-        </Link>
-      ) : null}
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold text-destructive">{title}</p>
+        <p>{description}</p>
+        {signIn ? (
+          <Link className="font-semibold text-primary underline" href="/login">
+            {messages.errors.signIn}
+          </Link>
+        ) : null}
+      </div>
+      {action}
     </div>
   );
 }

@@ -42,7 +42,7 @@ def test_fake_llm_asks_missing_fields_in_the_user_language() -> None:
     assert users.question.startswith("Qui ")
 
 
-def test_fake_reply_lists_selected_questions_as_markdown() -> None:
+def test_fake_reply_lists_selected_questions_without_their_options() -> None:
     analysis = AssistantAnalysis(
         stage=Stage.STAGE_0_PITCH,
         summary="",
@@ -62,4 +62,4 @@ def test_fake_reply_lists_selected_questions_as_markdown() -> None:
             user_message="Je veux un outil.",
         ),
     )
-    assert reply == "Encore quelques points.\n\n- **Pour qui ?** Familles *(recommandé)* / Écoles"
+    assert reply == "Encore quelques points.\n\n- **Pour qui ?**"

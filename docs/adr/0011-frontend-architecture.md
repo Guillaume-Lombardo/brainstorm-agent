@@ -63,10 +63,11 @@ ends a stream that stays silent for 60 seconds (four backend keepalives) with a 
 session after `turn.completed`. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
 
-**Queued answers.** The composer and the questions panel stay usable while a turn runs. What is
-sent then joins a queue, in browser memory only, and goes as one message when the turn completes,
-so several answers cost one turn. Answered questions leave the panel to the next retained ones,
-never more than three at a time. The queue stays for the user to send or remove when the turn
+**Queued answers.** The composer and the answer options stay usable while a turn runs. The
+options of the retained questions are buttons under the last assistant message; the reply itself
+asks the questions without listing them. What is sent then joins a queue, in browser memory only,
+and goes as one message when the turn completes, so several answers cost one turn. Answered
+questions leave to the next retained ones, never more than three at a time. The queue stays for the user to send or remove when the turn
 fails, a review is pending or the stage changed: an answer never moves to another stage on its own,
 and later turns do not send it either. A message whose stream was cut comes back to the composer
 when the stored conversation does not hold it.

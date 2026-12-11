@@ -88,12 +88,18 @@ export function readableDocument(markdown: string): { body: string; record: stri
   return { body: joinFilled(body), record: joinFilled(record) };
 }
 
-function joinFilled(parts: { level: number; lines: string[] }[]): string {
+/** Parts whose only content says they are empty. */
+const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
+
+function joinFilled(parts: { heading: string; level: number; lines: string[] }[]): string {
   return parts
-    .filter(
-      ({ level, lines }, index) =>
-        (parts[index + 1]?.level ?? 0) > level || lines.slice(level ? 1 : 0).some((l) => l.trim()),
-    )
+    .filter(({ heading, level, lines }, index) => {
+      const content = lines.slice(level ? 1 : 0).filter((line) => line.trim());
+      const empty =
+        content.length === 0 ||
+        (EMPTY_WHEN_NONE.has(heading) && content.every((line) => line.trim() === "- None."));
+      return (parts[index + 1]?.level ?? 0) > level || !empty;
+    })
     .flatMap(({ lines }) => lines)
     .join("\n");
 }
@@ -132,6 +138,10 @@ function checkText(message: string, messages: Messages): string {
 
 /** A list item of the assessment parts, in the interface language. */
 function assessmentText(section: string, text: string, messages: Messages): string {
+  if (section === "Open Questions and Uncertainties") {
+    const missing = /^Required field `(\w+)` is still missing\.$/.exec(text);
+    return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;
+  }
   if (section === "Stage Fields") {
     return text.replace(/^\w+(?=: )/, (name) => fieldLabel(name, messages));
   }

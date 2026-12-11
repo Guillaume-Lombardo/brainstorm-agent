@@ -51,11 +51,13 @@ interface CollapsibleColumnProps {
   panelId: string;
   /** State, widths and actions from `useSideColumns`. */
   layout: ColumnLayout;
+  /** Extra classes of the column, such as its background or when it hides. */
+  className?: string;
   children: ReactNode;
 }
 
 /**
- * Workspace side column, a bordered panel that collapses to a narrow rail and resizes on large screens.
+ * Workspace side column, a pane divided from the conversation by a hairline, that collapses to a narrow rail and resizes on large screens.
  *
  * The column width animates while the content keeps its open width and fades out, so text
  * never re-wraps during the motion. A window-splitter handle on the inner edge resizes the
@@ -74,6 +76,7 @@ export function CollapsibleColumn({
   name,
   panelId,
   layout,
+  className,
   children,
 }: CollapsibleColumnProps) {
   const { collapsed, width, minWidth, maxWidth } = layout;
@@ -182,13 +185,14 @@ export function CollapsibleColumn({
       data-side={side}
       style={{ "--open-width": `${width}px` } as CSSProperties}
       className={cn(
-        // Half of each gap between panels belongs to the column: the handle sits in its middle.
-        "relative flex min-h-0 flex-col px-3 pb-3",
-        side === "left" ? "lg:pr-1.5" : "lg:pl-1.5",
+        // The panes touch: a hairline on the inner side divides them, the handle sits on it.
+        "relative flex min-h-0 flex-col bg-card",
+        side === "left" ? "lg:border-r" : "lg:border-l",
         // Collapse, expand, key steps and resets animate; drags and refits to the window do not.
         layout.animate &&
           "lg:motion-safe:transition-[width] lg:motion-safe:duration-300 lg:motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)]",
         collapsed ? "lg:w-12" : "lg:w-(--open-width)",
+        className,
       )}
     >
       <Button
@@ -244,21 +248,15 @@ export function CollapsibleColumn({
         </div>
       )}
       {/* Clips the content while the column is narrower than it. */}
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card",
-          collapsed && "lg:border-transparent lg:bg-transparent",
-        )}
-      >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           id={panelId}
           // A collapsed panel leaves the tab order and the accessibility tree at once, even
           // while it fades out.
           inert={collapsed && largeScreen}
           className={cn(
-            // The content keeps the open width, less the gutters and borders, while the column
-            // animates.
-            "flex min-h-0 flex-1 flex-col lg:w-[calc(var(--open-width)-20px)]",
+            // The content keeps the open width, less the hairline, while the column animates.
+            "flex min-h-0 flex-1 flex-col lg:w-[calc(var(--open-width)-1px)]",
             // It fades out fast on collapse, and back in once the column is mostly open. Only
             // opacity moves: `inert` above hides it from keyboard and assistive tech at once,
             // whereas a `visibility` transition would be inherited by children that animate

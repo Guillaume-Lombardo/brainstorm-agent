@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDownIcon, MessageSquarePlusIcon } from "lucide-react";
+import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
@@ -25,7 +25,7 @@ import {
   translateDocument,
 } from "./markdown-sections";
 
-type Loaded = { key: string; versions: StepDocument[] } | { key: string; error: unknown };
+type Loaded = ({ versions: StepDocument[] } | { error: unknown }) & { key: string; stage: Stage };
 
 /** Versioned stage document with diff view and section comments. */
 export function DocumentPanel({
@@ -40,7 +40,7 @@ export function DocumentPanel({
   sessionId: string;
   stage: Stage;
   revision: number;
-  /** The questions panel shows the questions of this stage. */
+  /** The conversation offers the answer options of this stage's questions. */
   asked: boolean;
   comments: SectionComment[];
   /** Comments are disabled (turn or action in progress, archived session). */
@@ -58,14 +58,21 @@ export function DocumentPanel({
     let active = true;
     api
       .listDocuments(sessionId, stage)
-      .then((versions) => active && setLoaded({ key, versions }))
-      .catch((error: unknown) => active && setLoaded({ key, error }));
+      .then((versions) => active && setLoaded({ key, stage, versions }))
+      .catch((error: unknown) => active && setLoaded({ key, stage, error }));
     return () => {
       active = false;
     };
   }, [sessionId, stage, key]);
 
-  if (!loaded || loaded.key !== key) {
+  // A newer revision of the same stage keeps the shown document until it arrives.
+  const shown =
+    loaded && (loaded.key === key || (loaded.stage === stage && !("error" in loaded)))
+      ? loaded
+      : null;
+  const updating = shown !== null && shown.key !== key;
+
+  if (!shown) {
     return (
       <div className="flex flex-col gap-2 p-4" aria-label={t.loading}>
         <Skeleton className="h-6 w-1/2" />
@@ -73,14 +80,17 @@ export function DocumentPanel({
       </div>
     );
   }
-  if ("error" in loaded) {
-    return <ErrorState error={loaded.error} className="m-4" />;
+  if ("error" in shown) {
+    return <ErrorState error={shown.error} className="m-4" />;
   }
-  const { versions } = loaded;
-  if (versions.length === 0) {
+  const { versions } = shown;
+  if (versions.length === 0 && !updating) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
-  const latest = versions.at(-1)!;
+  const latest = versions.at(-1);
+  if (!latest) {
+    return <Updating />;
+  }
   const selectedVersion =
     selection?.key === key
       ? (versions.find((version) => version.version === selection.version) ?? latest)
@@ -125,6 +135,7 @@ export function DocumentPanel({
             {t.compare(previous.version)}
           </Button>
         ) : null}
+        {updating ? <Updating /> : null}
       </div>
       {showDiff && previous ? (
         <BackendDiff
@@ -172,6 +183,17 @@ export function DocumentPanel({
   );
 }
 
+/** The document is being refetched after a turn or an action. */
+function Updating() {
+  const t = useMessages().document;
+  return (
+    <p className="flex items-center gap-1.5 p-1 text-xs text-muted-foreground" role="status">
+      <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
+      {t.updating}
+    </p>
+  );
+}
+
 function DocumentSection({
   heading,
   markdown,
@@ -182,7 +204,7 @@ function DocumentSection({
 }: {
   heading: string | null;
   markdown: string;
-  /** The questions panel shows the options of these questions. */
+  /** The conversation shows the options of these questions. */
   hideOptions: boolean;
   comments: SectionComment[];
   readOnly: boolean;

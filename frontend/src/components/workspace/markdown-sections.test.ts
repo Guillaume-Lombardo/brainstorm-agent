@@ -114,6 +114,29 @@ describe("readableDocument", () => {
     expect(record).toContain("- Stage clear enough: no");
   });
 
+  it("drops a list of open questions that only says there is none", () => {
+    const markdown = [
+      "# Open Questions and Uncertainties",
+      "",
+      "- budget handling",
+      "",
+      "## Open Questions",
+      "",
+      "- None.",
+      "",
+      "# Stage Deliverable",
+      "",
+      "### Facts",
+      "",
+      "- None.",
+    ].join("\n");
+    const { body } = readableDocument(markdown);
+    expect(body).not.toContain("## Open Questions");
+    expect(body).toContain("- budget handling");
+    // Elsewhere, "None." is what the section has to say.
+    expect(body).toContain("### Facts\n\n- None.");
+  });
+
   it("leaves code blocks as they are", () => {
     const code = "# A\n\n```sh\n# Questions to Continue\n## Facts\n- None.\n```";
     expect(readableDocument(code)).toEqual({ body: code, record: "" });
@@ -148,6 +171,16 @@ describe("translateDocument", () => {
     expect(translateDocument(said, MESSAGES.fr, { hideOptions: true })).toBe(
       said.replace("Facts", "Faits").replace("Open Questions", "Questions ouvertes"),
     );
+  });
+
+  it("names a missing field by its label", () => {
+    const missing =
+      "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";
+    expect(translateDocument(missing, MESSAGES.en)).toContain("- Still missing: What is clear");
+    expect(translateDocument(missing, MESSAGES.fr)).toContain(
+      "- Encore manquant\u00a0: Points clairs",
+    );
+    expect(translateDocument(missing, MESSAGES.fr)).toContain("Keep `toString` and `not_a_field`.");
   });
 
   it("translates the delivery plan", () => {

@@ -13,7 +13,7 @@ describe("describeError", () => {
     [new ApiError(409, "conflict", "Stage is not active."), "Not possible right now"],
     [new ApiError(503, "backend_unavailable", "x"), "Service unavailable"],
     [new ApiError(429, "rate_limited", "x", 30), "Too many requests"],
-    [new ApiError(502, "llm_error", "Model failed"), "The assistant failed"],
+    [new ApiError(502, "llm_error", "Model failed"), "The assistant did not answer"],
   ])("maps %o to %s", (error, title) => {
     expect(describeError(error).title).toBe(title);
   });

@@ -1,7 +1,22 @@
 "use client";
 
-import { ListPlusIcon, LoaderCircleIcon, PlayIcon, SendIcon, XIcon } from "lucide-react";
-import { Fragment, memo, useEffect, useRef, type ChangeEvent, type KeyboardEvent } from "react";
+import {
+  ListPlusIcon,
+  LoaderCircleIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  SendIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useRef,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -38,6 +53,7 @@ export function ChatPanel({
   onSendQueue,
   onRemoveQueued,
   onStart = null,
+  questions = null,
 }: {
   messages: ChatMessage[];
   /** Current stage of the session. */
@@ -58,6 +74,8 @@ export function ChatPanel({
   onRemoveQueued: (id: string) => void;
   /** Lets the assistant start the current stage, when it did not yet. */
   onStart?: (() => void) | null;
+  /** Answer options of the open questions, shown under the reply that asks them. */
+  questions?: ReactNode;
 }) {
   const t = useMessages().chat;
   const logRef = useRef<HTMLDivElement>(null);
@@ -158,10 +176,9 @@ export function ChatPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* On phones the log leaves room for the header, the panel links and the composer. */}
       <div
         ref={logRef}
-        className="flex h-[calc(100dvh-17rem)] min-h-60 flex-col gap-3 overflow-y-auto px-5 py-4 lg:h-auto lg:min-h-0 lg:flex-1"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
         aria-live="polite"
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
@@ -188,6 +205,8 @@ export function ChatPanel({
             </Fragment>
           );
         })}
+        {/* While a turn runs, the remaining questions can still be answered: they queue. */}
+        {questions}
         {/* A reply still streaming belongs to the stage it answers, unless it opens the new one. */}
         {streaming?.opening ? stageChange : null}
         {streaming ? (
@@ -210,7 +229,20 @@ export function ChatPanel({
         ) : null}
       </div>
       <div className="flex flex-col gap-2 border-t p-3">
-        {error ? <ErrorState error={failureToError(error)} /> : null}
+        {error ? (
+          <ErrorState
+            error={failureToError(error)}
+            action={
+              // A failed turn gives its message back to the composer: send it again from here.
+              canSend && !running ? (
+                <Button type="button" size="sm" variant="outline" onClick={submit}>
+                  <RotateCcwIcon />
+                  {t.retry}
+                </Button>
+              ) : null
+            }
+          />
+        ) : null}
         {queue.length > 0 ? (
           <section
             aria-label={t.waiting}
@@ -279,6 +311,7 @@ export function ChatPanel({
           <Button
             type="submit"
             size="icon"
+            className="pointer-coarse:size-10"
             disabled={!canSend}
             aria-label={running ? t.queue : t.send}
             title={running ? t.queueHint : undefined}

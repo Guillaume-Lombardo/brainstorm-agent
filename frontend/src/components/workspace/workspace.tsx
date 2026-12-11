@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/app-header";
+import { BrandMark } from "@/components/brand";
 import { ErrorState } from "@/components/error-state";
 import { useMessages } from "@/components/preferences/provider";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api/client";
+import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
   type ReviewAction,
@@ -38,9 +40,10 @@ import { answerMessage, canOpen, currentQuestions, lastUserTurnId } from "./view
 type TurnInput = { message: string; stage: Stage } | { opening: Stage };
 
 /** Tabs of the document column. */
-const TABS = ["document", "questions", "delivery"] as const;
-const PANEL_LINK =
-  "flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-[13px] text-muted-foreground hover:text-foreground";
+const TABS = ["document", "delivery"] as const;
+/** Panels of the workspace; small screens show one at a time. */
+const VIEWS = ["conversation", "stages", "document"] as const;
+type View = (typeof VIEWS)[number];
 
 type Loaded =
   { sessionId: string; snapshot: SessionSnapshot } | { sessionId: string; error: unknown };
@@ -93,7 +96,11 @@ function WorkspaceHeader({ title, children }: { title?: string; children?: React
   return (
     <AppHeader>
       <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-0">
-        <Link href="/sessions" className="shrink-0 text-muted-foreground hover:text-foreground">
+        <Link
+          href="/sessions"
+          className="flex shrink-0 items-center gap-2 text-muted-foreground hover:text-foreground"
+        >
+          <BrandMark className="size-5" />
           {t.title}
         </Link>
         {title ? (
@@ -127,6 +134,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
+  const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const [acting, setActing] = useState(false);
@@ -252,6 +260,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   function sendMessage(message: string, questionId?: string) {
+    setView("conversation");
     if (runningRef.current) {
       add({ content: message, questionId });
       return;
@@ -320,8 +329,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
   }
 
+  /** On small screens, only the chosen panel shows; side by side, all do. */
+  const shownOn = (panel: View) => (view === panel ? undefined : "max-lg:hidden");
+
   return (
-    <>
+    // The workspace fills the screen: each panel scrolls on its own and the composer stays put.
+    <div className="flex h-dvh min-h-0 flex-col">
       <WorkspaceHeader title={session.title}>
         {archived ? <Badge>{t.workspace.archived}</Badge> : null}
         <ExportMenu sessionId={sessionId} />
@@ -340,25 +353,36 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           <ErrorState error={actionError} />
         </div>
       ) : null}
-      {/* The panels stack below the conversation on small screens. */}
-      <nav aria-label={t.workspace.panels} className="flex gap-1 px-2 pb-2 lg:hidden">
-        <a href="#stages-panel" className={PANEL_LINK}>
-          {t.workspace.stagesPanel}
-        </a>
-        {TABS.map((id) => (
-          <a key={id} href="#document-panel" className={PANEL_LINK} onClick={() => setTab(id)}>
-            {t.workspace.tabs[id]}
-            {id === "questions" && questions.length > 0 ? (
-              <Badge variant="accent">{questions.length}</Badge>
-            ) : null}
-          </a>
+      <div
+        role="tablist"
+        aria-label={t.workspace.panels}
+        className="mx-3 mb-2 grid shrink-0 grid-cols-3 gap-0.5 rounded-md bg-muted p-0.5 lg:hidden"
+      >
+        {VIEWS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            aria-controls={`${id}-panel`}
+            onClick={() => setView(id)}
+            className="h-9 cursor-pointer rounded-sm text-[13px] text-muted-foreground aria-selected:bg-card aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs"
+          >
+            {t.workspace.views[id]}
+          </button>
         ))}
-      </nav>
+      </div>
       <div
         ref={gridRef}
-        className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:grid-rows-[minmax(0,1fr)]"
+        className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] border-t lg:grid-cols-[auto_minmax(0,1fr)_auto]"
       >
-        <CollapsibleColumn side="left" name="stages" panelId="stages-panel" layout={stagesColumn}>
+        <CollapsibleColumn
+          side="left"
+          name="stages"
+          panelId="stages-panel"
+          layout={stagesColumn}
+          className={cn("bg-background", shownOn("stages"))}
+        >
           <p
             aria-hidden
             className="flex h-10 shrink-0 items-center px-3 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
@@ -384,44 +408,52 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           </div>
         </CollapsibleColumn>
         <section
-          className="order-first flex min-h-0 flex-col px-3 pb-3 lg:order-none lg:px-1.5"
+          id="conversation-panel"
+          className={cn("flex min-h-0 flex-col overflow-hidden bg-card", shownOn("conversation"))}
           aria-label={t.workspace.conversation}
         >
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card">
-            <ResearchPanel
-              sessionId={sessionId}
-              available={session.current_stage !== "stage_0_pitch"}
-              disabled={busy || archived}
-              onChanged={async () => {
-                await refresh();
-              }}
-            />
-            <ChatPanel
-              messages={state.messages}
-              stage={session.current_stage}
-              streaming={state.streaming}
-              error={state.turnError}
-              blockedReason={blockedReason}
-              pending={acting}
-              running={running}
-              queue={queue}
-              draft={state.draft}
-              onDraftChange={(draft) => dispatch({ type: "draft.changed", draft })}
-              onSend={(message) => {
-                dispatch({ type: "draft.changed", draft: "" });
-                sendMessage(message);
-              }}
-              onSendQueue={sendQueue}
-              onStart={canOpen(session) ? () => openStage(session) : null}
-              onRemoveQueued={remove}
-            />
-          </div>
+          <ResearchPanel
+            sessionId={sessionId}
+            available={session.current_stage !== "stage_0_pitch"}
+            disabled={busy || archived}
+            onChanged={async () => {
+              await refresh();
+            }}
+          />
+          <ChatPanel
+            messages={state.messages}
+            stage={session.current_stage}
+            streaming={state.streaming}
+            error={state.turnError}
+            blockedReason={blockedReason}
+            pending={acting}
+            running={running}
+            queue={queue}
+            draft={state.draft}
+            onDraftChange={(draft) => dispatch({ type: "draft.changed", draft })}
+            onSend={(message) => {
+              dispatch({ type: "draft.changed", draft: "" });
+              sendMessage(message);
+            }}
+            onSendQueue={sendQueue}
+            onStart={canOpen(session) ? () => openStage(session) : null}
+            onRemoveQueued={remove}
+            questions={
+              <OpenQuestions
+                questions={questions}
+                disabled={acting || blockedReason !== null}
+                queueing={running}
+                onAnswer={answer}
+              />
+            }
+          />
         </section>
         <CollapsibleColumn
           side="right"
           name="document"
           panelId="document-panel"
           layout={documentColumn}
+          className={shownOn("document")}
         >
           {/* Only the tab content scrolls: the tab row stays clear of the collapse toggle. */}
           <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1">
@@ -429,9 +461,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
               {TABS.map((id) => (
                 <TabsTrigger key={id} value={id}>
                   {t.workspace.tabs[id]}
-                  {id === "questions" && questions.length > 0 ? (
-                    <Badge variant="accent">{questions.length}</Badge>
-                  ) : null}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -448,20 +477,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 }
               />
             </TabsContent>
-            <TabsContent value="questions" className="min-h-0 overflow-y-auto">
-              <OpenQuestions
-                questions={questions}
-                disabled={acting || blockedReason !== null}
-                queueing={running}
-                onAnswer={answer}
-              />
-            </TabsContent>
             <TabsContent value="delivery" className="min-h-0 overflow-y-auto">
               <DeliveryView session={session} revision={state.documentRevision} />
             </TabsContent>
           </Tabs>
         </CollapsibleColumn>
       </div>
-    </>
+    </div>
   );
 }

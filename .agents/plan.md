@@ -380,3 +380,16 @@ Validated scope: reproduce the deployed expense-sharing journey; correct the Que
 English chrome and exposed internal priority codes without changing question content or gates.
 Add a failing regression test first, verify the frontend, run the requested review loop, and open
 an unmerged ready PR. Report ambiguous model behavior separately; do not change production.
+
+### Lot 16: UX review follow-up
+
+Validated scope: the three most profitable changes of the UX and generic-look review. No change to
+gates, stages or the API contract; the reply no longer lists answer options.
+ADR impact: ADR 0011 updated.
+
+- [x] Human labels for every field, document values written as text, plainer English copy, a
+      "Try again" button on errors.
+- [x] Answer options as buttons under the assistant reply instead of a Questions tab; the document
+      stays shown while a newer version loads.
+- [x] One panel at a time on phones with the composer in view, flush panes on desktop, brand mark
+      and tagline on sign-in and on the empty sessions list.
