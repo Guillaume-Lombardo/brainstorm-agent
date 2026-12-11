@@ -293,12 +293,16 @@ def answer_to(question: str, text: str) -> str:
     Returns:
         str: The answer under that question, or the whole text when it does not repeat it.
     """
-    text = text.strip()
-    asked = question.strip()
-    if text.startswith(asked + "\n"):
-        rest = text[len(asked) + 1 :]
-    elif f"\n\n{asked}\n" in text:
-        rest = text.split(f"\n\n{asked}\n", 1)[1]
+
+    def lines(value: str) -> str:
+        return "\n".join(line.rstrip() for line in value.strip().splitlines())
+
+    sent = lines(text)
+    asked = lines(question)
+    if sent.startswith(asked + "\n"):
+        rest = sent[len(asked) + 1 :]
+    elif f"\n\n{asked}\n" in sent:
+        rest = sent.split(f"\n\n{asked}\n", 1)[1]
     else:
         return text
     return rest.split("\n\n", 1)[0].strip() or text
@@ -343,13 +347,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     ]
     if previous is None:
         return _drop_repeated_statements(patch, set())
-    # Items the turn changed by their known id; a known text under a new id is only a repeat.
-    updated = {
-        item.id
-        for collection in ("facts", "assumptions", "decisions")
-        for item in getattr(patch, collection)
-        if item.id in {known.id for known in getattr(previous, collection)}
-    }
+    # Items the turn changed under their known id; a known text under a new id, or an item
+    # repeated as it was, is only a repeat.
+    updated: set[str] = set()
+    for collection in ("facts", "assumptions", "decisions"):
+        known = {item.id: item for item in getattr(previous, collection)}
+        updated |= {
+            item.id for item in getattr(patch, collection) if item.id in known and item != known[item.id]
+        }
     patch.clarifications = [*previous.clarifications, *patch.clarifications]
     fields = previous.extracted_fields.model_dump(exclude_none=True)
     updates = patch.extracted_fields.model_dump(exclude_none=True)

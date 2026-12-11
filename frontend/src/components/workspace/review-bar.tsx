@@ -40,6 +40,13 @@ export function ReviewBar({
   const [noteReview, setNoteReview] = useState<PendingHumanReview | null>(null);
   const [note, setNote] = useState("");
   const pendingReview = session.pending_human_review ?? null;
+
+  function openNote(review: PendingHumanReview, action: NoteAction) {
+    // A note kept after a refused decision belongs to its stage, not to the next one.
+    if (noteReview?.from_stage !== review.from_stage) setNote("");
+    setNoteReview(review);
+    setNoteAction(action);
+  }
   const reopenable = canReopen(session, selected);
 
   if (!pendingReview && !reopenable) {
@@ -78,8 +85,7 @@ export function ReviewBar({
             variant="outline"
             disabled={disabled}
             onClick={() => {
-              setNoteReview(pendingReview);
-              setNoteAction("request_changes");
+              openNote(pendingReview, "request_changes");
             }}
           >
             {t.review.requestChanges}
@@ -88,8 +94,7 @@ export function ReviewBar({
             variant="destructive"
             disabled={disabled}
             onClick={() => {
-              setNoteReview(pendingReview);
-              setNoteAction("reject");
+              openNote(pendingReview, "reject");
             }}
           >
             {t.review.reject}

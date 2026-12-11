@@ -556,3 +556,28 @@ def test_an_answer_is_found_under_a_question_written_on_two_lines():
     text = f"Which goal?\nMore leads\n\n{question}\nSales teams"
     assert answer_to(question, text) == "Sales teams"
     assert answer_to("Unknown?", text) == text
+
+
+def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_an_answer_is_found_under_a_question_ending_with_spaces():
+    assert answer_to("Who? ", "Who? \r\nSales\r\n\r\nWhy?\nSpeed") == "Sales"

@@ -118,7 +118,8 @@ brand: Next.js bundles the module more than once (route handlers, Auth.js callba
   of them is required, and a present `Origin` must match) and carry a JSON body, on top of the
   `SameSite=Lax` session cookie.
 - A review decision names the `requested_at` of the review on screen; the backend refuses it
-  once an edit or a turn replaced that review.
+  once an edit, a turn or a benchmark replaced that review. The decision buttons wait while the
+  latest document version loads or an older one is read.
 - Identifiers are validated before they become URL segments.
 - Pages send a Content Security Policy:
   - `default-src 'self'`;

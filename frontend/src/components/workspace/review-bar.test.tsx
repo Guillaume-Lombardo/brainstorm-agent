@@ -69,6 +69,36 @@ describe("ReviewBar", () => {
     expect(await screen.findByLabelText("Note")).toHaveValue("Split the backbone");
   });
 
+  it("does not carry a kept note over to the next stage's review", async () => {
+    const onReview = vi.fn(async () => false);
+    const bar = (session: typeof pending) => (
+      <ReviewBar
+        session={session}
+        selected={session.current_stage}
+        disabled={false}
+        onReview={onReview}
+        onReopen={vi.fn()}
+      />
+    );
+    const { rerender } = render(bar(pending));
+    await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    await userEvent.type(await screen.findByLabelText("Note"), "Split the backbone");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    const next = {
+      ...pending,
+      current_stage: "stage_3_event_storming" as const,
+      pending_human_review: {
+        ...shown!,
+        from_stage: "stage_3_event_storming" as const,
+        to_stage: "stage_4_impact_mapping" as const,
+      },
+    };
+    rerender(bar(next));
+    await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(await screen.findByLabelText("Note")).toHaveValue("");
+  });
+
   it("rejects with an optional note", async () => {
     const onReview = vi.fn(async () => true);
     render(

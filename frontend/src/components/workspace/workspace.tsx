@@ -135,8 +135,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
-  // A review decides on the document on screen: not while a newer version is still loading.
-  const [documentUpdating, setDocumentUpdating] = useState(false);
+  // A review decides on the latest document: not while it loads or an older one is read.
+  const [documentBehind, setDocumentBehind] = useState(false);
   const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -373,7 +373,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       <ReviewBar
         session={session}
         selected={stage}
-        disabled={busy || archived || documentUpdating}
+        disabled={busy || archived || documentBehind}
         onReview={review}
         onRead={(target) => {
           setSelectedStage(target);
@@ -511,7 +511,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 onComment={(section, body) =>
                   act(() => api.addComment(sessionId, { stage, section, body }))
                 }
-                onUpdating={setDocumentUpdating}
+                onBehind={setDocumentBehind}
               />
             </TabsContent>
             <TabsContent value="delivery" className="min-h-0 overflow-y-auto">
