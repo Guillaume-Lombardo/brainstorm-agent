@@ -296,6 +296,38 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("region", { name: "Waiting answers" })).not.toBeInTheDocument();
   });
 
+  it("does not give back the text of a turn stored before its stream broke", async () => {
+    const kept = turnFixture({ id: "t-kept", content: "Sales teams" });
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: pitching, messages: [...pitchTurns, kept] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PITCH } as const;
+      throw new Error("network error");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("Sales teams");
+
+    expect(await screen.findByText("Sales teams")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+  });
+
+  it("gives back the text of a turn not stored before its stream broke", async () => {
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: pitching, messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-lost", stage: PITCH } as const;
+      throw new Error("network error");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("Sales teams");
+
+    await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Sales teams"));
+  });
+
   it("offers to read the reviewed document only while it is not on screen", async () => {
     const review = {
       from_stage: PITCH,

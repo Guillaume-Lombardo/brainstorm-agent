@@ -221,3 +221,10 @@ def test_a_resolved_question_takes_no_answer():
     )
     # Resolved from another tab, the question is still shown in this one.
     assert match_answers([_answer("q-1", "Who uses it?", "Sales", PITCH)], [resolved], [], PITCH) == []
+
+
+def test_an_answer_carries_a_long_gate_question_back():
+    # A contradiction question quotes every contradiction found, beyond a short message.
+    question = "Which is right? " + "; ".join(f"Contradiction {n}: " + "x" * 120 for n in range(20))
+    assert len(question) > 2000
+    assert QuestionAnswer(question_id="gate:1", question=question, option="A").question == question

@@ -2574,14 +2574,14 @@
         "description": "Option the user chose for one open question, as sent by a client.",
         "properties": {
           "option": {
-            "maxLength": 2000,
+            "maxLength": 20000,
             "minLength": 1,
             "title": "Option",
             "type": "string"
           },
           "question": {
             "description": "Wording shown with the option: it finds the question again once its id changed.",
-            "maxLength": 2000,
+            "maxLength": 20000,
             "minLength": 1,
             "title": "Question",
             "type": "string"

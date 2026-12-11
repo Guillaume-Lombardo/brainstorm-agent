@@ -96,6 +96,31 @@ def _as_proposal(analysis: AssistantAnalysis, language: Language) -> None:
     analysis.partial_fields = [PartialField(field=name, reason=PROPOSED_REASON[language]) for name in fields]
 
 
+def _typed(state: TurnGraphState) -> str:
+    """Read what the user typed this turn.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        str: Stripped typed text.
+    """
+    return state.get("typed_text", state.get("user_text", state["user_message"])).strip()
+
+
+def _only_help(state: TurnGraphState) -> bool:
+    """Tell whether the turn only asks for help on questions, with nothing typed.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        bool: True when the turn brings no information about the project.
+    """
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    return asks_only_help(_typed(state), answers)
+
+
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -111,9 +136,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         stage = Stage(state["current_stage"])
         current_stage_state = session_state.stage_states.get(stage.value)
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-        typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
+        typed = _typed(state)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
-        if current_stage_state and asks_only_help(typed, answers):
+        if current_stage_state and _only_help(state):
             # Only help was asked for: nothing the user said can change the stage, so the patch
             # carries over what a merge would otherwise replace.
             analysis = AssistantAnalysis(
@@ -175,6 +200,9 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
     """
 
     async def challenge_contradictions(state: TurnGraphState) -> dict[str, object]:
+        if _only_help(state):
+            # Nothing new to challenge: the stage is as the last analysed turn left it.
+            return {}
         stage = Stage(state["current_stage"])
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
@@ -385,7 +413,8 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     """
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
-    next_stage = stage.next_stage() if analysis.stage_is_clear_enough else None
+    # Help on a question says nothing about the project: it never moves the session on.
+    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _only_help(state) else None
     current_stage = next_stage or stage
     output = AssistantTurnOutput(
         prompt_tokens=analysis.prompt_tokens,

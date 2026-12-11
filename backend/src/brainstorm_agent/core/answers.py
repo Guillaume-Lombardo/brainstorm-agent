@@ -52,6 +52,10 @@ class AnswerKind(StrEnum):
         return cls.VALUE
 
 
+# Longest question or option wording a client may send back with an answer.
+ANSWER_TEXT_LIMIT = 20_000
+
+
 class QuestionAnswer(BaseModel):
     """Option the user chose for one open question, as sent by a client."""
 
@@ -61,10 +65,11 @@ class QuestionAnswer(BaseModel):
     question_id: str = Field(min_length=1, max_length=64)
     question: str = Field(
         min_length=1,
-        max_length=2000,
+        # Gate questions quote what they ask about, such as every contradiction found.
+        max_length=ANSWER_TEXT_LIMIT,
         description="Wording shown with the option: it finds the question again once its id changed.",
     )
-    option: str = Field(min_length=1, max_length=2000)
+    option: str = Field(min_length=1, max_length=ANSWER_TEXT_LIMIT)
     stage: Stage | None = Field(
         default=None,
         description="Stage the question was asked for: an answer kept from another stage answers nothing.",

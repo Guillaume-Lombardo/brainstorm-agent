@@ -773,7 +773,9 @@ names its stage, by the wording shown. An answer counts only on the stage it nam
 option its question offers (help options always count); any other answer is dropped and never
 reaches the model. When several answers reach the same question, the last one wins. A turn with
 nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
-leaves the stage as it was: the model does not analyse it. Text in the form
+leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
+session to the next stage. The question and option wordings sent back are limited to 20,000
+characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
 Deltas are tentative until completion. While the turn is silent, the stream sends a

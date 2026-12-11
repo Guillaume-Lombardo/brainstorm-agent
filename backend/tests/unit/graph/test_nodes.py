@@ -39,6 +39,7 @@ from brainstorm_agent.core.stage_contracts import (
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
     decide_transition,
+    make_challenge_node,
     make_extract_node,
     make_help_node,
     make_render_node,
@@ -197,6 +198,50 @@ def test_transition_table_respects_order_and_terminal_stage(stage, ready):
     result = AssistantTurnOutput.model_validate(result)
     assert result.next_stage == (stage.next_stage() if ready else None)
     assert result.current_stage == ((stage.next_stage() or stage) if ready else stage)
+
+
+def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
+    question = OpenQuestionItem(id="q-1", question="Optional detail?")
+    analysis = AssistantAnalysis(
+        stage=Stage.STAGE_0_PITCH,
+        summary="",
+        assistant_message="",
+        stage_is_clear_enough=True,
+    )
+    result = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    output = AssistantTurnOutput.model_validate(result)
+    assert (output.next_stage, output.current_stage) == (None, Stage.STAGE_0_PITCH)
+
+
+def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    question = OpenQuestionItem(id="q-1", question="Who uses it?")
+    node = make_challenge_node(llm)
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": Stage.STAGE_0_PITCH.value,
+            "user_message": "",
+            "typed_text": "",
+            "answers": [_chosen(question, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")],
+            "session_state": {},
+            "analysis": AssistantAnalysis(summary="", assistant_message="").model_dump(mode="json"),
+        })
+
+    update = asyncio.run(run())
+    assert update == {}
+    llm.challenge.assert_not_called()
 
 
 def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) -> None:
