@@ -137,7 +137,8 @@ export function ReviewBar({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!noteReview || !noteAction) {
+              // The document on screen may fall behind while the note is open.
+              if (!noteReview || !noteAction || disabled || reviewBehind) {
                 return;
               }
               const action = noteAction;
@@ -156,7 +157,11 @@ export function ReviewBar({
               onChange={(event) => setNote(event.target.value)}
             />
             <DialogFooter>
-              <Button type="submit" variant={noteAction === "reject" ? "destructive" : "default"}>
+              <Button
+                type="submit"
+                disabled={disabled || reviewBehind}
+                variant={noteAction === "reject" ? "destructive" : "default"}
+              >
                 {noteAction === "reject" ? t.review.reject : t.review.send}
               </Button>
             </DialogFooter>

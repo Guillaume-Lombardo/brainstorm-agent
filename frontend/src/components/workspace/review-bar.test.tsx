@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -164,6 +164,27 @@ describe("ReviewBar", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reopen Problem framing" })).toBeEnabled();
+  });
+
+  it("holds a note decision when an older version appears while the note is open", async () => {
+    const user = userEvent.setup();
+    const onReview = vi.fn().mockResolvedValue(true);
+    const props = {
+      session: pending,
+      selected: "stage_1_problem_framing" as const,
+      disabled: false,
+      onReview,
+      onReopen: vi.fn(),
+    };
+    const { rerender } = render(<ReviewBar {...props} />);
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+    await user.type(screen.getByLabelText("Note"), "Wrong market");
+    rerender(<ReviewBar {...props} reviewBehind />);
+    const confirm = screen.getByRole("dialog").querySelector("button[type=submit]");
+    expect(confirm).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Note").closest("form")!);
+    expect(onReview).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Note")).toHaveValue("Wrong market");
   });
 
   it("renders nothing for the active stage without a pending review", () => {
