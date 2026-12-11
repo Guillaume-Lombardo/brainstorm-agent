@@ -10,12 +10,20 @@ from brainstorm_agent.core.answers import (
     answers_context,
     answers_text,
     apply_help,
+    assign_help,
     clean_suggestions,
+    helped_question,
     match_answers,
     usable_help,
 )
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
-from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, SIMPLER_OPTION, SUGGEST_OPTION, gate_id
+from brainstorm_agent.core.gate_questions import (
+    DEFAULT_OPTIONS,
+    SIMPLER_OPTION,
+    SUGGEST_OPTION,
+    gate_check,
+    gate_id,
+)
 from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 
 
@@ -352,3 +360,60 @@ def test_a_resolved_question_takes_no_help():
 )
 def test_help_counts_only_when_it_gives_something(kind, question, options, usable):
     assert usable_help(kind, question, options) is usable
+
+
+def test_a_gate_question_saved_by_an_older_version_is_found_again():
+    # Older gate ids were random: they name no check.
+    legacy = "gate:" + "a" * 31
+    assert gate_check(legacy) is None
+    assert gate_check(gate_id("acyclic_dependencies")) is not None
+    rebuilt = OpenQuestionItem(id=gate_id("acyclic_dependencies"), question="Which cycle?", field="slices")
+    request = QuestionHelp(
+        asked="Which cycle?",
+        question="Which cycle?",
+        options=[],
+        field="slices",
+        question_id=legacy,
+    )
+    assert helped_question(request, [rebuilt]) is rebuilt
+    twin = OpenQuestionItem(id=gate_id("contract_ownership"), question="Which cycle?", field="slices")
+    # Two rule questions with the wording: the old id cannot tell which one it was.
+    assert helped_question(request, [rebuilt, twin]) is None
+
+
+def test_help_given_to_a_question_is_not_taken_by_its_twin():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", field="budget")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", field="budget")
+    older = QuestionHelp(
+        asked="Who decides?",
+        question="Who decides?",
+        options=["A", "B"],
+        field="budget",
+        question_id="q-1",
+    )
+    newer = QuestionHelp(
+        asked="Who decides?",
+        question="Who decides?",
+        options=["C", "D"],
+        field="budget",
+        question_id="q-2",
+    )
+    # The most recent help comes first, yet each keeps the question it was given to.
+    assert [
+        (item.options, question.id) for item, question in assign_help([first, second], [newer, older])
+    ] == [
+        (["C", "D"], "q-2"),
+        (["A", "B"], "q-1"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["Sales", "Not decided yet: note it as an assumption to confirm"],
+        # Different only beyond what is shown.
+        ["x" * 2500 + "a", "x" * 2500 + "b"],
+    ],
+)
+def test_suggestions_count_as_they_are_shown(options: list[str]):
+    assert clean_suggestions(options) == []

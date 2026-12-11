@@ -324,7 +324,10 @@ def test_analysis_provider_schema_has_no_open_objects():
     check(schema)
 
 
-def _help(llm: OpenAICompatibleBrainstormLLM) -> list[HelpItem]:
+def _help(
+    llm: OpenAICompatibleBrainstormLLM,
+    previous_stages: dict[str, object] | None = None,
+) -> list[HelpItem]:
     request = ChosenAnswer(
         question_id="q-1",
         question="Who uses it?",
@@ -338,6 +341,7 @@ def _help(llm: OpenAICompatibleBrainstormLLM) -> list[HelpItem]:
             requests=[request],
             analysis=AssistantAnalysis(summary="", assistant_message=""),
             language=Language.EN,
+            previous_stages=previous_stages,
         ),
     )
 
@@ -358,3 +362,11 @@ def test_help_still_missing_after_the_repair_fails_the_turn():
     llm = make_llm([empty, empty])
     with pytest.raises(LLMResponseError):
         _help(llm)
+
+
+def test_help_is_grounded_in_the_pitch():
+    two = json.dumps({"items": [{"question_id": "q-1", "question": "", "options": ["Sales", "Support"]}]})
+    llm = make_llm([two])
+    _help(llm, {"stage_0_pitch": {"summary": "A CRM for field sales teams", "fields": {}}})
+    prompt = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"][-1]["content"]
+    assert "A CRM for field sales teams" in prompt

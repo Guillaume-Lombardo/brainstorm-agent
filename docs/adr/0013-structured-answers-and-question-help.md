@@ -43,14 +43,20 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   than two distinct candidates, an empty wording) gets the one bounded repair of any structured
   output, then fails the turn, to be retried: a help click never succeeds without help. It is
   stored in `StageState.question_help`, most recent first, with the id of the open question it
-  was given to. Gate question ids start with a key of the check that raised them, so a question
-  is found again under the next turn's id. Help goes to one open question: the one it was given
-  to, the same check raised again, then a question about the same field by wording or by field
-  alone. Help on a rule question (a dependency cycle, contract ownership, contradictions…) never
-  moves to another question: it is dropped once its rule passes.
+  was given to. Gate question ids start with a key of the check that raised them (`gate:<key>-…`),
+  so a question is found again under the next turn's id. Help is matched with the open questions
+  all at once, in three steps: the question it was given to or the same check raised again, then a
+  question worded alike for the same field, then a question about the same field. Help on a rule
+  question (a dependency cycle, contract ownership, contradictions…) never moves to another
+  question: it is dropped once its rule passes. The help of a question answered in the turn is
+  dropped with it. Help kept by an older version, without a check in its id, finds its rule
+  question again by exact wording and field when only one has them. Candidates count as shown
+  (one line, cut to the display limit, retired options removed, duplicates merged), and the
+  model gets the pitch and earlier stages to ground them.
 - A turn makes up to seven model calls with the challenge pass on (analysis, challenge and help,
   each repaired once, then the reply), five otherwise: `REDIS_LOCK_TIMEOUT_SECONDS` must exceed
-  that many call timeouts, and defaults to 240 seconds.
+  that many call timeouts plus 10 seconds to save the turn, and defaults to 240 seconds. The lock
+  renewal keeps the session for at least that long, and the graph is cut 10 seconds before it.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
@@ -81,5 +87,5 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - Negatives: one more model call (two with its repair) on turns that ask for help, hence a longer
   session lock; the help node and the state carry a small extra list.
 - Risks: a question reworded for another field, two questions on one field, or a rule question
-  whose help an older version stored without an id may lose their help; it is rebuilt on the next
-  request. Old clients that only send `content` keep working.
+  worded alike to another one when its help was kept by an older version may lose their help; it
+  is rebuilt on the next request. Old clients that only send `content` keep working.

@@ -240,6 +240,7 @@ class BrainstormLLM(Protocol):
         requests: list[ChosenAnswer],
         analysis: AssistantAnalysis,
         language: Language,
+        previous_stages: dict[str, Any] | None = None,
     ) -> list[HelpItem]:
         """Suggest candidate answers or a simpler wording for the requested questions."""
 
@@ -493,6 +494,7 @@ class FakeBrainstormLLM:
         requests: list[ChosenAnswer],
         analysis: AssistantAnalysis,
         language: Language,
+        previous_stages: dict[str, Any] | None = None,
     ) -> list[HelpItem]:
         """Return numbered candidate answers or a prefixed wording, deterministically.
 
@@ -501,11 +503,12 @@ class FakeBrainstormLLM:
             requests (list[ChosenAnswer]): Help requests.
             analysis (AssistantAnalysis): Current analysis, unused.
             language (Language): Session language.
+            previous_stages (dict[str, Any] | None): Summary and fields of earlier stages, unused.
 
         Returns:
             list[HelpItem]: One item per request.
         """
-        del stage, analysis
+        del stage, analysis, previous_stages
         self.prompt_loader.question_help_prompt()
         return [
             HelpItem(
@@ -774,6 +777,7 @@ class OpenAICompatibleBrainstormLLM:
         requests: list[ChosenAnswer],
         analysis: AssistantAnalysis,
         language: Language,
+        previous_stages: dict[str, Any] | None = None,
     ) -> list[HelpItem]:
         """Ask one bounded structured task for the help of every requested question.
 
@@ -782,6 +786,8 @@ class OpenAICompatibleBrainstormLLM:
             requests (list[ChosenAnswer]): Help requests.
             analysis (AssistantAnalysis): Current analysis, as grounding and usage accumulator.
             language (Language): Session language.
+            previous_stages (dict[str, Any] | None): Summary and fields of earlier stages, the
+                pitch included, by stage.
 
         Returns:
             list[HelpItem]: Usable help for every request, matched by question id afterwards; help
@@ -797,6 +803,7 @@ class OpenAICompatibleBrainstormLLM:
                 mode="json",
                 include={"summary", "extracted_fields", "facts", "assumptions", "decisions"},
             ),
+            "previous_stages": previous_stages or {},
         }
 
         def usable(result: BaseModel) -> None:

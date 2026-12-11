@@ -61,12 +61,13 @@ def test_session_lock_exceeds_all_call_timeouts(challenge, calls):
         Settings(
             llm_challenge_pass=challenge,
             openai_timeout_seconds=10,
-            redis_lock_timeout_seconds=calls * 10,
+            # The model calls, and 10 seconds to save the turn.
+            redis_lock_timeout_seconds=calls * 10 + 10,
         )
     assert Settings(
         llm_challenge_pass=challenge,
         openai_timeout_seconds=10,
-        redis_lock_timeout_seconds=calls * 10 + 1,
+        redis_lock_timeout_seconds=calls * 10 + 11,
     )
 
 

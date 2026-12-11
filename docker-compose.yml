@@ -31,7 +31,8 @@ x-backend-env: &backend-env
   MODEL_NAME: ${MODEL_NAME:-glm-5.3-flash}
   # Real models: json_object for Anthropic models, which reject the strict schema grammars.
   LLM_OUTPUT_MODE: ${LLM_OUTPUT_MODE:-json_schema}
-  # A stage analysis can take minutes; the lock must exceed three LLM timeouts.
+  # A stage analysis can take minutes. The lock must exceed seven LLM timeouts with the findings
+  # challenge, five without it, plus 10 s to save the turn: 960 s covers 120 s calls in both modes.
   OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-120}
   REDIS_LOCK_TIMEOUT_SECONDS: ${REDIS_LOCK_TIMEOUT_SECONDS:-960}
 

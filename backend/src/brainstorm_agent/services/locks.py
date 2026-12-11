@@ -117,19 +117,26 @@ class RedisSessionLockManager:
                 lock.release()
 
     def _renew(self, lock: Lock, released: threading.Event) -> None:
-        """Extend the lease until the holder is done, loses the lock or exceeds its time.
+        """Extend the lease until the holder is done, loses the lock or reaches its time.
+
+        The lock is held for at least `timeout_seconds` after it was acquired: renewals stop only
+        once the current lease already lasts that long.
 
         Args:
             lock (Lock): Acquired lock.
             released (threading.Event): Set when the holder is done.
         """
         interval = self.lease_seconds / 3
-        # The last renewal keeps the lock for one lease.
-        deadline = time.monotonic() + self.timeout_seconds - self.lease_seconds
-        while not released.wait(interval) and time.monotonic() < deadline:
+        renewed = time.monotonic()
+        end = renewed + self.timeout_seconds
+        while not released.wait(interval):
+            if renewed + self.lease_seconds >= end:
+                return
+            started = time.monotonic()
             try:
                 lock.reacquire()
             except LockError:
                 return
             except RedisError:
                 continue
+            renewed = started

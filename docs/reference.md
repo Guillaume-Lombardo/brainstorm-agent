@@ -597,9 +597,10 @@ along, and is stated to the provider. Content follows the user's language, while
 and schema keys remain English. Prompt `v1` remains available; `v2` is the default.
 
 `REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 5 (challenge off)
-or 7 (findings): analysis, question help and the optional challenge may each be repaired once, then
-the reply. SDK transport retries are disabled. The default 240 seconds covers the 30-second
-per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
+or 7 (findings), plus 10 seconds to save the turn: analysis, question help and the optional
+challenge may each be repaired once, then the reply. The lock is held at least that long, and the
+turn's model work is cut 10 seconds before it ends. SDK transport retries are disabled. The
+default 240 seconds covers the 30-second per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
 
 OpenAI mode requires explicit `OPENAI_BASE_URL` and `OPENAI_API_KEY` before a provider client
 can be created. There is no implicit public endpoint or placeholder credential fallback.

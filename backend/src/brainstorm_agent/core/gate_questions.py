@@ -23,10 +23,12 @@ type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
 
 GATE_ID_PREFIX = "gate:"
-# `gate:` + 31 hex characters fits the 36-character `open_questions.id` column: the first 8 name
-# the check that raised the question, so it is found again under the next turn's id.
-GATE_ID_HEX_LENGTH = 31
+# `gate:` + 31 characters fits the 36-character `open_questions.id` column: 8 hex characters name
+# the check that raised the question, so it is found again under the next turn's id, then `-`
+# (older ids were 31 random hex characters) and 22 random ones.
 GATE_CHECK_LENGTH = 8
+GATE_CHECK_END = "-"
+GATE_RANDOM_LENGTH = 22
 
 
 def _text(en: str, fr: str) -> Localized:
@@ -578,7 +580,7 @@ def gate_id(check: str) -> str:
     Returns:
         str: Question id.
     """
-    return f"{GATE_ID_PREFIX}{_check_key(check)}{uuid4().hex[: GATE_ID_HEX_LENGTH - GATE_CHECK_LENGTH]}"
+    return f"{GATE_ID_PREFIX}{_check_key(check)}{GATE_CHECK_END}{uuid4().hex[:GATE_RANDOM_LENGTH]}"
 
 
 def gate_check(question_id: str | None) -> str | None:
@@ -588,13 +590,15 @@ def gate_check(question_id: str | None) -> str | None:
         question_id (str | None): Question id.
 
     Returns:
-        str | None: Check key, or None for a question the model asked.
+        str | None: Check key, or None for a question the model asked or a gate question saved
+            by an older version, whose id names no check.
     """
     if not question_id or not question_id.startswith(GATE_ID_PREFIX):
         return None
-    if len(question_id) != len(GATE_ID_PREFIX) + GATE_ID_HEX_LENGTH:
+    key, end, rest = question_id[len(GATE_ID_PREFIX) :].partition(GATE_CHECK_END)
+    if not end or len(key) != GATE_CHECK_LENGTH or len(rest) != GATE_RANDOM_LENGTH:
         return None
-    return question_id[len(GATE_ID_PREFIX) : len(GATE_ID_PREFIX) + GATE_CHECK_LENGTH]
+    return key
 
 
 def rule_check(question_id: str | None, field: str | None) -> str | None:

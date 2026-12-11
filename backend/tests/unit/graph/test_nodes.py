@@ -16,6 +16,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
+    gate_id,
 )
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -1015,3 +1016,71 @@ def test_help_goes_to_the_question_clicked_and_not_to_an_earlier_one_worded_alik
         ("q-2", "Simply put: Who decides?", ["C", "D"]),
     ]
     assert [item["question_id"] for item in update["question_help"]] == ["q-2"]
+
+
+def test_a_rewrite_keeps_the_options_of_its_own_question_beside_a_twin():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"], field="budget")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="budget")
+    kept = [
+        QuestionHelp(
+            asked="Who decides?",
+            question="Who decides?",
+            options=["C", "D"],
+            field="budget",
+            question_id="q-2",
+        ),
+        QuestionHelp(
+            asked="Who decides?",
+            question="Who decides?",
+            options=["A", "B"],
+            field="budget",
+            question_id="q-1",
+        ),
+    ]
+    update = _help(
+        [first, second],
+        [_chosen(first, SIMPLER_OPTION[Language.EN])],
+        kept=kept,
+        language="In English.",
+    )
+    assert [(item.id, item.question, item.options) for item in _questions(update)] == [
+        ("q-1", "Simply put: Who decides?", ["A", "B"]),
+        ("q-2", "Who decides?", ["C", "D"]),
+    ]
+    assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
+
+
+def test_the_help_of_an_answered_question_does_not_move_to_another_of_its_field():
+    support = OpenQuestionItem(
+        id="q-1",
+        question="Who runs support?",
+        options=["Operations"],
+        field="constraints",
+    )
+    budget = OpenQuestionItem(
+        id="q-2",
+        question="Which hosting budget?",
+        options=["Low", "High"],
+        field="constraints",
+    )
+    kept = [
+        QuestionHelp(
+            asked="Who runs support?",
+            question="Who runs support?",
+            options=["Operations", "Vendor"],
+            field="constraints",
+            question_id="q-1",
+        ),
+    ]
+    update = _help([budget], [_chosen(support, "Operations")], kept=kept, language="In English.")
+    assert [(item.question, item.options) for item in _questions(update)] == [
+        ("Which hosting budget?", ["Low", "High"]),
+    ]
+    assert update["question_help"] == []
+
+
+def test_help_on_a_gate_question_saved_by_an_older_version_is_given():
+    legacy = OpenQuestionItem(id="gate:" + "b" * 31, question="Who uses it?", field="users_actors")
+    rebuilt = legacy.model_copy(update={"id": gate_id("field:users_actors")})
+    update = _help([rebuilt], [_chosen(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
+    assert [item.question for item in _questions(update)] == ["Simply put: Who uses it?"]

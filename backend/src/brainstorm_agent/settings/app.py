@@ -13,6 +13,9 @@ from brainstorm_agent.core.enums import AuthMode, ChallengePass, LLMMode, Struct
 from brainstorm_agent.exceptions import SettingsError
 from brainstorm_agent.services.search import SearchProviderName
 
+# Time a turn keeps, under its session lock, to save what the model calls produced.
+TURN_SAVE_SECONDS = 10.0
+
 
 class Settings(BaseSettings):
     """Application settings."""
@@ -243,7 +246,7 @@ class Settings(BaseSettings):
 
     @staticmethod
     def _lock_timeout_error() -> str:
-        return "REDIS_LOCK_TIMEOUT_SECONDS must exceed the worst-case turn duration (analysis retry, optional challenge retry, help retry, reply)."
+        return "REDIS_LOCK_TIMEOUT_SECONDS must exceed the worst-case turn duration (analysis retry, optional challenge retry, help retry, reply) plus 10 seconds to save the turn."
 
     @model_validator(mode="after")
     def _validate_security_settings(self) -> Settings:
@@ -257,7 +260,7 @@ class Settings(BaseSettings):
         """
         # Analysis, challenge and help are each repaired once; the reply is one call.
         calls = 7 if self.llm_challenge_pass is ChallengePass.FINDINGS else 5
-        if self.redis_lock_timeout_seconds <= calls * self.openai_timeout_seconds:
+        if self.redis_lock_timeout_seconds <= calls * self.openai_timeout_seconds + TURN_SAVE_SECONDS:
             raise ValueError(self._lock_timeout_error())
         effective_mode = self.effective_auth_mode
 

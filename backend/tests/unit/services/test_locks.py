@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -113,3 +114,16 @@ def test_redis_lock_renewal_stops(mocker: MockerFixture, cause: str) -> None:
         renewal = next(item for item in threading.enumerate() if item.name == "session-lock-session-6")
         renewal.join(5)
         assert not renewal.is_alive()
+
+
+def test_redis_lock_is_held_at_least_its_timeout(mocker: MockerFixture) -> None:
+    client, held = _held_lock(mocker)
+    renewals: list[float] = []
+    held.reacquire.side_effect = lambda: renewals.append(time.monotonic())
+    manager = RedisSessionLockManager(client, timeout_seconds=0.3, lease_seconds=0.06)
+    start = time.monotonic()
+    with manager.lock("session-7"):
+        time.sleep(0.45)
+    # The last lease must reach the timeout: a turn that long still holds its session.
+    assert renewals
+    assert renewals[-1] + 0.06 >= start + 0.3

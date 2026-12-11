@@ -11,11 +11,12 @@ from brainstorm_agent.core.answers import (
     ChosenAnswer,
     apply_help,
     asks_only_help,
+    assign_help,
     clean_suggestions,
     helped_question,
 )
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
-from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
     PROPOSAL_QUESTION,
@@ -297,6 +298,37 @@ def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> Op
     return helped_question(asked, questions)
 
 
+def _kept_help(
+    state: TurnGraphState,
+    analysis: AssistantAnalysis,
+    answers: list[ChosenAnswer],
+) -> list[QuestionHelp]:
+    """Read the help kept for the stage, without the help of the questions answered this turn.
+
+    The help of an answered question leaves with it: it must not move to another question about
+    the same field.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        analysis (AssistantAnalysis): Analysis after the stage rules.
+        answers (list[ChosenAnswer]): Answers of the turn.
+
+    Returns:
+        list[QuestionHelp]: Help kept, most recent first.
+    """
+    previous = state["session_state"].get("stage_states", {}).get(state["current_stage"], {})
+    resolved = {
+        *(item.question_id for item in answers if item.kind is AnswerKind.VALUE),
+        *analysis.resolved_question_ids,
+        *(q.id for q in analysis.open_questions if q.status is not OpenQuestionStatus.OPEN),
+    }
+    return [
+        item
+        for item in (QuestionHelp.model_validate(raw) for raw in previous.get("question_help", []))
+        if item.question_id not in resolved
+    ]
+
+
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
     """Create the node giving the open questions the help the user asked for.
 
@@ -311,20 +343,16 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         stage = Stage(state["current_stage"])
         language = turn_language(state)
-        previous = state["session_state"].get("stage_states", {}).get(stage.value, {})
-        # Most recent help first.
-        given = [QuestionHelp.model_validate(raw) for raw in previous.get("question_help", [])]
+        answers = [ChosenAnswer.model_validate(raw) for raw in state.get("answers", [])]
+        given = _kept_help(state, analysis, answers)
+        carried = {question.id: item for item, question in assign_help(analysis.open_questions, given)}
         targets = {
             item.question_id: question
-            for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
+            for item in answers
             if item.kind is not AnswerKind.VALUE
             and (question := _help_target(item, analysis.open_questions)) is not None
         }
-        requests = [
-            item
-            for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
-            if item.question_id in targets
-        ]
+        requests = [item for item in answers if item.question_id in targets]
         prepared = (
             {
                 item.question_id: item
@@ -333,6 +361,12 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                     requests=requests,
                     analysis=analysis,
                     language=language,
+                    # The pitch and earlier stages ground the candidates, as for the analysis.
+                    previous_stages={
+                        key: {"summary": item.get("summary", ""), "fields": item.get("extracted_fields", {})}
+                        for key, item in state["session_state"].get("stage_states", {}).items()
+                        if key != state["current_stage"]
+                    },
                 )
             }
             if requests
@@ -341,10 +375,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         for request in requests:
             item = prepared.get(request.question_id)
             question = targets[request.question_id]
-            known = next(
-                (g for g in given if helped_question(g, [question], by_field=False) is question),
-                None,
-            )
+            known = carried.get(question.id)
             new = None
             if item is None:
                 continue
@@ -370,7 +401,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                 )
             if new is not None:
                 # The help given now replaces the question's earlier help, and is shown first.
-                given = [new, *(g for g in given if helped_question(g, [question], by_field=False) is None)]
+                given = [new, *(g for g in given if g is not known)]
             # The question may carry an earlier rewrite: give it the original wording again, so
             # the help found next matches it whatever it became.
             question.question = request.asked

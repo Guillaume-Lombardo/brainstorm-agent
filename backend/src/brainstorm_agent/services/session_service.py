@@ -86,6 +86,7 @@ from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.users import UserService
+from brainstorm_agent.settings.app import TURN_SAVE_SECONDS
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -623,7 +624,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             dict[str, Any]: Completed graph state.
         """
         try:
-            return await self.graph.ainvoke(payload)
+            # The session lock outlives every model call; this leaves the turn time to be saved.
+            async with asyncio.timeout(self.settings.redis_lock_timeout_seconds - TURN_SAVE_SECONDS):
+                return await self.graph.ainvoke(payload)
         finally:
             if self._owns_llm and isinstance(self.llm, OpenAICompatibleBrainstormLLM):
                 await self.llm.client.close()
