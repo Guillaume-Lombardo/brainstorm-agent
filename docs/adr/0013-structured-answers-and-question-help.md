@@ -17,8 +17,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - A turn accepts `answers: [{question_id, question, option}]` next to the typed `content`
   (either may be empty, not both). The service matches each answer with an open question of the
   current stage by id, then by the wording shown, because gate questions get new ids every turn;
-  the wording is only trusted for a gate answer that names the stage it was chosen on, and only
-  when it points at exactly one gate question. It never parses
+  the wording is only trusted for an answer that names the stage it was chosen on, and only when
+  exactly one open question has it. It never parses
   the message text again. An answer counts only on that stage, with an option the question
   offers: any other answer is dropped before the model sees it, so a click kept in the queue
   across a stage change confirms nothing on the next stage. One answer per question is kept, the

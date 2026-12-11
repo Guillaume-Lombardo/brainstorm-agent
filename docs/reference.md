@@ -769,8 +769,7 @@ optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized
 that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
-a gate answer (`gate:` id) that names its stage, by the wording shown when exactly one gate
-question has it. An answer counts only on the stage it names and with an
+an answer that names its stage, by the wording shown when exactly one open question has it. An answer counts only on the stage it names and with an
 option its question offers (help options always count); any other answer is dropped and never
 reaches the model. When several answers reach the same question, the last one wins. A turn with
 nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help

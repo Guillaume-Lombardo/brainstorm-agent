@@ -230,13 +230,14 @@ def test_an_answer_carries_a_long_gate_question_back():
     assert QuestionAnswer(question_id="gate:1", question=question, option="A").question == question
 
 
-def test_the_wording_only_finds_one_gate_question_again():
-    model = OpenQuestionItem(id="q-2", question="Who uses it?", options=["Sales"], field="users")
-    gates = [OpenQuestionItem(id=f"gate:{n}", question="Which goal?", options=["Sales"]) for n in (3, 4)]
-    # A model question keeps its id: once resolved, its click answers no other question.
-    assert match_answers([_answer("q-1", "Who uses it?", "Sales", PITCH)], [model], [], PITCH) == []
-    # Two gate questions with the same wording: the click cannot tell which one it answered.
-    assert match_answers([_answer("gate:1", "Which goal?", "Sales", PITCH)], gates, [], PITCH) == []
+def test_the_wording_finds_a_question_again_only_when_one_has_it():
+    rebuilt = OpenQuestionItem(id="q-7", question="Who uses it?", options=["Sales"])
+    # Questions may get new ids each turn: a single question with the wording is the one.
+    [found] = match_answers([_answer("q-1", "Who uses it?", "Sales", PITCH)], [rebuilt], [], PITCH)
+    assert found.question_id == "q-7"
+    twins = [OpenQuestionItem(id=f"gate:{n}", question="Which goal?", options=["Sales"]) for n in (3, 4)]
+    # Two questions with the same wording: the click cannot tell which one it answered.
+    assert match_answers([_answer("gate:1", "Which goal?", "Sales", PITCH)], twins, [], PITCH) == []
 
 
 def test_a_shown_question_is_short_enough_to_be_answered():

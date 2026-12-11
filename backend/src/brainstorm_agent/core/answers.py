@@ -17,7 +17,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import GATE_ID_PREFIX, SIMPLER_OPTION, SUGGEST_OPTION
+from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
@@ -146,13 +146,9 @@ def match_answers(
             continue
         kind = AnswerKind.of(answer.option)
         question = next((q for q in questions if q.id == answer.question_id), None)
-        if question is None and answer.stage is not None and answer.question_id.startswith(GATE_ID_PREFIX):
-            # Only gate questions change ids; the wording must point at one of them, and one only.
-            same = [
-                q
-                for q in questions
-                if q.id.startswith(GATE_ID_PREFIX) and q.question.strip() == answer.question
-            ]
+        if question is None and answer.stage is not None:
+            # Questions may get new ids every turn: the wording finds one again, if only one has it.
+            same = [q for q in questions if q.question.strip() == answer.question]
             question = same[0] if len(same) == 1 else None
         if question is None or not _offered(question, answer.option, kind):
             continue
