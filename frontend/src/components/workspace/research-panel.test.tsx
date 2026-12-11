@@ -65,6 +65,8 @@ it("collapses the benchmark once the selected features are validated", async () 
   const changed = vi.fn().mockResolvedValue(undefined);
   render(<ResearchPanel sessionId="one" available disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("checkbox"));
+  // English puts no space before a colon.
+  expect(screen.getByText("Spliit: No account needed.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
   expect(await screen.findByText(/1 feature kept/)).toBeVisible();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();

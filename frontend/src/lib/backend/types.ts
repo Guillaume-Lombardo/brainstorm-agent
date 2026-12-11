@@ -19,6 +19,7 @@ export type CreateSessionResponse = Schemas["CreateSessionResponse"];
 export type StageState = Schemas["StageState"];
 export type ReadinessItem = Schemas["ReadinessItem"];
 export type OpenQuestionItem = Schemas["OpenQuestionItem"];
+export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type PendingHumanReview = Schemas["PendingHumanReview"];
 export type SectionComment = Schemas["SectionComment"];
 export type StepDocument = Schemas["StepDocument"];

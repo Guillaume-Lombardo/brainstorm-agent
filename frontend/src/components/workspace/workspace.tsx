@@ -34,11 +34,18 @@ import { StageDetails } from "./stage-details";
 import { StageStepper } from "./stage-stepper";
 import { initialWorkspaceState, workspaceReducer } from "./state";
 import { errorToFailure } from "./turn";
-import { acceptsNext, mergeQueue, queuedQuestionIds, useTurnQueue } from "./turn-queue";
-import { answerMessage, canOpen, currentQuestions, lastUserTurnId } from "./view-model";
+import {
+  acceptsNext,
+  mergeQueue,
+  queuedQuestionIds,
+  shownMessage,
+  useTurnQueue,
+  type TurnMessage,
+} from "./turn-queue";
+import { canOpen, currentQuestions, lastUserTurnId } from "./view-model";
 
 /** What a turn starts from: a message, or the assistant opening a new stage. */
-type TurnInput = { message: string; stage: Stage } | { opening: Stage };
+type TurnInput = (TurnMessage & { stage: Stage }) | { opening: Stage };
 
 /** Tabs of the document column. */
 const TABS = ["document", "delivery"] as const;
@@ -182,7 +189,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         message: {
           id: `local-${crypto.randomUUID()}`,
           role: "user",
-          content: input.message,
+          content: shownMessage(input),
           stage: input.stage,
         },
       });
@@ -192,7 +199,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       const events =
         "opening" in input
           ? api.openStage(sessionId, input.opening, controller.signal)
-          : api.sendMessage(sessionId, input.message, controller.signal);
+          : api.sendMessage(sessionId, input.message, input.answers, controller.signal);
       for await (const event of events) {
         dispatch({ type: "turn.event", event });
         if (event.type === "turn.completed") {
@@ -210,7 +217,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         if (terminal === "completed") {
           return controller.signal.aborted ? null : stored;
         }
-        if ("message" in input && storedTurnRef.current === previousTurn) {
+        if ("message" in input && input.message && storedTurnRef.current === previousTurn) {
           // The backend kept nothing, or could not say so: do not lose the text.
           dispatch({ type: "draft.restored", content: input.message });
         }
@@ -231,13 +238,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    * Runs a turn, then one more while it is safe to: the opening of the stage the session
    * moved to, or whatever was queued meanwhile.
    */
-  async function runTurns(input: TurnInput, questionIds: string[] = []) {
+  async function runTurns(input: TurnInput) {
     runningRef.current = true;
     setRunning(true);
     let next: TurnInput | null = input;
-    let answering = questionIds;
     while (next !== null) {
-      setAnsweringIds(answering);
+      setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
       const stored = await runTurn(turn);
@@ -246,12 +252,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         // Queued answers were about the previous stage: they wait for the user.
         hold();
         next = { opening: stored.current_stage };
-        answering = [];
       } else if (stored && acceptsNext(stored, turnStage)) {
         const taken = take({ held: false });
         if (taken.length > 0) {
-          next = { message: mergeQueue(taken), stage: turnStage };
-          answering = queuedQuestionIds(taken);
+          next = { ...mergeQueue(taken), stage: turnStage };
         }
       }
     }
@@ -262,14 +266,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string, questionIds: string[] = []) {
+  function sendMessage(message: string) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message, questionId: questionIds[0] });
+      add({ content: message });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, stage: session.current_stage }, questionIds);
+    void runTurns({ message, answers: [], stage: session.current_stage });
   }
 
   function sendQueue() {
@@ -278,10 +282,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
     const taken = take();
     setSelectedStage(null);
-    void runTurns(
-      { message: mergeQueue(taken), stage: session.current_stage },
-      queuedQuestionIds(taken),
-    );
+    void runTurns({ ...mergeQueue(taken), stage: session.current_stage });
   }
 
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
@@ -320,18 +321,19 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** One option answers each question it was offered for, in a single turn. */
   function answer(answered: OpenQuestionItem[], option: string) {
+    const answers = answered.flatMap((question) =>
+      question.id ? [{ question_id: question.id, question: question.question, option }] : [],
+    );
+    setView("conversation");
     if (runningRef.current) {
       // Queued one by one, so each answer can still be removed before it leaves.
-      setView("conversation");
-      for (const question of answered) {
-        add({ content: answerMessage(question, option), questionId: question.id });
+      for (const item of answers) {
+        add({ content: `${item.question}\n${item.option}`, answer: item });
       }
       return;
     }
-    sendMessage(
-      answered.map((question) => answerMessage(question, option)).join("\n\n"),
-      answered.flatMap((question) => question.id ?? []),
-    );
+    setSelectedStage(null);
+    void runTurns({ message: "", answers, stage: session.current_stage });
   }
 
   /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */
@@ -383,11 +385,16 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         disabled={busy || archived}
         reviewBehind={reviewBehind}
         onReview={review}
-        onRead={(target) => {
-          setSelectedStage(target);
-          setTab("document");
-          setView("document");
-        }}
+        onRead={
+          // Nothing to open when the reviewed document is already the one on screen.
+          documentOnScreen && stage === pendingReview?.from_stage
+            ? undefined
+            : (target) => {
+                setSelectedStage(target);
+                setTab("document");
+                setView("document");
+              }
+        }
         onReopen={async (target) => {
           await act(() => api.reopenStage(sessionId, target), true);
         }}
@@ -485,6 +492,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             questions={
               <OpenQuestions
                 questions={questions}
+                reply={
+                  state.messages.at(-1)?.role === "assistant"
+                    ? (state.messages.at(-1)?.content ?? null)
+                    : null
+                }
                 disabled={acting || blockedReason !== null}
                 queueing={running}
                 onAnswer={answer}

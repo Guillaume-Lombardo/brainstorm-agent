@@ -228,6 +228,7 @@ export const en = {
     features: "Features",
     price: "Price",
     priceUnknown: "unknown",
+    seenIn: (products: string, justification: string) => `${products}: ${justification}`,
     source: "Source",
     choose: "Proposed features",
     recommendation: { adopt: "adopt", adapt: "adapt", skip: "skip" },

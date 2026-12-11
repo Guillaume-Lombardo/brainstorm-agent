@@ -15,6 +15,12 @@ class TurnGraphState(TypedDict):
     user_message: str
     # What the user typed, when `user_message` also carries server context (candidates, comments).
     user_text: NotRequired[str]
+    # What the user typed, without the options chosen in the interface.
+    typed_text: NotRequired[str]
+    # Options chosen in the interface, matched with their questions (`ChosenAnswer` dumps).
+    answers: NotRequired[list[dict[str, Any]]]
+    # Help given to the open questions, kept on the stage state (`QuestionHelp` dumps).
+    question_help: NotRequired[list[dict[str, Any]]]
     # The assistant opens the stage: there is no user message.
     opening: NotRequired[bool]
     analysis: NotRequired[dict[str, Any]]

@@ -13,7 +13,6 @@ import {
 } from "@/test/fixtures";
 
 import {
-  answerMessage,
   canOpen,
   canReopen,
   contractMatrix,
@@ -138,7 +137,6 @@ describe("currentQuestions", () => {
       { open_questions: [open, questionFixture({ id: "done", status: "resolved" })] },
     );
     expect(currentQuestions(session)).toEqual([open]);
-    expect(answerMessage(open, "Yes")).toBe("Must the plan handle a household budget?\nYes");
   });
 
   it("shows the backend selection: at most three, by scope, security, UX, technical", () => {

@@ -232,7 +232,7 @@ export function ResearchPanel({
                       {t.recommendation[feature.recommendation]}
                     </Badge>
                     <span className="block text-muted-foreground">
-                      {feature.products.join(", ")} : {feature.justification}
+                      {t.seenIn(feature.products.join(", "), feature.justification)}
                     </span>
                   </span>
                 </label>

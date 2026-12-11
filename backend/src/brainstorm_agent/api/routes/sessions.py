@@ -77,6 +77,7 @@ def post_message(
         session_id=session_id,
         content=payload.content,
         modality=payload.modality,
+        answers=payload.answers,
     )
     return PostMessageResponse.model_validate(output.model_dump(mode="json"))
 
@@ -101,6 +102,7 @@ def post_message_stream(
         session_id=session_id,
         content=payload.content,
         modality=payload.modality,
+        answers=payload.answers,
     )
     event_payload = PostMessageResponse.model_validate(output.model_dump(mode="json")).model_dump(mode="json")
 

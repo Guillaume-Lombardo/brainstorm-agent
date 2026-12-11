@@ -302,6 +302,7 @@ export const fr: Messages = {
     features: "Fonctionnalités",
     price: "Prix",
     priceUnknown: "inconnu",
+    seenIn: (products, justification) => `${products}\u00a0: ${justification}`,
     source: "Source",
     choose: "Fonctionnalités proposées",
     recommendation: { adopt: "à reprendre", adapt: "à adapter", skip: "déconseillé" },
@@ -368,6 +369,8 @@ export const fr: Messages = {
     "Only the current stage can be opened.": "Seule l'étape en cours peut être démarrée.",
     "Review does not match the pending stage.":
       "Cette validation ne correspond pas à l'étape en attente.",
+    "These questions are no longer open. Read the latest questions before answering.":
+      "Ces questions ne sont plus ouvertes. Lisez les dernières questions avant de répondre.",
     "The stage changed since this review was shown. Read it again before deciding.":
       "L'étape a changé depuis l'affichage de cette validation. Relisez-la avant de décider.",
     "Only an earlier visited stage can be reopened.":

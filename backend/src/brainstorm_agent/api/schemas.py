@@ -6,8 +6,9 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - Pydantic resolves it at runtime
 from brainstorm_agent.core.enums import HumanReviewDecision, Modality, Stage
 from brainstorm_agent.core.models import (
     AssumptionItem,
@@ -34,8 +35,28 @@ class CreateSessionResponse(BaseModel):
 class PostMessageRequest(BaseModel):
     """Request payload for a user message."""
 
-    content: str
+    content: str = Field(default="", description="What the user typed; may be empty when answers are given.")
     modality: Modality = Modality.TEXT
+    answers: list[QuestionAnswer] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Options chosen for open questions, each matched with its question by the server.",
+    )
+
+    @model_validator(mode="after")
+    def require_input(self) -> PostMessageRequest:
+        """Refuse a message with neither text nor answers.
+
+        Returns:
+            PostMessageRequest: Validated payload.
+
+        Raises:
+            ValueError: Nothing was typed nor chosen.
+        """
+        if not self.content.strip() and not self.answers:
+            message = "Type a message or choose an answer."
+            raise ValueError(message)
+        return self
 
 
 class PostMessageResponse(BaseModel):

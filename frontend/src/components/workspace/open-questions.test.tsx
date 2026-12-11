@@ -47,6 +47,31 @@ describe("OpenQuestions", () => {
     expect(onAnswer).toHaveBeenCalledWith([questions[0], questions[2]], "Later");
   });
 
+  it("does not repeat the questions the reply above already words", () => {
+    const shared = { options: ["Suggest answers", "Simpler"], recommended_option: null };
+    const questions = [
+      questionFixture({ id: "q-1", question: "Who uses it?", ...shared }),
+      questionFixture({ id: "q-2", question: "Which  goal?", ...shared }),
+    ];
+    const reply = "Two points remain:\n\n1. **Who uses it?**\n2. Which goal?";
+    const { rerender } = render(
+      <OpenQuestions questions={questions} reply={reply} disabled={false} onAnswer={vi.fn()} />,
+    );
+    expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
+    expect(screen.getByText("One answer for these 2 questions:")).toBeInTheDocument();
+    // A question the reply leaves out keeps every wording.
+    rerender(
+      <OpenQuestions
+        questions={questions}
+        reply="Only: Who uses it?"
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Who uses it?")).toBeInTheDocument();
+    expect(screen.getByText("Which goal?")).toBeInTheDocument();
+  });
+
   it("speaks the language of the interface without exposing internal priority codes", () => {
     render(
       <PreferencesProvider locale="fr" theme="system">

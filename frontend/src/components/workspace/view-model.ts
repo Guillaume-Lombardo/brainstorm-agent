@@ -184,11 +184,6 @@ export function currentQuestions(
     .slice(0, QUESTION_BUDGET);
 }
 
-/** The message sent when the user picks an answer option. */
-export function answerMessage(question: OpenQuestionItem, option: string): string {
-  return `${question.question}\n${option}`;
-}
-
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";

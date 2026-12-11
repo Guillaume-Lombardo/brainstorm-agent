@@ -187,10 +187,13 @@ describe("HttpBackend", () => {
   it("returns the SSE body of a turn", async () => {
     const body = new ReadableStream<Uint8Array>();
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(body, { status: 200 }));
-    await expect(client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi")).resolves.toBe(body);
+    const answers = [{ question_id: "q-1", question: "Who?", option: "Sales" }];
+    await expect(
+      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", answers),
+    ).resolves.toBe(body);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(String(url)).toBe(`http://backend:8000/api/v1/sessions/${SESSION}/turns`);
-    expect(JSON.parse(String(init?.body))).toEqual({ content: "hi", modality: "text" });
+    expect(JSON.parse(String(init?.body))).toEqual({ content: "hi", answers, modality: "text" });
     expect(headersOf(fetchImpl).accept).toBe("text/event-stream");
   });
 
@@ -214,7 +217,7 @@ describe("HttpBackend", () => {
       Response.json({ detail: "Human review pending" }, { status: 409 }),
     );
     await expect(
-      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi"),
+      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", []),
     ).rejects.toMatchObject({ code: "review_pending", status: 409 });
   });
 });

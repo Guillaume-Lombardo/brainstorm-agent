@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.schemas import PostMessageRequest  # noqa: TC001
+from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001
 from brainstorm_agent.core.application import (
     BacklogExport,
     CommentInput,
@@ -263,20 +264,26 @@ TURN_STREAM_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _turn_response(service: SessionService, session_id: str, content: str | None) -> StreamingResponse:
+def _turn_response(
+    service: SessionService,
+    session_id: str,
+    content: str | None,
+    answers: list[QuestionAnswer] | None = None,
+) -> StreamingResponse:
     """Relay one worker turn as Server-Sent Events.
 
     Args:
         service (SessionService): Authorized request-scoped service.
         session_id (str): Owned session.
         content (str | None): User message, or None when the assistant opens the stage.
+        answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
     Returns:
         StreamingResponse: Typed event stream.
     """
 
     async def events() -> AsyncIterator[str]:
-        async with aclosing(stream_in_worker(service, session_id, content)) as stream:
+        async with aclosing(stream_in_worker(service, session_id, content, answers=answers)) as stream:
             async for event in stream:
                 if isinstance(event, Keepalive):
                     yield ": keepalive\n\n"
@@ -311,15 +318,15 @@ async def stream_turn(session_id: str, payload: PostMessageRequest, service: Ser
     """Stream analysis status, live reply deltas, committed state, and terminal result.
 
     Args:
-        session_id (str): Request parameter or session service.
-        payload (PostMessageRequest): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Owned session.
+        payload (PostMessageRequest): Typed text and the options chosen for open questions.
+        service (Service): Application service.
 
     Returns:
-        StreamingResponse: Application service result.
+        StreamingResponse: Typed turn events.
     """
     await run_in_threadpool(service.prepare_turn, session_id)
-    return _turn_response(service, session_id, payload.content)
+    return _turn_response(service, session_id, payload.content, payload.answers)
 
 
 @router.get("/{session_id}/research")

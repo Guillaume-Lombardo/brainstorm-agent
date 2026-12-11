@@ -119,6 +119,16 @@ class OpenQuestionItem(BaseModel):
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
 
 
+class QuestionHelp(BaseModel):
+    """Wording and options the server gave an open question at the user's request."""
+
+    # Wording before any rewrite: gate questions are built again on every turn under it.
+    asked: str
+    question: str
+    options: list[str]
+    recommended_option: str | None = None
+
+
 class RiskItem(BaseModel):
     """Structured risk captured during a turn."""
 
@@ -225,6 +235,8 @@ class StageState(BaseModel):
     decisions: list[DecisionItem] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
     open_questions: list[OpenQuestionItem] = Field(default_factory=list)
+    # Candidate answers and simpler wordings given to its open questions.
+    question_help: list[QuestionHelp] = Field(default_factory=list)
     risks: list[RiskItem] = Field(default_factory=list)
     latest_markdown: str = ""
     stage_is_clear_enough: bool = False

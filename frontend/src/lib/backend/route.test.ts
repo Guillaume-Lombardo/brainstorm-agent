@@ -6,7 +6,14 @@ vi.mock("@/auth", () => ({ auth: authMock }));
 vi.mock("./index", () => ({ getBackend: () => ({}) }));
 
 import { BackendError } from "./errors";
-import { checkMutation, readJsonObject, requireStage, sseResponse, withCaller } from "./route";
+import {
+  checkMutation,
+  optionalAnswers,
+  readJsonObject,
+  requireStage,
+  sseResponse,
+  withCaller,
+} from "./route";
 
 const get = () => new Request("http://app.test/api/backend/sessions");
 
@@ -145,6 +152,16 @@ describe("request validation", () => {
     ).rejects.toMatchObject({ status: 422 });
     expect(() => requireStage("stage_9")).toThrow(BackendError);
     expect(requireStage("stage_7_delivery_slicing")).toBe("stage_7_delivery_slicing");
+  });
+
+  it("keeps only the fields of each chosen answer", () => {
+    const answer = { question_id: "q-1", question: "Who?", option: "Sales" };
+    expect(optionalAnswers({}, "answers")).toEqual([]);
+    expect(optionalAnswers({ answers: [{ ...answer, extra: 1 }] }, "answers")).toEqual([answer]);
+    expect(() => optionalAnswers({ answers: [{ question_id: "q-1" }] }, "answers")).toThrow(
+      BackendError,
+    );
+    expect(() => optionalAnswers({ answers: "Sales" }, "answers")).toThrow(BackendError);
   });
 });
 

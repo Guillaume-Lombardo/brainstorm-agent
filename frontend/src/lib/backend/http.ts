@@ -12,6 +12,7 @@ import type {
   ExportJsonResponse,
   ExportMarkdownResponse,
   OidcRequest,
+  QuestionAnswer,
   ReviewInput,
   SessionOverview,
   SessionPage,
@@ -200,13 +201,14 @@ export class HttpBackend {
     caller: Caller,
     sessionId: string,
     content: string,
+    answers: QuestionAnswer[],
     signal?: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
     try {
       return eventStream(
         await this.call({ caller }, "post", "/api/v1/sessions/{session_id}/turns", {
           path: { session_id: sessionId },
-          body: { content, modality: "text" },
+          body: { content, answers, modality: "text" },
           accept: "text/event-stream",
           signal,
         }),

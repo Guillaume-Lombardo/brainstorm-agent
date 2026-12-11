@@ -3,6 +3,7 @@ import type {
   CreateSessionResponse,
   DocumentDiff,
   ExportFormat,
+  QuestionAnswer,
   ReviewAction,
   SessionOverview,
   SessionPage,
@@ -123,9 +124,14 @@ export const api = {
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `export-${format}`;
     return { blob: await response.blob(), filename };
   },
-  /** Send a message and yield the turn's typed events as they arrive. */
-  sendMessage(sessionId: string, message: string, signal?: AbortSignal): AsyncGenerator<TurnEvent> {
-    return streamEvents(`${sessionPath(sessionId)}/turns`, { message }, signal);
+  /** Send a message and the options chosen for open questions; yield the turn's typed events. */
+  sendMessage(
+    sessionId: string,
+    message: string,
+    answers: QuestionAnswer[],
+    signal?: AbortSignal,
+  ): AsyncGenerator<TurnEvent> {
+    return streamEvents(`${sessionPath(sessionId)}/turns`, { message, answers }, signal);
   },
   /** Let the assistant start a stage; same events as a message. */
   openStage(sessionId: string, stage: Stage, signal?: AbortSignal): AsyncGenerator<TurnEvent> {

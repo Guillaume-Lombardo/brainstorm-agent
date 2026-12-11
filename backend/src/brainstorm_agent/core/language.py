@@ -179,3 +179,13 @@ WELCOME = {
         "Des notes en vrac conviennent."
     ),
 }
+# Added to the reply when the stage is ready and only a person can open the next one.
+HUMAN_VALIDATION = {
+    Language.EN: "Human validation is required before advancing to the next stage.",
+    Language.FR: "Une validation humaine est nécessaire avant de passer à l'étape suivante.",
+}
+# Reason shown next to a decision the owner kept from the product benchmark.
+BENCHMARK_RATIONALE = {
+    Language.EN: "kept from the product benchmark",
+    Language.FR: "retenu du benchmark produits",
+}

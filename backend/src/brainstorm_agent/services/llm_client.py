@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 from openai import AsyncOpenAI, pydantic_function_tool
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
+from brainstorm_agent.core.answers import AnswerKind
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
 from brainstorm_agent.core.gate_questions import field_question
 from brainstorm_agent.core.language import session_language
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
     from openai.types.chat import ChatCompletionMessageParam
 
+    from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.services.prompt_loader import PromptLoader
     from brainstorm_agent.settings import Settings
 
@@ -56,6 +58,7 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
     "clarifications",
     "coverage",
     "latest_markdown",
+    "question_help",
     "readiness",
     "stage_is_clear_enough",
     "stale",
@@ -63,6 +66,9 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
     "updated_at",
 })
 RISK_PART_COUNT = 5
+# Deterministic help of the fake adapter.
+FAKE_SUGGESTION = {Language.EN: "Proposed answer {n}", Language.FR: "Réponse proposée {n}"}
+FAKE_SIMPLER = {Language.EN: "Simply put: {question}", Language.FR: "En bref : {question}"}
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
 
 
@@ -226,6 +232,16 @@ class BrainstormLLM(Protocol):
         language: Language | None = None,
     ) -> str:
         """Generate a conversational reply."""
+
+    async def help_questions(
+        self,
+        *,
+        stage: Stage,
+        requests: list[ChosenAnswer],
+        analysis: AssistantAnalysis,
+        language: Language,
+    ) -> list[HelpItem]:
+        """Suggest candidate answers or a simpler wording for the requested questions."""
 
 
 @dataclass
@@ -470,6 +486,42 @@ class FakeBrainstormLLM:
         questions = [f"- **{item.question}**" for item in analysis.open_questions]
         return "\n\n".join([analysis.assistant_message, *(["\n".join(questions)] if questions else [])])
 
+    async def help_questions(
+        self,
+        *,
+        stage: Stage,
+        requests: list[ChosenAnswer],
+        analysis: AssistantAnalysis,
+        language: Language,
+    ) -> list[HelpItem]:
+        """Return numbered candidate answers or a prefixed wording, deterministically.
+
+        Args:
+            stage (Stage): Processed stage, unused.
+            requests (list[ChosenAnswer]): Help requests.
+            analysis (AssistantAnalysis): Current analysis, unused.
+            language (Language): Session language.
+
+        Returns:
+            list[HelpItem]: One item per request.
+        """
+        del stage, analysis
+        self.prompt_loader.question_help_prompt()
+        return [
+            HelpItem(
+                question_id=item.question_id,
+                question="",
+                options=[FAKE_SUGGESTION[language].format(n=n) for n in (1, 2, 3)],
+            )
+            if item.kind is AnswerKind.SUGGEST
+            else HelpItem(
+                question_id=item.question_id,
+                question=FAKE_SIMPLER[language].format(question=item.question),
+                options=[],
+            )
+            for item in requests
+        ]
+
 
 @dataclass
 class OpenAICompatibleBrainstormLLM:
@@ -710,6 +762,48 @@ class OpenAICompatibleBrainstormLLM:
             analysis.contradictions.extend(Findings.model_validate(result).findings)
         return analysis
 
+    async def help_questions(
+        self,
+        *,
+        stage: Stage,
+        requests: list[ChosenAnswer],
+        analysis: AssistantAnalysis,
+        language: Language,
+    ) -> list[HelpItem]:
+        """Ask one bounded structured task for the help of every requested question.
+
+        Args:
+            stage (Stage): Processed stage.
+            requests (list[ChosenAnswer]): Help requests.
+            analysis (AssistantAnalysis): Current analysis, as grounding and usage accumulator.
+            language (Language): Session language.
+
+        Returns:
+            list[HelpItem]: Help returned by the model, matched by question id afterwards.
+        """
+        context = {
+            "stage": stage.label,
+            "requests": [
+                {"question_id": item.question_id, "question": item.question, "help": item.kind.value}
+                for item in requests
+            ],
+            "state": analysis.model_dump(
+                mode="json",
+                include={"summary", "extracted_fields", "facts", "assumptions", "decisions"},
+            ),
+        }
+        result = await self._structured(
+            stage=stage,
+            model=QuestionHelpBatch,
+            prompt="\n\n".join([
+                self.prompt_loader.question_help_prompt(),
+                json.dumps(context),
+                *_language_rule(language),
+            ]),
+            usage=analysis,
+        )
+        return QuestionHelpBatch.model_validate(result).items
+
     async def stream_reply(
         self,
         *,
@@ -740,7 +834,7 @@ class OpenAICompatibleBrainstormLLM:
                     {
                         "role": "system",
                         "content": self.prompt_loader.system_prompt()
-                        + " Respond conversationally in the user's language. Ask only the supplied selected questions (at most three) and preserve their priority and reasons. Do not list their answer options: the interface shows them as buttons under your reply. Do not invent answers or claim an unapproved transition."
+                        + " Respond conversationally in the user's language. Ask only the supplied selected questions (at most three) and preserve their priority and reasons. Do not list their answer options: the interface shows them as buttons under your reply. When the user asked for candidate answers or a simpler wording, the questions already carry them: say so briefly, without choosing for the user. Do not invent answers or claim an unapproved transition."
                         + " This is a conversational reply, not a structured task: write prose only, never output JSON, code blocks or the internal analysis itself."
                         + "".join(f" {rule}" for rule in _language_rule(language)),
                     },
@@ -786,6 +880,24 @@ class OpenAICompatibleBrainstormLLM:
                 language=language,
             )
         ])
+
+
+class HelpItem(BaseModel):
+    """Help prepared for one requested question."""
+
+    model_config = ConfigDict(extra="forbid")
+    question_id: str
+    # Rewritten wording for a simpler request, empty for a suggestion.
+    question: str
+    # Candidate answers for a suggestion, empty for a simpler request.
+    options: list[str]
+
+
+class QuestionHelpBatch(BaseModel):
+    """Help for every requested question of a turn."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[HelpItem]
 
 
 class Findings(BaseModel):

@@ -13,7 +13,14 @@ from fastapi.testclient import TestClient
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
-from brainstorm_agent.core.gate_questions import MISSING_WHY, PROPOSED_REASON
+from brainstorm_agent.core.gate_questions import (
+    DEFAULT_OPTIONS,
+    MISSING_WHY,
+    PROPOSED_REASON,
+    SIMPLER_OPTION,
+    SUGGEST_OPTION,
+)
+from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.session_service import SessionService
@@ -431,3 +438,83 @@ def test_new_session_welcomes_in_the_interface_language(tmp_path: Path) -> None:
     assert MISSING_WHY[Language.FR] in {item["why_it_matters"] for item in questions}
     english = client.post("/api/v1/sessions").json()["message"]
     assert english.startswith("Describe your project")
+
+
+def _open_questions(client: TestClient, sid: str) -> list[dict[str, object]]:
+    session = client.get(f"/api/v1/sessions/{sid}").json()
+    return session["stage_states"][session["current_stage"]]["open_questions"]
+
+
+def _answer(question: dict[str, object], option: str) -> dict[str, object]:
+    return {"question_id": question["id"], "question": question["question"], "option": option}
+
+
+def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    first, second, *_ = _open_questions(client, sid)
+    assert first["options"] == list(DEFAULT_OPTIONS[Language.FR])
+
+    suggest = SUGGEST_OPTION[Language.FR]
+    response = client.post(
+        base + "/messages",
+        json={"answers": [_answer(first, suggest), _answer(second, suggest)]},
+    )
+    assert response.status_code == 200
+    # The conversation shows the click once, not each question again.
+    shown = client.get(base + "/messages").json()["items"][-2]
+    assert shown["content"] == f"{suggest} (2 questions)"
+    helped = {item["question"]: item for item in _open_questions(client, sid)}
+    assert helped[first["question"]]["options"] == [
+        "Réponse proposée 1",
+        "Réponse proposée 2",
+        "Réponse proposée 3",
+        SIMPLER_OPTION[Language.FR],
+    ]
+    assert helped[first["question"]]["recommended_option"] is None
+    session = client.get(base).json()
+    assert len(session["stage_states"]["stage_0_pitch"]["question_help"]) == 2
+
+    candidate = helped[first["question"]]
+    client.post(base + "/messages", json={"answers": [_answer(candidate, "Réponse proposée 2")]})
+    stage = client.get(base).json()["stage_states"]["stage_0_pitch"]
+    # The fake model fills no field: the gate asks again, the answer is still on record.
+    assert [(item["question"], item["answer"]) for item in stage["clarifications"]] == [
+        (first["question"], "Réponse proposée 2"),
+    ]
+
+
+def test_a_turn_needs_text_or_a_question_still_open(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/turns", json={"content": " "}).status_code == 422
+    gone = {"question_id": "gone", "question": "Gone?", "option": SUGGEST_OPTION[Language.EN]}
+    assert client.post(base + "/messages", json={"answers": [gone]}).status_code == 409
+    assert client.get(base + "/messages").json()["items"][-1]["role"] == "assistant"
+
+
+def test_the_review_notice_speaks_the_session_language(tmp_path: Path) -> None:
+    client = TestClient(
+        create_app(
+            Settings(
+                database_url=f"sqlite+pysqlite:///{tmp_path / 'review.db'}",
+                llm_mode=LLMMode.FAKE,
+                redis_url="redis://localhost:6399/0",
+                require_human_validation_for_transitions=True,
+            ),
+        ),
+    )
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    output = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={
+            "content": "pitch: Un outil pour aider les équipes à cadrer leurs projets.\n"
+            "clear: Un parcours par étapes\nambiguities: Le public visé\n"
+            "missing: L'objectif d'adoption",
+        },
+    ).json()
+    assert output["requires_human_review"]
+    assert output["assistant_message"].endswith(HUMAN_VALIDATION[Language.FR])

@@ -2218,7 +2218,18 @@
       "PostMessageRequest": {
         "description": "Request payload for a user message.",
         "properties": {
+          "answers": {
+            "description": "Options chosen for open questions, each matched with its question by the server.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAnswer"
+            },
+            "maxItems": 20,
+            "title": "Answers",
+            "type": "array"
+          },
           "content": {
+            "default": "",
+            "description": "What the user typed; may be empty when answers are given.",
             "title": "Content",
             "type": "string"
           },
@@ -2227,9 +2238,6 @@
             "default": "text"
           }
         },
-        "required": [
-          "content"
-        ],
         "title": "PostMessageRequest",
         "type": "object"
       },
@@ -2559,6 +2567,77 @@
           "evidence_urls"
         ],
         "title": "Product",
+        "type": "object"
+      },
+      "QuestionAnswer": {
+        "additionalProperties": false,
+        "description": "Option the user chose for one open question, as sent by a client.",
+        "properties": {
+          "option": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Option",
+            "type": "string"
+          },
+          "question": {
+            "description": "Wording shown with the option: it finds the question again once its id changed.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "question_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Question Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "question",
+          "option"
+        ],
+        "title": "QuestionAnswer",
+        "type": "object"
+      },
+      "QuestionHelp": {
+        "description": "Wording and options the server gave an open question at the user's request.",
+        "properties": {
+          "asked": {
+            "title": "Asked",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "recommended_option": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Option"
+          }
+        },
+        "required": [
+          "asked",
+          "question",
+          "options"
+        ],
+        "title": "QuestionHelp",
         "type": "object"
       },
       "QuestionPriority": {
@@ -3307,6 +3386,13 @@
             },
             "title": "Partial Fields",
             "type": "object"
+          },
+          "question_help": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionHelp"
+            },
+            "title": "Question Help",
+            "type": "array"
           },
           "readiness": {
             "items": {
@@ -6146,7 +6232,7 @@
     },
     "/api/v1/sessions/{session_id}/turns": {
       "post": {
-        "description": "Stream analysis status, live reply deltas, committed state, and terminal result.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    payload (PostMessageRequest): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    StreamingResponse: Application service result.",
+        "description": "Stream analysis status, live reply deltas, committed state, and terminal result.\n\nArgs:\n    session_id (str): Owned session.\n    payload (PostMessageRequest): Typed text and the options chosen for open questions.\n    service (Service): Application service.\n\nReturns:\n    StreamingResponse: Typed turn events.",
         "operationId": "stream_turn_api_v1_sessions__session_id__turns_post",
         "parameters": [
           {

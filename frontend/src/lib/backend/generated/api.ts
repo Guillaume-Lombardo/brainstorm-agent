@@ -753,12 +753,12 @@ export interface paths {
      * @description Stream analysis status, live reply deltas, committed state, and terminal result.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         payload (PostMessageRequest): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Owned session.
+     *         payload (PostMessageRequest): Typed text and the options chosen for open questions.
+     *         service (Service): Application service.
      *
      *     Returns:
-     *         StreamingResponse: Application service result.
+     *         StreamingResponse: Typed turn events.
      */
     post: operations["stream_turn_api_v1_sessions__session_id__turns_post"];
     delete?: never;
@@ -1971,7 +1971,16 @@ export interface components {
      * @description Request payload for a user message.
      */
     PostMessageRequest: {
-      /** Content */
+      /**
+       * Answers
+       * @description Options chosen for open questions, each matched with its question by the server.
+       */
+      answers?: components["schemas"]["QuestionAnswer"][];
+      /**
+       * Content
+       * @description What the user typed; may be empty when answers are given.
+       * @default
+       */
       content: string;
       /** @default text */
       modality: components["schemas"]["Modality"];
@@ -2099,6 +2108,38 @@ export interface components {
        * Format: uri
        */
       url: string;
+    };
+    /**
+     * QuestionAnswer
+     * @description Option the user chose for one open question, as sent by a client.
+     */
+    QuestionAnswer: {
+      /** Option */
+      option: string;
+      /**
+       * Question
+       * @description Wording shown with the option: it finds the question again once its id changed.
+       */
+      question: string;
+      /** Question Id */
+      question_id: string;
+    };
+    /**
+     * QuestionHelp
+     * @description Wording and options the server gave an open question at the user's request.
+     */
+    QuestionHelp: {
+      /** Asked */
+      asked: string;
+      /** Options */
+      options: string[];
+      /** Question */
+      question: string;
+      /**
+       * Recommended Option
+       * @default null
+       */
+      recommended_option: string | null;
     };
     /**
      * QuestionPriority
@@ -2471,6 +2512,8 @@ export interface components {
       partial_fields?: {
         [key: string]: string;
       };
+      /** Question Help */
+      question_help?: components["schemas"]["QuestionHelp"][];
       /** Readiness */
       readiness?: components["schemas"]["ReadinessItem"][];
       /** Risks */

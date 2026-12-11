@@ -30,7 +30,7 @@ def test_worker_cancels_generator_and_keeps_http_loop_responsive(mocker: MockerF
         started.set()
         release.wait(timeout=2)
 
-    async def slow_stream(_session_id: str, _content: str) -> AsyncGenerator[TurnEvent]:
+    async def slow_stream(_session_id: str, _content: str, _answers: object) -> AsyncGenerator[TurnEvent]:
         try:
             blocking_operation()
             yield TurnStarted(turn_id="turn", stage=Stage.STAGE_0_PITCH)
@@ -74,7 +74,7 @@ def test_anyio_cancellation_waits_for_worker_before_dependency_teardown(mocker: 
         started.set()
         release.wait(timeout=2)
 
-    async def slow_stream(_session_id: str, _content: str) -> AsyncGenerator[TurnEvent]:
+    async def slow_stream(_session_id: str, _content: str, _answers: object) -> AsyncGenerator[TurnEvent]:
         try:
             blocking_operation()
             yield TurnStarted(turn_id="turn", stage=Stage.STAGE_0_PITCH)
@@ -109,7 +109,7 @@ def test_anyio_cancellation_waits_for_worker_before_dependency_teardown(mocker: 
 def test_keepalive_is_sent_while_the_turn_is_silent_and_stops_after_it(mocker: MockerFixture) -> None:
     service = mocker.Mock(spec=SessionService)
 
-    async def slow_stream(_session_id: str, _content: str) -> AsyncGenerator[TurnEvent]:
+    async def slow_stream(_session_id: str, _content: str, _answers: object) -> AsyncGenerator[TurnEvent]:
         yield TurnStarted(turn_id="turn", stage=Stage.STAGE_0_PITCH)
         # A slow LLM call: no turn event for several keepalive intervals.
         await asyncio.sleep(0.25)

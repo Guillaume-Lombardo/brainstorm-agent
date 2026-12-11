@@ -1,25 +1,53 @@
 import { useCallback, useRef, useState } from "react";
 
-import type { SessionOverview, Stage } from "@/lib/backend/types";
+import type { QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
 
 /** A message written while a turn runs, sent with the others once that turn ends. */
 export interface QueuedMessage {
   id: string;
+  /** What the queue shows: the typed text, or the question and the option chosen for it. */
   content: string;
-  /** Open question answered by this message, when it comes from the questions panel. */
-  questionId?: string;
+  /** Option chosen for an open question, when it comes from the questions panel. */
+  answer?: QuestionAnswer;
   /** Its turn did not end normally: it only leaves when the user sends or removes it. */
   held?: boolean;
 }
 
-/** One message for the whole queue: a single turn answers every queued question. */
-export function mergeQueue(queue: QueuedMessage[]): string {
-  return queue.map((item) => item.content).join("\n\n");
+/** What one turn sends: the typed text and the options chosen. */
+export interface TurnMessage {
+  message: string;
+  answers: QuestionAnswer[];
+}
+
+/** One turn for the whole queue: it carries every typed text and every chosen option. */
+export function mergeQueue(queue: QueuedMessage[]): TurnMessage {
+  return {
+    message: queue
+      .filter((item) => !item.answer)
+      .map((item) => item.content)
+      .join("\n\n"),
+    answers: queue.flatMap((item) => item.answer ?? []),
+  };
 }
 
 /** Questions the queued messages answer. */
 export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
-  return queue.flatMap((item) => item.questionId ?? []);
+  return queue.flatMap((item) => item.answer?.question_id ?? []);
+}
+
+/**
+ * The user message a turn shows, as the backend stores it: the typed text, then one line per
+ * option chosen, with the number of questions it answers. The questions are in the reply above.
+ */
+export function shownMessage({ message, answers }: TurnMessage): string {
+  const counts = new Map<string, number>();
+  for (const answer of answers) {
+    counts.set(answer.option.trim(), (counts.get(answer.option.trim()) ?? 0) + 1);
+  }
+  const lines = [...counts].map(([option, count]) =>
+    count === 1 ? option : `${option} (${count} questions)`,
+  );
+  return [message.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
 }
 
 /** Whether a turn left the session on its own stage, ready for another message. */
@@ -29,7 +57,7 @@ export function acceptsNext(session: SessionOverview, stage: Stage): boolean {
 
 export interface TurnQueue {
   queue: QueuedMessage[];
-  add: (message: Pick<QueuedMessage, "content" | "questionId">) => void;
+  add: (message: Pick<QueuedMessage, "content" | "answer">) => void;
   remove: (id: string) => void;
   /** Takes messages out, all of them or only those not held, even from an outdated render. */
   take: (options?: { held: boolean }) => QueuedMessage[];

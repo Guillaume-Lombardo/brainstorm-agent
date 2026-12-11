@@ -6,12 +6,14 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, clean_suggestions, help_for
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
     PROPOSAL_QUESTION,
     PROPOSED_REASON,
+    SIMPLER_OPTION,
     confirms_proposals,
     gate_questions,
     proposed_fields,
@@ -26,6 +28,7 @@ from brainstorm_agent.core.models import (
     DecisionItem,
     FactItem,
     PartialField,
+    QuestionHelp,
     StageState,
     StageValidationResult,
 )
@@ -107,20 +110,32 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             if current_stage_state
             else None,
         )
+        answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+        values = {
+            item.question_id: item for item in answers if item.kind is AnswerKind.VALUE and item.current
+        }
+        helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
+        # A chosen option answers its question; asking for help on one never does.
+        analysis.resolved_question_ids = [
+            question_id
+            for question_id in dict.fromkeys([*analysis.resolved_question_ids, *values])
+            if question_id not in helped
+        ]
+        typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
         if current_stage_state:
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
                     question=q.question,
-                    answer=answer_to(q.question, state.get("user_text", state["user_message"])),
+                    answer=values[q.id].option if q.id in values else typed,
                 )
                 for q in current_stage_state.open_questions
-                if q.id in analysis.resolved_question_ids
+                if q.id in analysis.resolved_question_ids and (q.id in values or typed)
             ]
         filter_defaults(analysis)
         if state.get("opening"):
             _as_proposal(analysis, _turn_language(state))
-        elif current_stage_state and confirms_proposals(state.get("user_text", state["user_message"])):
+        elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         analysis = merge_analysis(previous=current_stage_state, patch=analysis)
         return {"analysis": analysis.model_dump(mode="json")}
@@ -190,6 +205,83 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         "analysis": analysis.model_dump(mode="json"),
         "validation": validation.model_dump(mode="json"),
     }
+
+
+def make_help_node(llm: BrainstormLLM) -> TurnNode:
+    """Create the node giving the open questions the help the user asked for.
+
+    Args:
+        llm (BrainstormLLM): Adapter preparing candidate answers and simpler wordings.
+
+    Returns:
+        TurnNode: Graph node applying the help kept for the stage to its open questions.
+    """
+
+    async def help_questions(state: TurnGraphState) -> dict[str, object]:
+        analysis = AssistantAnalysis.model_validate(state["analysis"])
+        stage = Stage(state["current_stage"])
+        language = _turn_language(state)
+        previous = state["session_state"].get("stage_states", {}).get(stage.value, {})
+        given = {
+            item.asked: item
+            for item in (QuestionHelp.model_validate(raw) for raw in previous.get("question_help", []))
+        }
+        requests = [
+            item
+            for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
+            if item.kind is not AnswerKind.VALUE
+            and any(q.question in {item.asked, item.question} for q in analysis.open_questions)
+        ]
+        prepared = (
+            {
+                item.question_id: item
+                for item in await llm.help_questions(
+                    stage=stage,
+                    requests=requests,
+                    analysis=analysis,
+                    language=language,
+                )
+            }
+            if requests
+            else {}
+        )
+        for request in requests:
+            item = prepared.get(request.question_id)
+            question = next(
+                q for q in analysis.open_questions if q.question in {request.asked, request.question}
+            )
+            known = given.get(request.asked)
+            if item is None:
+                continue
+            if request.kind is AnswerKind.SUGGEST:
+                options = clean_suggestions(item.options)
+                if options:
+                    # Candidates are the user's to choose: none is recommended.
+                    given[request.asked] = QuestionHelp(
+                        asked=request.asked,
+                        question=known.question if known else question.question,
+                        options=[*options, SIMPLER_OPTION[language]],
+                    )
+            elif wording := " ".join(item.question.split()):
+                given[request.asked] = QuestionHelp(
+                    asked=request.asked,
+                    question=wording,
+                    options=known.options if known else question.options,
+                    recommended_option=known.recommended_option if known else question.recommended_option,
+                )
+        kept: dict[str, QuestionHelp] = {}
+        for question in analysis.open_questions:
+            if (found := help_for(question.question, list(given.values()))) is not None:
+                question.question = found.question
+                question.options = found.options
+                question.recommended_option = found.recommended_option
+                kept[found.asked] = found
+        return {
+            "analysis": analysis.model_dump(mode="json"),
+            "question_help": [item.model_dump(mode="json") for item in kept.values()],
+        }
+
+    return help_questions
 
 
 def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode:
@@ -278,34 +370,6 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
         next_stage=next_stage,
     )
     return {"assistant_output": output.model_dump(mode="json")}
-
-
-def answer_to(question: str, text: str) -> str:
-    """Find what the user answered to one question.
-
-    An answer picked in the questions panel repeats its question on the line above it, and
-    several picked answers are sent together, one paragraph each.
-
-    Args:
-        question (str): Question that the turn resolved.
-        text (str): What the user sent.
-
-    Returns:
-        str: The answer under that question, or the whole text when it does not repeat it.
-    """
-
-    def lines(value: str) -> str:
-        return "\n".join(line.rstrip() for line in value.strip().splitlines())
-
-    sent = lines(text)
-    asked = lines(question)
-    if sent.startswith(asked + "\n"):
-        rest = sent[len(asked) + 1 :]
-    elif f"\n\n{asked}\n" in sent:
-        rest = sent.split(f"\n\n{asked}\n", 1)[1]
-    else:
-        return text
-    return rest.split("\n\n", 1)[0].strip() or text
 
 
 def _statement_key(statement: str) -> str:

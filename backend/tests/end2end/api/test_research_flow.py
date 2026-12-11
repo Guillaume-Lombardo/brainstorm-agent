@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from brainstorm_agent.core.enums import LLMMode, Stage
+from brainstorm_agent.core.enums import Language, LLMMode, Stage
+from brainstorm_agent.core.language import BENCHMARK_RATIONALE
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.research import FeatureSelection
 from brainstorm_agent.persistence.base import Base
@@ -93,7 +94,7 @@ def test_deselection_regenerates_main_decisions(tmp_path: Path) -> None:
         )
         service.process_user_message(session_id=sid, content="constraints: Browser only")
         assert any(
-            item.rationale == "Owner-selected benchmark candidate"
+            item.id.startswith("benchmark:") and item.rationale == BENCHMARK_RATIONALE[Language.EN]
             for item in service.get_session(sid).stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value].decisions
         )
         service.select_features(sid, result.id, FeatureSelection(selected_ids=[]))

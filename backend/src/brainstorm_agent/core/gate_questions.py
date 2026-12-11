@@ -6,7 +6,6 @@ requirement as a question a user can answer, in the session language (decision D
 
 from __future__ import annotations
 
-import itertools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -15,6 +14,7 @@ from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
+    from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import StageValidationResult
 
 type Localized = dict[Language, str]
@@ -33,19 +33,14 @@ def _options(en: tuple[str, ...], fr: tuple[str, ...]) -> LocalizedOptions:
     return {Language.EN: en, Language.FR: fr}
 
 
-# Answers that move any requirement forward without inventing business facts; the first is
-# recommended because the user picks from concrete proposals instead of starting from scratch.
+# Options that ask for help instead of answering: the server handles them, never as an answer.
+SUGGEST_OPTION = _text("Suggest a few answers I can choose from", "Propose-moi quelques réponses à choisir")
+SIMPLER_OPTION = _text("Ask me a simpler question about it", "Pose-moi une question plus simple à ce sujet")
+# The first is recommended because the user picks from concrete proposals instead of starting
+# from scratch. There is no "not decided yet": a default never satisfies a gate (decision D5).
 DEFAULT_OPTIONS = _options(
-    (
-        "Suggest a few answers I can choose from",
-        "Ask me a simpler question about it",
-        "Not decided yet: note it as an assumption to confirm",
-    ),
-    (
-        "Propose-moi quelques réponses à choisir",
-        "Pose-moi une question plus simple à ce sujet",
-        "Pas encore décidé : note-le comme hypothèse à confirmer",
-    ),
+    (SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]),
+    (SUGGEST_OPTION[Language.FR], SIMPLER_OPTION[Language.FR]),
 )
 MISSING_WHY = _text(
     "Needed before this stage can be validated.",
@@ -540,20 +535,20 @@ def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
     return {name for name, reason in partial_fields.items() if reason in PROPOSED_REASON.values()}
 
 
-def confirms_proposals(text: str) -> bool:
-    """Tell whether the user picked the answer that confirms every proposal.
+def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
+    """Tell whether the user picked, or typed alone, the answer confirming every proposal.
 
     Args:
-        text (str): What the user typed or selected.
+        typed (str): What the user typed.
+        answers (list[ChosenAnswer]): Options chosen in the interface.
 
     Returns:
-        bool: True when the confirming option is the whole message or directly answers its question.
+        bool: True when the confirming option was chosen for its question or is the whole text.
     """
-    lines = [line.strip() for line in text.strip().splitlines()]
-    return any(
-        lines == [options[0]]
-        or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
-        for language, options in PROPOSAL_QUESTION.options.items()
+    confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
+    asked = set(PROPOSAL_QUESTION.question.values())
+    return typed.strip() in confirming or any(
+        answer.option in confirming and answer.asked in asked for answer in answers
     )
 
 

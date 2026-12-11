@@ -182,7 +182,10 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: /Questions/ })).not.toBeInTheDocument();
 
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
-    expect(sendMessage.mock.calls[0][1]).toBe(`${question.question}\nNo`);
+    expect(sendMessage.mock.calls[0].slice(1, 3)).toEqual([
+      "",
+      [{ question_id: question.id, question: question.question, option: "No" }],
+    ]);
   });
 
   it("answers every question sharing an option with one click, in one turn", async () => {
@@ -194,15 +197,34 @@ describe("Workspace layout", () => {
       stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [first, second] }) },
     };
     stored({ session: asking, messages: pitchTurns }, { session: pitching, messages: pitchTurns });
-    const sendMessage = vi
-      .spyOn(api, "sendMessage")
-      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    // The turn keeps running, so the message sent stays on screen.
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      await new Promise(() => {});
+    });
     render(<Workspace sessionId={pitching.session_id} />);
     const options = await screen.findByRole("region", { name: "Questions to answer" });
 
     await userEvent.click(within(options).getByRole("button", { name: "Later" }));
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(sendMessage.mock.calls[0][1]).toBe("Who uses it?\nLater\n\nWhich goal?\nLater");
+    expect(sendMessage.mock.calls[0][2]).toEqual([
+      { question_id: "q-1", question: "Who uses it?", option: "Later" },
+      { question_id: "q-2", question: "Which goal?", option: "Later" },
+    ]);
+    expect(await screen.findByText("Later (2 questions)")).toBeInTheDocument();
+  });
+
+  it("offers to read the reviewed document only while it is not on screen", async () => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read the document" }));
+    expect(screen.queryByRole("button", { name: "Read the document" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
   it("approves the review that was on screen", async () => {

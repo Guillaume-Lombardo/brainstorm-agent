@@ -8,6 +8,7 @@ import io
 import zipfile
 from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -15,6 +16,13 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from brainstorm_agent.async_runner import run_async
+from brainstorm_agent.core.answers import (
+    ChosenAnswer,
+    QuestionAnswer,
+    answers_context,
+    answers_text,
+    match_answers,
+)
 from brainstorm_agent.core.application import (
     TURN_LOCKED_MESSAGE,
     AnalysisStatus,
@@ -39,7 +47,13 @@ from brainstorm_agent.core.application import (
 )
 from brainstorm_agent.core.enums import HumanReviewDecision, Language, MessageRole, Modality, Stage
 from brainstorm_agent.core.gate_questions import proposed_fields
-from brainstorm_agent.core.language import LANGUAGE_MEMORY_MESSAGES, WELCOME
+from brainstorm_agent.core.language import (
+    BENCHMARK_RATIONALE,
+    HUMAN_VALIDATION,
+    LANGUAGE_MEMORY_MESSAGES,
+    WELCOME,
+    session_language,
+)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
@@ -90,6 +104,67 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from brainstorm_agent.settings import Settings
+
+
+# Decisions kept from the benchmark carry the feature id under this prefix.
+BENCHMARK_DECISION_PREFIX = "benchmark:"
+# Before the prefix, the English rationale marked them; stored documents still carry it.
+LEGACY_BENCHMARK_RATIONALE = "Owner-selected benchmark candidate"
+
+
+def _from_benchmark(item: DecisionItem) -> bool:
+    return item.id.startswith(BENCHMARK_DECISION_PREFIX) or item.rationale == LEGACY_BENCHMARK_RATIONALE
+
+
+@dataclass(frozen=True)
+class TurnText:
+    """What a turn shows in the conversation and what the model reads."""
+
+    answers: list[ChosenAnswer]
+    # What the user typed.
+    typed: str
+    # The typed text, then one line per chosen option.
+    shown: str
+    # The typed text and each chosen answer with its question; None when the assistant opens.
+    model_input: str | None
+
+    @classmethod
+    def read(
+        cls,
+        state: BrainstormSessionState,
+        content: str | None,
+        answers: list[QuestionAnswer],
+    ) -> TurnText:
+        """Match the chosen options with the open questions of the current stage.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+            content (str | None): Typed text, or None when the assistant opens the stage.
+            answers (list[QuestionAnswer]): Options chosen for open questions.
+
+        Returns:
+            TurnText: Texts of the turn.
+
+        Raises:
+            ConflictError: The turn only answers questions that are no longer open.
+        """
+        stage_state = state.stage_states.get(state.current_stage.value)
+        chosen = match_answers(
+            answers,
+            stage_state.open_questions if stage_state else [],
+            stage_state.question_help if stage_state else [],
+        )
+        typed = (content or "").strip()
+        shown = "\n\n".join(part for part in (typed, answers_text(chosen)) if part)
+        if answers and not shown:
+            message = "These questions are no longer open. Read the latest questions before answering."
+            raise ConflictError(message)
+        model_input = (
+            None
+            if content is None
+            else "\n\n".join(part for part in (typed, answers_context(chosen)) if part)
+        )
+        return cls(answers=chosen, typed=typed, shown=shown, model_input=model_input)
 
 
 class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
@@ -221,6 +296,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         content: str,
         modality: Modality = Modality.TEXT,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
+        answers: list[QuestionAnswer] | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -229,6 +305,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content: User message content.
             modality: Input modality.
             on_delta: Optional async reply delta consumer.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -238,6 +315,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content=content,
             modality=modality,
             on_delta=on_delta,
+            answers=answers or [],
         )
 
     async def aopen_stage(
@@ -260,6 +338,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content=None,
             modality=Modality.TEXT,
             on_delta=on_delta,
+            answers=[],
         )
 
     @staticmethod
@@ -325,6 +404,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         content: str | None,
         modality: Modality,
         on_delta: Callable[[str], Awaitable[None]] | None,
+        answers: list[QuestionAnswer],
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -333,6 +413,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content (str | None): User message, or None when the assistant opens the stage.
             modality (Modality): Input modality.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
+            answers (list[QuestionAnswer]): Options chosen for open questions.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -349,6 +430,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if content is None:
                 self._require_openable(state)
             current_stage = state.current_stage
+            turn = TurnText.read(state, content, answers)
             self._reopen_llm()
             comments = [item for item in state.comments if not item.consumed]
             graph_output = await self._invoke_graph(
@@ -356,8 +438,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                     "session_id": session_id,
                     "session_state": state.model_dump(mode="json"),
                     "current_stage": current_stage.value,
-                    "user_message": self._turn_context(state, content, comments),
-                    "user_text": content or "",
+                    "user_message": self._turn_context(state, turn.model_input, comments),
+                    "user_text": turn.shown,
+                    "typed_text": turn.typed,
+                    "answers": [item.model_dump(mode="json") for item in turn.answers],
                     "opening": content is None,
                     "on_delta": on_delta,
                 },
@@ -380,13 +464,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 decisions=output.decisions,
                 uncertainties=output.uncertainties,
                 open_questions=graph_output["analysis"]["open_questions"],
+                question_help=graph_output.get("question_help", []),
                 risks=output.risks,
                 latest_markdown=output.step_markdown,
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
             if output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self._render_benchmark_stage(processed_stage_state, self.list_benchmarks(session_id))
+                self._render_benchmark_stage(
+                    processed_stage_state,
+                    self.list_benchmarks(session_id),
+                    session_language(turn.shown, state.transcript),
+                )
                 output.decisions, output.step_markdown = (
                     processed_stage_state.decisions,
                     processed_stage_state.latest_markdown,
@@ -409,22 +498,20 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 output.current_stage = output.processed_stage
                 output.requires_human_review = True
                 output.pending_review = pending_review
-                output.assistant_message = (
-                    f"{output.assistant_message.rstrip()}\n\n"
-                    "Human validation is required before advancing to the next stage."
-                )
+                notice = HUMAN_VALIDATION[session_language(turn.shown, state.transcript)]
+                output.assistant_message = f"{output.assistant_message.rstrip()}\n\n{notice}"
             else:
                 state.current_stage = output.current_stage
                 output.pending_review = None
             for comment in comments:
                 comment.consumed = True
             if content is not None:
-                state.transcript.append({"role": "user", "content": content})
+                state.transcript.append({"role": "user", "content": turn.shown})
                 self.messages.add(
                     ConversationTurn(
                         session_id=session_id,
                         role=MessageRole.USER,
-                        content=content,
+                        content=turn.shown,
                         modality=modality,
                         stage=current_stage,
                     ),
@@ -511,6 +598,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         session_id: str,
         content: str,
         modality: Modality = Modality.TEXT,
+        answers: list[QuestionAnswer] | None = None,
     ) -> AssistantTurnOutput:
         """Process a turn for synchronous API callers.
 
@@ -518,12 +606,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Session id.
             content (str): User input.
             modality (Modality): Input modality.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
         Returns:
             AssistantTurnOutput: Committed assistant response.
         """
         return run_async(
-            self.aprocess_user_message(session_id=session_id, content=content, modality=modality),
+            self.aprocess_user_message(
+                session_id=session_id,
+                content=content,
+                modality=modality,
+                answers=answers,
+            ),
         )
 
     def get_session(self, session_id: str) -> SessionOverview:
@@ -910,7 +1004,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 validation=validation,
             )
             if stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self._render_benchmark_stage(current, self.list_benchmarks(session_id))
+                self._render_benchmark_stage(
+                    current,
+                    self.list_benchmarks(session_id),
+                    session_language("", state.transcript),
+                )
             state.stage_states[stage.value] = current
             state.pending_human_review = (
                 PendingHumanReview(
@@ -1151,12 +1249,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             raise ConflictError(message)
         self._require_openable(state)
 
-    async def stream_turn(self, session_id: str, content: str | None) -> AsyncGenerator[TurnEvent]:
+    async def stream_turn(
+        self,
+        session_id: str,
+        content: str | None,
+        answers: list[QuestionAnswer] | None = None,
+    ) -> AsyncGenerator[TurnEvent]:
         """Stream tentative provider deltas then committed state or terminal error.
 
         Args:
             session_id (str): Authorized session.
             content (str | None): User message, or None when the assistant opens the stage.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
@@ -1173,7 +1277,12 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         task = asyncio.create_task(
             self.aopen_stage(session_id=session_id, on_delta=on_delta)
             if content is None
-            else self.aprocess_user_message(session_id=session_id, content=content, on_delta=on_delta),
+            else self.aprocess_user_message(
+                session_id=session_id,
+                content=content,
+                on_delta=on_delta,
+                answers=answers,
+            ),
         )
         waiter: asyncio.Task[str] | None = None
         try:
@@ -1378,7 +1487,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         stage = Stage.STAGE_1_PROBLEM_FRAMING
         # Research may run before the first stage 1 turn: start that stage's snapshot.
         current = state.stage_states.setdefault(stage.value, StageState(stage=stage))
-        self._render_benchmark_stage(current, history)
+        self._render_benchmark_stage(current, history, session_language("", state.transcript))
         for downstream in state.stage_states.values():
             if Stage.ordered().index(downstream.stage) > Stage.ordered().index(stage):
                 downstream.stale = True
@@ -1405,20 +1514,29 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             )
         self.sessions.save_state(session_id, state)
 
-    def _render_benchmark_stage(self, current: StageState, history: list[Benchmark]) -> None:
+    def _render_benchmark_stage(
+        self,
+        current: StageState,
+        history: list[Benchmark],
+        language: Language,
+    ) -> None:
         """Reconcile explicit selections and regenerate the complete framing document.
 
         Args:
             current (StageState): Mutable framing state.
             history (list[Benchmark]): Ordered benchmark versions.
+            language (Language): Session language of the decision rationale.
         """
         if not history:
             return
-        marker = "Owner-selected benchmark candidate"
         latest = history[-1]
-        current.decisions = [item for item in current.decisions if item.rationale != marker]
+        current.decisions = [item for item in current.decisions if not _from_benchmark(item)]
         current.decisions.extend(
-            DecisionItem(id=item.id, statement=item.feature, rationale=marker)
+            DecisionItem(
+                id=f"{BENCHMARK_DECISION_PREFIX}{item.id}",
+                statement=item.feature,
+                rationale=BENCHMARK_RATIONALE[language],
+            )
             for item in latest.synthesis.features
             if item.id in latest.selected_ids
         )
@@ -1429,7 +1547,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         })
         analysis.decisions = [
             item.model_copy(update={"statement": escape_markdown(item.statement)})
-            if item.rationale == marker
+            if _from_benchmark(item)
             else item
             for item in analysis.decisions
         ]
