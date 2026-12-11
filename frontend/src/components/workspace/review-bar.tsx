@@ -20,6 +20,7 @@ export function ReviewBar({
   session,
   selected,
   disabled,
+  reviewBehind = false,
   onReview,
   onReopen,
   onRead,
@@ -27,6 +28,8 @@ export function ReviewBar({
   session: SessionOverview;
   selected: Stage;
   disabled: boolean;
+  /** The document under review is shown, but not its latest version: decisions wait. */
+  reviewBehind?: boolean;
   /** Decides on the review shown, which the backend refuses once a newer one replaced it. */
   /** Resolves whether the decision was recorded. */
   onReview: (shown: PendingHumanReview, action: ReviewAction, note?: string) => Promise<boolean>;
@@ -78,12 +81,15 @@ export function ReviewBar({
               {t.review.read}
             </Button>
           ) : null}
-          <Button disabled={disabled} onClick={() => void onReview(pendingReview, "approve")}>
+          <Button
+            disabled={disabled || reviewBehind}
+            onClick={() => void onReview(pendingReview, "approve")}
+          >
             {t.review.approve}
           </Button>
           <Button
             variant="outline"
-            disabled={disabled}
+            disabled={disabled || reviewBehind}
             onClick={() => {
               openNote(pendingReview, "request_changes");
             }}
@@ -92,7 +98,7 @@ export function ReviewBar({
           </Button>
           <Button
             variant="destructive"
-            disabled={disabled}
+            disabled={disabled || reviewBehind}
             onClick={() => {
               openNote(pendingReview, "reject");
             }}

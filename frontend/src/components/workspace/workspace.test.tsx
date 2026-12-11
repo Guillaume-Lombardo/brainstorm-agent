@@ -10,7 +10,17 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 import { Workspace } from "./workspace";
 
 vi.mock("./research-panel", () => ({ ResearchPanel: () => null }));
-vi.mock("./document-panel", () => ({ DocumentPanel: () => null }));
+/** What the document panel reports: the latest version of its stage is not on screen. */
+const documentBehind = vi.hoisted(() => ({ value: false }));
+vi.mock("./document-panel", async () => {
+  const { useEffect } = await import("react");
+  return {
+    DocumentPanel: ({ onBehind }: { onBehind?: (behind: boolean) => void }) => {
+      useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
+      return null;
+    },
+  };
+});
 
 const PITCH = "stage_0_pitch";
 const PROBLEM = "stage_1_problem_framing";
@@ -153,6 +163,7 @@ describe("Workspace stage opening", () => {
 describe("Workspace layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    documentBehind.value = false;
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {
@@ -242,6 +253,26 @@ describe("Workspace layout", () => {
       shown.requested_at,
       current.requested_at,
     ]);
+  });
+
+  it("holds a decision while an older version of the reviewed document is on screen", async () => {
+    documentBehind.value = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    // From the chat on a phone, the document is not on screen: deciding stays possible.
+    expect(approve).toBeEnabled();
+
+    const panels = screen.getByRole("group", { name: "Panels" });
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    expect(approve).toBeDisabled();
   });
 
   it("shows one panel at a time on small screens, the conversation first", async () => {

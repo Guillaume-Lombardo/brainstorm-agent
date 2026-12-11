@@ -34,7 +34,7 @@ function subscribeLargeScreen(onChange: () => void): () => void {
 }
 
 /** Whether the columns sit side by side; `false` where media queries are unsupported. */
-function useLargeScreen(): boolean {
+export function useLargeScreen(): boolean {
   return useSyncExternalStore(
     subscribeLargeScreen,
     () => window.matchMedia?.(LARGE_SCREEN).matches ?? false,

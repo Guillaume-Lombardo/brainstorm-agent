@@ -150,6 +150,22 @@ describe("ReviewBar", () => {
     expect(onReopen).toHaveBeenCalledWith("stage_1_problem_framing");
   });
 
+  it("holds decisions, not reopening, while an older version is read", () => {
+    render(
+      <ReviewBar
+        session={pending}
+        selected="stage_1_problem_framing"
+        disabled={false}
+        reviewBehind
+        onReview={vi.fn()}
+        onReopen={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reopen Problem framing" })).toBeEnabled();
+  });
+
   it("renders nothing for the active stage without a pending review", () => {
     const { container } = render(
       <ReviewBar

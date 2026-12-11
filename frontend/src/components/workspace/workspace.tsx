@@ -22,7 +22,7 @@ import {
 } from "@/lib/backend/types";
 
 import { ChatPanel } from "./chat-panel";
-import { CollapsibleColumn } from "./collapsible-column";
+import { CollapsibleColumn, useLargeScreen } from "./collapsible-column";
 import { useSideColumns, type ColumnSpec } from "./column-layout";
 import { DeliveryView } from "./delivery-view";
 import { DocumentPanel } from "./document-panel";
@@ -135,7 +135,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
-  // A review decides on the latest document: not while it loads or an older one is read.
   const [documentBehind, setDocumentBehind] = useState(false);
   const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
@@ -149,6 +148,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const storedTurnRef = useRef(lastUserTurnId(initialSnapshot.messages));
   const abortRef = useRef<AbortController | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const largeScreen = useLargeScreen();
   const [stagesColumn, documentColumn] = useSideColumns(gridRef, STAGES_COLUMN, DOCUMENT_COLUMN);
   const { session } = state;
   const sessionId = session.session_id;
@@ -302,6 +302,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   const busy = running || acting;
+  // The document of the stage under review is on screen, but not its latest version yet: a
+  // decision now would be about a version nobody read. Without it on screen, the user chose
+  // to decide without reading, as from the chat on a phone.
+  const documentOnScreen =
+    tab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
+  const reviewBehind =
+    documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
   const pendingReview = session.pending_human_review ?? null;
   const archived = session.archived === true;
   const blockedReason = archived
@@ -373,7 +380,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       <ReviewBar
         session={session}
         selected={stage}
-        disabled={busy || archived || documentBehind}
+        disabled={busy || archived}
+        reviewBehind={reviewBehind}
         onReview={review}
         onRead={(target) => {
           setSelectedStage(target);
