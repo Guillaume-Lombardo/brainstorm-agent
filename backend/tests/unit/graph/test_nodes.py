@@ -1004,3 +1004,14 @@ def test_help_given_last_is_shown_first_even_after_three_others():
     })["assistant_output"]
     shown = AssistantTurnOutput.model_validate(output).open_questions
     assert [item.id for item in shown] == ["q-3", "q-0", "q-1"]
+
+
+def test_help_goes_to_the_question_clicked_and_not_to_an_earlier_one_worded_alike():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"])
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
+    update = _help([first, second], [_chosen(second, SIMPLER_OPTION[Language.EN])], language="In English.")
+    assert [(item.id, item.question, item.options) for item in _questions(update)] == [
+        ("q-1", "Who decides?", ["A", "B"]),
+        ("q-2", "Simply put: Who decides?", ["C", "D"]),
+    ]
+    assert [item["question_id"] for item in update["question_help"]] == ["q-2"]

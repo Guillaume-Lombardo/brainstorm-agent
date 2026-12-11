@@ -2655,6 +2655,18 @@
             "title": "Question",
             "type": "string"
           },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Question Id"
+          },
           "recommended_option": {
             "anyOf": [
               {

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 from openai import AsyncOpenAI, pydantic_function_tool
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
-from brainstorm_agent.core.answers import AnswerKind
+from brainstorm_agent.core.answers import AnswerKind, usable_help
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
 from brainstorm_agent.core.gate_questions import field_question
 from brainstorm_agent.core.language import session_language
@@ -31,7 +31,7 @@ from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from openai.types.chat import ChatCompletionMessageParam
 
@@ -576,6 +576,7 @@ class OpenAICompatibleBrainstormLLM:
         model: type[BaseModel],
         prompt: str,
         usage: AssistantAnalysis | None = None,
+        check: Callable[[BaseModel], None] | None = None,
     ) -> BaseModel:
         """Request structured output with one bounded validation repair.
 
@@ -584,6 +585,8 @@ class OpenAICompatibleBrainstormLLM:
             model (type[BaseModel]): Output contract.
             prompt (str): Task and context.
             usage (AssistantAnalysis | None): Mutable usage accumulator.
+            check (Callable[[BaseModel], None] | None): Rule beyond the schema, raising
+                `ValueError` with a message for the repair; it must not quote user content.
 
         Returns:
             BaseModel: Validated provider output.
@@ -643,6 +646,8 @@ class OpenAICompatibleBrainstormLLM:
                     stage,
                     completion.choices[0].finish_reason,
                 )
+                if check is not None:
+                    check(parsed)
             except (ValueError, ValidationError) as exc:
                 # Error types only: the messages quote model output, hence user content.
                 get_logger(__name__).warning(
@@ -779,7 +784,8 @@ class OpenAICompatibleBrainstormLLM:
             language (Language): Session language.
 
         Returns:
-            list[HelpItem]: Help returned by the model, matched by question id afterwards.
+            list[HelpItem]: Usable help for every request, matched by question id afterwards; help
+                still missing or unusable after one repair fails the turn, to be retried.
         """
         context = {
             "stage": stage.label,
@@ -792,7 +798,16 @@ class OpenAICompatibleBrainstormLLM:
                 include={"summary", "extracted_fields", "facts", "assumptions", "decisions"},
             ),
         }
+
+        def usable(result: BaseModel) -> None:
+            items = {item.question_id: item for item in cast("QuestionHelpBatch", result).items}
+            for request in requests:
+                item = items.get(request.question_id)
+                if item is None or not usable_help(request.kind, item.question, item.options):
+                    self._invalid_response(_unusable_help_error(request.question_id))
+
         result = await self._structured(
+            check=usable,
             stage=stage,
             model=QuestionHelpBatch,
             prompt="\n\n".join([
@@ -880,6 +895,13 @@ class OpenAICompatibleBrainstormLLM:
                 language=language,
             )
         ])
+
+
+def _unusable_help_error(question_id: str) -> str:
+    return (
+        f"Help for question {question_id} is missing or unusable: give 2 to 4 distinct candidate "
+        "answers for a suggestion, or a non-empty wording for a simpler question."
+    )
 
 
 class HelpItem(BaseModel):

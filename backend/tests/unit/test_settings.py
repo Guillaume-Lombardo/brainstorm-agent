@@ -55,7 +55,7 @@ def test_settings_skip_mode_specific_validation_when_auth_disabled() -> None:
     assert settings.effective_auth_mode is AuthMode.NONE
 
 
-@pytest.mark.parametrize(("challenge", "calls"), [("off", 3), ("findings", 5)])
+@pytest.mark.parametrize(("challenge", "calls"), [("off", 5), ("findings", 7)])
 def test_session_lock_exceeds_all_call_timeouts(challenge, calls):
     with pytest.raises(ValueError, match="worst-case"):
         Settings(
@@ -74,7 +74,7 @@ def test_output_budget_defaults_to_32k() -> None:
     assert Settings().llm_max_tokens == 32768
 
 
-def test_deployment_lock_covers_five_slow_calls() -> None:
+def test_deployment_lock_covers_seven_slow_calls() -> None:
     def slow(lock: int) -> Settings:
         return Settings(
             llm_challenge_pass=ChallengePass.FINDINGS,
@@ -82,9 +82,15 @@ def test_deployment_lock_covers_five_slow_calls() -> None:
             redis_lock_timeout_seconds=lock,
         )
 
-    assert slow(1800).redis_lock_timeout_seconds == 1800
+    # Analysis, challenge and help each repaired once, then the reply.
+    assert slow(2400).redis_lock_timeout_seconds == 2400
     with pytest.raises(ValueError, match="worst-case"):
-        slow(900)
+        slow(1800)
+
+
+@pytest.mark.parametrize("challenge", ["off", "findings"])
+def test_default_lock_covers_the_default_call_timeout(challenge):
+    assert Settings(llm_challenge_pass=challenge).redis_lock_timeout_seconds == 240
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ from brainstorm_agent.core.answers import (
     apply_help,
     asks_only_help,
     clean_suggestions,
-    same_field,
+    helped_question,
 )
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import Language, Stage
@@ -131,20 +131,7 @@ def _helped(state: TurnGraphState) -> list[str]:
     Returns:
         list[str]: Question ids to show first, in that order.
     """
-    analysis = AssistantAnalysis.model_validate(state["analysis"])
-    ids: list[str] = []
-    for item in (QuestionHelp.model_validate(raw) for raw in state.get("question_help", [])):
-        question = next(
-            (
-                q
-                for q in analysis.open_questions
-                if q.question == item.question and same_field(q.field, item.field) and q.id not in ids
-            ),
-            None,
-        )
-        if question is not None:
-            ids.append(question.id)
-    return ids
+    return [item["question_id"] for item in state.get("question_help", []) if item.get("question_id")]
 
 
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
@@ -291,10 +278,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
 
 
 def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
-    """Find the open question a help request is about: by id, wording, then field.
-
-    Gate questions get new ids every turn and the model may reword its own: the wording counts
-    only for the same field, so two questions worded alike never swap their help.
+    """Find the open question a help request is about, as for any help kept (`helped_question`).
 
     Args:
         request (ChosenAnswer): Help request.
@@ -303,18 +287,14 @@ def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> Op
     Returns:
         OpenQuestionItem | None: Question to help, if it is still open.
     """
-    return (
-        next((q for q in questions if q.id == request.question_id), None)
-        or next(
-            (
-                q
-                for q in questions
-                if q.question in {request.asked, request.question} and same_field(q.field, request.field)
-            ),
-            None,
-        )
-        or next((q for q in questions if request.field is not None and q.field == request.field), None)
+    asked = QuestionHelp(
+        asked=request.asked,
+        question=request.question,
+        options=[],
+        field=request.field,
+        question_id=request.question_id,
     )
+    return helped_question(asked, questions)
 
 
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
@@ -332,13 +312,8 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         stage = Stage(state["current_stage"])
         language = turn_language(state)
         previous = state["session_state"].get("stage_states", {}).get(stage.value, {})
-        # Oldest help first, so the help given now is the last one in.
-        given = {
-            (item.asked, item.field): item
-            for item in reversed(
-                [QuestionHelp.model_validate(raw) for raw in previous.get("question_help", [])],
-            )
-        }
+        # Most recent help first.
+        given = [QuestionHelp.model_validate(raw) for raw in previous.get("question_help", [])]
         targets = {
             item.question_id: question
             for item in (ChosenAnswer.model_validate(raw) for raw in state.get("answers", []))
@@ -366,8 +341,10 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         for request in requests:
             item = prepared.get(request.question_id)
             question = targets[request.question_id]
-            key = (request.asked, question.field)
-            known = given.get(key)
+            known = next(
+                (g for g in given if helped_question(g, [question], by_field=False) is question),
+                None,
+            )
             new = None
             if item is None:
                 continue
@@ -380,6 +357,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                         question=known.question if known else question.question,
                         options=[*options, SIMPLER_OPTION[language]],
                         field=question.field,
+                        question_id=question.id,
                     )
             elif wording := " ".join(item.question.split()):
                 new = QuestionHelp(
@@ -388,16 +366,15 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                     options=known.options if known else question.options,
                     recommended_option=known.recommended_option if known else question.recommended_option,
                     field=question.field,
+                    question_id=question.id,
                 )
             if new is not None:
-                # Help given now goes last in, so it is shown first.
-                given.pop(key, None)
-                given[key] = new
+                # The help given now replaces the question's earlier help, and is shown first.
+                given = [new, *(g for g in given if helped_question(g, [question], by_field=False) is None)]
             # The question may carry an earlier rewrite: give it the original wording again, so
             # the help found next matches it whatever it became.
             question.question = request.asked
-        # Most recent help first: the questions helped last are the ones shown first.
-        kept = apply_help(analysis.open_questions, list(reversed(given.values())))
+        kept = apply_help(analysis.open_questions, given)
         return {
             "analysis": analysis.model_dump(mode="json"),
             "question_help": [item.model_dump(mode="json") for item in kept],

@@ -169,6 +169,8 @@ class QuestionHelp(BaseModel):
     recommended_option: str | None = None
     # Stage field of the question, which follows it when the model words it differently.
     field: str | None = None
+    # Question the help was last given to: it carries the gate check that raised it.
+    question_id: str | None = None
 
     @model_validator(mode="after")
     def bound_texts(self) -> QuestionHelp:

@@ -6,6 +6,7 @@ requirement as a question a user can answer, in the session language (decision D
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -22,8 +23,10 @@ type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
 
 GATE_ID_PREFIX = "gate:"
-# `gate:` + 31 hex characters fits the 36-character `open_questions.id` column.
+# `gate:` + 31 hex characters fits the 36-character `open_questions.id` column: the first 8 name
+# the check that raised the question, so it is found again under the next turn's id.
 GATE_ID_HEX_LENGTH = 31
+GATE_CHECK_LENGTH = 8
 
 
 def _text(en: str, fr: str) -> Localized:
@@ -562,8 +565,55 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     )
 
 
-def _gate_id() -> str:
-    return f"{GATE_ID_PREFIX}{uuid4().hex[:GATE_ID_HEX_LENGTH]}"
+def _check_key(check: str) -> str:
+    return hashlib.sha256(check.encode()).hexdigest()[:GATE_CHECK_LENGTH]
+
+
+def gate_id(check: str) -> str:
+    """Give a question raised by a gate check a new id that names the check.
+
+    Args:
+        check (str): Readiness check id, such as `field:slices` or `acyclic_dependencies`.
+
+    Returns:
+        str: Question id.
+    """
+    return f"{GATE_ID_PREFIX}{_check_key(check)}{uuid4().hex[: GATE_ID_HEX_LENGTH - GATE_CHECK_LENGTH]}"
+
+
+def gate_check(question_id: str | None) -> str | None:
+    """Read the key of the gate check that raised a question, from its id.
+
+    Args:
+        question_id (str | None): Question id.
+
+    Returns:
+        str | None: Check key, or None for a question the model asked.
+    """
+    if not question_id or not question_id.startswith(GATE_ID_PREFIX):
+        return None
+    if len(question_id) != len(GATE_ID_PREFIX) + GATE_ID_HEX_LENGTH:
+        return None
+    return question_id[len(GATE_ID_PREFIX) : len(GATE_ID_PREFIX) + GATE_CHECK_LENGTH]
+
+
+def rule_check(question_id: str | None, field: str | None) -> str | None:
+    """Read the gate rule a question belongs to, unless that rule only asks for its field.
+
+    A question asking for a field may be asked again by the model or the gate in other words;
+    a rule question, such as a dependency cycle, is about that rule alone.
+
+    Args:
+        question_id (str | None): Question id.
+        field (str | None): Stage field of the question.
+
+    Returns:
+        str | None: Rule check key, or None for a question about its field.
+    """
+    check = gate_check(question_id)
+    if check is None or (field is not None and check == _check_key(f"field:{field}")):
+        return None
+    return check
 
 
 def field_question(name: str, *, language: Language, partial_reason: str | None = None) -> OpenQuestionItem:
@@ -627,7 +677,7 @@ def gate_questions(
                 language=language,
                 why=PROPOSAL_QUESTION.why[language],
                 target=None,
-            ).model_copy(update={"id": _gate_id()}),
+            ).model_copy(update={"id": gate_id("proposal")}),
         )
     for item in failed:
         if item.id.startswith("field:"):
@@ -651,5 +701,5 @@ def gate_questions(
             )
         if question.field in asked:
             continue
-        questions.append(question.model_copy(update={"id": _gate_id()}))
+        questions.append(question.model_copy(update={"id": gate_id(item.id)}))
     return questions

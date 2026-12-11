@@ -596,8 +596,9 @@ what the user typed (then from earlier turns), never from the benchmark candidat
 along, and is stated to the provider. Content follows the user's language, while headings
 and schema keys remain English. Prompt `v1` remains available; `v2` is the default.
 
-`REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 3 (challenge off)
-or 5 (findings). SDK transport retries are disabled. The default 180 seconds covers the 30-second
+`REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 5 (challenge off)
+or 7 (findings): analysis, question help and the optional challenge may each be repaired once, then
+the reply. SDK transport retries are disabled. The default 240 seconds covers the 30-second
 per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
 
 OpenAI mode requires explicit `OPENAI_BASE_URL` and `OPENAI_API_KEY` before a provider client
@@ -673,9 +674,12 @@ A chosen option is sent as a structured answer (ADR 0013). A business option res
 question and becomes the clarification. The two help options never resolve a question: the
 `help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
 options, none recommended) or for a plainer wording (options kept). That help is stored in the
-stage's `question_help` list, most recent first, keyed by the wording first asked with the
-question's stage field, and applied again when the gate rebuilds the question with a new id or the model words it
-differently for the same field; it is dropped once the question is no longer open. Options saved
+stage's `question_help` list, most recent first, with the id of the question it was given to. A
+gate question keeps the key of its check at the start of its id, so the help finds it again when
+the gate rebuilds it; help also follows a question the model words differently for the same field,
+except help on a rule question (such as a dependency cycle), which stays with that rule. Help is
+dropped once its question is no longer open. Help the model leaves missing or unusable is repaired
+once, then the turn fails with a retryable error. Options saved
 by older versions ("Not decided yet…") are removed when a session loads and no longer answer.
 
 D5 defaults are proposals in assumptions (`default_field`, `to_confirm`), allowed only for stage 2

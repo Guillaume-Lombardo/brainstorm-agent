@@ -181,8 +181,10 @@ export function currentQuestions(
   // so the help just given stays in sight.
   const help = state?.question_help ?? [];
   const helpRank = (question: OpenQuestionItem) => {
-    const index = help.findIndex(
-      (item) => item.question === question.question && sameField(item.field, question.field),
+    const index = help.findIndex((item) =>
+      item.question_id
+        ? item.question_id === question.id
+        : item.question === question.question && sameField(item.field, question.field),
     );
     return index < 0 ? help.length : index;
   };
@@ -246,7 +248,8 @@ function answeredQuestion(
     (question) =>
       question.question.trim() === answer.question.trim() &&
       (question.field ?? null) === (answer.field ?? null) &&
-      question.question.length < QUESTION_TEXT_LIMIT,
+      // Counted in characters, as the backend does, not in UTF-16 units.
+      [...question.question].length < QUESTION_TEXT_LIMIT,
   );
   return same.length === 1 ? same[0] : undefined;
 }

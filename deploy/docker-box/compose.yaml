@@ -42,7 +42,7 @@ x-backend-env: &backend-env
   # every 15 s meanwhile, so the frontend proxy and the reverse proxies keep them open.
   OPENAI_TIMEOUT_SECONDS: ${BRAINSTORM_LLM_TIMEOUT_SECONDS:-300}
   # Must exceed five LLM timeouts (1500 s with the 300 s default), or the backend refuses to start.
-  REDIS_LOCK_TIMEOUT_SECONDS: ${BRAINSTORM_REDIS_LOCK_TIMEOUT_SECONDS:-1800}
+  REDIS_LOCK_TIMEOUT_SECONDS: ${BRAINSTORM_REDIS_LOCK_TIMEOUT_SECONDS:-2400}
 
 services:
   searxng:

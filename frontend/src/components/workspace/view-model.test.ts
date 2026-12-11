@@ -154,6 +154,34 @@ describe("currentQuestions", () => {
             options: ["One", "Two"],
             recommended_option: null,
             field: null,
+            question_id: null,
+          },
+        ],
+      },
+    );
+    expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
+  });
+
+  it("finds the help of a question by its id, even beside a question worded alike", () => {
+    const questions = [
+      questionFixture({ id: "a", question: "Who decides?" }),
+      questionFixture({ id: "b", question: "Other?" }),
+      questionFixture({ id: "c", question: "Third?" }),
+      questionFixture({ id: "d", question: "Who decides?" }),
+    ];
+    const session = stage2Session();
+    session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
+      "stage_2_user_story_mapping",
+      {
+        open_questions: questions,
+        question_help: [
+          {
+            asked: "Who decides?",
+            question: "Who decides?",
+            options: ["One", "Two"],
+            recommended_option: null,
+            field: null,
+            question_id: "d",
           },
         ],
       },
@@ -169,6 +197,7 @@ describe("currentQuestions", () => {
       options: ["One", "Two"],
       recommended_option: null,
       field: null,
+      question_id: null,
     });
     const session = stage2Session();
     session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
@@ -278,6 +307,13 @@ describe("turn recovery", () => {
         answer,
       ]),
     ).toEqual([]);
+    // A whole wording of emoji is longer in UTF-16 units than in characters: still found.
+    const emoji = "😀".repeat(1500) + "?";
+    expect(
+      stillOpen(withQuestions([{ ...twin("q-7", "stakeholders"), question: emoji }]), [
+        { ...answer, question: emoji },
+      ]),
+    ).toHaveLength(1);
     // A wording cut to its display limit may hide a change: only the id finds it.
     const cut = "x".repeat(1999) + "…";
     expect(

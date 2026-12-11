@@ -2148,6 +2148,11 @@ export interface components {
       /** Question */
       question: string;
       /**
+       * Question Id
+       * @default null
+       */
+      question_id: string | null;
+      /**
        * Recommended Option
        * @default null
        */

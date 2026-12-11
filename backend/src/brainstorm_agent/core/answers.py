@@ -17,7 +17,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION
+from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION, gate_check, rule_check
 from brainstorm_agent.core.models import QUESTION_TEXT_LIMIT
 
 if TYPE_CHECKING:
@@ -108,26 +108,62 @@ def same_field(first: str | None, second: str | None) -> bool:
     return first is None or second is None or first == second
 
 
-def help_for(question: str, help_items: list[QuestionHelp], field: str | None = None) -> QuestionHelp | None:
-    """Find the help given to a question, under its original or its rewritten wording.
+def helped_question(
+    item: QuestionHelp,
+    questions: list[OpenQuestionItem],
+    *,
+    by_field: bool = True,
+) -> OpenQuestionItem | None:
+    """Find the open question a help belongs to.
 
-    Two questions may share a wording on different fields: help given for one field never
-    goes to a question of another.
+    In order: the question it was given to, the question the same gate check raised again
+    under a new id, then a question about the same field by wording, or by field alone. Help
+    given to a rule question, such as a dependency cycle, never moves to another question: once
+    the rule passes, the help is gone with it.
 
     Args:
-        question (str): Question wording.
-        help_items (list[QuestionHelp]): Help kept for the stage.
-        field (str | None): Stage field of the question.
+        item (QuestionHelp): Help kept for the stage.
+        questions (list[OpenQuestionItem]): Questions it may belong to.
+        by_field (bool): Whether a question about the same field, worded differently, counts.
 
     Returns:
-        QuestionHelp | None: Matching help.
+        OpenQuestionItem | None: Open question the help belongs to.
+    """
+    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
+    same = next((q for q in candidates if item.question_id and q.id == item.question_id), None)
+    if same is not None:
+        return same
+    rule = rule_check(item.question_id, item.field)
+    if rule is not None:
+        return next((q for q in candidates if rule_check(q.id, q.field) == rule), None)
+    free = [q for q in candidates if rule_check(q.id, q.field) is None]
+    check = gate_check(item.question_id)
+    again = next((q for q in free if check is not None and gate_check(q.id) == check), None)
+    if again is not None:
+        return again
+    worded = sorted(
+        (q for q in free if q.question in {item.asked, item.question} and same_field(q.field, item.field)),
+        key=lambda q: q.field != item.field,
+    )
+    if worded:
+        return worded[0]
+    if by_field and item.field is not None:
+        return next((q for q in free if q.field == item.field), None)
+    return None
+
+
+def help_for(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> QuestionHelp | None:
+    """Find the help an open question carries.
+
+    Args:
+        question (OpenQuestionItem): Open question.
+        help_items (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        QuestionHelp | None: Its help.
     """
     return next(
-        (
-            item
-            for item in help_items
-            if question in {item.asked, item.question} and same_field(field, item.field)
-        ),
+        (item for item in help_items if helped_question(item, [question], by_field=False) is question),
         None,
     )
 
@@ -190,7 +226,7 @@ def match_answers(
             question = same[0] if len(same) == 1 else None
         if question is None or not _offered(question, answer.option, kind):
             continue
-        given = help_for(question.question, help_items, question.field)
+        given = help_for(question, help_items)
         chosen.pop(question.id, None)
         chosen[question.id] = ChosenAnswer(
             question_id=question.id,
@@ -237,38 +273,28 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
 def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
     """Give the open questions the help kept for them, and keep only the help still in use.
 
-    Help follows its question by wording, or by the stage field when the model worded the
-    question differently. Each help goes to one question.
+    Each help goes to one open question (see `helped_question`), the most recent help first,
+    and remembers the id of that question.
 
     Args:
         questions (list[OpenQuestionItem]): Open questions, updated in place.
         help_items (list[QuestionHelp]): Help kept for the stage, most recent first.
 
     Returns:
-        list[QuestionHelp]: Help matching an open question, in the order given.
+        list[QuestionHelp]: Help given to an open question, in the order given.
     """
-    # Two questions worded alike on different fields each keep their own help.
-    kept: dict[tuple[str, str | None], QuestionHelp] = {}
-    matches = [(question, help_for(question.question, help_items, question.field)) for question in questions]
-    for question, worded in matches:
-        found = worded
-        if found is None and question.field is not None:
-            found = next(
-                (
-                    item
-                    for item in help_items
-                    if item.field == question.field
-                    and (item.asked, item.field) not in kept
-                    and all(other is not item for _, other in matches)
-                ),
-                None,
-            )
-        if found is not None and (found.asked, found.field) not in kept:
-            question.question = found.question
-            question.options = list(found.options)
-            question.recommended_option = found.recommended_option
-            kept[found.asked, found.field] = found
-    return [item for item in help_items if kept.get((item.asked, item.field)) is item]
+    kept: list[QuestionHelp] = []
+    taken: set[str] = set()
+    for item in help_items:
+        question = helped_question(item, [q for q in questions if q.id not in taken])
+        if question is None:
+            continue
+        taken.add(question.id)
+        question.question = item.question
+        question.options = list(item.options)
+        question.recommended_option = item.recommended_option
+        kept.append(item.model_copy(update={"question_id": question.id}))
+    return kept
 
 
 def answers_context(answers: list[ChosenAnswer]) -> str:
@@ -298,6 +324,22 @@ def answers_context(answers: list[ChosenAnswer]) -> str:
         if asked:
             sections.append(intro + "\n" + "\n".join(f"- {question}" for question in asked))
     return "\n\n".join(sections)
+
+
+def usable_help(kind: AnswerKind, question: str, options: list[str]) -> bool:
+    """Tell whether prepared help gives the user something: candidates, or a new wording.
+
+    Args:
+        kind (AnswerKind): Help asked for.
+        question (str): Rewritten wording, for a simpler question.
+        options (list[str]): Candidate answers, for a suggestion.
+
+    Returns:
+        bool: Whether the help can be shown.
+    """
+    if kind is AnswerKind.SUGGEST:
+        return bool(clean_suggestions(options))
+    return bool(question.split())
 
 
 def clean_suggestions(options: list[str]) -> list[str]:

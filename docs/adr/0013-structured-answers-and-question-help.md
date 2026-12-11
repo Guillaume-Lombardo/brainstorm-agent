@@ -39,12 +39,18 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
-  no recommended one; a rewrite keeps the options. The help goes to the question clicked (by id,
-  then by wording for the same field, then by field). It is stored in `StageState.question_help`,
-  most recent first, keyed by the wording first asked and the question's stage field, so two
-  questions worded alike on different fields each keep their own; it is applied again when the
-  gate rebuilds the question or the model words it differently for the same field, and dropped
-  once no open question matches.
+  no recommended one; a rewrite keeps the options. Help the model leaves missing or unusable (fewer
+  than two distinct candidates, an empty wording) gets the one bounded repair of any structured
+  output, then fails the turn, to be retried: a help click never succeeds without help. It is
+  stored in `StageState.question_help`, most recent first, with the id of the open question it
+  was given to. Gate question ids start with a key of the check that raised them, so a question
+  is found again under the next turn's id. Help goes to one open question: the one it was given
+  to, the same check raised again, then a question about the same field by wording or by field
+  alone. Help on a rule question (a dependency cycle, contract ownership, contradictions…) never
+  moves to another question: it is dropped once its rule passes.
+- A turn makes up to seven model calls with the challenge pass on (analysis, challenge and help,
+  each repaired once, then the reply), five otherwise: `REDIS_LOCK_TIMEOUT_SECONDS` must exceed
+  that many call timeouts, and defaults to 240 seconds.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
@@ -72,7 +78,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 
 - Positives: answers are exact; help options do what they say; the conversation shows one line
   per click.
-- Negatives: one more model call on turns that ask for help; the help node and the state carry a
-  small extra list.
-- Risks: a question reworded for another field, or two questions on one field, may lose their
-  help; it is rebuilt on the next request. Old clients that only send `content` keep working.
+- Negatives: one more model call (two with its repair) on turns that ask for help, hence a longer
+  session lock; the help node and the state carry a small extra list.
+- Risks: a question reworded for another field, two questions on one field, or a rule question
+  whose help an older version stored without an id may lose their help; it is rebuilt on the next
+  request. Old clients that only send `content` keep working.

@@ -12,9 +12,10 @@ from brainstorm_agent.core.answers import (
     apply_help,
     clean_suggestions,
     match_answers,
+    usable_help,
 )
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
-from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, SIMPLER_OPTION, SUGGEST_OPTION
+from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, SIMPLER_OPTION, SUGGEST_OPTION, gate_id
 from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 
 
@@ -201,7 +202,7 @@ def test_help_follows_its_question_reworded_for_the_same_field():
     reworded = OpenQuestionItem(id="gate:4", question="Who are the users?", field="users")
     # Another question already carries the wording the help was given under.
     other = OpenQuestionItem(id="gate:5", question="Which goal?", field="goals")
-    assert apply_help([reworded, other], [given]) == [given]
+    assert apply_help([reworded, other], [given]) == [given.model_copy(update={"question_id": "gate:4"})]
     assert (reworded.question, reworded.options) == ("Simply put: who?", ["A", "B"])
     assert other.options == []
     twice = [
@@ -295,7 +296,7 @@ def test_help_goes_only_to_the_question_of_its_field():
         options=["B"],
         field="budget",
     )
-    assert apply_help([first, second], [given]) == [given]
+    assert [item.question_id for item in apply_help([first, second], [given])] == ["q-2"]
     assert [item.question for item in (first, second)] == ["Who decides?", "Simply put: who pays?"]
 
 
@@ -305,3 +306,49 @@ def test_help_is_kept_in_the_order_given():
     ]
     questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?") for n in (1, 2, 3)]
     assert [item.asked for item in apply_help(questions, help_items)] == ["Q3?", "Q1?", "Q2?"]
+
+
+def test_help_on_a_rule_never_goes_to_another_rule_of_the_same_field():
+    cycle = OpenQuestionItem(id=gate_id("acyclic_dependencies"), question="Which cycle?", field="slices")
+    given = QuestionHelp(
+        asked="Which cycle?",
+        question="Simply put?",
+        options=["S1 first"],
+        field="slices",
+        question_id=cycle.id,
+    )
+    [kept] = apply_help([cycle], [given])
+    assert kept.question_id == cycle.id
+    # The cycle is fixed: the contract check, on the same field, must not take its help.
+    contracts = OpenQuestionItem(id=gate_id("contract_ownership"), question="Who owns C1?", field="slices")
+    assert apply_help([contracts], [kept]) == []
+    assert (contracts.question, contracts.options) == ("Who owns C1?", [])
+    # The same check raised again next turn, under a new id and another wording, keeps it.
+    again = OpenQuestionItem(id=gate_id("acyclic_dependencies"), question="Which cycle now?", field="slices")
+    assert [item.question_id for item in apply_help([contracts, again], [kept])] == [again.id]
+
+
+def test_a_resolved_question_takes_no_help():
+    resolved = OpenQuestionItem(
+        id="q-1",
+        question="Who decides?",
+        field="budget",
+        status=OpenQuestionStatus.RESOLVED,
+    )
+    open_one = OpenQuestionItem(id="q-2", question="Who decides?", field="budget")
+    given = QuestionHelp(asked="Who decides?", question="Simply put?", options=["A"], field="budget")
+    assert [item.question_id for item in apply_help([resolved, open_one], [given])] == ["q-2"]
+    assert resolved.question == "Who decides?"
+
+
+@pytest.mark.parametrize(
+    ("kind", "question", "options", "usable"),
+    [
+        (AnswerKind.SUGGEST, "", ["Sales", "Support"], True),
+        (AnswerKind.SUGGEST, "", ["Sales", " Sales "], False),
+        (AnswerKind.SIMPLER, "Simply put?", [], True),
+        (AnswerKind.SIMPLER, "  ", [], False),
+    ],
+)
+def test_help_counts_only_when_it_gives_something(kind, question, options, usable):
+    assert usable_help(kind, question, options) is usable
