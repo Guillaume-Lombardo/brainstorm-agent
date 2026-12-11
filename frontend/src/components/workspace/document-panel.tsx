@@ -107,6 +107,10 @@ export function DocumentPanel({
   return (
     <div className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
+        {/* Names the stage shown, which may not be the current one; not a heading of the document. */}
+        <p data-testid="document-stage" className="mr-auto text-sm font-semibold">
+          {messages.stages[stage]}
+        </p>
         <div className="relative">
           <select
             aria-label={t.version}

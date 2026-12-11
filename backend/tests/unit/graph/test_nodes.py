@@ -480,3 +480,53 @@ def test_proposals_are_confirmed_with_one_question():
     assert gate[0].question == PROPOSAL_QUESTION.question[Language.FR]
     assert gate[0].options == list(PROPOSAL_QUESTION.options[Language.FR])
     assert not {"problem_statement", "users_actors"} & {q.field for q in gate}
+
+
+def test_merge_keeps_one_fact_per_statement():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        facts=[FactItem(id="fact-1", statement="Sales teams lose leads.")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        facts=[
+            FactItem(id="fact-2", statement="  sales teams   lose leads "),
+            FactItem(id="fact-3", statement="Leads come from the website"),
+            FactItem(id="fact-4", statement="Leads come from the website."),
+        ],
+        decisions=[
+            DecisionItem(id="d-1", statement="Web first"),
+            DecisionItem(id="d-2", statement="web first"),
+        ],
+    )
+    first = merge_analysis(previous=None, patch=patch.model_copy(deep=True))
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in merged.facts] == ["fact-1", "fact-3"]
+    assert [item.id for item in merged.decisions] == ["d-1"]
+    assert [item.id for item in first.facts] == ["fact-2", "fact-3"]
+
+
+def test_a_clicked_answer_records_only_the_answer_to_each_question():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[
+            OpenQuestionItem(id="q-1", question="Who uses it?"),
+            OpenQuestionItem(id="q-2", question="Which goal?"),
+        ],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-1", "q-2"],
+        ),
+        previous=previous,
+        user_text="Who uses it?\nSales teams\n\nWhich goal?\nMore leads",
+    )
+    assert [(item.question, item.answer) for item in analysis.clarifications] == [
+        ("Who uses it?", "Sales teams"),
+        ("Which goal?", "More leads"),
+    ]

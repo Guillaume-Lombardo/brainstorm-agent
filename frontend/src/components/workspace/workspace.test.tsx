@@ -173,6 +173,48 @@ describe("Workspace layout", () => {
     expect(sendMessage.mock.calls[0][1]).toBe(`${question.question}\nNo`);
   });
 
+  it("answers every question sharing an option with one click, in one turn", async () => {
+    const shared = { options: ["Suggest answers", "Later"], recommended_option: "Suggest answers" };
+    const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });
+    const second = questionFixture({ id: "q-2", question: "Which goal?", ...shared });
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [first, second] }) },
+    };
+    stored({ session: asking, messages: pitchTurns }, { session: pitching, messages: pitchTurns });
+    const sendMessage = vi
+      .spyOn(api, "sendMessage")
+      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(sendMessage.mock.calls[0][1]).toBe("Who uses it?\nLater\n\nWhich goal?\nLater");
+  });
+
+  it("approves the review that was on screen", async () => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(framing);
+    vi.spyOn(api, "openStage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Opened"));
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(submitReview).toHaveBeenCalledWith(pitching.session_id, {
+      stage: PITCH,
+      action: "approve",
+      note: undefined,
+      requested_at: review.requested_at,
+    });
+  });
+
   it("shows one panel at a time on small screens, the conversation first", async () => {
     stored({ session: pitching, messages: pitchTurns });
     render(<Workspace sessionId={pitching.session_id} />);

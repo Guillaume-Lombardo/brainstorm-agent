@@ -43,6 +43,8 @@ describe("DocumentPanel", () => {
       .mockImplementationOnce(() => new Promise((done) => (resolve = done)));
     const { rerender } = render(panel(0));
     expect(await screen.findByText("First take.")).toBeVisible();
+    // The panel names the stage it shows.
+    expect(screen.getByTestId("document-stage")).toHaveTextContent("Pitch");
 
     rerender(panel(1));
     // No blank skeleton: the previous version stays, with a quiet notice.

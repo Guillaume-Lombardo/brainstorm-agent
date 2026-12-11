@@ -95,3 +95,31 @@ def test_research_runs_as_soon_as_stage_one_starts(tmp_path: Path) -> None:
     assert client.get(base + "/research").json()["benchmarks"][-1]["id"] == benchmark["id"]
     documents = client.get(base + "/stages/stage_1_problem_framing/documents").json()
     assert "## Benchmark" in documents[-1]["markdown"]
+
+
+def test_failed_research_reports_an_english_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API speaks English; the interface translates its own error text."""
+    database_url = f"sqlite:///{tmp_path / 'research-error.db'}"
+    upgrade_database(database_url=database_url)
+    settings = Settings(
+        llm_mode=LLMMode.FAKE,
+        search_provider=SearchProviderName.FAKE,
+        database_url=database_url,
+        redis_url="redis://localhost:6399/0",
+    )
+    client = TestClient(create_app(settings))
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    pitch = "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target"
+    assert client.post(base + "/messages", json={"content": pitch}).status_code == 200
+
+    async def failing_research(*_: object) -> Benchmark:
+        await asyncio.sleep(0)
+        message = "provider down"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("brainstorm_agent.services.session_service.execute_research", failing_research)
+    stream = client.post(base + "/research")
+
+    error = stream.text.split("event: error\ndata: ", 1)[1].split("\n", 1)[0]
+    assert json.loads(error) == {"message": "Research failed. Check the search provider or try again."}

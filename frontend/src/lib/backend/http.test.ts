@@ -163,6 +163,17 @@ describe("HttpBackend", () => {
     );
   });
 
+  it("creates a session that welcomes the user in the interface language", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ session_id: SESSION, current_stage: "stage_0_pitch", message: "Bonjour" }),
+    );
+    await client(fetchImpl).createSession({ userId: "u" }, "Projet", "fr");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      title: "Projet",
+      language: "fr",
+    });
+  });
+
   it("reports an unreachable backend as 503", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => {
       throw new TypeError("fetch failed");

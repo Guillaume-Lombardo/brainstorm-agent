@@ -27,6 +27,8 @@ export async function POST(
       stage: requireStage(requireString(body, "stage")),
       action,
       note: optionalString(body, "note")?.trim() || null,
+      // The review shown to the user: the backend refuses it once a newer one replaced it.
+      requested_at: optionalString(body, "requested_at") ?? null,
     });
     return json(session);
   });

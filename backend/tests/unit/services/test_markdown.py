@@ -1,7 +1,16 @@
 from __future__ import annotations
 
-from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import AssistantAnalysis, FactItem, OpenQuestionItem, StageValidationResult
+from datetime import UTC, datetime
+
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.gate_questions import MISSING_WHY
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    Clarification,
+    FactItem,
+    OpenQuestionItem,
+    StageValidationResult,
+)
 from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -67,3 +76,38 @@ def test_field_values_are_flattened_to_readable_text() -> None:
     assert format_field_value(["a", "b"]) == "a; b"
     assert format_field_value(value=True) == "yes"
     assert format_field_value([{"title": "Login", "risky": False}]) == "title: Login, risky: no"
+
+
+def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            open_questions=[
+                OpenQuestionItem(
+                    question="Who buys it?",
+                    why_it_matters=MISSING_WHY[Language.FR],
+                    options=["Teams", "Shops"],
+                    recommended_option="Teams",
+                ),
+                OpenQuestionItem(question="Which price?", why_it_matters="Sets the margin.", blocking=False),
+            ],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Who uses it?",
+                    answer="Sales",
+                    created_at=datetime(2026, 12, 11, 20, 5, 42, 123456, tzinfo=UTC),
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert "- Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
+    assert "- Which price?: Sets the margin. | Options: none | Recommended: none" in markdown
+    assert "- 2026-12-11 21:05: Who uses it? -> Sales" in markdown

@@ -223,6 +223,17 @@ Quand they book
 Alors it is saved`);
   });
 
+  it("reads question lines without a generic reason nor Python lists", () => {
+    const lines =
+      "## Open Questions\n\n- Who buys? (blocking) | Options: Teams; Shops | Recommended: Teams\n- Which price?: Sets the margin. | Options: none | Recommended: none";
+    expect(translateDocument(lines, MESSAGES.fr)).toBe(
+      "## Questions ouvertes\n\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which price?\u00a0: Sets the margin.",
+    );
+    expect(translateDocument(lines, MESSAGES.en, { hideOptions: true })).toBe(
+      "## Open Questions\n\n- Who buys? (blocking)\n- Which price?: Sets the margin.",
+    );
+  });
+
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptions: true })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",

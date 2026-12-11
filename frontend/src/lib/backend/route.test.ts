@@ -118,10 +118,23 @@ describe("checkMutation", () => {
   });
 
   it("requires JSON bodies, which a cross-site form cannot send", () => {
-    expect(checkMutation(post({ "content-type": "text/plain" }))).toMatchObject({
+    const origin = "http://app.test";
+    expect(checkMutation(post({ origin, "content-type": "text/plain" }))).toMatchObject({
       code: "validation_error",
     });
-    expect(checkMutation(post({}, null))).toBeNull();
+    expect(checkMutation(post({ origin }, null))).toBeNull();
+  });
+
+  it("rejects a mutation that does not prove where it comes from", () => {
+    // Browsers send Origin or fetch metadata on every mutation; a request without either
+    // is not a page of this site.
+    expect(checkMutation(post({ "content-type": "application/json" }))).toMatchObject({
+      code: "forbidden",
+    });
+    expect(checkMutation(post({}, null))).toMatchObject({ code: "forbidden" });
+    expect(
+      checkMutation(post({ "sec-fetch-site": "same-origin", "content-type": "application/json" })),
+    ).toBeNull();
   });
 });
 

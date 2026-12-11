@@ -65,7 +65,8 @@ the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The
 options of the retained questions are buttons under the last assistant message; the reply itself
-asks the questions without listing them. What is sent then joins a queue, in browser memory only,
+asks the questions without listing them. Questions offering the same options share one row of
+buttons: one click answers each of them, in one message. What is sent then joins a queue, in browser memory only,
 and goes as one message when the turn completes, so several answers cost one turn. Answered
 questions leave to the next retained ones, never more than three at a time. The queue stays for the user to send or remove when the turn
 fails, a review is pending or the stage changed: an answer never moves to another stage on its own,
@@ -112,8 +113,12 @@ brand: Next.js bundles the module more than once (route handlers, Auth.js callba
 
 **Browser hardening.**
 
-- Mutating proxy requests are rejected unless they are same-origin (`Sec-Fetch-Site`, and `Origin`
-  against `AUTH_URL`) and carry a JSON body, on top of the `SameSite=Lax` session cookie.
+- Mutating proxy requests are rejected unless they prove they are same-origin
+  (`Sec-Fetch-Site: same-origin`, else an `Origin` equal to `AUTH_URL` or the request host; one
+  of them is required, and a present `Origin` must match) and carry a JSON body, on top of the
+  `SameSite=Lax` session cookie.
+- A review decision names the `requested_at` of the review on screen; the backend refuses it
+  once an edit or a turn replaced that review.
 - Identifiers are validated before they become URL segments.
 - Pages send a Content Security Policy:
   - `default-src 'self'`;

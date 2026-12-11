@@ -37,9 +37,9 @@ from brainstorm_agent.core.application import (
     TurnEvent,
     TurnStarted,
 )
-from brainstorm_agent.core.enums import HumanReviewDecision, MessageRole, Modality, Stage
+from brainstorm_agent.core.enums import HumanReviewDecision, Language, MessageRole, Modality, Stage
 from brainstorm_agent.core.gate_questions import proposed_fields
-from brainstorm_agent.core.language import LANGUAGE_MEMORY_MESSAGES
+from brainstorm_agent.core.language import LANGUAGE_MEMORY_MESSAGES, WELCOME
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
@@ -84,6 +84,8 @@ from brainstorm_agent.services.search import SearchProviderName
 from brainstorm_agent.services.users import UserService
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
     from brainstorm_agent.settings import Settings
@@ -171,11 +173,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             raise NotFoundError.missing_session(session_id)
         return record
 
-    def create_session(self, title: str = "Untitled session") -> SessionOverview:
+    def create_session(
+        self,
+        title: str = "Untitled session",
+        language: Language = Language.EN,
+    ) -> SessionOverview:
         """Create a new brainstorming session.
 
         Args:
             title (str): Initial session title.
+            language (Language): Interface language of the welcome message.
 
         Returns:
             SessionOverview: Created session overview.
@@ -187,12 +194,17 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             message = "An active owner is required."
             raise ValueError(message)
         session_id = str(uuid4())
-        state = BrainstormSessionState(session_id=session_id, title=title)
+        # Kept in the transcript so a first message in no clear language follows the interface.
+        state = BrainstormSessionState(
+            session_id=session_id,
+            title=title,
+            transcript=[{"role": "assistant", "content": WELCOME[language]}],
+        )
         self.sessions.create(state, owner_id=self.owner_id)
         welcome_turn = ConversationTurn(
             session_id=session_id,
             role=MessageRole.ASSISTANT,
-            content="Please share your initial project pitch. Keep it free-form if needed.",
+            content=WELCOME[language],
             modality=Modality.TEXT,
             stage=Stage.STAGE_0_PITCH,
         )
@@ -651,7 +663,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             "human_reviews": [item.model_dump(mode="json") for item in self.list_human_reviews(session_id)],
         }
 
-    def review_pending_transition(
+    def review_pending_transition(  # noqa: PLR0913 - Legacy and application review routes share it
         self,
         *,
         session_id: str,
@@ -659,6 +671,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         note: str | None = None,
         expected_stage: Stage | None = None,
         request_changes: bool = False,
+        expected_requested_at: datetime | None = None,
     ) -> SessionOverview:
         """Approve or reject the pending human-reviewed transition.
 
@@ -668,6 +681,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             note: Optional reviewer note.
             expected_stage: Stage expected by the application caller.
             request_changes: Record an explicit request for changes.
+            expected_requested_at: `requested_at` of the review the caller showed.
 
         Returns:
             SessionOverview: Updated session overview.
@@ -685,6 +699,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 raise ConflictError.no_pending_human_review()
             if expected_stage is not None and pending.from_stage != expected_stage:
                 message = "Review does not match the pending stage."
+                raise ConflictError(message)
+            if expected_requested_at is not None and pending.requested_at != expected_requested_at:
+                # An edit or a turn replaced the review: deciding now would validate unread content.
+                message = "The stage changed since this review was shown. Read it again before deciding."
                 raise ConflictError(message)
             if note:
                 state.comments.append(SectionComment(stage=pending.from_stage, section="Review", body=note))
@@ -971,6 +989,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             note=review.note,
             expected_stage=review.stage,
             request_changes=review.action == ReviewAction.REQUEST_CHANGES,
+            expected_requested_at=review.requested_at,
         )
 
     def document_diff(
@@ -1018,11 +1037,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             tuple[DeliveryFields, dict[str, Any]]: Domain export inputs.
 
         Raises:
-            ConflictError: Delivery state is missing, stale or still a proposal.
+            ConflictError: Delivery state is missing, stale, failing its gate or still a proposal.
         """
         state = self.sessions.to_state(self._require_owned(session_id))
         delivery = state.stage_states.get(Stage.STAGE_7_DELIVERY_SLICING.value)
-        if delivery is None or delivery.stale or proposed_fields(delivery.partial_fields):
+        if (
+            delivery is None
+            or delivery.stale
+            or not delivery.stage_is_clear_enough
+            or proposed_fields(delivery.partial_fields)
+        ):
             message = "Delivery slicing must be completed and revalidated before export."
             raise ConflictError(message)
         fields = DeliveryFields.model_validate(delivery.extracted_fields.model_dump())

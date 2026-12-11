@@ -156,6 +156,7 @@ export const fr: Messages = {
     send: "Envoyer",
     reopen: (stage) => `Rouvrir ${stage}`,
     reopenHint: "La rouvrir rend les étapes suivantes périmées.",
+    read: "Lire le document",
   },
   chat: {
     empty: "Présentez votre projet.",
@@ -239,8 +240,10 @@ export const fr: Messages = {
     sections: {
       "Open Questions": [
         [/ \(blocking\): /, " (bloquante)\u00a0: "],
+        [/ \(blocking\)(?= \| Options: )/, " (bloquante)"],
         [/^([^?`]*\?): /, "$1\u00a0: "],
-        [/ \| Options: (?=\[)/, " | Options\u00a0: "],
+        [/ \| Options: none \| Recommended: none$/, ""],
+        [/ \| Options: (?=.* \| Recommended: )/, " | Options\u00a0: "],
         [/ \| Recommended: none$/, ""],
         [/ \| Recommended: /, " | Recommandé\u00a0: "],
       ],
@@ -275,6 +278,7 @@ export const fr: Messages = {
     region: "Questions à traiter",
     queueing: "Analyse en cours. Les réponses choisies maintenant partiront ensemble à la fin.",
     recommended: "recommandé",
+    together: (count) => `Une réponse pour ces ${count}\u00a0questions\u00a0:`,
   },
   research: {
     region: "Benchmark",
@@ -364,6 +368,8 @@ export const fr: Messages = {
     "Only the current stage can be opened.": "Seule l'étape en cours peut être démarrée.",
     "Review does not match the pending stage.":
       "Cette validation ne correspond pas à l'étape en attente.",
+    "The stage changed since this review was shown. Read it again before deciding.":
+      "L'étape a changé depuis l'affichage de cette validation. Relisez-la avant de décider.",
     "Only an earlier visited stage can be reopened.":
       "Seule une étape précédente déjà visitée peut être rouverte.",
     "Reopen the stage before editing it.": "Rouvrez l'étape avant de la modifier.",

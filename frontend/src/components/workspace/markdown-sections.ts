@@ -191,7 +191,7 @@ export function translateDocument(
       // The options of the current questions are in the questions panel.
       const shown =
         hideOptions && section === "Open Questions"
-          ? text.replace(/ \| Options: \[.*\] \| Recommended: .+$/, "")
+          ? text.replace(/ \| Options: .* \| Recommended: .+$/, "")
           : assessmentText(section, text, messages);
       const translated = rules.reduce(
         (result, [source, word]) => result.replace(source, word),

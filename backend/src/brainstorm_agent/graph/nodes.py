@@ -20,8 +20,11 @@ from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
+    AssumptionItem,
     BrainstormSessionState,
     Clarification,
+    DecisionItem,
+    FactItem,
     PartialField,
     StageState,
     StageValidationResult,
@@ -109,7 +112,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 Clarification(
                     question_id=q.id,
                     question=q.question,
-                    answer=state.get("user_text", state["user_message"]),
+                    answer=answer_to(q.question, state.get("user_text", state["user_message"])),
                 )
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids
@@ -277,6 +280,49 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     return {"assistant_output": output.model_dump(mode="json")}
 
 
+def answer_to(question: str, text: str) -> str:
+    """Find what the user answered to one question.
+
+    An answer picked in the questions panel repeats its question on the line above it, and
+    several picked answers are sent together, one paragraph each.
+
+    Args:
+        question (str): Question that the turn resolved.
+        text (str): What the user sent.
+
+    Returns:
+        str: The answer under that question, or the whole text when it does not repeat it.
+    """
+    for paragraph in text.split("\n\n"):
+        first, _, rest = paragraph.strip().partition("\n")
+        if first.strip() == question.strip() and rest.strip():
+            return rest.strip()
+    return text
+
+
+def _statement_key(statement: str) -> str:
+    return " ".join(statement.casefold().split()).rstrip(" .!;")
+
+
+def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](items: list[T]) -> list[T]:
+    seen: set[str] = set()
+    kept: list[T] = []
+    for item in items:
+        key = _statement_key(item.statement)
+        if key not in seen:
+            seen.add(key)
+            kept.append(item)
+    return kept
+
+
+def _drop_repeated_statements(analysis: AssistantAnalysis) -> AssistantAnalysis:
+    # Providers give a new id to a fact they already listed, so the text identifies it.
+    analysis.facts = _distinct(analysis.facts)
+    analysis.assumptions = _distinct(analysis.assumptions)
+    analysis.decisions = _distinct(analysis.decisions)
+    return analysis
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -293,7 +339,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
-        return patch
+        return _drop_repeated_statements(patch)
     patch.clarifications = [*previous.clarifications, *patch.clarifications]
     fields = previous.extracted_fields.model_dump(exclude_none=True)
     updates = patch.extracted_fields.model_dump(exclude_none=True)
@@ -337,4 +383,4 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    return patch
+    return _drop_repeated_statements(patch)

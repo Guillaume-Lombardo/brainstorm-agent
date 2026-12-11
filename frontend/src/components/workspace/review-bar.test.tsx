@@ -12,8 +12,10 @@ const pending = stage2Session({
     to_stage: "stage_3_event_storming",
     summary: "Story map complete.",
     transition_decision_reason: "All gates passed.",
+    requested_at: "2026-12-11T20:05:42.123456Z",
   },
 });
+const shown = pending.pending_human_review;
 
 describe("ReviewBar", () => {
   it("approves the pending stage", async () => {
@@ -28,7 +30,8 @@ describe("ReviewBar", () => {
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
-    expect(onReview).toHaveBeenCalledWith("stage_2_user_story_mapping", "approve");
+    // The decision names the review that was on screen, not only its stage.
+    expect(onReview).toHaveBeenCalledWith(shown, "approve");
   });
 
   it("asks for a note before requesting changes", async () => {
@@ -45,11 +48,7 @@ describe("ReviewBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
     await userEvent.type(await screen.findByLabelText("Note"), "Split the backbone");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(onReview).toHaveBeenCalledWith(
-      "stage_2_user_story_mapping",
-      "request_changes",
-      "Split the backbone",
-    );
+    expect(onReview).toHaveBeenCalledWith(shown, "request_changes", "Split the backbone");
   });
 
   it("rejects with an optional note", async () => {
@@ -65,7 +64,27 @@ describe("ReviewBar", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Reject" }));
     await userEvent.click(await screen.findByRole("button", { name: "Reject" }));
-    expect(onReview).toHaveBeenCalledWith("stage_2_user_story_mapping", "reject", undefined);
+    expect(onReview).toHaveBeenCalledWith(shown, "reject", undefined);
+  });
+
+  it("opens the document under review on a phone", async () => {
+    const onRead = vi.fn();
+    render(
+      <ReviewBar
+        session={pending}
+        selected="stage_2_user_story_mapping"
+        disabled
+        onReview={vi.fn()}
+        onReopen={vi.fn()}
+        onRead={onRead}
+      />,
+    );
+    const read = screen.getByRole("button", { name: "Read the document" });
+    // Side by side, the document is already on screen; reading stays possible while busy.
+    expect(read).toHaveClass("lg:hidden");
+    expect(read).toBeEnabled();
+    await userEvent.click(read);
+    expect(onRead).toHaveBeenCalledWith("stage_2_user_story_mapping");
   });
 
   it("offers to reopen a validated earlier stage", async () => {

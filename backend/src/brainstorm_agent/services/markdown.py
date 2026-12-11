@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.services.delivery import render_delivery
 
@@ -95,12 +96,15 @@ class MarkdownRenderer:
         if not analysis.open_questions:
             return ["- None."]
         if with_details:
+            # The generic reason says nothing a blocking mark does not say already.
+            generic = set(MISSING_WHY.values())
             return [
                 (
                     f"- {item.question}"
                     f"{' (blocking)' if item.blocking else ''}"
-                    f": {item.why_it_matters}"
-                    f" | Options: {item.options} | Recommended: {item.recommended_option or 'none'}"
+                    f"{f': {item.why_it_matters}' if item.why_it_matters and item.why_it_matters not in generic else ''}"
+                    f" | Options: {'; '.join(item.options) or 'none'}"
+                    f" | Recommended: {item.recommended_option or 'none'}"
                 )
                 for item in selected_questions(analysis.open_questions)
             ]
@@ -189,7 +193,7 @@ class MarkdownRenderer:
             "### Clarifications",
             "",
             *[
-                f"- {item.created_at.astimezone(ZoneInfo('Europe/Paris')).isoformat()}: {item.question} -> {item.answer}"
+                f"- {item.created_at.astimezone(ZoneInfo('Europe/Paris')):%Y-%m-%d %H:%M}: {item.question} -> {item.answer}"
                 for item in analysis.clarifications
             ],
             "",

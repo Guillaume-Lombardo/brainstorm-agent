@@ -743,7 +743,9 @@ failure leaves the measured target gate result intact and omits its quality scor
 
 All session endpoints use the authenticated owner from ADR 0009. Foreign and soft-deleted
 sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=false` returns
-`items,total,offset,limit` (limit 1–100). Creation accepts an optional `title`; session PATCH accepts
+`items,total,offset,limit` (limit 1–100). Creation accepts an optional `title` and an optional
+`language` (`en|fr`, default `en`): the welcome message uses it, and so does the session until the
+user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts `{"content":"..."}` and returns
@@ -766,12 +768,14 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis.
-- POST `/sessions/{id}/review`: `stage,action,note?`; actions are
-  `approve|reject|request_changes`. The plural legacy reviews endpoint remains supported.
+- POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
+  `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
+  user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.
+  The plural legacy reviews endpoint remains supported.
 - GET `/sessions/{id}/stages/{stage}/documents`: immutable versions.
 - GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2`: unified diff.
 - GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs`: consolidated document,
-  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. Missing, invalid or stale delivery plans return 409.
+  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. Missing, invalid or stale delivery plans, and plans whose stage gate still fails, return 409.
 - GET `/sessions/{id}/export/archive`: ZIP of every document: `framing.md` (consolidated),
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
   exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the

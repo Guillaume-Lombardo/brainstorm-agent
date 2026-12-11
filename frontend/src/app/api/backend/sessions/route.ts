@@ -1,4 +1,5 @@
 import { json, readJsonObject, requireString, withCaller } from "@/lib/backend/route";
+import { getLocale } from "@/lib/preferences";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,11 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   return withCaller(request, async (caller, backend) => {
     const body = await readJsonObject(request);
-    const created = await backend.createSession(caller, requireString(body, "title").trim());
+    const created = await backend.createSession(
+      caller,
+      requireString(body, "title").trim(),
+      await getLocale(),
+    );
     return json(created, { status: 201 });
   });
 }

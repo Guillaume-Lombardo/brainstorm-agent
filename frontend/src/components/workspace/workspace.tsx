@@ -14,6 +14,7 @@ import { api } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
+  type PendingHumanReview,
   type ReviewAction,
   type SessionOverview,
   type SessionSnapshot,
@@ -259,14 +260,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string, questionId?: string) {
+  function sendMessage(message: string, questionIds: string[] = []) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message, questionId });
+      add({ content: message, questionId: questionIds[0] });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, stage: session.current_stage }, questionId ? [questionId] : []);
+    void runTurns({ message, stage: session.current_stage }, questionIds);
   }
 
   function sendQueue() {
@@ -308,14 +309,32 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       : null;
   const questions = currentQuestions(session, [...answeringIds, ...queuedQuestionIds(queue)]);
 
-  function answer(question: OpenQuestionItem, option: string) {
-    sendMessage(answerMessage(question, option), question.id);
+  /** One option answers each question it was offered for, in a single turn. */
+  function answer(answered: OpenQuestionItem[], option: string) {
+    if (runningRef.current) {
+      // Queued one by one, so each answer can still be removed before it leaves.
+      setView("conversation");
+      for (const question of answered) {
+        add({ content: answerMessage(question, option), questionId: question.id });
+      }
+      return;
+    }
+    sendMessage(
+      answered.map((question) => answerMessage(question, option)).join("\n\n"),
+      answered.flatMap((question) => question.id ?? []),
+    );
   }
 
-  async function review(target: Stage, action: ReviewAction, note?: string) {
+  /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */
+  async function review(shown: PendingHumanReview, action: ReviewAction, note?: string) {
     let reviewed: SessionOverview | null = null;
     await act(async () => {
-      reviewed = await api.submitReview(sessionId, { stage: target, action, note });
+      reviewed = await api.submitReview(sessionId, {
+        stage: shown.from_stage,
+        action,
+        note,
+        requested_at: shown.requested_at,
+      });
       return reviewed;
     }, true);
     openStage(reviewed);
@@ -344,6 +363,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         selected={stage}
         disabled={busy || archived}
         onReview={review}
+        onRead={(target) => {
+          setSelectedStage(target);
+          setView("document");
+        }}
         onReopen={async (target) => {
           await act(() => api.reopenStage(sessionId, target), true);
         }}

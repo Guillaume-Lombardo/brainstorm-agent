@@ -1,6 +1,6 @@
 "use client";
 
-import { RotateCcwIcon } from "lucide-react";
+import { FileTextIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useMessages } from "@/components/preferences/provider";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { ReviewAction, SessionOverview, Stage } from "@/lib/backend/types";
+import type { PendingHumanReview, ReviewAction, SessionOverview, Stage } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
 import { canReopen } from "./view-model";
@@ -22,15 +22,21 @@ export function ReviewBar({
   disabled,
   onReview,
   onReopen,
+  onRead,
 }: {
   session: SessionOverview;
   selected: Stage;
   disabled: boolean;
-  onReview: (stage: Stage, action: ReviewAction, note?: string) => Promise<void>;
+  /** Decides on the review shown, which the backend refuses once a newer one replaced it. */
+  onReview: (shown: PendingHumanReview, action: ReviewAction, note?: string) => Promise<void>;
   onReopen: (stage: Stage) => Promise<void>;
+  /** Shows the document under review; side by side, it is already on screen. */
+  onRead?: (stage: Stage) => void;
 }) {
   const t = useMessages();
   const [noteAction, setNoteAction] = useState<NoteAction | null>(null);
+  // The review the note dialog was opened on: the note answers that one, not a newer one.
+  const [noteReview, setNoteReview] = useState<PendingHumanReview | null>(null);
   const [note, setNote] = useState("");
   const pendingReview = session.pending_human_review ?? null;
   const reopenable = canReopen(session, selected);
@@ -54,20 +60,37 @@ export function ReviewBar({
           <span className="basis-full font-semibold sm:flex-1 sm:basis-0">
             {t.review.ready(t.stages[pendingReview.from_stage])}
           </span>
-          <Button
-            disabled={disabled}
-            onClick={() => void onReview(pendingReview.from_stage, "approve")}
-          >
+          {onRead ? (
+            <Button
+              variant="outline"
+              className="lg:hidden"
+              onClick={() => onRead(pendingReview.from_stage)}
+            >
+              <FileTextIcon />
+              {t.review.read}
+            </Button>
+          ) : null}
+          <Button disabled={disabled} onClick={() => void onReview(pendingReview, "approve")}>
             {t.review.approve}
           </Button>
           <Button
             variant="outline"
             disabled={disabled}
-            onClick={() => setNoteAction("request_changes")}
+            onClick={() => {
+              setNoteReview(pendingReview);
+              setNoteAction("request_changes");
+            }}
           >
             {t.review.requestChanges}
           </Button>
-          <Button variant="destructive" disabled={disabled} onClick={() => setNoteAction("reject")}>
+          <Button
+            variant="destructive"
+            disabled={disabled}
+            onClick={() => {
+              setNoteReview(pendingReview);
+              setNoteAction("reject");
+            }}
+          >
             {t.review.reject}
           </Button>
         </>
@@ -102,14 +125,12 @@ export function ReviewBar({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!pendingReview || !noteAction) {
+              if (!noteReview || !noteAction) {
                 return;
               }
               const action = noteAction;
               setNoteAction(null);
-              void onReview(pendingReview.from_stage, action, note.trim() || undefined).then(() =>
-                setNote(""),
-              );
+              void onReview(noteReview, action, note.trim() || undefined).then(() => setNote(""));
             }}
           >
             <Label htmlFor="review-note">{t.review.note}</Label>
