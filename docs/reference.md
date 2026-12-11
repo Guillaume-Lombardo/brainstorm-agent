@@ -757,13 +757,17 @@ user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
-`{"content":"...","answers":[{"question_id":"...","question":"...","option":"..."}]}` (either may be
-empty, not both; at most 20 answers; the legacy message endpoints accept the same body) and returns
+`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"..."}]}`
+(either may be empty, not both; at most 20 answers; `stage` optional; the legacy message endpoints
+accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error`.
-Answers are matched with the open questions by id, then by the wording shown; a turn whose
-answers only ask for help on questions that are no longer open is refused with a `conflict`.
+Answers are matched with the open questions by id, then by the wording shown. An answer resolves
+a question only on the stage it names and with an option that question offers; otherwise it is
+passed to the model as information, or dropped when it asks for help. A turn whose answers only ask
+for help on questions that are no longer open is refused with a `conflict`. Text in the form
+`question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints

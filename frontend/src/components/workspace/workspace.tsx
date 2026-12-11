@@ -190,10 +190,19 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           id: `local-${crypto.randomUUID()}`,
           role: "user",
           content: shownMessage(input),
+          draft: input.message,
           stage: input.stage,
         },
       });
     }
+    /** The turn kept nothing: its chosen options wait in the queue for the user. */
+    const keepAnswers = () => {
+      if ("answers" in input) {
+        for (const answer of input.answers) {
+          add({ content: `${answer.question}\n${answer.option}`, answer });
+        }
+      }
+    };
     let terminal: "completed" | "failed" | null = null;
     try {
       const events =
@@ -211,20 +220,26 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       if (terminal === null) {
         dispatch({ type: "turn.closed" });
       }
-      if (terminal !== "failed") {
+      if (terminal === "failed") {
+        keepAnswers();
+      } else {
         // Questions, completed stages and message ids are only final in the stored state.
         const stored = await refresh();
         if (terminal === "completed") {
           return controller.signal.aborted ? null : stored;
         }
-        if ("message" in input && input.message && storedTurnRef.current === previousTurn) {
-          // The backend kept nothing, or could not say so: do not lose the text.
-          dispatch({ type: "draft.restored", content: input.message });
+        if ("message" in input && storedTurnRef.current === previousTurn) {
+          // The backend kept nothing, or could not say so: do not lose the text nor the clicks.
+          if (input.message) {
+            dispatch({ type: "draft.restored", content: input.message });
+          }
+          keepAnswers();
         }
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         dispatch({ type: "turn.failed", error: errorToFailure(error) });
+        keepAnswers();
         if ("opening" in input) {
           // Refused when it already started, from another tab for instance: show that state.
           await refresh();
@@ -321,8 +336,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** One option answers each question it was offered for, in a single turn. */
   function answer(answered: OpenQuestionItem[], option: string) {
+    const stage = session.current_stage;
     const answers = answered.flatMap((question) =>
-      question.id ? [{ question_id: question.id, question: question.question, option }] : [],
+      question.id ? [{ question_id: question.id, question: question.question, option, stage }] : [],
     );
     setView("conversation");
     if (runningRef.current) {
@@ -333,7 +349,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message: "", answers, stage: session.current_stage });
+    void runTurns({ message: "", answers, stage });
   }
 
   /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */

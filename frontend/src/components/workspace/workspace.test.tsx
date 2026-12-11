@@ -184,7 +184,7 @@ describe("Workspace layout", () => {
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
     expect(sendMessage.mock.calls[0].slice(1, 3)).toEqual([
       "",
-      [{ question_id: question.id, question: question.question, option: "No" }],
+      [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
     ]);
   });
 
@@ -207,10 +207,36 @@ describe("Workspace layout", () => {
     await userEvent.click(within(options).getByRole("button", { name: "Later" }));
     expect(sendMessage).toHaveBeenCalledOnce();
     expect(sendMessage.mock.calls[0][2]).toEqual([
-      { question_id: "q-1", question: "Who uses it?", option: "Later" },
-      { question_id: "q-2", question: "Which goal?", option: "Later" },
+      { question_id: "q-1", question: "Who uses it?", option: "Later", stage: PITCH },
+      { question_id: "q-2", question: "Which goal?", option: "Later", stage: PITCH },
     ]);
     expect(await screen.findByText("Later (2 questions)")).toBeInTheDocument();
+  });
+
+  it("gives failed clicks back to the queue, not to the composer", async () => {
+    const question = questionFixture();
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "error", code: "turn_failed", message: "The model failed." } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "No" }));
+
+    const queue = await screen.findByRole("region", { name: "Waiting answers" });
+    expect(queue).toHaveTextContent(`${question.question} No`);
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    // Sent again from the queue, the click is still an answer with its stage.
+    await userEvent.click(within(queue).getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+    expect(sendMessage.mock.calls[1].slice(1, 3)).toEqual([
+      "",
+      [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
+    ]);
   });
 
   it("offers to read the reviewed document only while it is not on screen", async () => {

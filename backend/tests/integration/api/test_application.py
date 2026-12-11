@@ -518,3 +518,20 @@ def test_the_review_notice_speaks_the_session_language(tmp_path: Path) -> None:
     ).json()
     assert output["requires_human_review"]
     assert output["assistant_message"].endswith(HUMAN_VALIDATION[Language.FR])
+
+
+def test_a_direct_edit_keeps_the_help_given_to_questions_still_open(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    question = next(item for item in _open_questions(client, sid) if item["field"] != "ambiguities")
+    client.post(base + "/messages", json={"answers": [_answer(question, SUGGEST_OPTION[Language.FR])]})
+
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"ambiguities": ["Le public"]}})
+
+    assert edited.status_code == 200
+    stage = edited.json()["stage_states"][STAGE]
+    helped = next(item for item in stage["open_questions"] if item["question"] == question["question"])
+    assert helped["options"][0] == "Réponse proposée 1"
+    assert len(stage["question_help"]) == 1

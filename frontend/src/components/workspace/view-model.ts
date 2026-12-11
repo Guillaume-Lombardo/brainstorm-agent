@@ -192,6 +192,8 @@ export interface ChatMessage {
   stage: Stage;
   /** Sent by this browser and not yet confirmed by `turn.completed`. */
   local?: boolean;
+  /** What the user typed, given back to the composer if the turn fails; clicks go back to the queue. */
+  draft?: string;
 }
 
 export function chatMessages(turns: ConversationTurn[]): ChatMessage[] {

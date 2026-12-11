@@ -12,7 +12,7 @@ from brainstorm_agent.core.answers import (
     clean_suggestions,
     match_answers,
 )
-from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, SIMPLER_OPTION, SUGGEST_OPTION
 from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 
@@ -36,19 +36,35 @@ def test_default_options_only_ask_for_help():
         assert {AnswerKind.of(option) for option in options} == {AnswerKind.SUGGEST, AnswerKind.SIMPLER}
 
 
-def test_a_client_answer_rejects_unknown_fields():
+PITCH = Stage.STAGE_0_PITCH
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"question_id": "q", "question": "Q?", "option": "A", "x": 1},
+        # Spaces are no answer.
+        {"question_id": "q", "question": "Q?", "option": "   "},
+    ],
+)
+def test_a_client_answer_rejects_unknown_fields_and_blank_options(payload: dict[str, object]):
     with pytest.raises(ValidationError):
-        QuestionAnswer.model_validate({"question_id": "q", "question": "Q?", "option": "A", "x": 1})
+        QuestionAnswer.model_validate(payload)
 
 
-def _answer(question_id: str, question: str, option: str) -> QuestionAnswer:
-    return QuestionAnswer(question_id=question_id, question=question, option=option)
+def _answer(
+    question_id: str,
+    question: str,
+    option: str,
+    stage: Stage | None = None,
+) -> QuestionAnswer:
+    return QuestionAnswer(question_id=question_id, question=question, option=option, stage=stage)
 
 
 def test_answers_find_their_question_by_id_then_by_wording():
     questions = [
-        OpenQuestionItem(id="gate:2", question="Who uses it?"),
-        OpenQuestionItem(id="q-1", question="Which goal?"),
+        OpenQuestionItem(id="gate:2", question="Who uses it?", options=["Sales"]),
+        OpenQuestionItem(id="q-1", question="Which goal?", options=["More leads"]),
     ]
     chosen = match_answers(
         [
@@ -60,6 +76,7 @@ def test_answers_find_their_question_by_id_then_by_wording():
         ],
         questions,
         [],
+        PITCH,
     )
     assert [(item.question_id, item.option, item.current) for item in chosen] == [
         ("q-1", "More leads", True),
@@ -72,8 +89,34 @@ def test_answers_find_their_question_by_id_then_by_wording():
 def test_a_rewritten_question_keeps_the_wording_its_help_is_kept_under():
     questions = [OpenQuestionItem(id="gate:3", question="Simply put: who?")]
     help_items = [QuestionHelp(asked="Who uses it?", question="Simply put: who?", options=["A", "B"])]
-    [chosen] = match_answers([_answer("gate:3", "Simply put: who?", "A")], questions, help_items)
+    [chosen] = match_answers(
+        [_answer("gate:3", "Simply put: who?", SIMPLER_OPTION[Language.EN])],
+        questions,
+        help_items,
+        PITCH,
+    )
     assert (chosen.question, chosen.asked) == ("Simply put: who?", "Who uses it?")
+
+
+def test_an_answer_resolves_only_with_an_offered_option_of_its_stage():
+    questions = [OpenQuestionItem(id="q-1", question="Who uses it?", options=["Sales", "Support"])]
+    chosen = match_answers(
+        [
+            _answer("q-1", "Who uses it?", "Sales", PITCH),
+            _answer("q-1", "Who uses it?", "Anyone"),
+            # Kept from another stage, where the same wording meant something else.
+            _answer("q-1", "Who uses it?", "Support", Stage.STAGE_1_PROBLEM_FRAMING),
+            _answer("q-1", "Who uses it?", SUGGEST_OPTION[Language.EN], Stage.STAGE_1_PROBLEM_FRAMING),
+        ],
+        questions,
+        [],
+        PITCH,
+    )
+    assert [(item.option, item.current) for item in chosen] == [
+        ("Sales", True),
+        ("Anyone", False),
+        ("Support", False),
+    ]
 
 
 def _chosen(question: str, option: str) -> ChosenAnswer:

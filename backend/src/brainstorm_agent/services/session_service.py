@@ -17,6 +17,7 @@ from brainstorm_agent.core.answers import (
     QuestionAnswer,
     answers_context,
     answers_text,
+    apply_help,
     match_answers,
 )
 from brainstorm_agent.core.application import (
@@ -130,6 +131,7 @@ class TurnText:
             answers,
             stage_state.open_questions if stage_state else [],
             stage_state.question_help if stage_state else [],
+            state.current_stage,
         )
         typed = (content or "").strip()
         shown = "\n\n".join(part for part in (typed, answers_text(chosen)) if part)
@@ -453,7 +455,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 self.research.render_benchmark_stage(
                     processed_stage_state,
                     self.research.list_benchmarks(session_id),
-                    session_language(turn.shown, state.transcript),
+                    session_language(turn.typed, state.transcript),
                 )
                 output.decisions, output.step_markdown = (
                     processed_stage_state.decisions,
@@ -477,7 +479,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 output.current_stage = output.processed_stage
                 output.requires_human_review = True
                 output.pending_review = pending_review
-                notice = HUMAN_VALIDATION[session_language(turn.shown, state.transcript)]
+                notice = HUMAN_VALIDATION[session_language(turn.typed, state.transcript)]
                 output.assistant_message = f"{output.assistant_message.rstrip()}\n\n{notice}"
             else:
                 state.current_stage = output.current_stage
@@ -918,6 +920,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             })
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
+            # Rebuilt gate questions get the help the user already asked for.
+            current.question_help = apply_help(analysis.open_questions, current.question_help)
             current.open_questions = analysis.open_questions
             current.coverage = validation.coverage
             current.readiness = validation.readiness

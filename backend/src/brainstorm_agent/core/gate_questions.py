@@ -6,6 +6,7 @@ requirement as a question a user can answer, in the session language (decision D
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -538,17 +539,26 @@ def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
 def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     """Tell whether the user picked, or typed alone, the answer confirming every proposal.
 
+    Clients without structured answers send the question followed by the option, as text.
+
     Args:
         typed (str): What the user typed.
         answers (list[ChosenAnswer]): Options chosen in the interface.
 
     Returns:
-        bool: True when the confirming option was chosen for its question or is the whole text.
+        bool: True when the confirming option was chosen for its open question, is the whole
+            text, or directly follows its question in the text.
     """
+    lines = [line.strip() for line in typed.strip().splitlines()]
+    typed_confirmation = any(
+        lines == [options[0]]
+        or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
+        for language, options in PROPOSAL_QUESTION.options.items()
+    )
     confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
     asked = set(PROPOSAL_QUESTION.question.values())
-    return typed.strip() in confirming or any(
-        answer.option in confirming and answer.asked in asked for answer in answers
+    return typed_confirmation or any(
+        answer.current and answer.option in confirming and answer.asked in asked for answer in answers
     )
 
 

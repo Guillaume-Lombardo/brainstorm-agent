@@ -2123,6 +2123,8 @@ export interface components {
       question: string;
       /** Question Id */
       question_id: string;
+      /** @description Stage the question was asked for: an answer kept from another stage answers nothing. */
+      stage?: components["schemas"]["Stage"] | null;
     };
     /**
      * QuestionHelp

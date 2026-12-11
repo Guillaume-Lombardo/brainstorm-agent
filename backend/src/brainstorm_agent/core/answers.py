@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from brainstorm_agent.core.enums import Stage  # noqa: TC001 - Pydantic resolves it at runtime
 from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION
 
 if TYPE_CHECKING:
@@ -51,7 +52,8 @@ class AnswerKind(StrEnum):
 class QuestionAnswer(BaseModel):
     """Option the user chose for one open question, as sent by a client."""
 
-    model_config = ConfigDict(extra="forbid")
+    # A blank option must not pass as an answer: bounds apply to the stripped text.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     question_id: str = Field(min_length=1, max_length=64)
     question: str = Field(
@@ -60,6 +62,10 @@ class QuestionAnswer(BaseModel):
         description="Wording shown with the option: it finds the question again once its id changed.",
     )
     option: str = Field(min_length=1, max_length=2000)
+    stage: Stage | None = Field(
+        default=None,
+        description="Stage the question was asked for: an answer kept from another stage answers nothing.",
+    )
 
 
 class ChosenAnswer(BaseModel):
@@ -88,42 +94,63 @@ def help_for(question: str, help_items: list[QuestionHelp]) -> QuestionHelp | No
     return next((item for item in help_items if question in {item.asked, item.question}), None)
 
 
+def _offered(question: OpenQuestionItem, option: str, kind: AnswerKind) -> bool:
+    """Tell whether an option can answer a question: help always can, a value must be offered.
+
+    Args:
+        question (OpenQuestionItem): Open question.
+        option (str): Chosen option, stripped.
+        kind (AnswerKind): What the option does.
+
+    Returns:
+        bool: Whether the option belongs to the question.
+    """
+    return kind is not AnswerKind.VALUE or option in {item.strip() for item in question.options}
+
+
 def match_answers(
     answers: list[QuestionAnswer],
     questions: list[OpenQuestionItem],
     help_items: list[QuestionHelp],
+    stage: Stage,
 ) -> list[ChosenAnswer]:
     """Match each answer with an open question, by id then by the wording that was shown.
 
     Gate questions get new ids on every turn, so an answer chosen while a turn ran can only be
-    found again by its wording. An answer to a question that is no longer open still carries
-    information when it is a business answer; a help request on it is dropped.
+    found again by its wording. An answer only resolves a question of the stage it was chosen
+    for, with an option that question offers. Otherwise a business answer still informs the
+    model, and a help request is dropped.
 
     Args:
         answers (list[QuestionAnswer]): Answers sent by the client.
         questions (list[OpenQuestionItem]): Open questions of the current stage.
         help_items (list[QuestionHelp]): Help kept for the stage.
+        stage (Stage): Current stage.
 
     Returns:
         list[ChosenAnswer]: Answers to keep, in the order they were sent.
     """
     chosen = []
     for answer in answers:
-        question = next((q for q in questions if q.id == answer.question_id), None) or next(
-            (q for q in questions if q.question.strip() == answer.question.strip()),
-            None,
-        )
         kind = AnswerKind.of(answer.option)
+        question = (
+            None
+            if answer.stage not in {None, stage}
+            else next((q for q in questions if q.id == answer.question_id), None)
+            or next((q for q in questions if q.question.strip() == answer.question), None)
+        )
+        if question is not None and not _offered(question, answer.option, kind):
+            question = None
         if question is None and kind is not AnswerKind.VALUE:
             continue
-        wording = question.question if question else answer.question.strip()
+        wording = question.question if question else answer.question
         given = help_for(wording, help_items)
         chosen.append(
             ChosenAnswer(
                 question_id=question.id if question else answer.question_id,
                 question=wording,
                 asked=given.asked if given else wording,
-                option=answer.option.strip(),
+                option=answer.option,
                 kind=kind,
                 current=question is not None,
             ),
@@ -147,6 +174,26 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
     return "\n".join(
         option if count == 1 else f"{option} ({count} questions)" for option, count in counts.items()
     )
+
+
+def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
+    """Give the open questions the help kept for them, and keep only the help still in use.
+
+    Args:
+        questions (list[OpenQuestionItem]): Open questions, updated in place.
+        help_items (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        list[QuestionHelp]: Help matching an open question.
+    """
+    kept: dict[str, QuestionHelp] = {}
+    for question in questions:
+        if (found := help_for(question.question, help_items)) is not None:
+            question.question = found.question
+            question.options = list(found.options)
+            question.recommended_option = found.recommended_option
+            kept[found.asked] = found
+    return list(kept.values())
 
 
 def answers_context(answers: list[ChosenAnswer]) -> str:

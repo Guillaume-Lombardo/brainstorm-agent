@@ -66,7 +66,7 @@ function failTurn(state: WorkspaceState, error: TurnFailure): WorkspaceState {
     messages: state.messages.filter((message) => !message.local),
     streaming: null,
     turnError: error,
-    draft: restoredDraft(local.at(-1)?.content, state.draft),
+    draft: restoredDraft(local.at(-1)?.draft ?? local.at(-1)?.content, state.draft),
   };
 }
 

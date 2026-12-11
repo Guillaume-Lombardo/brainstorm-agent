@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, clean_suggestions, help_for
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, apply_help, clean_suggestions
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -42,8 +42,10 @@ if TYPE_CHECKING:
     from brainstorm_agent.services.markdown import MarkdownRenderer
 
 
-def _turn_language(state: TurnGraphState) -> Language:
+def turn_language(state: TurnGraphState) -> Language:
     """Detect the turn language from what the user typed, never from the server context.
+
+    A chosen option is not the user's writing: a turn of clicks keeps the session language.
 
     Args:
         state (TurnGraphState): Current graph state.
@@ -52,7 +54,7 @@ def _turn_language(state: TurnGraphState) -> Language:
         Language: Session language.
     """
     return session_language(
-        state.get("user_text", state["user_message"]),
+        state.get("typed_text", state.get("user_text", state["user_message"])),
         state["session_state"].get("transcript", []),
     )
 
@@ -105,7 +107,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             stage=stage,
             user_message=state["user_message"],
             session_state=session_state,
-            language=_turn_language(state),
+            language=turn_language(state),
             current_stage_state=StageState.model_validate(current_stage_state)
             if current_stage_state
             else None,
@@ -115,12 +117,15 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             item.question_id: item for item in answers if item.kind is AnswerKind.VALUE and item.current
         }
         helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
-        # A chosen option answers its question; asking for help on one never does.
+        # A chosen option answers its question; asking for help on one never does, whatever
+        # the model says: the stored question stays as it was.
         analysis.resolved_question_ids = [
             question_id
             for question_id in dict.fromkeys([*analysis.resolved_question_ids, *values])
             if question_id not in helped
         ]
+        analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
+        analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         typed = state.get("typed_text", state.get("user_text", state["user_message"])).strip()
         if current_stage_state:
             analysis.clarifications = [
@@ -134,7 +139,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             ]
         filter_defaults(analysis)
         if state.get("opening"):
-            _as_proposal(analysis, _turn_language(state))
+            _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         analysis = merge_analysis(previous=current_stage_state, patch=analysis)
@@ -190,7 +195,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     )
     questions = gate_questions(
         validation,
-        language=_turn_language(state),
+        language=turn_language(state),
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
         model_questions=analysis.open_questions,
@@ -220,7 +225,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
     async def help_questions(state: TurnGraphState) -> dict[str, object]:
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         stage = Stage(state["current_stage"])
-        language = _turn_language(state)
+        language = turn_language(state)
         previous = state["session_state"].get("stage_states", {}).get(stage.value, {})
         given = {
             item.asked: item
@@ -269,16 +274,13 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                     options=known.options if known else question.options,
                     recommended_option=known.recommended_option if known else question.recommended_option,
                 )
-        kept: dict[str, QuestionHelp] = {}
-        for question in analysis.open_questions:
-            if (found := help_for(question.question, list(given.values()))) is not None:
-                question.question = found.question
-                question.options = found.options
-                question.recommended_option = found.recommended_option
-                kept[found.asked] = found
+            # The question may carry an earlier rewrite: give it the original wording again, so
+            # the help found next matches it whatever it became.
+            question.question = request.asked
+        kept = apply_help(analysis.open_questions, list(given.values()))
         return {
             "analysis": analysis.model_dump(mode="json"),
-            "question_help": [item.model_dump(mode="json") for item in kept.values()],
+            "question_help": [item.model_dump(mode="json") for item in kept],
         }
 
     return help_questions
@@ -309,7 +311,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
                 stage=stage,
                 analysis=reply_analysis,
                 user_message=state["user_message"],
-                language=_turn_language(state),
+                language=turn_language(state),
             ):
                 parts.append(part)
                 await callback(part)
@@ -319,7 +321,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
                 stage=stage,
                 analysis=reply_analysis,
                 user_message=state["user_message"],
-                language=_turn_language(state),
+                language=turn_language(state),
             )
             if callback is not None:
                 for part in analysis.assistant_message.splitlines(keepends=True):

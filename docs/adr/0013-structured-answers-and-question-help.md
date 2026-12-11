@@ -17,7 +17,10 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - A turn accepts `answers: [{question_id, question, option}]` next to the typed `content`
   (either may be empty, not both). The service matches each answer with an open question of the
   current stage by id, then by the wording shown, because gate questions get new ids every turn.
-  It never parses the message text again.
+  It never parses the message text again. An answer names the stage it was chosen on: it only
+  resolves a question of that stage, with an option the question offers, so a click kept in the
+  queue across a stage change confirms nothing on the next stage. Clients that send no answers
+  can still confirm proposals with the question and the option as two lines of text.
 - An option is either a business answer (`AnswerKind.VALUE`) or a help request (`SUGGEST`,
   `SIMPLER`), recognized from the fixed help wordings in any supported language. A business answer
   resolves its question and becomes its clarification. A help request never resolves anything.
@@ -30,6 +33,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed.
+- When a turn fails or keeps nothing, the interface puts its clicks back in the queue, held for the
+  user, and gives back only the typed text to the composer.
 - Server texts a session shows (the human-validation notice, the benchmark rationale) follow the
   session language.
 

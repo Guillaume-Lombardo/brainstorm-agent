@@ -131,24 +131,28 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
     return [];
   }
   const fields = ["question_id", "question", "option"] as const;
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (item: unknown) =>
-        typeof item === "object" &&
-        item !== null &&
-        fields.every((field) => typeof (item as Record<string, unknown>)[field] === "string"),
-    )
-  ) {
+  const valid = (item: unknown): item is Record<string, string | null | undefined> => {
+    if (typeof item !== "object" || item === null) {
+      return false;
+    }
+    const answer = item as Record<string, unknown>;
+    const stage = answer.stage;
+    return (
+      fields.every((field) => typeof answer[field] === "string") &&
+      (stage === undefined || stage === null || (typeof stage === "string" && isStage(stage)))
+    );
+  };
+  if (!Array.isArray(value) || !value.every(valid)) {
     throw new BackendError(
       "validation_error",
-      `"${key}" must list answers with a question_id, a question and an option.`,
+      `"${key}" must list answers with a question_id, a question, an option and a known stage.`,
     );
   }
-  return value.map((item: Record<string, string>) => ({
-    question_id: item.question_id,
-    question: item.question,
-    option: item.option,
+  return value.map((item) => ({
+    question_id: String(item.question_id),
+    question: String(item.question),
+    option: String(item.option),
+    ...(item.stage ? { stage: requireStage(item.stage) } : {}),
   }));
 }
 

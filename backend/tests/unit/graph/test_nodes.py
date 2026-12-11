@@ -43,7 +43,9 @@ from brainstorm_agent.graph.nodes import (
     make_help_node,
     make_render_node,
     merge_analysis,
+    turn_language,
 )
+from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -361,6 +363,15 @@ def _user_patch(**values: object) -> AssistantAnalysis:
         ),
         # The user picks the confirming answer: no provider judgement is needed.
         ({}, PROPOSAL_QUESTION.options[Language.FR][0], set()),
+        # Clients without structured answers send the question, then the option.
+        (
+            {},
+            (
+                f"Le budget ?\nAucun\n\n{PROPOSAL_QUESTION.question[Language.FR]}\n"
+                f"{PROPOSAL_QUESTION.options[Language.FR][0]}"
+            ),
+            set(),
+        ),
         # Quoting that answer confirms nothing.
         (
             {},
@@ -396,6 +407,13 @@ def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
         ],
     )
     assert analysis.partial_fields == []
+    stale = _extract(
+        _user_patch(),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.FR][0], current=False)],
+    )
+    # A confirmation kept from another stage confirms nothing here.
+    assert {item.field for item in stale.partial_fields} == {"problem_statement", "users_actors"}
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -593,6 +611,40 @@ def test_asking_for_help_never_answers_the_question():
     assert [item.id for item in analysis.open_questions] == ["q-1", "q-2"]
 
 
+def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[who.model_copy(update={"status": "resolved"})],
+            resolved_item_ids=["q-1"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+    )
+    assert [(item.id, item.status) for item in analysis.open_questions] == [("q-1", "open")]
+
+
+def test_a_click_alone_keeps_the_session_language():
+    session = BrainstormSessionState(
+        session_id="s",
+        current_stage=Stage.STAGE_0_PITCH,
+        transcript=[{"role": "user", "content": "Je veux cadrer un outil pour les équipes de vente."}],
+    )
+    state: TurnGraphState = {
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "session_state": session.model_dump(mode="json"),
+        "user_message": "Suggest a few answers I can choose from",
+        "user_text": "Suggest a few answers I can choose from",
+        "typed_text": "",
+    }
+    assert turn_language(state) is Language.FR
+
+
 def test_typed_text_answers_what_the_model_resolved_next_to_a_click():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     goal = OpenQuestionItem(id="q-2", question="Which goal?")
@@ -739,6 +791,27 @@ def test_help_follows_a_gate_question_rebuilt_with_a_new_id_and_is_dropped_once_
         ["Sales", "Support"],
     )
     assert _help([], [], kept=kept)["question_help"] == []
+
+
+def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
+    kept = [QuestionHelp(asked="Who uses it?", question="Simply put: Who uses it?", options=["A", "B"])]
+    # A model question keeps its id and carries the first rewrite.
+    shown = OpenQuestionItem(id="q-1", question="Simply put: Who uses it?", options=["A", "B"])
+    again = ChosenAnswer(
+        question_id="q-1",
+        question=shown.question,
+        asked="Who uses it?",
+        option=SIMPLER_OPTION[Language.EN],
+        kind=AnswerKind.SIMPLER,
+        current=True,
+    )
+    update = _help([shown], [again], kept=kept, language="I answer in English.")
+    [helped] = _questions(update)
+    second = "Simply put: Simply put: Who uses it?"
+    assert (helped.question, helped.options) == (second, ["A", "B"])
+    assert [(item["asked"], item["question"]) for item in update["question_help"]] == [
+        ("Who uses it?", second),
+    ]
 
 
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:

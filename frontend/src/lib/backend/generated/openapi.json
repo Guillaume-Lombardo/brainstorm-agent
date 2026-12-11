@@ -2591,6 +2591,17 @@
             "minLength": 1,
             "title": "Question Id",
             "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stage the question was asked for: an answer kept from another stage answers nothing."
           }
         },
         "required": [
