@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from brainstorm_agent.core.enums import ConflictReason
+
 MISSING_USER_MESSAGE_ERROR = "The request must include at least one user message with text content."
 
 
@@ -51,15 +53,17 @@ class ConflictError(PackageError):
     """Raised when the requested operation conflicts with current state."""
 
     message: str
+    # What changed, so clients react without reading the message.
+    reason: ConflictReason = ConflictReason.CONFLICT
 
     @classmethod
     def no_pending_human_review(cls) -> ConflictError:
-        """Build a missing-pending-review conflict error.
+        """Build a missing-pending-review conflict error: the review was decided elsewhere.
 
         Returns:
             ConflictError: Conflict for absent pending review.
         """
-        return cls(message="This session has no pending human review.")
+        return cls(message="This session has no pending human review.", reason=ConflictReason.STAGE_CHANGED)
 
     @classmethod
     def pending_human_review_in_progress(cls) -> ConflictError:
@@ -68,7 +72,10 @@ class ConflictError(PackageError):
         Returns:
             ConflictError: Conflict for an unresolved pending review.
         """
-        return cls(message="Cannot process a new user message while a human review is pending.")
+        return cls(
+            message="Cannot process a new user message while a human review is pending.",
+            reason=ConflictReason.REVIEW_PENDING,
+        )
 
     @classmethod
     def archived_session(cls) -> ConflictError:
@@ -77,7 +84,34 @@ class ConflictError(PackageError):
         Returns:
             ConflictError: Conflict for a read-only archived session.
         """
-        return cls(message="This session is archived. Unarchive it before changing it.")
+        return cls(
+            message="This session is archived. Unarchive it before changing it.",
+            reason=ConflictReason.SESSION_ARCHIVED,
+        )
+
+    @classmethod
+    def stage_changed(cls, message: str) -> ConflictError:
+        """Build a conflict error for a request about a stage the session no longer is at.
+
+        Args:
+            message (str): What changed, for the user.
+
+        Returns:
+            ConflictError: Conflict telling the client to read the session again.
+        """
+        return cls(message=message, reason=ConflictReason.STAGE_CHANGED)
+
+    @classmethod
+    def questions_closed(cls) -> ConflictError:
+        """Build a conflict error for answers to questions no longer open.
+
+        Returns:
+            ConflictError: Conflict telling the client to read the current questions.
+        """
+        return cls(
+            message="These questions are no longer open. Read the latest questions before answering.",
+            reason=ConflictReason.QUESTIONS_CLOSED,
+        )
 
     def __str__(self) -> str:
         """Return error message payload."""

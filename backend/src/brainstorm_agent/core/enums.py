@@ -145,3 +145,25 @@ class Language(StrEnum):
         """
         primary = value.strip().lower().replace("_", "-").split("-", maxsplit=1)[0]
         return cls(primary) if primary in cls._value2member_map_ else cls.EN
+
+
+class ConflictReason(StrEnum):
+    """Why a request conflicts with the stored session: what the client must read again."""
+
+    CONFLICT = "conflict"
+    SESSION_ARCHIVED = "session_archived"
+    REVIEW_PENDING = "review_pending"
+    STAGE_CHANGED = "stage_changed"
+    QUESTIONS_CLOSED = "questions_closed"
+
+    @classmethod
+    def from_string(cls, value: str) -> ConflictReason:
+        """Parse a reason a client received; an unknown one is a plain conflict.
+
+        Args:
+            value (str): Reason as sent.
+
+        Returns:
+            ConflictReason: Matching reason, `CONFLICT` when unknown.
+        """
+        return cls(value) if value in cls._value2member_map_ else cls.CONFLICT

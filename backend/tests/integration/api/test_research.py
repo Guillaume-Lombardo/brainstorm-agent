@@ -127,7 +127,10 @@ def test_failed_research_reports_an_english_error(tmp_path: Path, monkeypatch: p
     stream = client.post(base + "/research")
 
     error = stream.text.split("event: error\ndata: ", 1)[1].split("\n", 1)[0]
-    assert json.loads(error) == {"message": "Research failed. Check the search provider or try again."}
+    assert json.loads(error) == {
+        "message": "Research failed. Check the search provider or try again.",
+        "reason": None,
+    }
 
 
 def test_a_benchmark_version_renews_the_pending_review_of_its_stage(tmp_path: Path) -> None:

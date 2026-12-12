@@ -406,7 +406,7 @@ async def research_products(session_id: str, service: Service) -> StreamingRespo
         except ConflictError as exc:
             # The session changed meanwhile, e.g. archived: say why instead of blaming the provider.
             await run_in_threadpool(service.db_session.rollback)
-            yield _research_sse(ResearchError(data=ResearchErrorData(message=str(exc))))
+            yield _research_sse(ResearchError(data=ResearchErrorData(message=str(exc), reason=exc.reason)))
         except Exception:
             # The client only gets a generic error: keep the cause in the server logs.
             get_logger(__name__).exception("research_failed", session_id=session_id)

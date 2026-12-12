@@ -129,6 +129,7 @@ def test_human_review_gate_rejects_new_messages_until_resolved(tmp_path: Path) -
     )
     assert blocked.status_code == 409
     assert "human review is pending" in blocked.json()["detail"]
+    assert blocked.json()["reason"] == "review_pending"
 
 
 def test_session_message_stream_returns_sse_payload(tmp_path: Path) -> None:

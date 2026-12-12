@@ -149,7 +149,9 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
 
     assert client.get(base).json()["pending_human_review"] is None
     approval = {"stage": STORIES.value, "action": "approve"}
-    assert client.post(base + "/review", json=approval).status_code == 409
+    refused = client.post(base + "/review", json=approval)
+    assert refused.status_code == 409
+    assert refused.json()["reason"] == "stage_changed"
     assert client.post(base + "/reviews", json={"decision": "approved"}).status_code == 409
     assert client.get(base).json()["current_stage"] == STORIES.value
     assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
@@ -228,6 +230,8 @@ def test_an_archived_session_is_read_only(
 
     assert response.status_code == 409
     assert "Unarchive" in response.text
+    if not path.endswith("/stream"):
+        assert response.json()["reason"] == "session_archived"
     after = client.get(base).json()
     assert after["stage_states"] == before["stage_states"]
     assert after["comments"] == before["comments"]
@@ -281,4 +285,5 @@ def test_research_tells_why_it_stopped_when_the_session_is_archived_meanwhile(
 
     assert "event: error" in stream
     assert "Unarchive it before changing it." in stream
+    assert '"reason":"session_archived"' in stream.replace(" ", "")
     assert "Check the search provider" not in stream

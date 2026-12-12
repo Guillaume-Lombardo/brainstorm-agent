@@ -67,7 +67,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ConflictError)
     def handle_conflict(_: Request, exc: ConflictError) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
+        # `reason` tells clients what changed without reading the message.
+        return JSONResponse(status_code=409, content={"detail": str(exc), "reason": exc.reason.value})
 
     @app.exception_handler(LLMResponseError)
     def handle_llm_response_error(_: Request, exc: LLMResponseError) -> JSONResponse:

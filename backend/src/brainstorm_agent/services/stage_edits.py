@@ -143,8 +143,8 @@ class StageEditService:
             SessionOverview: Revalidated state.
 
         Raises:
-            ConflictError: The session is archived, the stage is inactive or an edit violates the
-                typed contract.
+            ConflictError: The session is archived or an edit violates the typed contract.
+            stage_changed: The stage is not the current one.
         """
         self.session.require_owned(session_id)
         with self.session.lock_manager.lock(session_id):
@@ -153,7 +153,7 @@ class StageEditService:
             self.session.require_active(state)
             if stage != state.current_stage:
                 message = "Reopen the stage before editing it."
-                raise ConflictError(message)
+                raise ConflictError.stage_changed(message)
             current = state.stage_states.get(stage.value, StageState(stage=stage))
             previous_fields = current.extracted_fields.model_dump()
             data = current.model_dump()

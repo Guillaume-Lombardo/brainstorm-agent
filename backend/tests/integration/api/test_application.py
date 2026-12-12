@@ -542,6 +542,7 @@ def test_a_streamed_turn_on_closed_questions_says_to_read_them_again(tmp_path: P
     assert events[-1] == {
         "type": "error",
         "code": "conflict",
+        "reason": "questions_closed",
         "message": "These questions are no longer open. Read the latest questions before answering.",
     }
 

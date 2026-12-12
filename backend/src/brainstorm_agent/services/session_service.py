@@ -128,7 +128,7 @@ class TurnText:
             TurnText: Texts of the turn.
 
         Raises:
-            ConflictError: The turn only answers questions that are no longer open.
+            questions_closed: The turn only answers questions that are no longer open.
         """
         stage_state = state.stage_states.get(state.current_stage.value)
         chosen = match_answers(
@@ -147,8 +147,7 @@ class TurnText:
         shared = {field for field, count in fields.items() if count > 1}
         shown = "\n\n".join(part for part in (typed, answers_text(chosen, shared)) if part)
         if answers and not shown:
-            message = "These questions are no longer open. Read the latest questions before answering."
-            raise ConflictError(message)
+            raise ConflictError.questions_closed()
         model_input = (
             None
             if content is None
@@ -221,7 +220,7 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
         return TurnError(message=TURN_LOCKED_MESSAGE)
     if isinstance(exc, ConflictError):
         # Retrying the same request cannot help: the user must read the current state.
-        return TurnError(code="conflict", message=str(exc))
+        return TurnError(code="conflict", reason=exc.reason, message=str(exc))
     return TurnError()
 
 
@@ -453,13 +452,14 @@ class SessionService:
             stage (Stage | None): Stage the caller asked to open, if it named one.
 
         Raises:
-            ConflictError: The session is archived, the stage asked for is no longer the current
-                one, or the stage is the pitch or was already worked on.
+            ConflictError: The session is archived, or the stage is the pitch or was already
+                worked on.
+            stage_changed: The stage asked for is no longer the current one.
         """
         SessionService.require_active(state)
         if stage is not None and state.current_stage is not stage:
             message = "Only the current stage can be opened."
-            raise ConflictError(message)
+            raise ConflictError.stage_changed(message)
         if state.current_stage is Stage.STAGE_0_PITCH or state.current_stage.value in state.stage_states:
             message = "This stage cannot be opened: it already started."
             raise ConflictError(message)
@@ -896,7 +896,7 @@ class SessionService:
 
         Raises:
             no_pending_human_review: If the session has no pending human review.
-            ConflictError: The session is archived or the review no longer matches.
+            stage_changed: The review no longer matches the pending one.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
@@ -908,11 +908,11 @@ class SessionService:
                 raise ConflictError.no_pending_human_review()
             if expected_stage is not None and pending.from_stage != expected_stage:
                 message = "Review does not match the pending stage."
-                raise ConflictError(message)
+                raise ConflictError.stage_changed(message)
             if expected_requested_at is not None and pending.requested_at != expected_requested_at:
                 # An edit or a turn replaced the review: deciding now would validate unread content.
                 message = "The stage changed since this review was shown. Read it again before deciding."
-                raise ConflictError(message)
+                raise ConflictError.stage_changed(message)
             if note:
                 state.comments.append(SectionComment(stage=pending.from_stage, section="Review", body=note))
             review = HumanReviewRecord(
