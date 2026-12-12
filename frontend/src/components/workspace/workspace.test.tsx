@@ -33,6 +33,7 @@ const documentBehind = vi.hoisted(() => ({
   aheadNow: undefined as (() => void) | undefined,
   comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
   comments: [] as unknown[],
+  dropped: 0,
 }));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
@@ -43,13 +44,16 @@ vi.mock("./document-panel", async () => {
       stored,
       onComment,
       comments,
+      aheadDropped,
     }: {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
       stored?: number;
       onComment?: (section: string, body: string) => Promise<boolean>;
       comments?: unknown[];
+      aheadDropped?: number;
     }) => {
+      documentBehind.dropped = aheadDropped ?? 0;
       documentBehind.comment = onComment;
       documentBehind.comments = comments ?? [];
       documentBehind.stored = stored;
@@ -207,6 +211,7 @@ describe("Workspace layout", () => {
     documentBehind.value = false;
     documentBehind.ahead = false;
     documentBehind.stored = undefined;
+    documentBehind.dropped = 0;
   });
 
   it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
@@ -657,6 +662,8 @@ describe("Workspace layout", () => {
     expect(await saved).toBe(true);
     await act(async () => answer(before));
     expect(documentBehind.comments).toEqual([comment]);
+    // The dropped read may have been the one that knew the version on screen: the panel asks again.
+    expect(documentBehind.dropped).toBe(1);
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {

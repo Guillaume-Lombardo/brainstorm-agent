@@ -994,13 +994,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ):
                 message = "Only an earlier visited stage can be reopened."
                 raise ConflictError(message)
-            later = {item.value for item in ordered[ordered.index(stage) + 1 :]}
-            for key, value in state.stage_states.items():
-                if key in later:
-                    value.stale = True
-            # Those exchanges answered the stage as it was: once it holds again, they would come
-            # back into the model's context with answers the session no longer holds.
-            state.transcript = [item for item in state.transcript if item.get("stage") not in later]
+            state.invalidate_after(stage)
             state.current_stage = stage
             state.pending_human_review = None
             state.stage_states[stage.value].stage_is_clear_enough = False

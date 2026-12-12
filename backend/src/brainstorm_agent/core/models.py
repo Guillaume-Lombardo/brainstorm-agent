@@ -392,6 +392,22 @@ class BrainstormSessionState(BaseModel):
             if (state := self.stage_states.get(item.value)) is not None and not state.stale
         }
 
+    def invalidate_after(self, stage: Stage) -> None:
+        """Mark the stages after one stale and forget the exchanges held on them.
+
+        Those exchanges answered the stages as they were: once a stage holds again, they would
+        bring answers the session no longer holds back into the model's context.
+
+        Args:
+            stage (Stage): Last stage that still holds.
+        """
+        ordered = Stage.ordered()
+        later = {item.value for item in ordered[ordered.index(stage) + 1 :]}
+        for key, value in self.stage_states.items():
+            if key in later:
+                value.stale = True
+        self.transcript = [item for item in self.transcript if item.get("stage") not in later]
+
 
 class StageValidationResult(BaseModel):
     """Rule-based assessment for stage completeness."""

@@ -247,6 +247,62 @@ describe("DocumentPanel", () => {
     expect(screen.queryByText("Another session.")).not.toBeInTheDocument();
   });
 
+  it("shows a newer version's document, not the comparison still loading", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    vi.spyOn(api, "documentDiff").mockImplementation(() => new Promise(() => {}));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    await screen.findByText("Second take.");
+    await userEvent.click(screen.getByRole("button", { name: "Compare with v1" }));
+    expect(screen.queryByText("Second take.")).not.toBeInTheDocument();
+
+    // An edit elsewhere writes v3: the review is about it, so its document is what shows.
+    rerender(panel(0, onBehind, [version(3, "Third take.")]));
+    expect(screen.getByText("Third take.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Compare with v2" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("shows a pushed version before the history is first read", async () => {
+    vi.spyOn(api, "listDocuments").mockImplementation(() => new Promise(() => {}));
+    const { rerender } = render(panel(0));
+    expect(screen.getByLabelText("Loading document")).toBeInTheDocument();
+    rerender(panel(0, undefined, [version(1, "First take.")]));
+    expect(screen.getByText("First take.")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the document…");
+  });
+
+  it("asks for the stored session again when the workspace dropped the read it asked for", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    const onAhead = vi.fn();
+    const ahead = (dropped: number) => (
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        stored={1}
+        asked
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+        onAhead={onAhead}
+        aheadDropped={dropped}
+      />
+    );
+    const { rerender } = render(ahead(0));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+    rerender(ahead(1));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledTimes(2));
+  });
+
   it("follows the latest version once the user chose it again", async () => {
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       version(1, "First take."),

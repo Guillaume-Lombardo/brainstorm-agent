@@ -205,16 +205,21 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
   }
 
+  /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
+  const [aheadDropped, setAheadDropped] = useState(0);
   /** Reads the stored session again when the document panel shows a version it does not know. */
   const reloadSession = useCallback(() => {
     const read = ++sessionReads.current;
     void api
       .getSession(sessionId)
-      .then(
-        (snapshot) =>
-          read === sessionReads.current &&
-          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true }),
-      )
+      .then((snapshot) => {
+        if (read === sessionReads.current) {
+          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
+        } else {
+          // A change answered meanwhile, maybe with a session older than the version on screen.
+          setAheadDropped((count) => count + 1);
+        }
+      })
       .catch(setActionError);
   }, [sessionId]);
 
@@ -620,6 +625,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 }
                 onBehind={setDocumentBehind}
                 onAhead={reloadSession}
+                aheadDropped={aheadDropped}
               />
             </TabsContent>
             {researchShown ? (

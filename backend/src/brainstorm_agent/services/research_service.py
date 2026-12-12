@@ -196,9 +196,7 @@ class ResearchService:
         # Research may run before the first stage 1 turn: start that stage's snapshot.
         current = state.stage_states.setdefault(stage.value, StageState(stage=stage))
         self.render_benchmark_stage(current, history, session_language("", state.transcript))
-        for downstream in state.stage_states.values():
-            if Stage.ordered().index(downstream.stage) > Stage.ordered().index(stage):
-                downstream.stale = True
+        state.invalidate_after(stage)
         versions = [
             item.version for item in self.session.documents.list_all(session_id) if item.stage is stage
         ]

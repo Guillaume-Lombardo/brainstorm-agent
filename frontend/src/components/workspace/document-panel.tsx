@@ -50,6 +50,7 @@ export function DocumentPanel({
   onComment,
   onBehind,
   onAhead,
+  aheadDropped = 0,
 }: {
   sessionId: string;
   stage: Stage;
@@ -72,6 +73,8 @@ export function DocumentPanel({
   onBehind?: (behind: boolean) => void;
   /** A version newer than the stored session knows is on screen: that session must be read again. */
   onAhead?: () => void;
+  /** Counts the reads asked by `onAhead` the workspace dropped: each one may be asked again. */
+  aheadDropped?: number;
 }) {
   const messages = useMessages();
   const t = messages.document;
@@ -83,7 +86,8 @@ export function DocumentPanel({
   const key = resync?.base === base ? `${base}:${resync.count}` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
-  const [showDiff, setShowDiff] = useState(false);
+  /** Version whose comparison is open: a newer version shows its own document, not a diff. */
+  const [diffOf, setDiffOf] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -110,12 +114,13 @@ export function DocumentPanel({
     loaded && (loaded.key === key || (loaded.stage === stage && !("error" in loaded)))
       ? loaded
       : null;
-  const updating = shown !== null && shown.key !== key;
   // The workspace keeps every version pushed while it is open, maybe for another session.
   const stagePushed = pushed.filter(
     (version) => version.session_id === sessionId && version.stage === stage,
   );
-  const shownVersions = shown ? withPushed(shown.versions, stagePushed) : [];
+  // A pushed version shows at once, even before the history is read for the first time.
+  const updating = shown === null ? stagePushed.length > 0 : shown.key !== key;
+  const shownVersions = withPushed(shown?.versions ?? [], stagePushed);
   const shownLatest = shownVersions.at(-1)?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;
@@ -130,15 +135,16 @@ export function DocumentPanel({
   const behind = shown === null || shown.key !== key || unreadable || readingOlder || expected;
   // The panel shows a version the stored session does not know yet: that session is older.
   const ahead = stored !== undefined && shownLatest > stored;
-  // Once for each stage and stored version: the same number on another stage is another state.
+  // Once for each stage and stored version (the same number on another stage is another state),
+  // and again when the workspace dropped the read asked before.
   const aheadOf = useRef<string | null>(null);
   useEffect(() => {
-    const state = `${stage}:${stored}`;
+    const state = `${stage}:${stored}:${aheadDropped}`;
     if (ahead && aheadOf.current !== state) {
       aheadOf.current = state;
       onAhead?.();
     }
-  }, [ahead, stage, stored, onAhead]);
+  }, [ahead, stage, stored, aheadDropped, onAhead]);
   const missing =
     shown?.key === key &&
     !(resync?.base === base && resync.stored === stored) &&
@@ -152,7 +158,7 @@ export function DocumentPanel({
   }, [onBehind, behind]);
   useEffect(() => () => onBehind?.(false), [onBehind]);
 
-  if (!shown) {
+  if (!shown && shownVersions.length === 0) {
     return (
       <div className="flex flex-col gap-2 p-4" aria-label={t.loading}>
         <Skeleton className="h-6 w-1/2" />
@@ -161,7 +167,7 @@ export function DocumentPanel({
     );
   }
   if (unreadable) {
-    return <ErrorState error={shown.error} className="m-4" />;
+    return <ErrorState error={shown?.error} className="m-4" />;
   }
   const versions = shownVersions;
   if (versions.length === 0 && !updating) {
@@ -173,10 +179,11 @@ export function DocumentPanel({
   }
   // A choice holds for the versions it was made among, including while newer ones load.
   const selectedVersion =
-    selection?.key === shown.key
+    selection !== null && selection.key === shown?.key
       ? (versions.find((version) => version.version === selection.version) ?? latest)
       : latest;
   const previous = versions.find((version) => version.version === selectedVersion.version - 1);
+  const showDiff = diffOf === selectedVersion.version;
   const { body, record } = readableDocument(selectedVersion.markdown);
   const sections = splitSections(body);
   const headings = new Set(sections.map((section) => section.heading));
@@ -199,7 +206,7 @@ export function DocumentPanel({
             onChange={(event) => {
               const version = Number(event.target.value);
               // Choosing the latest version follows the latest one, also when a newer arrives.
-              setSelection(version === latest.version ? null : { key: shown.key, version });
+              setSelection(version === latest.version ? null : { key: shown?.key ?? key, version });
             }}
           >
             {versions.map((version) => (
@@ -219,7 +226,7 @@ export function DocumentPanel({
             size="sm"
             variant="outline"
             aria-pressed={showDiff}
-            onClick={() => setShowDiff((value) => !value)}
+            onClick={() => setDiffOf(showDiff ? null : selectedVersion.version)}
           >
             {t.compare(previous.version)}
           </Button>
