@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
-from typing import TYPE_CHECKING, cast
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, NamedTuple, cast
 from uuid import uuid4
 
 from brainstorm_agent.core.answers import (
@@ -742,22 +742,21 @@ def without_outdated(
     previous: list[FactItem],
     fields: Iterable[str],
     changed: set[str],
-    retouched: Mapping[str, Collection[str]] | None = None,
+    retouched: Mapping[str, Retouch] | None = None,
 ) -> list[FactItem]:
     """Leave out the facts that state again the old value of a changed field.
 
     An old fact is told by its field and its words; a fact without field by its words. Case,
-    spacing and final punctuation do not tell them apart. A fact that contains, as written, a text
-    the change only retouched (`retouched_fields`) states the new value and stays; an old fact sent
-    back as it was stays old. The same words on another field still state the new value.
+    spacing and final punctuation do not tell them apart. A fact that carries what the change only
+    retouched (`retouched_fields`: a recased word as written, or a text retouched only in spacing or
+    punctuation) states the new value and stays; an old fact sent back as it was stays old. The same words on another field still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
         previous (list[FactItem]): Facts stored before it.
         fields (Iterable[str]): Field names of the stage contract.
         changed (set[str]): Fields whose value changed.
-        retouched (Mapping[str, Collection[str]] | None): Texts the change only retouched, by
-            field.
+        retouched (Mapping[str, Retouch] | None): What the change only retouched, by field.
 
     Returns:
         list[FactItem]: The facts given, bound to their field, without the outdated ones.
@@ -770,9 +769,12 @@ def without_outdated(
     old_fields = {item.field for item in stored}
 
     def states_new_value(field: str | None, statement: str) -> bool:
-        if (field, statement) in verbatim:
+        retouch = spelled.get(field or "")
+        if retouch is None or (field, statement) in verbatim:
             return False
-        return any(text in statement for text in spelled.get(field or "", ()))
+        return bool(retouch.words & set(_words(statement))) or any(
+            text in statement for text in retouch.texts
+        )
 
     def states_old_value(item: FactItem) -> bool:
         candidates = old_fields if item.field is None else {item.field}
@@ -856,28 +858,53 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     return superseded
 
 
-def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, list[str]]:
-    """Give the texts a change only retouched, by field: same words, another case, spacing or stop.
+_WORD_EDGES = ".,;:!?()[]{}\"'"
+
+
+class Retouch(NamedTuple):
+    """What a change only retouched in a field: same words, another case, spacing or stop.
+
+    Attributes:
+        words (set[str]): New words whose case changed, as written.
+        texts (list[str]): New texts retouched only in spacing or punctuation.
+    """
+
+    words: set[str]
+    texts: list[str]
+
+
+def _words(text: str) -> list[str]:
+    return [word.strip(_WORD_EDGES) for word in text.split()]
+
+
+def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Retouch]:
+    """Tell what a change only retouched, by field.
 
     Args:
         previous (StageFields): Fields before the turn or edit.
         merged (StageFields): Fields after it.
 
     Returns:
-        dict[str, list[str]]: New texts whose old counterpart in the field is spelled otherwise.
+        dict[str, Retouch]: Recased words and retouched texts of each field that has some.
     """
     before = previous.model_dump(mode="json", exclude_none=True)
     after = merged.model_dump(mode="json", exclude_none=True)
-    retouched: dict[str, list[str]] = {}
+    retouched: dict[str, Retouch] = {}
     for name in before.keys() & after.keys():
         if before[name] == after[name]:
             continue
         spellings: dict[str, set[str]] = {}
         for text in _texts(before[name]):
             spellings.setdefault(statement_key(text), set()).add(text)
-        texts = [text for text in _texts(after[name]) if spellings.get(statement_key(text), {text}) - {text}]
-        if texts:
-            retouched[name] = texts
+        retouch = Retouch(words=set(), texts=[])
+        for text in _texts(after[name]):
+            for old in spellings.get(statement_key(text), set()) - {text}:
+                recased = {new for was, new in zip(_words(old), _words(text), strict=False) if was != new}
+                retouch.words.update(recased)
+                if not recased:
+                    retouch.texts.append(text)
+        if retouch.words or retouch.texts:
+            retouched[name] = retouch
     return retouched
 
 

@@ -265,6 +265,21 @@ def test_a_case_correction_next_to_an_added_item_keeps_its_new_fact():
     assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops2", "fin"]
 
 
+def test_a_case_correction_inside_a_longer_value_keeps_the_fact_that_carries_it():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Platform Ops (pilot administrators)"]),
+        facts=[FactItem(id="ops", statement="Platform Ops administers the pilot.", field="users_actors")],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Platform OPS (pilot administrators)"]),
+        FactItem(id="ops", statement="Platform Ops administers the pilot.", field="users_actors"),
+        FactItem(id="ops2", statement="Platform OPS administers the pilot.", field="users_actors"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops2"]
+
+
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     """An unbound fact given again with its field takes it, so a later change of the field drops it."""
     previous = StageState(
