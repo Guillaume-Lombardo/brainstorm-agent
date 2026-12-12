@@ -747,17 +747,17 @@ def without_outdated(
     """Leave out the facts that state again the old value of a changed field.
 
     An old fact is told by its field and its words; a fact without field by its words. Case,
-    spacing and final punctuation do not tell them apart. On a field retouched only in that way,
-    a fact that contains a retouched text as written states the new value and stays; an old fact
-    sent back as it was stays old. The same words on another field still state the new value.
+    spacing and final punctuation do not tell them apart. A fact that contains, as written, a text
+    the change only retouched (`retouched_fields`) states the new value and stays; an old fact sent
+    back as it was stays old. The same words on another field still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
         previous (list[FactItem]): Facts stored before it.
         fields (Iterable[str]): Field names of the stage contract.
         changed (set[str]): Fields whose value changed.
-        retouched (Mapping[str, Collection[str]] | None): Retouched texts of the changed fields
-            whose value changed only in case, spacing or final punctuation.
+        retouched (Mapping[str, Collection[str]] | None): Texts the change only retouched, by
+            field.
 
     Returns:
         list[FactItem]: The facts given, bound to their field, without the outdated ones.
@@ -857,51 +857,45 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
 
 
 def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, list[str]]:
-    """Give the retouched texts of the fields changed only in case, spacing or final punctuation.
+    """Give the texts a change only retouched, by field: same words, another case, spacing or stop.
 
     Args:
         previous (StageFields): Fields before the turn or edit.
         merged (StageFields): Fields after it.
 
     Returns:
-        dict[str, list[str]]: New texts that differ from the old text at their place, by field.
+        dict[str, list[str]]: New texts whose old counterpart in the field is spelled otherwise.
     """
     before = previous.model_dump(mode="json", exclude_none=True)
     after = merged.model_dump(mode="json", exclude_none=True)
-    return {
-        name: _retouched_texts(before[name], after[name])
-        for name in before.keys() & after.keys()
-        if before[name] != after[name] and _keyed(before[name]) == _keyed(after[name])
-    }
+    retouched: dict[str, list[str]] = {}
+    for name in before.keys() & after.keys():
+        if before[name] == after[name]:
+            continue
+        spellings: dict[str, set[str]] = {}
+        for text in _texts(before[name]):
+            spellings.setdefault(statement_key(text), set()).add(text)
+        texts = [text for text in _texts(after[name]) if spellings.get(statement_key(text), {text}) - {text}]
+        if texts:
+            retouched[name] = texts
+    return retouched
 
 
-def _keyed(value: object) -> object:
-    if isinstance(value, str):
-        return statement_key(value)
-    if isinstance(value, list):
-        return [_keyed(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _keyed(item) for key, item in value.items()}
-    return value
-
-
-def _retouched_texts(before: object, after: object) -> list[str]:
-    """Walk two values of the same shape and give the new texts that differ at their place.
+def _texts(value: object) -> list[str]:
+    """Give the texts of a JSON value.
 
     Args:
-        before (object): Old value, as JSON.
-        after (object): New value, as JSON, of the same shape.
+        value (object): Field value, as JSON.
 
     Returns:
-        list[str]: New texts that differ from the old text at their place.
+        list[str]: Its non-blank texts, in order.
     """
-    if isinstance(before, str) and isinstance(after, str):
-        return [after] if after != before and after.strip() else []
-    if isinstance(before, list) and isinstance(after, list):
-        return [text for old, new in zip(before, after, strict=True) for text in _retouched_texts(old, new)]
-    if isinstance(before, dict) and isinstance(after, dict):
-        old_items, new_items = cast("dict[str, object]", before), cast("dict[str, object]", after)
-        return [text for key, new in new_items.items() for text in _retouched_texts(old_items.get(key), new)]
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list):
+        return [text for item in cast("list[object]", value) for text in _texts(item)]
+    if isinstance(value, dict):
+        return [text for item in cast("dict[str, object]", value).values() for text in _texts(item)]
     return []
 
 
