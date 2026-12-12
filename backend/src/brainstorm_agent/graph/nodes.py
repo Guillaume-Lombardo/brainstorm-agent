@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -678,28 +678,29 @@ def _drop_repeated_statements(
     return analysis
 
 
-def _without_superseded_facts(
-    previous: StageState,
-    patch: AssistantAnalysis,
-    changed: set[str],
-) -> StageState:
-    """Leave out the stored facts stating an earlier value of their field.
+def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[str]) -> list[FactItem]:
+    """Leave out the facts stating an earlier value of their field.
 
-    A fact states the current value of its field: a turn that changes the field, or states it in
-    another fact, replaces the fact of the earlier value. Earlier document versions keep it.
+    A fact states the current value of its field: a change of the field, or another fact stating
+    it, replaces it. Earlier document versions keep it. A fact saved before facts named their
+    field is bound to it when it has the generated form `<field>: <value>`.
 
     Args:
-        previous (StageState): Persisted accumulated state.
-        patch (AssistantAnalysis): Typed provider update.
-        changed (set[str]): Fields the turn gave another value.
+        facts (list[FactItem]): Stored facts.
+        fields (Iterable[str]): Field names of the stage contract.
+        superseded (set[str]): Fields whose stored facts no longer hold.
 
     Returns:
-        StageState: Copy of the state without the superseded facts.
+        list[FactItem]: Facts still current, each bound to its field when it states one.
     """
-    superseded = changed | {item.field for item in patch.facts if item.field}
-    return previous.model_copy(
-        update={"facts": [item for item in previous.facts if item.field not in superseded]},
-    )
+    names = set(fields)
+    kept = []
+    for item in facts:
+        named = item.statement.split(": ", 1)[0]
+        field = item.field or (named if named in names and ": " in item.statement else None)
+        if field not in superseded:
+            kept.append(item if field == item.field else item.model_copy(update={"field": field}))
+    return kept
 
 
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
@@ -766,11 +767,17 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         if name in fields:
             fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
-    previous = _without_superseded_facts(
-        previous,
-        patch,
-        changed={
-            name for name in updates if fields.get(name) != previous.extracted_fields.model_dump().get(name)
+    # Compared once merged and resolved: retracting the last item of a collection changes it too.
+    before = previous.extracted_fields.model_dump(exclude_none=True)
+    after = patch.extracted_fields.model_dump(exclude_none=True)
+    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    previous = previous.model_copy(
+        update={
+            "facts": current_facts(
+                previous.facts,
+                type(previous.extracted_fields).model_fields,
+                changed | {item.field for item in patch.facts if item.field},
+            ),
         },
     )
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):

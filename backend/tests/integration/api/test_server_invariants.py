@@ -128,8 +128,8 @@ def test_a_benchmark_drops_the_review_of_a_stage_it_makes_stale(tmp_path: Path) 
     assert client.get(base).json()["current_stage"] == STORIES.value
 
 
-def test_a_review_of_a_stale_stage_cannot_advance(tmp_path: Path) -> None:
-    """Whatever made the stage stale, its old review no longer validates it."""
+def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path: Path) -> None:
+    """A session saved with a review on a stage made stale since then can go on by the chat."""
     client = _client(tmp_path)
     base = _framed(client)
     _at_stage_two_under_review(client, base)
@@ -139,13 +139,17 @@ def test_a_review_of_a_stale_stage_cannot_advance(tmp_path: Path) -> None:
         repository = SessionRepository(db)
         state = repository.to_state(repository.require(sid))
         state.stage_states[STORIES.value].stale = True
-        repository.save_state(sid, state)
+        # Saved as an older version would have: the review kept on the stale stage.
+        record = repository.require(sid)
+        record.state_payload = state.model_dump(mode="json")
         db.commit()
 
+    assert client.get(base).json()["pending_human_review"] is None
     approval = {"stage": STORIES.value, "action": "approve"}
     assert client.post(base + "/review", json=approval).status_code == 409
     assert client.post(base + "/reviews", json={"decision": "approved"}).status_code == 409
     assert client.get(base).json()["current_stage"] == STORIES.value
+    assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
 
 
 @pytest.mark.parametrize(

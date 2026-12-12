@@ -277,6 +277,7 @@ def _turn_response(
     session_id: str,
     content: str | None,
     answers: list[QuestionAnswer] | None = None,
+    opening: Stage | None = None,
 ) -> StreamingResponse:
     """Relay one worker turn as Server-Sent Events.
 
@@ -285,13 +286,16 @@ def _turn_response(
         session_id (str): Owned session.
         content (str | None): User message, or None when the assistant opens the stage.
         answers (list[QuestionAnswer] | None): Options chosen for open questions.
+        opening (Stage | None): Stage an opening was asked for, checked again under the lock.
 
     Returns:
         StreamingResponse: Typed event stream.
     """
 
     async def events() -> AsyncIterator[str]:
-        async with aclosing(stream_in_worker(service, session_id, content, answers=answers)) as stream:
+        async with aclosing(
+            stream_in_worker(service, session_id, content, answers=answers, opening=opening),
+        ) as stream:
             async for event in stream:
                 if isinstance(event, Keepalive):
                     yield ": keepalive\n\n"
@@ -318,7 +322,7 @@ async def open_stage(session_id: str, stage: Stage, service: Service) -> Streami
         StreamingResponse: Same events as a user turn.
     """
     await run_in_threadpool(service.prepare_opening, session_id, stage)
-    return _turn_response(service, session_id, None)
+    return _turn_response(service, session_id, None, opening=stage)
 
 
 @router.post("/{session_id}/turns", responses=TURN_STREAM_RESPONSES)

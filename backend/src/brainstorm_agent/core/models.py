@@ -384,6 +384,22 @@ class BrainstormSessionState(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
+    @model_validator(mode="after")
+    def drop_stale_review(self) -> BrainstormSessionState:
+        """Drop a pending review whose stage became stale, as a session saved before that rule may hold.
+
+        Approving it would move the session past a stage that no longer holds; keeping it would
+        block the chat until a decision nobody can take.
+
+        Returns:
+            BrainstormSessionState: State without a review on a stale stage.
+        """
+        pending = self.pending_human_review
+        reviewed = self.stage_states.get(pending.from_stage.value) if pending is not None else None
+        if reviewed is not None and reviewed.stale:
+            self.pending_human_review = None
+        return self
+
     def earlier_stage_states(self, stage: Stage) -> dict[str, StageState]:
         """Give the states of the stages before one, without the stale ones.
 

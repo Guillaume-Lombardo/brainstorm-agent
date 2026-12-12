@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from brainstorm_agent.core.answers import QuestionAnswer
     from brainstorm_agent.core.application import TurnEvent
+    from brainstorm_agent.core.enums import Stage
     from brainstorm_agent.core.research import Benchmark
     from brainstorm_agent.services.research_service import ResearchService
     from brainstorm_agent.services.session_service import SessionService
@@ -28,12 +29,14 @@ class Keepalive:
     """Transport marker: the turn is still running but has nothing new to say."""
 
 
-async def stream_in_worker(
+async def stream_in_worker(  # noqa: PLR0913 - Keyword-only turn inputs
     service: SessionService,
     session_id: str,
     content: str | None,
+    *,
     keepalive_seconds: float | None = None,
     answers: list[QuestionAnswer] | None = None,
+    opening: Stage | None = None,
 ) -> AsyncGenerator[TurnEvent | Keepalive]:
     """Run a session turn on one dedicated worker, relaying events and cancellation.
 
@@ -49,6 +52,7 @@ async def stream_in_worker(
         keepalive_seconds (float | None): Silence before each keepalive; defaults
             to ``TURN_KEEPALIVE_SECONDS``.
         answers (list[QuestionAnswer] | None): Options chosen for open questions.
+        opening (Stage | None): Stage an opening was asked for.
 
     Yields:
         TurnEvent | Keepalive: Incremental worker events, or a keepalive marker.
@@ -62,7 +66,7 @@ async def stream_in_worker(
     async def forward() -> None:
         task = cast("asyncio.Task[None]", asyncio.current_task())
         ready.set_result((asyncio.get_running_loop(), task))
-        async with aclosing(service.stream_turn(session_id, content, answers)) as events:
+        async with aclosing(service.stream_turn(session_id, content, answers, opening)) as events:
             async for event in events:
                 main_loop.call_soon_threadsafe(queue.put_nowait, event)
 

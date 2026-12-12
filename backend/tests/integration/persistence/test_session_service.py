@@ -701,3 +701,36 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
     assert coverage.stage.stage is Stage.STAGE_1_PROBLEM_FRAMING
     assert not [event for event in events if isinstance(event, StageChanged)]
     assert isinstance(events[-1], TurnCompleted)
+
+
+def test_an_opening_does_not_open_a_stage_it_was_not_asked_for(tmp_path: Path) -> None:
+    """The session may move between the check before the stream and the lock: the turn refuses."""
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(
+            session_id=session_id,
+            content="pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target",
+        )
+        assert service.get_session(session_id).current_stage is Stage.STAGE_1_PROBLEM_FRAMING
+        service.prepare_opening(session_id, Stage.STAGE_1_PROBLEM_FRAMING)
+        # Another tab moves the session on before this opening takes the lock.
+        state = service.sessions.to_state(service.require_owned(session_id))
+        state.current_stage = Stage.STAGE_2_USER_STORY_MAPPING
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+
+        async def consume() -> list[TurnEvent]:
+            opening = service.stream_turn(session_id, None, opening=Stage.STAGE_1_PROBLEM_FRAMING)
+            return [event async for event in opening]
+
+        events = asyncio.run(consume())
+        stored = service.sessions.to_state(service.require_owned(session_id))
+
+    assert isinstance(events[-1], TurnError)
+    assert events[-1].code == "conflict"
+    assert Stage.STAGE_2_USER_STORY_MAPPING.value not in stored.stage_states

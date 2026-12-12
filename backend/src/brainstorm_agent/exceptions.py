@@ -79,15 +79,6 @@ class ConflictError(PackageError):
         """
         return cls(message="This session is archived. Unarchive it before changing it.")
 
-    @classmethod
-    def stale_review(cls) -> ConflictError:
-        """Build a conflict error for a review of a stage that no longer holds.
-
-        Returns:
-            ConflictError: Conflict for a review whose stage became stale.
-        """
-        return cls(message="The stage changed since this review was requested. Continue the stage first.")
-
     def __str__(self) -> str:
         """Return error message payload."""
         return self.message

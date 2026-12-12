@@ -68,7 +68,7 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules
+from brainstorm_agent.graph.nodes import apply_stage_rules, current_facts
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -384,6 +384,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         session_id: str,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         recorded: list[str] | None = None,
+        stage: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Let the assistant start the current stage from what earlier stages established.
 
@@ -391,6 +392,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Session identifier.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
             recorded (list[str] | None): Receives the id of the document version written.
+            stage (Stage | None): Stage the caller asked to open; it must still be the current one.
 
         Returns:
             AssistantTurnOutput: Prepared proposals and first questions; never a transition.
@@ -402,6 +404,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta=on_delta,
             answers=[],
             recorded=recorded,
+            opening=stage,
         )
 
     @staticmethod
@@ -432,16 +435,21 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             raise ConflictError.pending_human_review_in_progress()
 
     @staticmethod
-    def _require_openable(state: BrainstormSessionState) -> None:
+    def _require_openable(state: BrainstormSessionState, stage: Stage | None = None) -> None:
         """Allow an opening only on a started, untouched stage after the pitch.
 
         Args:
             state (BrainstormSessionState): Session state.
+            stage (Stage | None): Stage the caller asked to open, if it named one.
 
         Raises:
-            ConflictError: The session is archived, or the stage is the pitch or was already worked on.
+            ConflictError: The session is archived, the stage asked for is no longer the current
+                one, or the stage is the pitch or was already worked on.
         """
         SessionService._require_active(state)
+        if stage is not None and state.current_stage is not stage:
+            message = "Only the current stage can be opened."
+            raise ConflictError(message)
         if state.current_stage is Stage.STAGE_0_PITCH or state.current_stage.value in state.stage_states:
             message = "This stage cannot be opened: it already started."
             raise ConflictError(message)
@@ -494,6 +502,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         answers: list[QuestionAnswer],
         turn_id: str | None = None,
         recorded: list[str] | None = None,
+        opening: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -505,6 +514,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             answers (list[QuestionAnswer]): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
             recorded (list[str] | None): Receives the id of the document version the turn writes.
+            opening (Stage | None): Stage an opening was asked for, checked under the lock.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -516,7 +526,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state = self.sessions.to_state(record)
             self._require_turn_allowed(state)
             if content is None:
-                self._require_openable(state)
+                self._require_openable(state, opening)
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
@@ -876,7 +886,6 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Raises:
             no_pending_human_review: If the session has no pending human review.
-            stale_review: The reviewed stage became stale.
             ConflictError: The session is archived or the review no longer matches.
         """
         self.require_owned(session_id)
@@ -887,10 +896,6 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             pending = state.pending_human_review
             if pending is None:
                 raise ConflictError.no_pending_human_review()
-            reviewed = state.stage_states.get(pending.from_stage.value)
-            if reviewed is not None and reviewed.stale:
-                # An earlier stage changed under it: approving would move past a stage that no longer holds.
-                raise ConflictError.stale_review()
             if expected_stage is not None and pending.from_stage != expected_stage:
                 message = "Review does not match the pending stage."
                 raise ConflictError(message)
@@ -1063,8 +1068,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 raise ConflictError(message)
             if "facts" not in patch.items:
                 # A fact states the current value of its field: the edit replaces it.
-                changed = {key for key, value in patch.fields.items() if value != previous_fields.get(key)}
-                data["facts"] = [item for item in data["facts"] if item.get("field") not in changed]
+                data["facts"] = current_facts(
+                    current.facts,
+                    previous_fields,
+                    {key for key, value in patch.fields.items() if value != previous_fields.get(key)},
+                )
             data.update(patch.items)
             try:
                 current = StageState.model_validate(data)
@@ -1209,23 +1217,17 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Args:
             session_id (str): Owned session.
-            stage (Stage): Stage the caller expects to open.
-
-        Raises:
-            ConflictError: The stage is not the current one or already started.
+            stage (Stage): Stage the caller expects to open; `_require_openable` refuses another one.
         """
         self.prepare_turn(session_id)
-        state = self.sessions.to_state(self.require_owned(session_id))
-        if state.current_stage is not stage:
-            message = "Only the current stage can be opened."
-            raise ConflictError(message)
-        self._require_openable(state)
+        self._require_openable(self.sessions.to_state(self.require_owned(session_id)), stage)
 
     async def stream_turn(
         self,
         session_id: str,
         content: str | None,
         answers: list[QuestionAnswer] | None = None,
+        opening: Stage | None = None,
     ) -> AsyncGenerator[TurnEvent]:
         """Stream tentative provider deltas then committed state or terminal error.
 
@@ -1233,6 +1235,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Authorized session.
             content (str | None): User message, or None when the assistant opens the stage.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
+            opening (Stage | None): Stage an opening was asked for: it must still be the current one.
 
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
@@ -1250,7 +1253,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded)
+            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded, stage=opening)
             if content is None
             else self.aprocess_user_message(
                 session_id=session_id,

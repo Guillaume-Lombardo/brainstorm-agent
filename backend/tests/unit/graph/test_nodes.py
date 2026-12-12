@@ -117,6 +117,37 @@ def test_a_changed_field_drops_its_fact_even_when_the_turn_states_none():
     assert [item.id for item in result.facts] == ["said", "fact-five_w_one_h"]
 
 
+def test_a_fact_saved_before_facts_named_their_field_still_gives_way():
+    """An older generated fact `<field>: <value>` is bound to its field; a fact said is kept."""
+    previous = _framing()
+    previous.facts.append(FactItem(id="old", statement="problem_statement: Slow discovery"))
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(problem_statement="Lost leads"),
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in result.facts] == ["said"]
+
+
+def test_retracting_the_last_item_of_a_collection_drops_its_fact():
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(id="story-1", statement="Plan")]),
+        facts=[FactItem(id="stories", statement="mvp_user_stories: Plan", field="mvp_user_stories")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_item_ids=["story-1"],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert result.extracted_fields.model_dump()["mvp_user_stories"] == []
+    assert result.facts == []
+
+
 def test_identified_backlog_patch_preserves_empty_lists_and_retracts_by_id():
     previous = StageState(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,

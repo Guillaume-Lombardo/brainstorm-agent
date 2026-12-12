@@ -790,7 +790,7 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes. An archived session is read-only: turns, openings, reviews,
 reopenings, edits, comments, research and benchmark selections return 409 ("Unarchive it before
-changing it") until a PATCH sets `archived` back to false.
+changing it") until a PATCH sets `archived` back to false. It can still be deleted.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
 `{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
@@ -830,17 +830,20 @@ are unchanged. OpenAPI documents the full event union.
 `POST /sessions/{id}/stages/{stage}/opening` takes no body and streams the same events: the
 assistant starts the current stage without any user message. It works once per stage, on a stage
 after the pitch that nobody worked on yet; otherwise, or while a review is pending, it returns 409.
+If the session moved to another stage after the request was accepted, the stream ends with an
+`error` of code `conflict` instead of opening that other stage.
 The workspace calls it after each move to a new stage. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
 - POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,
-  and a review pending on a stage that became stale is dropped. A review whose stage is stale
-  cannot be approved (409): the stage must be worked on again first.
+  and a review pending on a stage that became stale is dropped (a session saved with one by an
+  older version loads without it).
 - PATCH `/sessions/{id}/stages/{stage}`: `fields` maps field names to typed JSON values;
   `items` maps facts/assumptions/decisions/risks to replacement collections.
 - A fact may name the stage `field` whose value it states. It holds the current value of that
-  field: a turn or an edit that changes the field, or a turn that states it in another fact,
-  replaces it. Earlier document versions keep the older fact.
+  field: a turn or an edit that changes the field (retracting its last item included), or a turn
+  that states it in another fact, replaces it. Earlier document versions keep the older fact. A
+  fact saved earlier in the generated form `<field>: <value>` counts as naming that field.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
