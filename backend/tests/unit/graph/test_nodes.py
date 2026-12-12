@@ -273,6 +273,7 @@ def test_a_case_correction_next_to_an_added_item_keeps_its_new_fact():
             "L\u2019équipe «Platform Ops» administre le pilote.",
             "L\u2019équipe «Platform OPS» administre le pilote.",
         ),
+        ("L\u2019équipe d\u2019Ops administre le pilote.", "L\u2019équipe d\u2019OPS administre le pilote."),
     ],
 )
 def test_a_case_correction_inside_a_longer_value_keeps_the_fact_that_carries_it(old: str, new: str):

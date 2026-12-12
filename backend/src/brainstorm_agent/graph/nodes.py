@@ -859,7 +859,7 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     return superseded
 
 
-_WORD = re.compile(r"\w+(?:['\u2019-]\w+)*")
+_WORD = re.compile(r"\w+")
 
 
 class Retouch(NamedTuple):
@@ -875,7 +875,9 @@ class Retouch(NamedTuple):
 
 
 def _words(text: str) -> list[str]:
-    """Give the words of a text as written, without quotes or punctuation around them.
+    """Give the words of a text as written, split at quotes, apostrophes, hyphens and punctuation.
+
+    Values and facts split alike, so an elided `d\u2019OPS` carries the word `OPS`.
 
     Args:
         text (str): Text of a value or a fact.
