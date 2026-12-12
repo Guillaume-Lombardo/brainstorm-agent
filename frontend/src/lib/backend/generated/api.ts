@@ -2189,6 +2189,8 @@ export interface components {
        * @default null
        */
       recommended_option: string | null;
+      /** Suggested */
+      suggested?: string[];
     };
     /**
      * QuestionPriority

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
+    from brainstorm_agent.core.stage_contracts import StageFields
 
 # Bounds of the candidate answers a suggestion offers.
 MIN_SUGGESTIONS = 2
@@ -494,3 +495,85 @@ def help_reply(language: Language, given: list[tuple[AnswerKind, str]]) -> str:
             parts.append(SUGGEST_REPLY[language])
     # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
     return "\n\n".join(parts) or NO_HELP_REPLY[language]
+
+
+def _suggestion_help(answer: ChosenAnswer, helps: list[QuestionHelp]) -> QuestionHelp | None:
+    """Find the help whose suggested answers the clicked option is one of.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        QuestionHelp | None: Help that suggested the option, if any.
+    """
+    for item in helps:
+        same_question = item.question_id == answer.question_id or (
+            item.asked == answer.asked and same_field(item.field, answer.field)
+        )
+        if same_question and answer.option in item.suggested:
+            return item
+    return None
+
+
+def suggested_fields(
+    fields: StageFields,
+    stored: StageFields,
+    answers: list[ChosenAnswer],
+    helps: list[QuestionHelp],
+) -> StageFields:
+    """Fill the field of a question answered by a click on one of its suggested answers.
+
+    A suggested answer is a value of the question's field; another option of a question, such as
+    an action ("Add them to the capabilities"), is not and fills nothing. A field the turn already
+    set keeps what the turn set; only text fields and lists of texts are filled.
+
+    Args:
+        fields (StageFields): Fields the turn set.
+        stored (StageFields): Fields stored for the stage.
+        answers (list[ChosenAnswer]): Options chosen as answers this turn.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        StageFields: Fields of the turn, with the suggested answers chosen.
+    """
+    contract = type(fields).model_fields
+    set_by_turn = fields.model_dump(exclude_none=True)
+    updates: dict[str, object] = {}
+    for answer in answers:
+        found = _suggestion_help(answer, helps)
+        name = answer.field or (found.field if found else None)
+        if found is None or name is None or name in set_by_turn or name not in contract:
+            continue
+        annotation = contract[name].annotation
+        if annotation == (str | None):
+            updates.setdefault(name, answer.option)
+        elif annotation == (list[str] | None):
+            items = cast("list[str]", updates.get(name, list(getattr(stored, name, None) or [])))
+            if answer.option not in items:
+                updates[name] = [*items, answer.option]
+    return fields.model_copy(update=updates) if updates else fields
+
+
+def field_answer(fields: StageFields, stored: StageFields, name: str | None) -> str | None:
+    """Tell what a turn set in a field, as the answer to the question about it.
+
+    Args:
+        fields (StageFields): Fields the turn set.
+        stored (StageFields): Fields stored for the stage.
+        name (str | None): Field of the question, if it has one.
+
+    Returns:
+        str | None: Text set in the field, or None when the turn left it as it was or it is not
+            text.
+    """
+    if name is None:
+        return None
+    value = getattr(fields, name, None)
+    before = getattr(stored, name, None)
+    if isinstance(value, str):
+        return value.strip() or None if value != before else None
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        added = [item for item in value if item not in (before or [])]
+        return "; ".join(added) or None
+    return None

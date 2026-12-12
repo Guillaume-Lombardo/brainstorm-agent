@@ -15,7 +15,7 @@ MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
-    from brainstorm_agent.core.models import AssistantAnalysis, StageValidationResult
+    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, StageValidationResult
     from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
@@ -55,6 +55,24 @@ def _indented(text: str) -> str:
         a heading.
     """
     return "\n  ".join(text.splitlines())
+
+
+def _clarification_lines(clarifications: list[Clarification]) -> list[str]:
+    """List each answer once, after the questions it answered.
+
+    When a question was answered tells the reader nothing, and a message that answered several
+    questions is read once.
+
+    Args:
+        clarifications (list[Clarification]): Clarifications of the stage, oldest first.
+
+    Returns:
+        list[str]: One line per distinct answer, in the order answers were first given.
+    """
+    questions: dict[str, dict[str, None]] = {}
+    for item in clarifications:
+        questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
+    return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
 
 
 def _one_line(text: str) -> str:
@@ -211,16 +229,7 @@ class MarkdownRenderer:
             ],
             *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
-            *self._part(
-                "### Clarifications",
-                # One line per question answered, once: when it was answered tells the reader nothing.
-                list(
-                    dict.fromkeys(
-                        f"- Q: {_one_line(item.question)} / A: {_one_line(item.answer)}"
-                        for item in analysis.clarifications
-                    ),
-                ),
-            ),
+            *self._part("### Clarifications", _clarification_lines(analysis.clarifications)),
             "### Transition Decision",
             "",
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",

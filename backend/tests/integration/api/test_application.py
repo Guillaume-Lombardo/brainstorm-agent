@@ -501,10 +501,11 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
     candidate = helped[first["question"]]
     client.post(base + "/messages", json={"answers": [_answer(candidate, "Réponse proposée 2")]})
     stage = client.get(base).json()["stage_states"]["stage_0_pitch"]
-    # The fake model fills no field: the gate asks again, the answer is still on record.
+    # The fake model fills no field: the suggested answer chosen fills the field of its question.
     assert [(item["question"], item["answer"]) for item in stage["clarifications"]] == [
         (first["question"], "Réponse proposée 2"),
     ]
+    assert "Réponse proposée 2" in str(stage["extracted_fields"][str(first["field"])])
 
 
 def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -> None:

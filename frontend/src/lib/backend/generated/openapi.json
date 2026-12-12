@@ -2749,6 +2749,13 @@
             ],
             "default": null,
             "title": "Recommended Option"
+          },
+          "suggested": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggested",
+            "type": "array"
           }
         },
         "required": [

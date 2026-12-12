@@ -187,6 +187,34 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
     assert "->" not in markdown
 
 
+def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
+    typed = "Sales teams use it; leads wait days."
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            summary="Framing.",
+            assistant_message="Thanks.",
+            clarifications=[
+                Clarification(question_id="q", question="Who uses it?", answer=typed),
+                Clarification(question_id="r", question="What is the problem?", answer=typed),
+                Clarification(question_id="s", question="Which price?", answer="Low"),
+                # Stored by an older version: the message again, for a question already listed.
+                Clarification(question_id="q", question="Who uses it?", answer=typed),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert (
+        "### Clarifications\n\n"
+        f"- Q: Who uses it? / What is the problem? / A: {typed}\n"
+        "- Q: Which price? / A: Low\n\n"
+    ) in markdown
+
+
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,

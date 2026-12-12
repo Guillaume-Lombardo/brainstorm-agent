@@ -39,6 +39,7 @@ from brainstorm_agent.core.stage_contracts import (
     PitchFields,
     ProblemFields,
     RiskFields,
+    StoryMapFields,
 )
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
@@ -1409,6 +1410,141 @@ def test_typed_text_answers_what_the_model_resolved_next_to_a_click():
     ]
 
 
+def test_a_typed_message_answers_each_question_with_what_it_said_about_its_field():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    what = OpenQuestionItem(id="q-2", question="What is the problem?", field="problem_statement")
+    risk = OpenQuestionItem(id="q-3", question="What could go wrong?")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who, what, risk],
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+    )
+    typed = "Sales teams use it. Leads wait days for an answer. Adoption may be slow."
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(
+                users_actors=["Ops", "Sales teams"],
+                problem_statement="Leads wait days for an answer.",
+            ),
+            resolved_question_ids=["q-1", "q-2", "q-3"],
+        ),
+        previous=previous,
+        user_text=typed,
+    )
+    # The whole message once is enough: a question of a field reads what the turn set in it.
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
+        ("q-1", "Sales teams"),
+        ("q-2", "Leads wait days for an answer."),
+        ("q-3", typed),
+    ]
+
+
+def test_a_typed_answer_that_left_its_field_as_it_was_keeps_the_message():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-1"],
+        ),
+        previous=previous,
+        user_text="Only Ops, as said.",
+    )
+    assert [item.answer for item in analysis.clarifications] == ["Only Ops, as said."]
+
+
+def _suggested(question: OpenQuestionItem, *candidates: str) -> QuestionHelp:
+    """Build the help a request for suggested answers left on a question.
+
+    Args:
+        question (OpenQuestionItem): Question helped.
+        candidates (str): Answers suggested.
+
+    Returns:
+        QuestionHelp: Help kept for the question.
+    """
+    return QuestionHelp(
+        asked=question.question,
+        question=question.question,
+        options=[*candidates, SIMPLER_OPTION[Language.EN]],
+        suggested=list(candidates),
+        field=question.field,
+        question_id=question.id,
+    )
+
+
+def test_a_clicked_suggested_answer_fills_the_field_of_its_question():
+    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+    who = OpenQuestionItem(id="q-2", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, who],
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+        question_help=[
+            _suggested(what, "Leads wait days.", "Quotes get lost."),
+            _suggested(who, "Sales teams", "Managers"),
+        ],
+    )
+    analysis = _extract(
+        # The model read the clicks as answers but set no field.
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait days."), _chosen(who, "Sales teams")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {
+        "problem_statement": "Leads wait days.",
+        "users_actors": ["Ops", "Sales teams"],
+    }
+
+
+def test_a_clicked_suggested_answer_leaves_what_the_model_set_in_its_field():
+    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Leads wait days.")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Leads wait days before a first call."),
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait days.")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {
+        "problem_statement": "Leads wait days before a first call.",
+    }
+
+
+def test_an_action_option_of_a_question_fills_no_field():
+    scope = OpenQuestionItem(
+        id="q-1",
+        question="These stories are not capabilities yet.",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Drop them from the scope"],
+    )
+    previous = StageState(stage=Stage.STAGE_2_USER_STORY_MAPPING, open_questions=[scope])
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(scope, "Add them to the capabilities")],
+    )
+    assert analysis.extracted_fields == StoryMapFields()
+
+
 def test_an_answer_to_a_closed_question_resolves_nothing():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
@@ -1503,6 +1639,12 @@ def test_suggesting_answers_offers_candidates_instead_of_the_help_options():
     ]
     assert helped.recommended_option is None
     assert [item["asked"] for item in update["question_help"]] == ["Qui utilise le produit ?"]
+    # Only the candidates are answers to the question: a click on one fills its field.
+    assert update["question_help"][0]["suggested"] == [
+        "Réponse proposée 1",
+        "Réponse proposée 2",
+        "Réponse proposée 3",
+    ]
 
 
 def test_a_simpler_question_rewrites_the_wording_and_keeps_the_options():

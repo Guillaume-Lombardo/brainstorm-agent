@@ -13,8 +13,10 @@ from brainstorm_agent.core.answers import (
     asks_only_help,
     assign_help,
     clean_suggestions,
+    field_answer,
     help_reply,
     helped_question,
+    suggested_fields,
 )
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
@@ -190,11 +192,22 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         if current_stage_state:
+            stored = current_stage_state.extracted_fields
+            analysis.extracted_fields = suggested_fields(
+                analysis.extracted_fields,
+                stored,
+                list(values.values()),
+                current_stage_state.question_help,
+            )
+            # A typed message answers each question with what it set in the question's field:
+            # the whole message once per question would repeat it.
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
                     question=q.question,
-                    answer=values[q.id].option if q.id in values else typed,
+                    answer=values[q.id].option
+                    if q.id in values
+                    else field_answer(analysis.extracted_fields, stored, q.field) or typed,
                 )
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids and (q.id in values or typed)
@@ -427,6 +440,7 @@ def _new_help(
             asked=request.asked,
             question=known.question if known else question.question,
             options=[*options, SIMPLER_OPTION[language]],
+            suggested=options,
             field=question.field,
             question_id=question.id,
         )
@@ -437,6 +451,7 @@ def _new_help(
         question=wording,
         options=known.options if known else question.options,
         recommended_option=known.recommended_option if known else question.recommended_option,
+        suggested=known.suggested if known else [],
         field=question.field,
         question_id=question.id,
     )
