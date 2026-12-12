@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useMessages } from "@/components/preferences/provider";
 import type { HelpOption, OpenQuestionItem } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
@@ -176,16 +178,7 @@ export function OpenQuestions({
                 aria-label={label(question)}
                 className="flex flex-wrap items-center gap-x-2 gap-y-1"
               >
-                {label(question) === question.question ? (
-                  <span className="min-w-0 text-[13px] text-pretty">{question.question}</span>
-                ) : (
-                  // The short label opens the full wording: a tooltip alone is out of reach by
-                  // touch or keyboard.
-                  <details className="min-w-0 text-[13px]">
-                    <summary className="cursor-pointer text-pretty">{label(question)}</summary>
-                    <p className="text-pretty text-muted-foreground">{question.question}</p>
-                  </details>
-                )}
+                <QuestionLabel question={question} label={label(question)} />
                 <HelpButtons
                   question={question}
                   name={label(question)}
@@ -198,6 +191,30 @@ export function OpenQuestions({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * A help row names its question by a short label, which opens the full wording: a tooltip
+ * alone is out of reach by touch or keyboard.
+ */
+function QuestionLabel({ question, label }: { question: OpenQuestionItem; label: string }) {
+  const [open, setOpen] = useState(false);
+  if (label === question.question) {
+    return <span className="min-w-0 text-[13px] text-pretty">{label}</span>;
+  }
+  return (
+    <span className="min-w-0 text-[13px] text-pretty">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="cursor-pointer underline decoration-dotted underline-offset-2"
+        onClick={() => setOpen((value) => !value)}
+      >
+        {label}
+      </button>
+      {open ? <span className="block text-muted-foreground">{question.question}</span> : null}
+    </span>
   );
 }
 

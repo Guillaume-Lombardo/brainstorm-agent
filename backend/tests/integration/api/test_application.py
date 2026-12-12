@@ -735,6 +735,24 @@ def test_an_edit_drops_the_old_fact_of_its_field_by_field_and_words(tmp_path: Pa
     assert [(item["id"], item["field"]) for item in facts] == [("f1", "constraints")]
 
 
+def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(tmp_path: Path) -> None:
+    """Edits bind facts as turns do, so a later change of the field drops the fact for good."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "a", "statement": "Ops is the audience"}])
+    url = base + f"/stages/{framing}"
+    facts = [
+        {"id": "a", "statement": "Ops is the audience"},
+        {"id": "b", "statement": "Ops is the audience", "field": "users_actors"},
+    ]
+
+    bound = client.patch(url, json={"items": {"facts": facts}})
+
+    assert [item["id"] for item in bound.json()["stage_states"][framing]["facts"]] == ["b"]
+    changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
+    assert changed.json()["stage_states"][framing]["facts"] == []
+
+
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value

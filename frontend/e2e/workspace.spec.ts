@@ -525,7 +525,9 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   const rows = panel.getByRole("group");
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toHaveAccessibleName("What is clear");
+  // The short label opens the full wording; then come the two kinds of help.
   await expect(rows.first().getByRole("button")).toHaveText([
+    "What is clear",
     "Suggest answers",
     "Simpler question",
   ]);
@@ -555,8 +557,10 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
     "Réponse proposée 2",
     "Réponse proposée 3",
     "Simpler question",
+    "Ambiguities",
     "Suggest answers",
     "Simpler question",
+    "Missing information",
     "Suggest answers",
     "Simpler question",
   ]);

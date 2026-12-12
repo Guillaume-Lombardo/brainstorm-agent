@@ -848,9 +848,10 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   fact saved earlier in the generated form `<field>: <value>` counts as naming that field. Facts
   sent back in `items` as read, or listed again by the turn, do not bring back the fact of a field
   the same edit or turn changes (the same field and the very same words, whatever the id); a fact
-  naming a field the stage does not have is refused by an edit and names no field from a turn. The
-  facts of unchanged fields stay. The same words stating two fields are two facts, and a fact given again with its
-  field replaces the same words saved without one. Stories, risks, spikes and cross-cutting work
+  naming a field the stage does not have is refused by an edit and names no field from a turn
+  (from its first turn on, whatever its text says). The facts of unchanged fields stay. The same
+  words stating two fields are two facts, and a fact given again with its field replaces the same
+  words saved without one, in turns and edits alike. Stories, risks, spikes and cross-cutting work
   merge by item id, for turns and edits alike: their facts give way only when a stored item changes
   or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.

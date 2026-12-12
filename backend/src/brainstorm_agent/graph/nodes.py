@@ -635,6 +635,18 @@ def _field_of(item: FactItem | AssumptionItem | DecisionItem) -> str | None:
     return item.field if isinstance(item, FactItem) else None
 
 
+def distinct_facts(facts: list[FactItem]) -> list[FactItem]:
+    """Keep one fact per text and field, the one bound to its field over the same words unbound.
+
+    Args:
+        facts (list[FactItem]): Facts, bound to their field where they state one.
+
+    Returns:
+        list[FactItem]: Facts without repeats.
+    """
+    return _distinct(facts, set(), set())
+
+
 def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
     items: list[T],
     updated: set[str],
@@ -698,7 +710,7 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     A fact states the current value of its field: a change of the field, or another fact stating
     it, replaces it. Earlier document versions keep it. A fact saved before facts named their
     field is bound to it when it has the generated form `<field>: <value>`; a field the stage does
-    not have names none.
+    not have names none, whatever the statement says.
 
     Args:
         facts (list[FactItem]): Stored facts.
@@ -712,11 +724,10 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     kept = []
     for item in facts:
         named = item.statement.split(": ", 1)[0]
-        field = (
-            item.field
-            if item.field in names
-            else (named if named in names and ": " in item.statement else None)
-        )
+        if item.field is not None:
+            field = item.field if item.field in names else None
+        else:
+            field = named if named in names and ": " in item.statement else None
         if field not in superseded:
             kept.append(item if field == item.field else item.model_copy(update={"field": field}))
     return kept
@@ -800,6 +811,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
+        patch.facts = current_facts(patch.facts, type(patch.extracted_fields).model_fields, set())
         return _drop_repeated_statements(patch, {}, {})
     # Items the turn changed under their known id; a known text under a new id, or an item
     # repeated as it was, is only a repeat.

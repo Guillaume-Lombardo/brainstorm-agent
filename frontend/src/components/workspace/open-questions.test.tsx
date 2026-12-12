@@ -84,13 +84,14 @@ describe("OpenQuestions", () => {
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
     // A question is named by its field, worded in the reply or not; one with no field, by its
     // wording. The full wording stays at hand.
-    const rows = screen.getAllByRole("group", { name: /./ });
+    const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
     // The full wording opens from the short label, by touch or keyboard too.
-    const problem = screen.getByText("Problem");
-    expect(problem.closest("details")).not.toHaveAttribute("open");
+    const problem = screen.getByRole("button", { name: "Problem" });
+    expect(problem).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
     await userEvent.click(problem);
-    expect(problem.closest("details")).toHaveAttribute("open");
+    expect(problem).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Who uses it?")).toBeInTheDocument();
     const goal = within(screen.getByRole("group", { name: "Which goal?" }));
     expect(goal.getByRole("button", { name: "Suggest answers: Which goal?" })).not.toHaveAttribute(

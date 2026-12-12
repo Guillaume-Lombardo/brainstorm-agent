@@ -180,6 +180,16 @@ def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     assert second.facts == []
 
 
+def test_the_first_turn_drops_a_fact_field_the_stage_does_not_have():
+    patch = AssistantAnalysis(
+        stage=Stage.STAGE_0_PITCH,
+        summary="",
+        assistant_message="",
+        facts=[FactItem(id="f", statement="pitch_summary: Ops", field="audience")],
+    )
+    assert [item.field for item in merge_analysis(previous=None, patch=patch).facts] == [None]
+
+
 def test_a_fact_on_a_field_the_stage_does_not_have_names_no_field():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,

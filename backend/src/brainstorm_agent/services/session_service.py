@@ -69,7 +69,13 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules, changed_fields, current_facts, without_outdated
+from brainstorm_agent.graph.nodes import (
+    apply_stage_rules,
+    changed_fields,
+    current_facts,
+    distinct_facts,
+    without_outdated,
+)
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -1075,7 +1081,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         if any(item.field is not None and item.field not in names for item in after.facts):
             message = "A fact names a field the stage does not have."
             raise ConflictError(message)
-        return without_outdated(after.facts, before.facts, names, changed)
+        return distinct_facts(without_outdated(after.facts, before.facts, names, changed))
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
