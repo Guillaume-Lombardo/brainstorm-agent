@@ -189,3 +189,24 @@ def test_a_gap_written_on_several_lines_stays_in_its_bullet() -> None:
 
     # Its next lines are indented: no reader takes them for a question or a heading.
     assert "- Approval is unclear:\n  * Who approves? | Options: A; B\n  # Not a heading\n" in markdown
+
+
+def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            open_questions=[
+                OpenQuestionItem(
+                    question="How often?",
+                    why_it_matters="It sets the load.\nAnd the cost.",
+                    options=["Daily", "Weekly"],
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    # The interface hides the options of a shown question on its line: they stay on it.
+    assert "* How often? (blocking): It sets the load. And the cost. | Options: Daily; Weekly\n" in markdown

@@ -56,6 +56,18 @@ def _indented(text: str) -> str:
     return "\n  ".join(text.splitlines())
 
 
+def _one_line(text: str) -> str:
+    """Join the lines of a text with spaces.
+
+    Args:
+        text (str): Text, possibly on several lines.
+
+    Returns:
+        str: The text on one line.
+    """
+    return " ".join(line.strip() for line in text.splitlines() if line.strip())
+
+
 class MarkdownRenderer:
     """Render deterministic Markdown artifacts."""
 
@@ -106,7 +118,8 @@ class MarkdownRenderer:
             why = item.why_it_matters if item.why_it_matters and item.why_it_matters not in generic else ""
             lines.append(
                 # Its own bullet tells a question from an uncertainty that quotes ` | Options: `.
-                _indented(
+                # One line: the interface hides the options of a shown question on its line.
+                _one_line(
                     f"* {item.question}"
                     f"{' (blocking)' if item.blocking else ''}"
                     f"{f': {why}' if why else ''}"

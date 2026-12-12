@@ -653,13 +653,22 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
 
 def _drop_repeated_statements(
     analysis: AssistantAnalysis,
-    updated: set[str],
-    settled: set[str],
+    updated: dict[str, set[str]],
+    settled: dict[str, set[str]],
 ) -> AssistantAnalysis:
-    # Providers give a new id to a fact they already listed, so the text identifies it.
-    analysis.facts = _distinct(analysis.facts, updated, settled)
-    analysis.assumptions = _distinct(analysis.assumptions, updated, settled)
-    analysis.decisions = _distinct(analysis.decisions, updated, settled)
+    # Providers give a new id to a fact they already listed, so the text identifies it. Ids are
+    # per collection: a decision is not stored because a fact has its id.
+    analysis.facts = _distinct(analysis.facts, updated.get("facts", set()), settled.get("facts", set()))
+    analysis.assumptions = _distinct(
+        analysis.assumptions,
+        updated.get("assumptions", set()),
+        settled.get("assumptions", set()),
+    )
+    analysis.decisions = _distinct(
+        analysis.decisions,
+        updated.get("decisions", set()),
+        settled.get("decisions", set()),
+    )
     return analysis
 
 
@@ -679,17 +688,17 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
-        return _drop_repeated_statements(patch, set(), set())
+        return _drop_repeated_statements(patch, {}, {})
     # Items the turn changed under their known id; a known text under a new id, or an item
     # repeated as it was, is only a repeat.
-    updated: set[str] = set()
-    known_items: set[str] = set()
+    updated: dict[str, set[str]] = {}
+    settled: dict[str, set[str]] = {}
     for collection in ("facts", "assumptions", "decisions"):
         known = {item.id: item for item in getattr(previous, collection)}
-        known_items |= set(known)
-        updated |= {
+        updated[collection] = {
             item.id for item in getattr(patch, collection) if item.id in known and item != known[item.id]
         }
+        settled[collection] = set(known) - updated[collection]
     patch.clarifications = [*previous.clarifications, *patch.clarifications]
     fields = previous.extracted_fields.model_dump(exclude_none=True)
     updates = patch.extracted_fields.model_dump(exclude_none=True)
@@ -733,4 +742,4 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    return _drop_repeated_statements(patch, updated, known_items - updated)
+    return _drop_repeated_statements(patch, updated, settled)

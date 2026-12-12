@@ -718,6 +718,23 @@ def test_a_turn_that_only_asks_for_help_keeps_decisions_worded_alike():
     assert analysis.decisions == decisions
 
 
+def test_a_new_decision_repeating_another_is_dropped_even_with_the_id_of_a_fact():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        facts=[FactItem(id="fact-1", statement="Leads come by email")],
+        decisions=[DecisionItem(id="d-1", statement="Use email")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # Ids are per collection: this decision is new, whatever the facts hold.
+        decisions=[DecisionItem(id="fact-1", statement="Use email.")],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in merged.decisions] == ["d-1"]
+
+
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
