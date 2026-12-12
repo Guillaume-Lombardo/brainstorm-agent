@@ -48,7 +48,8 @@ def render_delivery(fields: DeliveryFields) -> str:
         fields (DeliveryFields): Accumulated delivery fields.
 
     Returns:
-        str: Slice table, waves, contract matrix and individual specifications.
+        str: Slice table, waves, contract matrix and individual specifications; each part only
+        with something in it, so a plan with no slice yet writes nothing.
     """
     slices = fields.slices or []
     try:
@@ -56,29 +57,26 @@ def render_delivery(fields: DeliveryFields) -> str:
         wave_text = [f"- Wave {index}: {', '.join(wave)}" for index, wave in enumerate(waves)]
     except ValueError as exc:
         wave_text = [f"- Unavailable: {exc}"]
-    return "\n".join([
-        "### Delivery slices",
-        "",
-        "| Slice | Goal | Backlog |",
-        "| --- | --- | --- |",
-        *[f"| {s.id} | {_cell(s.goal)} | {_cell(', '.join(s.backlog_item_ids))} |" for s in slices],
-        "",
-        "### Delivery waves",
-        "",
-        *wave_text,
-        "",
-        "### Contract matrix",
-        "",
-        "| Contract | Owner | Consumers | Specification |",
-        "| --- | --- | --- | --- |",
-        *[
-            f"| {_cell(c.id)} | {s.id} | {', '.join(x.id for x in slices if c.id in x.consumed_contracts)} | {_cell(c.specification)} |"
-            for s in slices
-            for c in s.provided_contracts
-        ],
-        "",
-        *[_slice_spec(s) for s in slices],
-    ])
+    contracts = [
+        f"| {_cell(c.id)} | {s.id} | {', '.join(x.id for x in slices if c.id in x.consumed_contracts)} | {_cell(c.specification)} |"
+        for s in slices
+        for c in s.provided_contracts
+    ]
+    parts = [
+        (
+            "### Delivery slices",
+            ["| Slice | Goal | Backlog |", "| --- | --- | --- |"],
+            [f"| {s.id} | {_cell(s.goal)} | {_cell(', '.join(s.backlog_item_ids))} |" for s in slices],
+        ),
+        ("### Delivery waves", [], wave_text),
+        (
+            "### Contract matrix",
+            ["| Contract | Owner | Consumers | Specification |", "| --- | --- | --- | --- |"],
+            contracts,
+        ),
+    ]
+    lines = [line for heading, header, rows in parts if rows for line in (heading, "", *header, *rows, "")]
+    return "\n".join([*lines, *[_slice_spec(s) for s in slices]])
 
 
 def _validated_slices(fields: DeliveryFields, previous: dict[str, Any]) -> list[DeliverySlice]:

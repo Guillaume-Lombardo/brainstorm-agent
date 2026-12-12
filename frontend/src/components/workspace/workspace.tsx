@@ -617,9 +617,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     ? undefined
                     : (session.document_versions[stage] ?? 0)
                 }
+                // The questions the conversation shows: their options are not repeated here.
                 asked={
                   stage === session.current_stage
-                    ? (session.open_questions ?? []).map((question) => question.question)
+                    ? questions.map((question) => question.question)
                     : []
                 }
                 comments={session.comments ?? []}

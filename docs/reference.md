@@ -600,7 +600,8 @@ tokens). `LLM_CONTEXT_TURNS=4` bounds the messages sent to the provider (the las
 Only the messages of the stage being worked on and of the earlier stages that still hold are sent:
 those of a stale or a later stage are left out, like their state, and so are those saved before
 exchanges carried their stage. Reopening a stage, or a benchmark that changes the framing,
-forgets the exchanges of the later stages, so they do not come back once those stages hold again. Older messages are replaced by
+marks the exchanges of the later stages invalidated: they no longer reach the model, even once
+those stages hold again, and still tell the language of the session. Older messages are replaced by
 the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.
@@ -717,6 +718,8 @@ slices with backlog ids, owned domain, provided/consumed contracts, dependencies
 scenarios (Given/When/Then or EARS) and stubs. Slice lists replace completely on updates.
 Domain checks enforce MVP assignment, contract ownership, cross-cutting work in slice-0 and an
 acyclic graph. Waves derive from explicit dependencies, contract owners and the slice-0 foundation.
+The stage document writes the slice table, the waves and the contract matrix only when they have
+rows: a plan with no slice yet adds nothing.
 `services.delivery.export_slice_specs(fields, previous_fields)` returns filename-to-Markdown contents;
 `export_backlog_json(fields, previous_fields)` returns JSON including backlog, dependencies and waves.
 Both reject invalid plans. `previous_fields` maps stage string identifiers to serialized fields.

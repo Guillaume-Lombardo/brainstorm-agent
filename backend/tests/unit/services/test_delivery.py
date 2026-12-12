@@ -65,4 +65,5 @@ def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
     for export in (export_slice_specs, export_backlog_json):
         with pytest.raises(ValueError, match="not ready"):
             export(typed, previous)
-    assert "Delivery slices" in render_delivery(DeliveryFields())
+    # A plan with no slice yet writes no empty heading nor header-only table.
+    assert not render_delivery(DeliveryFields())

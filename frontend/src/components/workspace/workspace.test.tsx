@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
-import type { SessionOverview, SessionSnapshot, Stage, TurnEvent } from "@/lib/backend/types";
+import type {
+  OpenQuestionItem,
+  SessionOverview,
+  SessionSnapshot,
+  Stage,
+  TurnEvent,
+} from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
 import { Workspace } from "./workspace";
@@ -34,6 +40,7 @@ const documentBehind = vi.hoisted(() => ({
   comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
   comments: [] as unknown[],
   dropped: 0,
+  asked: [] as string[],
 }));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
@@ -45,6 +52,7 @@ vi.mock("./document-panel", async () => {
       onComment,
       comments,
       aheadDropped,
+      asked,
     }: {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
@@ -52,7 +60,9 @@ vi.mock("./document-panel", async () => {
       onComment?: (section: string, body: string) => Promise<boolean>;
       comments?: unknown[];
       aheadDropped?: number;
+      asked?: string[];
     }) => {
+      documentBehind.asked = asked ?? [];
       documentBehind.dropped = aheadDropped ?? 0;
       documentBehind.comment = onComment;
       documentBehind.comments = comments ?? [];
@@ -212,6 +222,7 @@ describe("Workspace layout", () => {
     documentBehind.ahead = false;
     documentBehind.stored = undefined;
     documentBehind.dropped = 0;
+    documentBehind.asked = [];
   });
 
   it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
@@ -600,6 +611,32 @@ describe("Workspace layout", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
     // The decision is about the review of the version on screen, not the one first read.
     expect(submitReview.mock.calls[0][1].requested_at).toBe("2026-12-11T20:09:00Z");
+  });
+
+  it("leaves to the document the options of the questions the conversation does not show", async () => {
+    const asked = ["technical", "scope", "ux", "security/compliance"].map((priority, index) =>
+      questionFixture({
+        id: `q${index}`,
+        question: `Question on ${priority}?`,
+        priority: priority as OpenQuestionItem["priority"],
+      }),
+    );
+    stored({
+      session: {
+        ...pitching,
+        stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: asked }) },
+      },
+      messages: pitchTurns,
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    // Three questions are asked at a time: the fourth keeps its options in the document.
+    await waitFor(() =>
+      expect(documentBehind.asked).toEqual([
+        "Question on scope?",
+        "Question on security/compliance?",
+        "Question on ux?",
+      ]),
+    );
   });
 
   it("tells the document panel a stage without a stored document is at version 0", async () => {

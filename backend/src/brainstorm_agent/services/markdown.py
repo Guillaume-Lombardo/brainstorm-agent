@@ -92,7 +92,8 @@ class MarkdownRenderer:
             answers = [option for option in item.options if option not in help_options]
             why = item.why_it_matters if item.why_it_matters and item.why_it_matters not in generic else ""
             lines.append(
-                f"- {item.question}"
+                # Its own bullet tells a question from an uncertainty that quotes ` | Options: `.
+                f"* {item.question}"
                 f"{' (blocking)' if item.blocking else ''}"
                 f"{f': {why}' if why else ''}"
                 f"{f' | Options: {"; ".join(answers)}' if answers else ''}"
@@ -190,7 +191,9 @@ class MarkdownRenderer:
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",
             f"- Reason: {validation.transition_decision_reason}",
         ]
-        if isinstance(analysis.extracted_fields, DeliveryFields):
-            lines.extend(["", render_delivery(analysis.extracted_fields)])
+        if isinstance(analysis.extracted_fields, DeliveryFields) and (
+            plan := render_delivery(analysis.extracted_fields)
+        ):
+            lines.extend(["", plan])
         rendered = "\n".join(lines)
         return template.replace("{document}", rendered) if "{document}" in template else rendered

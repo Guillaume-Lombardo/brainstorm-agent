@@ -164,8 +164,15 @@ function assessmentText(section: string, text: string, messages: Messages): stri
   return text;
 }
 
-/** Sections listing the questions of the stage, before and since they share one with the gaps. */
-const QUESTION_SECTIONS = new Set(["Open Questions", "Open Questions and Uncertainties"]);
+/**
+ * Whether a line is one of the stage's questions: a `* ` bullet since the questions share their
+ * section with the gaps, any bullet of the section that held only questions before.
+ */
+function isQuestionLine(marker: string, section: string): boolean {
+  return marker === "* "
+    ? section === "Open Questions and Uncertainties" || section === "Open Questions"
+    : marker === "- " && section === "Open Questions";
+}
 
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
 export function translateDocument(
@@ -178,7 +185,7 @@ export function translateDocument(
   let section = "";
   return markdownLines(markdown)
     .map(({ text: line, code }) => {
-      const match = code ? null : /^(#{1,6}\s+|- |\| |)(.+?)(\s*)$/.exec(line);
+      const match = code ? null : /^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$/.exec(line);
       if (!match) {
         return line;
       }
@@ -192,10 +199,15 @@ export function translateDocument(
       if (marker.startsWith("#")) {
         return marker + text.replace(/^Slice (?=\S+$)/, words.slice) + end;
       }
-      const rules = Object.hasOwn(words.sections, section) ? words.sections[section] : [];
-      // The options of the current questions are in the questions panel.
       // Only a question line ends with options: an uncertainty may quote ` | Options: ` itself.
-      const question = QUESTION_SECTIONS.has(section)
+      const questionLine = isQuestionLine(marker, section);
+      const rules =
+        Object.hasOwn(words.sections, section) &&
+        (questionLine || section !== "Open Questions and Uncertainties")
+          ? words.sections[section]
+          : [];
+      // The options of the current questions are in the questions panel.
+      const question = questionLine
         ? hideOptionsOf.find((asked) => text.startsWith(asked))
         : undefined;
       const shown = assessmentText(

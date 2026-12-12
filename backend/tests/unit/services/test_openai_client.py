@@ -18,6 +18,7 @@ from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
 from brainstorm_agent.core.models import (
+    INVALIDATED,
     AssistantAnalysis,
     BrainstormSessionState,
     Clarification,
@@ -222,6 +223,12 @@ def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
                     {"role": "user", "content": "Story words", "stage": stage.value},
                     {
                         "role": "user",
+                        "content": "Invalidated story words",
+                        "stage": stage.value,
+                        INVALIDATED: "true",
+                    },
+                    {
+                        "role": "user",
                         "content": "Later event words",
                         "stage": Stage.STAGE_3_EVENT_STORMING.value,
                     },
@@ -240,6 +247,8 @@ def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
     assert "Untagged pitch words" not in prompt
     assert "Stale framing words" not in prompt
     assert "Later event words" not in prompt
+    # Nor does one a reopening invalidated, though its stage is worked on again.
+    assert "Invalidated story words" not in prompt
 
 
 def test_prompts_state_the_session_language():

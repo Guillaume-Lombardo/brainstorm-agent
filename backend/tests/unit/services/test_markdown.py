@@ -78,7 +78,8 @@ def test_gaps_skip_a_missing_field_already_asked_and_the_help_options() -> None:
     assert "clear_points" not in gaps
     assert "- Required field `ambiguities` is still missing." in gaps
     # Help options are actions of the interface: the document neither lists nor recommends them.
-    assert "- Which points are settled? (blocking)\n" in gaps
+    # A question has its own bullet: the interface tells it from an uncertainty quoting options.
+    assert "* Which points are settled? (blocking)\n" in gaps
     assert "Options" not in gaps
     assert "Recommended" not in gaps
 
@@ -156,8 +157,8 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
         ),
     )
 
-    assert "- Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
-    assert "- Which price?: Sets the margin.\n" in markdown
+    assert "* Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
+    assert "* Which price?: Sets the margin.\n" in markdown
     assert "- 2026-12-11 21:05: Who uses it? -> Sales" in markdown
 
 

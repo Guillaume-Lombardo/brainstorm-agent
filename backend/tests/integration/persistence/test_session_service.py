@@ -11,8 +11,10 @@ from sqlalchemy import event, select
 
 from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnError
-from brainstorm_agent.core.enums import LLMMode, MessageRole, Stage
+from brainstorm_agent.core.enums import Language, LLMMode, MessageRole, Stage
+from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
+    INVALIDATED,
     AssistantAnalysis,
     OpenQuestionItem,
     QuestionPriority,
@@ -596,8 +598,12 @@ def test_a_reopening_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path
         state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
         state.transcript += [
             {"role": "user", "content": "SaaS B2B", "stage": Stage.STAGE_0_PITCH.value},
-            {"role": "user", "content": "Teams lose a day", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
-            {"role": "assistant", "content": "Who loses it?", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
+            {
+                "role": "user",
+                "content": "Les équipes perdent une journée par semaine",
+                "stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+            },
+            {"role": "assistant", "content": "Qui la perd ?", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
         ]
         service.sessions.save_state(session_id, state)
         db_session.commit()
@@ -606,9 +612,12 @@ def test_a_reopening_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path
 
         record = service.sessions.get(session_id)
         assert record is not None
-        kept = service.sessions.to_state(record).transcript
+        reopened = service.sessions.to_state(record)
         # The framing answers were about the pitch as it was: they must not come back once it holds.
-        assert [item["content"] for item in kept[1:]] == ["SaaS B2B"]
+        held = [item["content"] for item in reopened.transcript if INVALIDATED not in item]
+        assert held[1:] == ["SaaS B2B"]
+        # They still tell the language the session is held in.
+        assert session_language("OK", reopened.transcript) is Language.FR
 
 
 def test_a_session_read_gives_the_versions_of_the_state_it_returns(

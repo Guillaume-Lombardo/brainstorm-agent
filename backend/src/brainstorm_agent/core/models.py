@@ -357,6 +357,10 @@ class SectionComment(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+INVALIDATED = "invalidated"
+"""Transcript key of an exchange a reopening or a benchmark left out of the model's context."""
+
+
 class BrainstormSessionState(BaseModel):
     """Persistent structured state for a brainstorming session."""
 
@@ -393,10 +397,11 @@ class BrainstormSessionState(BaseModel):
         }
 
     def invalidate_after(self, stage: Stage) -> None:
-        """Mark the stages after one stale and forget the exchanges held on them.
+        """Mark the stages after one stale, and the exchanges held on them invalidated.
 
         Those exchanges answered the stages as they were: once a stage holds again, they would
-        bring answers the session no longer holds back into the model's context.
+        bring answers the session no longer holds back into the model's context. They stay in the
+        transcript, which still tells the language the session is held in.
 
         Args:
             stage (Stage): Last stage that still holds.
@@ -406,7 +411,9 @@ class BrainstormSessionState(BaseModel):
         for key, value in self.stage_states.items():
             if key in later:
                 value.stale = True
-        self.transcript = [item for item in self.transcript if item.get("stage") not in later]
+        for item in self.transcript:
+            if item.get("stage") in later:
+                item[INVALIDATED] = "true"
 
 
 class StageValidationResult(BaseModel):

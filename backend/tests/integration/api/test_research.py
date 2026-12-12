@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import LLMMode, Stage
-from brainstorm_agent.core.models import PendingHumanReview, StageState
+from brainstorm_agent.core.models import INVALIDATED, PendingHumanReview, StageState
 from brainstorm_agent.core.research import Benchmark  # noqa: TC001
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.persistence.session import upgrade_database
@@ -198,4 +198,7 @@ def test_a_benchmark_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path
         repository = SessionRepository(db)
         state = repository.to_state(repository.require(sid))
     assert state.stage_states[later.value].stale
-    assert all(item.get("stage") != later.value for item in state.transcript)
+    # Kept for the language of the session, out of the model's context once the stage holds again.
+    invalidated = [item for item in state.transcript if item.get("stage") == later.value]
+    assert invalidated
+    assert all(INVALIDATED in item for item in invalidated)

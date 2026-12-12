@@ -15,6 +15,7 @@ from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage,
 from brainstorm_agent.core.gate_questions import field_question
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
+    INVALIDATED,
     AssistantAnalysis,
     AssumptionItem,
     BrainstormSessionState,
@@ -168,8 +169,8 @@ def _held_transcript(
 ) -> list[dict[str, str]]:
     """Keep the exchanges of the stage being worked on and of the earlier stages that still hold.
 
-    An exchange of a stale or a later stage would bring back answers the session no longer holds.
-    An exchange saved before exchanges carried their stage is left out: nothing tells that its stage
+    An exchange of a stale or a later stage would bring back answers the session no longer holds,
+    and so would one a reopening or a benchmark invalidated. An exchange saved before exchanges carried their stage is left out: nothing tells that its stage
     still holds, and the structured state already carries what it established.
 
     Args:
@@ -181,7 +182,7 @@ def _held_transcript(
         list[dict[str, str]]: Exchanges that may ground the analysis, in order.
     """
     held = {stage.value, *earlier}
-    return [item for item in transcript if item.get("stage") in held]
+    return [item for item in transcript if item.get("stage") in held and INVALIDATED not in item]
 
 
 def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:

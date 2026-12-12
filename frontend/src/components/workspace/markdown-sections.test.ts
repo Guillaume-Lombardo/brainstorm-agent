@@ -239,18 +239,21 @@ Alors it is saved`);
 
   it("reads the gaps and the questions of one section", () => {
     const gaps =
-      "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Who buys? (blocking) | Options: Teams; Shops | Recommended: Teams\n- Which goal? (blocking)";
+      "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n* Who buys? (blocking) | Options: Teams; Shops | Recommended: Teams\n* Which goal? (blocking)";
     expect(translateDocument(gaps, MESSAGES.fr)).toBe(
-      "# Questions ouvertes et incertitudes\n\n- Encore manquant\u00a0: Points clairs\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which goal? (bloquante)",
+      "# Questions ouvertes et incertitudes\n\n- Encore manquant\u00a0: Points clairs\n* Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n* Which goal? (bloquante)",
     );
     const asked = { hideOptionsOf: ["Who buys?", "Which goal?"] };
     expect(translateDocument(gaps, MESSAGES.en, asked)).toBe(
-      "# Open Questions and Uncertainties\n\n- Still missing: What is clear\n- Who buys? (blocking)\n- Which goal? (blocking)",
+      "# Open Questions and Uncertainties\n\n- Still missing: What is clear\n* Who buys? (blocking)\n* Which goal? (blocking)",
     );
     // An uncertainty may quote what looks like options: only a question line ends with them.
     const quoted =
-      "## Open Questions and Uncertainties\n\n- Verify whether `id | Options: raw` is accepted.";
+      "## Open Questions and Uncertainties\n\n- Who buys? remains unclear: the CSV holds `sku | Options: raw`.\n- Pricing | Options: none | Recommended: none";
     expect(translateDocument(quoted, MESSAGES.en, asked)).toBe(quoted);
+    expect(translateDocument(quoted, MESSAGES.fr, asked)).toContain(
+      "- Who buys? remains unclear: the CSV holds `sku | Options: raw`.\n- Pricing | Options: none | Recommended: none",
+    );
   });
 
   it("leaves the options of the current questions to the questions panel", () => {
