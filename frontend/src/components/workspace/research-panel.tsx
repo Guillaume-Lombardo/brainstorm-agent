@@ -72,6 +72,8 @@ export function ResearchPanel({
   async function fail(caught: unknown, fallback: ResearchError) {
     setError(caught instanceof ApiError ? caught : fallback);
     if (caught instanceof ApiError && isConflict(caught.code)) {
+      // Another tab may have run a newer benchmark too: show the stored one.
+      await load().catch(() => undefined);
       await onChanged();
     }
   }

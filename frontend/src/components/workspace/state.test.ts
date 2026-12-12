@@ -277,4 +277,20 @@ describe("workspaceReducer", () => {
     // Pushed versions are stored ones: they stay on screen even if the next read fails.
     expect(unknown.pushedDocuments).toHaveLength(1);
   });
+
+  it("keeps the stage a draft was started on until it is sent or given back", () => {
+    let state = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "A" });
+    state = workspaceReducer(state, {
+      type: "session.updated",
+      session: sessionFixture({ current_stage: "stage_1_problem_framing" }),
+    });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "About" });
+    expect(state.draftStage).toBe("stage_0_pitch");
+    // A draft given back by a refused turn is about the stage on screen when it is sent again.
+    state = workspaceReducer(state, { type: "draft.restored", content: "Refused" });
+    expect(state.draftStage).toBeNull();
+    state = workspaceReducer(state, { type: "draft.changed", draft: "" });
+    expect(state.draftStage).toBeNull();
+  });
 });

@@ -191,6 +191,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
+        # Defaults leave the fields first: a suggested answer the user chose is not a default.
+        filter_defaults(analysis)
         if current_stage_state:
             stored = current_stage_state.extracted_fields
             analysis.extracted_fields = suggested_fields(
@@ -212,7 +214,6 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids and (q.id in values or typed)
             ]
-        filter_defaults(analysis)
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):

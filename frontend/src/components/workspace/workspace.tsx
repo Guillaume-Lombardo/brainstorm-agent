@@ -355,14 +355,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string) {
+  /** Send a message written while `stage` was shown; the backend refuses it once the session left it. */
+  function sendMessage(message: string, stage: Stage) {
     setView("conversation");
     if (runningRef.current) {
       add({ content: message });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, answers: [], stage: session.current_stage });
+    void runTurns({ message, answers: [], stage });
   }
 
   function sendQueue() {
@@ -390,6 +391,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return true;
     } catch (error) {
       setActionError(error);
+      if (error instanceof ApiError && isConflict(error.code)) {
+        // Changed elsewhere (archived, moved to another stage): show what is stored now.
+        await refresh();
+      }
       return false;
     } finally {
       setActing(false);
@@ -458,8 +463,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return reviewed;
     }, true);
     if (!done) {
-      // Another tab may have replaced the review: show the current one under the error.
-      await refresh();
+      // Another tab may have replaced the review: `act` showed the current one under the error.
       return false;
     }
     openStage(reviewed);
@@ -580,8 +584,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             draft={state.draft}
             onDraftChange={(draft) => dispatch({ type: "draft.changed", draft })}
             onSend={(message) => {
+              const written = state.draftStage ?? session.current_stage;
               dispatch({ type: "draft.changed", draft: "" });
-              sendMessage(message);
+              sendMessage(message, written);
             }}
             onSendQueue={sendQueue}
             onStart={canOpen(session) ? () => openStage(session) : null}

@@ -1507,6 +1507,32 @@ def test_a_clicked_suggested_answer_fills_the_field_of_its_question():
     }
 
 
+def test_a_clicked_suggested_answer_fills_a_field_the_model_left_blank_or_set_by_default():
+    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+    who = OpenQuestionItem(id="q-2", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, who],
+        question_help=[_suggested(what, "Leads wait days."), _suggested(who, "Sales teams")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Slow", users_actors=[]),
+            # A default the model filled the field with leaves it: the click is the user's answer.
+            assumptions=[AssumptionItem(statement="Leads are slow", default_field="problem_statement")],
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait days."), _chosen(who, "Sales teams")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {
+        "problem_statement": "Leads wait days.",
+        "users_actors": ["Sales teams"],
+    }
+
+
 def test_a_clicked_suggested_answer_leaves_what_the_model_set_in_its_field():
     what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
     previous = StageState(

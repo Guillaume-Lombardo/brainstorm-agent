@@ -1,6 +1,7 @@
 import { codeForConflict } from "@/lib/backend/errors";
 import type {
   SessionOverview,
+  Stage,
   SessionSnapshot,
   StepDocument,
   TurnEvent,
@@ -40,6 +41,12 @@ export interface WorkspaceState {
   pushedDocuments: StepDocument[];
   /** Composer text; a failed turn puts its message back here. */
   draft: string;
+  /**
+   * Stage shown when the draft was started: a session read meanwhile may have moved on, and the
+   * draft is about the stage the user was reading. None for an empty or a given-back draft, which
+   * is about the stage on screen when it is sent.
+   */
+  draftStage: Stage | null;
 }
 
 export type WorkspaceAction =
@@ -68,6 +75,7 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     documentFetch: 0,
     pushedDocuments: [],
     draft: "",
+    draftStage: null,
   };
 }
 
@@ -91,6 +99,7 @@ function failTurn(state: WorkspaceState, error: TurnFailure): WorkspaceState {
     draft: announced
       ? state.draft
       : restoredDraft(local.at(-1)?.draft ?? local.at(-1)?.content, state.draft),
+    draftStage: announced ? state.draftStage : null,
   };
 }
 
@@ -214,8 +223,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           }
         : state;
     case "draft.changed":
-      return { ...state, draft: action.draft };
+      return {
+        ...state,
+        draft: action.draft,
+        draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
+      };
     case "draft.restored":
-      return { ...state, draft: restoredDraft(action.content, state.draft) };
+      return { ...state, draft: restoredDraft(action.content, state.draft), draftStage: null };
   }
 }

@@ -514,6 +514,54 @@ describe("Workspace layout", () => {
     expect(openStage).not.toHaveBeenCalled();
   });
 
+  it("sends a draft for the stage it was started on, even when a read meanwhile moved on", async () => {
+    stored({ session: pitching, messages: pitchTurns }, { session: framing, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(
+        409,
+        "stage_changed",
+        "The session moved to another stage meanwhile. Read it again before sending.",
+      );
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.type(await screen.findByLabelText("Message"), "About the pitch");
+    // Another tab approved the pitch: a read started by the document panel finds the next stage.
+    act(() => documentBehind.aheadNow?.());
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(sendMessage.mock.calls[0][1]).toMatchObject({
+      message: "About the pitch",
+      stage: PITCH,
+    });
+    expect(await screen.findByText("The stage changed")).toBeVisible();
+    expect(screen.getByLabelText("Message")).toHaveValue("About the pitch");
+  });
+
+  it("shows the stored session when a change is refused because the session changed elsewhere", async () => {
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: { ...pitching, archived: true }, messages: pitchTurns },
+    );
+    vi.spyOn(api, "addComment").mockRejectedValue(
+      new ApiError(
+        409,
+        "session_archived",
+        "This session is archived. Unarchive it before changing it.",
+      ),
+    );
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.comment).toBeDefined());
+    let saved = true;
+    await act(async () => {
+      saved = await documentBehind.comment!("Facts", "Name the teams.");
+    });
+
+    expect(saved).toBe(false);
+    expect(await screen.findByText("Archived session, read-only.")).toBeVisible();
+    expect(api.getSession).toHaveBeenCalledTimes(2);
+  });
+
   it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
     const shared = { options: ["Yes", "Later"] };
     const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });

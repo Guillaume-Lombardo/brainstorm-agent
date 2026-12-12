@@ -20,6 +20,7 @@ from brainstorm_agent.core.enums import (
 )
 from brainstorm_agent.core.gate_questions import gate_check, rule_check
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
+from brainstorm_agent.core.quality_rules import concrete
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -526,7 +527,7 @@ def suggested_fields(
 
     A suggested answer is a value of the question's field; another option of a question, such as
     an action ("Add them to the capabilities"), is not and fills nothing. A field the turn already
-    set keeps what the turn set; only text fields and lists of texts are filled.
+    set to a concrete value keeps it; only text fields and lists of texts are filled.
 
     Args:
         fields (StageFields): Fields the turn set.
@@ -538,7 +539,8 @@ def suggested_fields(
         StageFields: Fields of the turn, with the suggested answers chosen.
     """
     contract = type(fields).model_fields
-    set_by_turn = fields.model_dump(exclude_none=True)
+    # An empty list or a blank text the model returned says nothing about the field.
+    set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
     updates: dict[str, object] = {}
     for answer in answers:
         found = _suggestion_help(answer, helps)
