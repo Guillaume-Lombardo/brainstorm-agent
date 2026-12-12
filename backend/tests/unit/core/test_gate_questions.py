@@ -136,3 +136,36 @@ def test_help_on_a_contradiction_does_not_follow_a_new_one() -> None:
     field_keys = {gate_check(q.id) for q in access if q.field == "users_actors"}
     assert len(field_keys) == 1
     assert field_keys == {gate_check(q.id) for q in price if q.field == "users_actors"}
+
+
+def test_help_on_a_rule_does_not_follow_it_once_what_fails_it_changes() -> None:
+    def rule_key(objective: str, contradictions: list[str] | None = None) -> str | None:
+        fields = {
+            "problem_statement": "Les tournées sont planifiées à la main.",
+            "measurable_objectives": [objective],
+        }
+        validation = validate_stage(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            extracted_fields=fields,
+            open_questions=[],
+            partial_fields={},
+            contradictions=contradictions or [],
+        )
+        questions = gate_questions(
+            validation,
+            language=Language.FR,
+            partial_fields={},
+            contradictions=contradictions or [],
+            model_questions=[],
+            fields=fields,
+        )
+        rule = "contradictions" if contradictions else "measurable_objectives"
+        wording = RULE_QUESTIONS[rule].question[Language.FR].split("{")[0]
+        return gate_check(next(q.id for q in questions if q.question.startswith(wording)))
+
+    tours = "Réduire le temps de préparation des tournées"
+    assert rule_key(tours) == rule_key(tours)
+    assert rule_key(tours) != rule_key("Améliorer le renouvellement des abonnements")
+    # Statements differing only past the wording's cut still make another question.
+    long = "x" * 2500
+    assert rule_key(tours, [long + "a"]) != rule_key(tours, [long + "b"])

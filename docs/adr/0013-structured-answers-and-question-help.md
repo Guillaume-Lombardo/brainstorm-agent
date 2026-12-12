@@ -48,8 +48,9 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   all at once, in three steps: the question it was given to or the same check raised again, then a
   question worded alike for the same field, then a question about the same field. Help on a rule
   question (a dependency cycle, contract ownership, contradictions…) never moves to another
-  question: it is dropped once its rule passes, and the key of a rule question also covers its
-  wording, so help on a contradiction is dropped when other statements conflict. The help of a question answered in the turn is
+  question: it is dropped once its rule passes, and the key of a rule question also covers the
+  stage fields and contradictions it was checked on, so its help is dropped once they change
+  (objectives reworded, other statements in conflict). The help of a question answered in the turn is
   dropped with it. Help kept by an older version, without a check in its id, finds its rule
   question again by exact wording and field when only one has them. Candidates count as shown
   (one line, cut to the display limit, retired options removed, duplicates merged), and the

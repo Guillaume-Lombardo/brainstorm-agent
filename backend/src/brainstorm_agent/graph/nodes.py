@@ -257,6 +257,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
         model_questions=analysis.open_questions,
+        fields=analysis.extracted_fields.model_dump(mode="json", exclude_none=True),
     )
     # The question budget never hides the confirmation: nothing else settles the whole proposal.
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]

@@ -678,8 +678,8 @@ options, none recommended) or for a plainer wording (options kept). That help is
 stage's `question_help` list, most recent first, with the id of the question it was given to. A
 gate question keeps the key of its check at the start of its id, so the help finds it again when
 the gate rebuilds it; help also follows a question the model words differently for the same field,
-except help on a rule question (such as a dependency cycle), which stays with that rule and the
-items it names: help on a contradiction is dropped when other statements conflict. Help is dropped
+except help on a rule question (such as a dependency cycle), which stays with that rule and what
+makes it fail: its help is dropped once the stage fields or the conflicting statements change. Help is dropped
 once its question is no longer open. The model grounds candidates in the pitch and the earlier
 stages, never in a later one, which a reopening may make wrong. Help the model leaves missing or
 unusable (fewer than two candidates, a "simpler" question that repeats the one shown) is repaired

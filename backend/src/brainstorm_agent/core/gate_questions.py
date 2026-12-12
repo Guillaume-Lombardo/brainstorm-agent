@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -16,6 +17,8 @@ from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import StageValidationResult
 
@@ -640,13 +643,14 @@ def field_question(name: str, *, language: Language, partial_reason: str | None 
     return _question(wording, language=language, why=why, target=name)
 
 
-def gate_questions(
+def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
     language: Language,
     partial_fields: dict[str, str],
     contradictions: list[str],
     model_questions: list[OpenQuestionItem],
+    fields: Mapping[str, object] | None = None,
 ) -> list[OpenQuestionItem]:
     """Phrase each failed readiness check as one answerable question.
 
@@ -659,6 +663,7 @@ def gate_questions(
         partial_fields (dict[str, str]): Partial coverage reasons by field.
         contradictions (list[str]): Unresolved contradictions.
         model_questions (list[OpenQuestionItem]): Questions already asked by the model.
+        fields (Mapping[str, object] | None): Stage fields the rules were checked on.
 
     Returns:
         list[OpenQuestionItem]: Gate questions with `gate:` identifiers.
@@ -672,6 +677,12 @@ def gate_questions(
         if validation.coverage.get(name) is CoverageStatus.PARTIAL
     }
     failed = [item for item in failed if item.id.removeprefix("field:") not in proposed]
+    # Whole, before any wording cuts it: two different failures never share a key.
+    checked = json.dumps(
+        {"fields": dict(fields or {}), "contradictions": contradictions},
+        sort_keys=True,
+        default=str,
+    )
     questions = []
     if proposed:
         # One question for the whole proposal instead of one per field.
@@ -705,8 +716,8 @@ def gate_questions(
             )
         if question.field in asked:
             continue
-        # A rule question names the items it is about, such as the conflicting statements: help
-        # given to it must not follow it once those items change.
-        check = item.id if item.id.startswith("field:") else f"{item.id}\n{question.question}"
+        # A rule question is about what makes its rule fail, such as the objectives without a
+        # figure or the conflicting statements: its help must not follow it once those change.
+        check = item.id if item.id.startswith("field:") else f"{item.id}\n{checked}"
         questions.append(question.model_copy(update={"id": gate_id(check)}))
     return questions
