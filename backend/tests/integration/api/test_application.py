@@ -721,12 +721,15 @@ def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_p
     assert not [item for item in statements if item.startswith("pitch_summary: A tool")]
 
 
-def _at_framing(client: TestClient, facts: list[dict[str, str]]) -> str:
+def _at_framing(
+    client: TestClient, facts: list[dict[str, str]], fields: dict[str, object] | None = None,
+) -> str:
     """Seed a session at the stage 1 framing, users Ops and constraint Budget, with these facts.
 
     Args:
         client (TestClient): Application client.
         facts (list[dict[str, str]]): Stored facts.
+        fields (dict[str, object] | None): Stored fields, users Ops and constraint Budget by default.
 
     Returns:
         str: Session base URL.
@@ -740,7 +743,7 @@ def _at_framing(client: TestClient, facts: list[dict[str, str]]) -> str:
         state.current_stage = framing
         state.stage_states[framing.value] = StageState.model_validate({
             "stage": framing,
-            "extracted_fields": {"users_actors": ["Ops"], "constraints": ["Budget"]},
+            "extracted_fields": fields or {"users_actors": ["Ops"], "constraints": ["Budget"]},
             "facts": facts,
         })
         repository.save_state(sid, state)
@@ -888,6 +891,39 @@ def test_an_edit_that_corrects_a_value_in_case_keeps_the_fact_stating_it_over_an
     )
 
     assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "stored", "corrected"),
+    [
+        (["Ops", "Sales"], ["OPS", "Sales"], "Ops and Sales run the pilot.", "OPS and Sales run the pilot."),
+        (
+            "Slow discovery.",
+            "Slow discovery",
+            "problem_statement: Slow discovery.",
+            "problem_statement: Slow discovery",
+        ),
+    ],
+)
+def test_an_edit_that_retouches_a_value_drops_the_old_fact_sent_back_before_the_corrected_one(
+    tmp_path: Path,
+    before: object,
+    after: object,
+    stored: str,
+    corrected: str,
+) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    field = "users_actors" if isinstance(before, list) else "problem_statement"
+    base = _at_framing(client, [{"id": "old", "statement": stored, "field": field}], {field: before})
+    read = client.get(base).json()["stage_states"][framing]["facts"]
+    sent = [*read, {"id": "new", "statement": corrected, "field": field}]
+
+    edited = client.patch(
+        base + f"/stages/{framing}", json={"fields": {field: after}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["new"]
 
 
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
