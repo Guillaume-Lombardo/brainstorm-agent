@@ -357,6 +357,29 @@ def test_help_with_too_few_candidates_is_repaired():
     assert "missing or unusable" in create.call_args.kwargs["messages"][-1]["content"]
 
 
+def test_a_simpler_question_that_repeats_the_question_is_repaired():
+    request = ChosenAnswer(
+        question_id="q-1",
+        question="Who uses it?",
+        asked="Who uses it?",
+        option="Ask me a simpler question about it",
+        kind=AnswerKind.SIMPLER,
+    )
+    same = json.dumps({"items": [{"question_id": "q-1", "question": " Who uses  it? ", "options": []}]})
+    new = json.dumps({"items": [{"question_id": "q-1", "question": "Who is it for?", "options": []}]})
+    llm = make_llm([same, new])
+    [item] = run_async(
+        llm.help_questions(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            requests=[request],
+            analysis=AssistantAnalysis(summary="", assistant_message=""),
+            language=Language.EN,
+        ),
+    )
+    assert item.question == "Who is it for?"
+    assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 2
+
+
 def test_help_still_missing_after_the_repair_fails_the_turn():
     empty = json.dumps({"items": []})
     llm = make_llm([empty, empty])

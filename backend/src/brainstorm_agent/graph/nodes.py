@@ -298,6 +298,27 @@ def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> Op
     return helped_question(asked, questions)
 
 
+def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, object]]:
+    """Give the summary and fields of the stages before the current one, to ground help.
+
+    A later stage, even kept from before a reopening, rests on answers that may change, and a
+    stale one is no longer true.
+
+    Args:
+        state (TurnGraphState): Graph state.
+        stage (Stage): Current stage.
+
+    Returns:
+        dict[str, dict[str, object]]: Summary and fields by stage key.
+    """
+    earlier = {item.value for item in Stage.ordered()[: Stage.ordered().index(stage)]}
+    return {
+        key: {"summary": item.get("summary", ""), "fields": item.get("extracted_fields", {})}
+        for key, item in state["session_state"].get("stage_states", {}).items()
+        if key in earlier and not item.get("stale", False)
+    }
+
+
 def _kept_help(
     state: TurnGraphState,
     analysis: AssistantAnalysis,
@@ -361,12 +382,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
                     requests=requests,
                     analysis=analysis,
                     language=language,
-                    # The pitch and earlier stages ground the candidates, as for the analysis.
-                    previous_stages={
-                        key: {"summary": item.get("summary", ""), "fields": item.get("extracted_fields", {})}
-                        for key, item in state["session_state"].get("stage_states", {}).items()
-                        if key != state["current_stage"]
-                    },
+                    previous_stages=_earlier_stages(state, stage),
                 )
             }
             if requests

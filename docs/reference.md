@@ -514,9 +514,9 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   the question), and the workspace shows at most three questions.
 - Each turn creates a versioned Markdown document for the processed stage.
 - The current session state is persisted as structured JSON plus normalized history tables.
-- Redis is used only for non-critical session locking. A lock is a 30-second lease renewed while
-  its request runs, so a process killed mid-turn (a redeployment) blocks its session for at most
-  30 seconds; a stream that cannot get the lock says the session is still busy.
+- Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
+  its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
+  for at most 30 seconds; a stream that cannot get the lock says the session is still busy.
 
 ## Validation
 
@@ -598,8 +598,8 @@ and schema keys remain English. Prompt `v1` remains available; `v2` is the defau
 
 `REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 5 (challenge off)
 or 7 (findings), plus 10 seconds to save the turn: analysis, question help and the optional
-challenge may each be repaired once, then the reply. The lock is held at least that long, and the
-turn's model work is cut 10 seconds before it ends. SDK transport retries are disabled. The
+challenge may each be repaired once, then the reply. The turn's model work is cut 10 seconds
+before that time, and the lock is renewed until the turn is saved. SDK transport retries are disabled. The
 default 240 seconds covers the 30-second per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
 
 OpenAI mode requires explicit `OPENAI_BASE_URL` and `OPENAI_API_KEY` before a provider client
@@ -678,8 +678,11 @@ options, none recommended) or for a plainer wording (options kept). That help is
 stage's `question_help` list, most recent first, with the id of the question it was given to. A
 gate question keeps the key of its check at the start of its id, so the help finds it again when
 the gate rebuilds it; help also follows a question the model words differently for the same field,
-except help on a rule question (such as a dependency cycle), which stays with that rule. Help is
-dropped once its question is no longer open. Help the model leaves missing or unusable is repaired
+except help on a rule question (such as a dependency cycle), which stays with that rule and the
+items it names: help on a contradiction is dropped when other statements conflict. Help is dropped
+once its question is no longer open. The model grounds candidates in the pitch and the earlier
+stages, never in a later one, which a reopening may make wrong. Help the model leaves missing or
+unusable (fewer than two candidates, a "simpler" question that repeats the one shown) is repaired
 once, then the turn fails with a retryable error. Options saved
 by older versions ("Not decided yet…") are removed when a session loads and no longer answer.
 

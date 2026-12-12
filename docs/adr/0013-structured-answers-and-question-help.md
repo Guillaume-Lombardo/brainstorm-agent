@@ -40,7 +40,7 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
   no recommended one; a rewrite keeps the options. Help the model leaves missing or unusable (fewer
-  than two distinct candidates, an empty wording) gets the one bounded repair of any structured
+  than two distinct candidates, an empty wording or one that repeats the question shown) gets the one bounded repair of any structured
   output, then fails the turn, to be retried: a help click never succeeds without help. It is
   stored in `StageState.question_help`, most recent first, with the id of the open question it
   was given to. Gate question ids start with a key of the check that raised them (`gate:<key>-…`),
@@ -48,15 +48,18 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   all at once, in three steps: the question it was given to or the same check raised again, then a
   question worded alike for the same field, then a question about the same field. Help on a rule
   question (a dependency cycle, contract ownership, contradictions…) never moves to another
-  question: it is dropped once its rule passes. The help of a question answered in the turn is
+  question: it is dropped once its rule passes, and the key of a rule question also covers its
+  wording, so help on a contradiction is dropped when other statements conflict. The help of a question answered in the turn is
   dropped with it. Help kept by an older version, without a check in its id, finds its rule
   question again by exact wording and field when only one has them. Candidates count as shown
   (one line, cut to the display limit, retired options removed, duplicates merged), and the
-  model gets the pitch and earlier stages to ground them.
+  model gets the pitch and earlier stages to ground them, never a later stage: after a reopening
+  those rest on answers that may change.
 - A turn makes up to seven model calls with the challenge pass on (analysis, challenge and help,
   each repaired once, then the reply), five otherwise: `REDIS_LOCK_TIMEOUT_SECONDS` must exceed
-  that many call timeouts plus 10 seconds to save the turn, and defaults to 240 seconds. The lock
-  renewal keeps the session for at least that long, and the graph is cut 10 seconds before it.
+  that many call timeouts plus 10 seconds to save the turn, and defaults to 240 seconds. The graph
+  is cut 10 seconds before it, and the lock is renewed until the turn is saved, however long the
+  save takes: a killed process still frees its session after one 30-second lease.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
@@ -88,4 +91,6 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   session lock; the help node and the state carry a small extra list.
 - Risks: a question reworded for another field, two questions on one field, or a rule question
   worded alike to another one when its help was kept by an older version may lose their help; it
-  is rebuilt on the next request. Old clients that only send `content` keep working.
+  is rebuilt on the next request. A Redis outage longer than one lease still lets a second turn
+  into the session, as before this change: saves carry no version check. Old clients that only
+  send `content` keep working.

@@ -383,20 +383,32 @@ def answers_context(answers: list[ChosenAnswer]) -> str:
     return "\n\n".join(sections)
 
 
-def usable_help(kind: AnswerKind, question: str, options: list[str]) -> bool:
+def _as_shown(text: str) -> str:
+    return clipped(" ".join(text.split())).casefold()
+
+
+def usable_help(
+    kind: AnswerKind,
+    question: str,
+    options: list[str],
+    *,
+    former: tuple[str, ...] = (),
+) -> bool:
     """Tell whether prepared help gives the user something: candidates, or a new wording.
 
     Args:
         kind (AnswerKind): Help asked for.
         question (str): Rewritten wording, for a simpler question.
         options (list[str]): Candidate answers, for a suggestion.
+        former (tuple[str, ...]): Wordings the question already had, which a rewrite must not repeat.
 
     Returns:
         bool: Whether the help can be shown.
     """
     if kind is AnswerKind.SUGGEST:
         return bool(clean_suggestions(options))
-    return bool(question.split())
+    # Compared as shown: one line, cut to the display limit, whatever the case.
+    return bool(question.split()) and _as_shown(question) not in {_as_shown(text) for text in former}
 
 
 def clean_suggestions(options: list[str]) -> list[str]:

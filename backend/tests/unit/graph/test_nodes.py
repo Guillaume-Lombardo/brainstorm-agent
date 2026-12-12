@@ -776,6 +776,7 @@ def _help(
     *,
     kept: list[QuestionHelp] | None = None,
     language: str = "Je réponds en français.",
+    others: list[StageState] | None = None,
 ) -> dict[str, Any]:
     """Run the help node on the open questions a turn left.
 
@@ -784,6 +785,7 @@ def _help(
         answers (list[ChosenAnswer]): Options the user chose.
         kept (list[QuestionHelp] | None): Help kept from earlier turns.
         language (str): Text deciding the session language.
+        others (list[StageState] | None): States of the other stages.
 
     Returns:
         dict[str, Any]: Node update.
@@ -792,7 +794,10 @@ def _help(
     session = BrainstormSessionState(
         session_id="s",
         current_stage=stage,
-        stage_states={stage.value: StageState(stage=stage, question_help=kept or [])},
+        stage_states={
+            **{item.stage.value: item for item in others or []},
+            stage.value: StageState(stage=stage, question_help=kept or []),
+        },
         transcript=[{"role": "user", "content": language}],
     )
     analysis = AssistantAnalysis(
@@ -916,6 +921,22 @@ def test_help_follows_a_question_the_model_reworded_for_the_same_field():
     [helped] = _questions(update)
     assert (helped.id, helped.question, helped.options) == ("gate:3", "Simply put: Who uses it?", ["A", "B"])
     assert [item["asked"] for item in update["question_help"]] == ["Who uses it?"]
+
+
+def test_help_after_a_reopening_sees_only_the_stages_before(mocker: MockerFixture) -> None:
+    # Stage 1 was reopened: the user stories of stage 2 rest on answers that may change.
+    question = OpenQuestionItem(id="gate:1", question="Who uses it?")
+    spy = mocker.spy(FakeBrainstormLLM, "help_questions")
+    _help(
+        [question],
+        [_chosen(question, SUGGEST_OPTION[Language.EN])],
+        others=[
+            StageState(stage=Stage.STAGE_0_PITCH, summary="A CRM for field sales teams"),
+            StageState(stage=Stage.STAGE_2_USER_STORY_MAPPING, summary="Old users", stale=True),
+            StageState(stage=Stage.STAGE_3_EVENT_STORMING, summary="Old events"),
+        ],
+    )
+    assert set(spy.call_args.kwargs["previous_stages"]) == {Stage.STAGE_0_PITCH.value}
 
 
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:

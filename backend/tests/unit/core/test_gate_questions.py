@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import pytest
 
+from brainstorm_agent.core.answers import apply_help, helped_question
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     FIELD_QUESTIONS,
     RULE_QUESTIONS,
     field_question,
+    gate_check,
     gate_questions,
 )
-from brainstorm_agent.core.models import OpenQuestionItem
+from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS
 from brainstorm_agent.core.validation import validate_stage
@@ -94,3 +96,43 @@ def test_rule_question_is_skipped_when_its_field_is_already_missing() -> None:
         model_questions=[],
     )
     assert [q.field for q in questions].count("pitch_summary") == 1
+
+
+def test_help_on_a_contradiction_does_not_follow_a_new_one() -> None:
+    def questions(contradiction: str) -> list[OpenQuestionItem]:
+        contradictions = [contradiction]
+        validation = validate_stage(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            extracted_fields={"problem_statement": "Les tournées sont planifiées à la main."},
+            open_questions=[],
+            partial_fields={},
+            contradictions=contradictions,
+        )
+        return gate_questions(
+            validation,
+            language=Language.FR,
+            partial_fields={},
+            contradictions=contradictions,
+            model_questions=[],
+        )
+
+    def conflict(items: list[OpenQuestionItem]) -> OpenQuestionItem:
+        return next(q for q in items if q.field is None and "contredisent" in q.question)
+
+    access = questions("Accès gratuit ou payant")
+    price = questions("Prix à 10 € ou à 20 €")
+    help_given = QuestionHelp(
+        asked=conflict(access).question,
+        question="Lequel est vrai ?",
+        options=["Gratuit", "Payant"],
+        question_id=conflict(access).id,
+    )
+    # The same contradiction raised again is the same question.
+    assert gate_check(conflict(access).id) == gate_check(conflict(questions("Accès gratuit ou payant")).id)
+    assert helped_question(help_given, price) is None
+    assert apply_help(price, [help_given]) == []
+    assert "Prix" in conflict(price).question
+    # A field question is the same question whatever the turn: its key does not change.
+    field_keys = {gate_check(q.id) for q in access if q.field == "users_actors"}
+    assert len(field_keys) == 1
+    assert field_keys == {gate_check(q.id) for q in price if q.field == "users_actors"}

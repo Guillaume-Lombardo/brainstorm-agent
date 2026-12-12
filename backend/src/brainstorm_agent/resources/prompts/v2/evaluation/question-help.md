@@ -7,7 +7,7 @@ and the help asked for:
   never add an answer the context contradicts. When the context says little, offer the answers
   most common for this kind of project: always return at least 2.
 - simpler: rewrite the question in plain words, shorter, with the same intent, so it can be answered
-  in one sentence. Do not add a second question.
+  in one sentence, in words different from the question shown. Do not add a second question.
 
 Return one item per request with its question_id: the rewritten question for simpler (empty for
 suggest), the candidate answers for suggest (empty for simpler). Return only the JSON contract.

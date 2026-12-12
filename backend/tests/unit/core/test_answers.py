@@ -356,10 +356,13 @@ def test_a_resolved_question_takes_no_help():
         (AnswerKind.SUGGEST, "", ["Sales", " Sales "], False),
         (AnswerKind.SIMPLER, "Simply put?", [], True),
         (AnswerKind.SIMPLER, "  ", [], False),
+        # The same question again, even spaced or cased otherwise, is no simpler question.
+        (AnswerKind.SIMPLER, " who  USES it? ", [], False),
+        (AnswerKind.SIMPLER, "Who decides it?", [], False),
     ],
 )
 def test_help_counts_only_when_it_gives_something(kind, question, options, usable):
-    assert usable_help(kind, question, options) is usable
+    assert usable_help(kind, question, options, former=("Who uses it?", "Who decides it?")) is usable
 
 
 def test_a_gate_question_saved_by_an_older_version_is_found_again():

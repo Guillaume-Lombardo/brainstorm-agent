@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING, Protocol
 
@@ -66,7 +65,7 @@ class RedisSessionLockManager:
 
         Args:
             redis_client (Redis): Redis client used for locking.
-            timeout_seconds (float): Maximum time one holder may keep renewing the lock.
+            timeout_seconds (float): Time the work done under the lock is bounded to.
             blocking_timeout_seconds (float): Maximum wait time to acquire the lock.
             lease_seconds (float): Lifetime of the lock between two renewals.
         """
@@ -117,26 +116,20 @@ class RedisSessionLockManager:
                 lock.release()
 
     def _renew(self, lock: Lock, released: threading.Event) -> None:
-        """Extend the lease until the holder is done, loses the lock or reaches its time.
+        """Extend the lease until the holder is done or loses the lock.
 
-        The lock is held for at least `timeout_seconds` after it was acquired: renewals stop only
-        once the current lease already lasts that long.
+        The holder keeps its session until it has saved its work, however long that takes: the
+        callers bound their work by `timeout_seconds`, and a killed holder loses the lock after
+        one lease.
 
         Args:
             lock (Lock): Acquired lock.
             released (threading.Event): Set when the holder is done.
         """
-        interval = self.lease_seconds / 3
-        renewed = time.monotonic()
-        end = renewed + self.timeout_seconds
-        while not released.wait(interval):
-            if renewed + self.lease_seconds >= end:
-                return
-            started = time.monotonic()
+        while not released.wait(self.lease_seconds / 3):
             try:
                 lock.reacquire()
             except LockError:
                 return
             except RedisError:
                 continue
-            renewed = started

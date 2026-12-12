@@ -810,7 +810,12 @@ class OpenAICompatibleBrainstormLLM:
             items = {item.question_id: item for item in cast("QuestionHelpBatch", result).items}
             for request in requests:
                 item = items.get(request.question_id)
-                if item is None or not usable_help(request.kind, item.question, item.options):
+                if item is None or not usable_help(
+                    request.kind,
+                    item.question,
+                    item.options,
+                    former=(request.question, request.asked),
+                ):
                     self._invalid_response(_unusable_help_error(request.question_id))
 
         result = await self._structured(

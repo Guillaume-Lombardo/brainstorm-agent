@@ -705,5 +705,8 @@ def gate_questions(
             )
         if question.field in asked:
             continue
-        questions.append(question.model_copy(update={"id": gate_id(item.id)}))
+        # A rule question names the items it is about, such as the conflicting statements: help
+        # given to it must not follow it once those items change.
+        check = item.id if item.id.startswith("field:") else f"{item.id}\n{question.question}"
+        questions.append(question.model_copy(update={"id": gate_id(check)}))
     return questions
