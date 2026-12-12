@@ -824,7 +824,8 @@ def _stated_fields(facts: list[FactItem], stored: list[FactItem]) -> set[str]:
     """Name the fields a turn's facts give a new value.
 
     A new fact on a field replaces the stored one; on a collection merged by id it states an item.
-    A stored fact repeated as it was, or given the field it lacked, states nothing new.
+    A stored fact repeated, or given the field it lacked, states nothing new, whatever its case,
+    spacing or final punctuation.
 
     Args:
         facts (list[FactItem]): Facts of the turn, bound to their field.
@@ -833,15 +834,15 @@ def _stated_fields(facts: list[FactItem], stored: list[FactItem]) -> set[str]:
     Returns:
         set[str]: Fields whose stored facts the turn replaces.
     """
-    known = {(item.field, item.statement) for item in stored}
-    unbound = {item.statement for item in stored if item.field is None}
+    known = {(item.field, _statement_key(item.statement)) for item in stored}
+    unbound = {_statement_key(item.statement) for item in stored if item.field is None}
     return {
         item.field
         for item in facts
         if item.field
         and item.field not in MERGED_COLLECTIONS
-        and (item.field, item.statement) not in known
-        and item.statement not in unbound
+        and (item.field, _statement_key(item.statement)) not in known
+        and _statement_key(item.statement) not in unbound
     }
 
 

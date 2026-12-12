@@ -204,6 +204,27 @@ def test_binding_a_stored_fact_to_its_field_keeps_the_other_facts_of_the_field()
     ]
 
 
+def test_a_fact_repeated_with_other_punctuation_keeps_the_other_facts_of_the_field():
+    """A repeat that only drops a full stop states nothing new on an unchanged field."""
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Operations", "Sales"]),
+        facts=[
+            FactItem(id="ops", statement="Operations plan the work.", field="users_actors"),
+            FactItem(id="sales", statement="Sales follow up.", field="users_actors"),
+        ],
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=_turn(
+            previous,
+            ProblemFields(users_actors=["Operations", "Sales"], constraints=["Budget"]),
+            FactItem(id="ops", statement="Operations plan the work", field="users_actors"),
+        ),
+    )
+    assert sorted(item.id for item in merged.facts) == ["ops", "sales"]
+
+
 def test_the_first_turn_drops_a_fact_field_the_stage_does_not_have():
     patch = AssistantAnalysis(
         stage=Stage.STAGE_0_PITCH,

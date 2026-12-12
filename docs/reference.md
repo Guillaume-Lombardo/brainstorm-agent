@@ -845,21 +845,21 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `items` maps facts/assumptions/decisions/risks to replacement collections.
 - A fact may name the stage `field` whose value it states. It holds the current value of that field:
   a turn or an edit that changes the field (retracting its last item included), or a turn that
-  states it in another fact (not one repeated as stored or given the field it lacked), replaces it,
-  even when the turn lists the old fact again. Earlier document versions keep the older fact. A fact
-  saved before facts named their field, or given by a provider without a `field` key, counts as
-  naming the field of its generated form `<field>: <value>` (a stored fact sent back or repeated by
-  id and text, its field left out, keeps the field it was stored with, null included); once saved,
-  every fact names its field, in the stage state and in stage documents alike, `null` included, and
-  a `null` field is never inferred again. Facts sent back in `items` as read, or listed again by the
-  turn, do not bring back the fact of a field the same edit or turn changes (the same field and the
-  very same words, whatever the id); a fact naming a field the stage does not have is refused by an
-  edit and names no field from a turn (from its first turn on, whatever its text says). The facts of
-  unchanged fields stay. The same words stating two fields are two facts, and a fact given again
-  with its field replaces the same words saved without one, in turns and edits alike. A turn merges
-  stories, risks, spikes and cross-cutting work by item id; an edit replaces each list it sends, so
-  send it whole. Either way their facts give way only when a stored item changes or leaves, not when
-  an item is added.
+  states it in another fact (not one repeated as stored, whatever its case, spacing or final
+  punctuation, nor one given the field it lacked), replaces it, even when the turn lists the old
+  fact again. Earlier document versions keep the older fact. A fact saved before facts named their
+  field, or given by a provider without a `field` key, counts as naming the field of its generated
+  form `<field>: <value>` (a stored fact sent back or repeated by id and text, its field left out,
+  keeps the field it was stored with, null included); once saved, every fact names its field, in the
+  stage state and in stage documents alike, `null` included, and a `null` field is never inferred
+  again. Facts sent back in `items` as read, or listed again by the turn, do not bring back the fact
+  of a field the same edit or turn changes (the same field and the very same words, whatever the
+  id); a fact naming a field the stage does not have is refused by an edit and names no field from a
+  turn (from its first turn on, whatever its text says). The facts of unchanged fields stay. The
+  same words stating two fields are two facts, and a fact given again with its field replaces the
+  same words saved without one, in turns and edits alike. A turn merges stories, risks, spikes and
+  cross-cutting work by item id; an edit replaces each list it sends, so send it whole. Either way
+  their facts give way only when a stored item changes or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
