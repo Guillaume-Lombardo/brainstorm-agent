@@ -342,6 +342,27 @@ def test_a_stored_fact_repeated_without_its_field_or_full_stop_keeps_it():
     assert [(item.id, item.field) for item in merged.facts] == [("pace", "clear_points")]
 
 
+def test_an_old_fact_repeated_without_its_full_stop_goes_when_its_field_changes():
+    """The old value repeated with other spacing or final punctuation is still the old value."""
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields=PitchFields(clear_points=["Weekly follow-up"]),
+        facts=[FactItem(id="pace", statement="Follow-up is weekly.", field="clear_points")],
+    )
+    repeated = FactItem.model_validate({"id": "pace", "statement": "Follow-up  is weekly"})
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(clear_points=["Monthly follow-up"]),
+            facts=[repeated, FactItem(id="new", statement="Follow-up is monthly.", field="clear_points")],
+        ),
+    )
+    assert [item.id for item in merged.facts] == ["new"]
+
+
 def test_a_stored_fact_without_field_repeated_keeps_no_field_whatever_its_text():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,

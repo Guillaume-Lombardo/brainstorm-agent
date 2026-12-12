@@ -819,6 +819,23 @@ def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(
     assert changed.json()["stage_states"][framing]["facts"] == []
 
 
+def test_an_edit_drops_the_old_fact_sent_back_without_its_full_stop(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(
+        client,
+        [{"id": "ops", "statement": "Operations use the tool.", "field": "users_actors"}],
+    )
+    sent = [{"id": "ops", "statement": "Operations use the tool"}]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Sales"]}, "items": {"facts": sent}},
+    )
+
+    assert edited.json()["stage_states"][framing]["facts"] == []
+
+
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value

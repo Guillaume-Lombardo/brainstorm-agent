@@ -636,7 +636,7 @@ def statement_key(statement: str) -> str:
     Returns:
         str: Key shared by the statements that say the same.
     """
-    return " ".join(statement.casefold().split()).rstrip(" .!;")
+    return _spelled(statement.casefold())
 
 
 def _field_of(item: FactItem | AssumptionItem | DecisionItem) -> str | None:
@@ -745,8 +745,9 @@ def without_outdated(
 ) -> list[FactItem]:
     """Leave out the facts that state again the old value of a changed field.
 
-    An old fact is told by its field and its very words; a fact without field by its words.
-    The same words on another field, or a value changed only in case, still state the new value.
+    An old fact is told by its field and its words; a fact without field by its words. Spacing and
+    final punctuation do not tell them apart. The same words on another field, or a value changed
+    only in case, still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
@@ -759,7 +760,7 @@ def without_outdated(
     """
     names = set(fields)
     outdated = {
-        (item.field, item.statement)
+        (item.field, _spelled(item.statement))
         for item in current_facts(previous, names, set())
         if item.field in changed
     }
@@ -767,9 +768,21 @@ def without_outdated(
     return [
         item
         for item in current_facts(facts, names, set())
-        if (item.field, item.statement) not in outdated
-        and not (item.field is None and item.statement in words)
+        if (item.field, _spelled(item.statement)) not in outdated
+        and not (item.field is None and _spelled(item.statement) in words)
     ]
+
+
+def _spelled(statement: str) -> str:
+    """Spell a statement without its spacing or final punctuation, its case kept.
+
+    Args:
+        statement (str): Statement of a fact.
+
+    Returns:
+        str: The statement as its words spell it.
+    """
+    return " ".join(statement.split()).rstrip(" .!;")
 
 
 def _keep_stored_fields(
