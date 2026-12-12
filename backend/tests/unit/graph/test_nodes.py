@@ -1703,6 +1703,92 @@ def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
     }
 
 
+def test_a_click_alone_keeps_the_conflict_the_proposals_and_the_other_questions_as_stored():
+    who, validates, previous = _users_questions()
+    previous.contradictions = ["Ops pay vs Sales pay"]
+    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            # The model drops the conflict, confirms the proposal and asks "Who validates?" again.
+            contradictions=[],
+            confirmed_fields=["problem_statement"],
+            open_questions=[OpenQuestionItem(question="Who validates?", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+    assert "problem_statement" in {item.field for item in analysis.partial_fields}
+    assert [q.id for q in analysis.open_questions] == [validates.id]
+
+
+def test_a_click_on_the_conflict_question_lets_the_model_settle_the_conflict():
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "Ops pay vs Sales pay"),
+        question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        contradictions=["Ops pay vs Sales pay"],
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "The most recent statement")],
+    )
+    assert analysis.contradictions == []
+
+
+def test_a_click_alone_leaves_the_conflict_for_the_challenge_too(mocker: MockerFixture) -> None:
+    question = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.challenge = mocker.AsyncMock(return_value=AssistantAnalysis(summary="", assistant_message=""))
+    node = make_challenge_node(llm)
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": Stage.STAGE_0_PITCH.value,
+            "user_message": "",
+            "typed_text": "",
+            "answers": [_chosen(question, "Ops").model_dump(mode="json")],
+            "session_state": {},
+            "analysis": AssistantAnalysis(
+                summary="",
+                assistant_message="",
+                contradictions=["Ops pay vs Sales pay"],
+            ).model_dump(mode="json"),
+        })
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_question_typed_text_settles_on_the_clicked_field_is_answered_by_the_text():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            # The model read the clicked option in the message and set it in the field.
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
+
+
 def test_an_action_option_of_a_question_fills_no_field():
     scope = OpenQuestionItem(
         id="q-1",

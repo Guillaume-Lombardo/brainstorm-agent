@@ -224,14 +224,15 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
             assistant_message="Thanks.",
             extracted_fields=ProblemFields(
                 problem_statement="Leads wait days; quotes get lost.",
-                users_actors=["Ops", "Sales", "Leads"],
+                users_actors=["Ops; after legal review", "Sales"],
+                measurable_objectives=["Grow"],
             ),
             facts=[
                 FactItem(
                     statement="problem_statement: Leads wait days; quotes get lost.",
                     field="problem_statement",
                 ),
-                FactItem(statement="users_actors: Ops; Sales", field="users_actors"),
+                FactItem(statement="users_actors: Ops; after legal review; Sales", field="users_actors"),
                 FactItem(statement="event_storming_relevant: yes", field="event_storming_relevant"),
             ],
             clarifications=[
@@ -241,14 +242,21 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
                     answer="Leads wait days; quotes get lost",
                     field="problem_statement",
                 ),
-                # One item of a list field is stated by the fact on the whole list.
+                # One item of a list field is stated by the fact on the whole list, as stored.
                 Clarification(
                     question_id="r",
+                    question="Who uses it?",
+                    answer="Ops; after legal review",
+                    field="users_actors",
+                ),
+                Clarification(
+                    question_id="w",
                     question="Who else uses it?",
                     answer="Sales",
                     field="users_actors",
                 ),
-                # A fragment of a text field is not its value.
+                # A part of one item, or of a text field, is not its value.
+                Clarification(question_id="x", question="Who first?", answer="Ops", field="users_actors"),
                 Clarification(
                     question_id="t",
                     question="Since when?",
@@ -258,8 +266,13 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
                 # The same words as a fact on another field, or on no field, say something else.
                 Clarification(question_id="s", question="Keep a history?", answer="Yes", field="constraints"),
                 Clarification(question_id="u", question="Who pays?", answer="Ops"),
-                # The field holds it, but no fact on the field says it yet.
-                Clarification(question_id="v", question="Who reviews?", answer="Leads", field="users_actors"),
+                # The field holds it, but no fact on the field says it.
+                Clarification(
+                    question_id="v",
+                    question="Which goal?",
+                    answer="Grow",
+                    field="business_objectives",
+                ),
             ],
         ),
         validation=StageValidationResult(
@@ -270,10 +283,10 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
 
     assert (
         "### Clarifications\n\n"
+        "- Q: Who first? / Who pays? / A: Ops\n"
         "- Q: Since when? / A: Quotes get lost\n"
         "- Q: Keep a history? / A: Yes\n"
-        "- Q: Who pays? / A: Ops\n"
-        "- Q: Who reviews? / A: Leads\n\n"
+        "- Q: Which goal? / A: Grow\n\n"
     ) in markdown
 
 

@@ -28,6 +28,7 @@ from brainstorm_agent.core.facts import (
     keep_stored_fields,
     retouched_fields,
     stated_fields,
+    statement_key,
     without_outdated,
 )
 from brainstorm_agent.core.gate_questions import (
@@ -37,6 +38,7 @@ from brainstorm_agent.core.gate_questions import (
     SIMPLER_OPTION,
     confirms_proposals,
     gate_check,
+    gate_id,
     gate_questions,
     gate_rule,
     proposed_fields,
@@ -135,6 +137,33 @@ def _only_help(state: TurnGraphState) -> bool:
     return asks_only_help(_typed(state), answers)
 
 
+def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
+    """Read the options a turn of clicks alone chose, with nothing typed.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        list[ChosenAnswer] | None: The chosen options when the turn is clicks only, else None.
+    """
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    values = [item for item in answers if item.kind is AnswerKind.VALUE]
+    return values if values and not _typed(state) else None
+
+
+def _answers_contradictions(answers: list[ChosenAnswer]) -> bool:
+    """Tell whether a chosen option answers the question the conflicting statements raised.
+
+    Args:
+        answers (list[ChosenAnswer]): Options chosen.
+
+    Returns:
+        bool: True when one of them answers the contradictions gate question.
+    """
+    rule = gate_rule(gate_id("contradictions"))
+    return any(gate_rule(item.question_id) == rule for item in answers)
+
+
 def _helped(state: TurnGraphState) -> list[str]:
     """Ids of the open questions that carry help the user asked for, most recent help first.
 
@@ -194,15 +223,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
-        if current_stage_state and values and not typed:
-            # Clicks alone answer the clicked questions only: the model can neither settle nor
-            # restate another stored question, whatever it extracted.
-            others = {q.id for q in current_stage_state.open_questions if q.id not in values}
-            analysis.resolved_question_ids = [
-                item for item in analysis.resolved_question_ids if item not in others
-            ]
-            analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in others]
-            analysis.open_questions = [item for item in analysis.open_questions if item.id not in others]
+        if current_stage_state and (clicked := _clicks_only(state)):
+            _keep_unclicked(analysis, current_stage_state, clicked)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
         if current_stage_state:
@@ -217,6 +239,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _settle_filled(analysis, analysed, current_stage_state, set(values))
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
+            clicked_fields = {
+                q.field for q in current_stage_state.open_questions if q.id in values and q.field
+            }
             # A typed message answers each question with what it set in the question's field:
             # the whole message once per question would repeat it. The field as the model read the
             # text, before the clicks filled it: a click answers its own question only.
@@ -227,7 +252,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                     question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
                     answer=values[q.id].option
                     if q.id in values
-                    else field_answer(analysed, stored, q.field) or typed,
+                    # A click on the same field may be what the model extracted: the text answers.
+                    else (None if q.field in clicked_fields else field_answer(analysed, stored, q.field))
+                    or typed,
                 )
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids and (q.id in values or typed)
@@ -240,6 +267,34 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         return {"analysis": analysis.model_dump(mode="json")}
 
     return extract_structured_state
+
+
+def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
+    """Keep what a turn of clicks alone did not answer as it was stored.
+
+    Clicks answer the clicked questions only: the model can neither settle, restate nor ask again
+    under another id another stored question, confirm the proposals unless their confirmation was
+    clicked, nor drop the conflicting statements unless their question was answered.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        clicked (list[ChosenAnswer]): Options chosen.
+    """
+    ids = {item.question_id for item in clicked}
+    others = {q.id for q in previous.open_questions if q.id not in ids}
+    asked = {statement_key(q.question) for q in previous.open_questions if q.id not in ids}
+    analysis.resolved_question_ids = [item for item in analysis.resolved_question_ids if item not in others]
+    analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in others]
+    analysis.open_questions = [
+        item
+        for item in analysis.open_questions
+        if item.id not in others and statement_key(item.question) not in asked
+    ]
+    # The confirmation click adds the proposed fields itself (`confirms_proposals`).
+    analysis.confirmed_fields = []
+    if not _answers_contradictions(clicked):
+        analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
 
 
 def _settle_filled(
@@ -306,6 +361,11 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         stage = Stage(state["current_stage"])
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
+        if (clicked := _clicks_only(state)) and not _answers_contradictions(clicked):
+            # Clicks that do not answer the conflict leave it standing, whatever the model says.
+            challenged.contradictions = list(
+                dict.fromkeys([*analysis.contradictions, *challenged.contradictions]),
+            )
         return {"analysis": challenged.model_dump(mode="json")}
 
     return challenge_contradictions

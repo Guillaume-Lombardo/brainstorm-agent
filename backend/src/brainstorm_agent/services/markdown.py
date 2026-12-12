@@ -90,25 +90,32 @@ def _clarification_lines(
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
     """Tell whether a current fact on a field says an answer given to a question on it.
 
+    A fact says an answer when its text, without the `<field>: ` prefix, is that answer. A fact
+    stating the whole current value of a list field also says each of its items, as stored: a
+    `;` inside one item does not split it.
+
     Args:
         answer (str): Answer of a clarification.
         field (str): Field of the question answered.
         facts (list[FactItem]): Current facts of the stage.
-        value (object): Current value of the field, as JSON: a list lets one item of a fact answer.
+        value (object): Current value of the field, as JSON.
 
     Returns:
-        bool: True when a fact on the field states the answer, whole or, for a list, as one item,
-            whatever its case, spacing or final punctuation.
+        bool: True when a fact on the field states the answer, whatever its case, spacing or final
+            punctuation.
     """
-    said: set[str] = set()
+    key = statement_key(_one_line(answer))
+    whole = statement_key(format_field_value(value)) if value is not None else None
+    items = cast("list[object]", value) if isinstance(value, list) else []
     for fact in facts:
         if fact.field != field:
             continue
-        text = fact.statement.removeprefix(f"{field}: ")
-        said |= {
-            statement_key(part) for part in [text, *(text.split("; ") if isinstance(value, list) else [])]
-        }
-    return statement_key(_one_line(answer)) in said
+        text = statement_key(fact.statement.removeprefix(f"{field}: "))
+        if key == text or (
+            text == whole and key in {statement_key(format_field_value(item)) for item in items}
+        ):
+            return True
+    return False
 
 
 def _one_line(text: str) -> str:

@@ -524,8 +524,8 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   are left out, while the readiness checks and the transition decision are always there.
   Clarifications read `- Q: <question> / A: <answer>`, once each, without a date. A clarification
   names the field of its question (`field`, null for a question on no field or one saved before);
-  an answer a current fact on that field states, whole or as one item of a list field, is not
-  listed again.
+  an answer a current fact on that field states is not listed again: the fact's text is the answer,
+  or the fact states the field's whole list and the answer is one of its items as stored.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -844,8 +844,11 @@ A field filled that way is answered: the questions the turn's analysis asked abo
 field empty) and its missing-field note are dropped, and its fact states the new value. Only the
 question the user answered is resolved: another stored question on the same field asks something
 else ("Who validates?" next to "Who uses it?") and stays open until it is answered. A turn of
-clicks with no typed text answers the clicked questions only: the analysis can neither resolve nor
-restate another stored question, whatever it extracted.
+clicks with no typed text answers the clicked questions only: the analysis can neither resolve,
+restate nor ask again in the same words another stored question, whatever it extracted; it cannot
+confirm the proposals unless their confirmation was clicked, nor drop the conflicting statements
+unless their question was answered. When typed text settles another question on a clicked field,
+its clarification is the typed text, not the clicked value.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn
