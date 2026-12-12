@@ -871,6 +871,25 @@ def test_an_edit_that_corrects_a_value_only_in_case_keeps_the_corrected_fact(
     assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
 
 
+def test_an_edit_that_corrects_a_value_in_case_keeps_the_fact_stating_it_over_an_old_variant(
+    tmp_path: Path,
+) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "ops", "statement": "Ops run the pilot.", "field": "users_actors"}])
+    sent = [
+        {"id": "ops", "statement": "ops run the pilot.", "field": "users_actors"},
+        {"id": "ops2", "statement": "OPS run the pilot.", "field": "users_actors"},
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["OPS"]}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
+
+
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value

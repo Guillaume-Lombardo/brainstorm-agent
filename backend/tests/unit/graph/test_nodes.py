@@ -177,6 +177,37 @@ def test_an_old_fact_repeated_in_other_case_goes_when_its_field_gets_another_val
     assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["sales"]
 
 
+def test_a_value_corrected_in_case_and_full_stop_keeps_its_new_fact():
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields=PitchFields(pitch_summary="Une équipe pilote le cadrage."),
+        facts=[
+            FactItem(
+                id="p1",
+                statement="pitch_summary: Une équipe pilote le cadrage.",
+                field="pitch_summary",
+            ),
+        ],
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="une équipe pilote le cadrage"),
+            facts=[
+                FactItem(
+                    id="p2",
+                    statement="pitch_summary: une équipe pilote le cadrage",
+                    field="pitch_summary",
+                ),
+            ],
+        ),
+    )
+    assert [item.id for item in merged.facts] == ["p2"]
+
+
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     """An unbound fact given again with its field takes it, so a later change of the field drops it."""
     previous = StageState(
