@@ -26,14 +26,15 @@ type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
 
 GATE_ID_PREFIX = "gate:"
-# `gate:` + 31 characters fits the 36-character `open_questions.id` column: 8 hex characters name
+# `gate:` + 31 characters fits the 36-character `open_questions.id` column: 16 hex characters name
 # the check that raised the question, so it is found again under the next turn's id, then `-`
-# (older ids were 31 random hex characters) and 22 random ones. The check key is 4 characters
-# for the rule and 4 for what the rule was checked on.
-GATE_CHECK_LENGTH = 8
+# (older ids were 31 random hex characters) and 14 random ones, which keep ids unique. The check
+# key is 4 characters for the rule and 12 for what the rule was checked on: two different failures
+# of one rule practically never share a key.
+GATE_CHECK_LENGTH = 16
 GATE_RULE_LENGTH = 4
 GATE_CHECK_END = "-"
-GATE_RANDOM_LENGTH = 22
+GATE_RANDOM_LENGTH = 14
 
 
 def _text(en: str, fr: str) -> Localized:

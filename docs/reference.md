@@ -681,7 +681,7 @@ the gate rebuilds it; help also follows a question the model words differently f
 except help on a rule question (such as a dependency cycle), which stays with that rule and what
 makes it fail: its help is dropped once the fields of the stage or of the earlier stages, or the
 conflicting statements, change. A click on a rule question still gets its help when the same turn
-changes those. Help is dropped
+changes those, prepared for the question as it is now. Help is dropped
 once its question is no longer open. The model grounds candidates in the pitch and the earlier
 stages, never in a later one, which a reopening may make wrong. Help the model leaves missing or
 unusable (fewer than two candidates, a "simpler" question that repeats the one shown) is repaired

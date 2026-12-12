@@ -52,7 +52,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   rule and what it was checked on (the fields of the stage and of the earlier stages, the
   contradictions), so its help is dropped once those change (objectives reworded, an aggregate
   replaced, other statements in conflict), while a click made in a turn that changes them still
-  finds its rule and gets help prepared on the new data. The help of a question answered in the turn is
+  finds its rule and gets help prepared for its new wording. The rule part is 4 hex characters,
+  distinct for every known check, the data part 12, and 14 random ones keep ids unique. The help of a question answered in the turn is
   dropped with it. Help kept by an older version, without a check in its id, finds its rule
   question again by exact wording and field when only one has them. Candidates count as shown
   (one line, cut to the display limit, retired options removed, duplicates merged), and the

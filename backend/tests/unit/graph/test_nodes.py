@@ -949,6 +949,19 @@ def test_help_asked_in_a_turn_that_changes_what_its_rule_was_checked_on_is_given
     assert [item["question_id"] for item in update["question_help"]] == [now.id]
 
 
+def test_help_on_a_conflict_replaced_in_its_turn_is_prepared_for_the_new_one():
+    # The user's text settles one conflict and raises another while asking for a simpler question.
+    clicked = OpenQuestionItem(
+        id=gate_id("contradictions", "couriers"),
+        question="Couriers: staff or freelance?",
+    )
+    now = OpenQuestionItem(id=gate_id("contradictions", "delay"), question="Delivery: 24 h or 48 h?")
+    update = _help([now], [_chosen(clicked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    [helped] = _questions(update)
+    assert helped.question == "Simply put: Delivery: 24 h or 48 h?"
+    assert [item["asked"] for item in update["question_help"]] == ["Delivery: 24 h or 48 h?"]
+
+
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:
     gone = OpenQuestionItem(id="gate:1", question="Who uses it?")
     spy = mocker.spy(FakeBrainstormLLM, "help_questions")

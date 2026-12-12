@@ -185,3 +185,7 @@ def test_every_check_has_its_own_rule_key() -> None:
     assert len({gate_rule(gate_id(check, "data")) for check in checks}) == len(checks)
     assert gate_rule(gate_id("contradictions", "a")) == gate_rule(gate_id("contradictions", "b"))
     assert gate_check(gate_id("contradictions", "a")) != gate_check(gate_id("contradictions", "b"))
+    # Close failures of one rule never share a key: 16 bits of data did.
+    keys = {gate_check(gate_id("contradictions", f"{n} or {n + 1} hours")) for n in range(2000)}
+    assert len(keys) == 2000
+    assert all(len(gate_id(check, "data")) == 36 for check in checks)

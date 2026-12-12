@@ -23,6 +23,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     confirms_proposals,
+    gate_check,
     gate_questions,
     gate_rule,
     proposed_fields,
@@ -315,6 +316,29 @@ def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> Op
     return same[0] if len(same) == 1 else None
 
 
+def _rebased(request: ChosenAnswer, question: OpenQuestionItem) -> ChosenAnswer:
+    """Point a help request at the rule question raised again on other data in its turn.
+
+    Such a question, such as other conflicting statements, is not the one clicked: the help is
+    prepared for its new wording, and kept under it.
+
+    Args:
+        request (ChosenAnswer): Help request.
+        question (OpenQuestionItem): Open question it is about.
+
+    Returns:
+        ChosenAnswer: The request, with the wording of the rule question when it was checked again.
+    """
+    rule = gate_rule(request.question_id)
+    if (
+        rule is None
+        or gate_rule(question.id) != rule
+        or gate_check(request.question_id) == gate_check(question.id)
+    ):
+        return request
+    return request.model_copy(update={"question": question.question, "asked": question.question})
+
+
 def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, object]]:
     """Give the summary and fields of the stages before the current one, to ground help.
 
@@ -390,7 +414,9 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             if item.kind is not AnswerKind.VALUE
             and (question := _help_target(item, analysis.open_questions)) is not None
         }
-        requests = [item for item in answers if item.question_id in targets]
+        requests = [
+            _rebased(item, targets[item.question_id]) for item in answers if item.question_id in targets
+        ]
         prepared = (
             {
                 item.question_id: item
