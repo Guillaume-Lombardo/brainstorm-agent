@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, NamedTuple, cast
 from uuid import uuid4
@@ -858,7 +859,7 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     return superseded
 
 
-_WORD_EDGES = ".,;:!?()[]{}\"'"
+_WORD = re.compile(r"\w+(?:['\u2019-]\w+)*")
 
 
 class Retouch(NamedTuple):
@@ -874,7 +875,15 @@ class Retouch(NamedTuple):
 
 
 def _words(text: str) -> list[str]:
-    return [word.strip(_WORD_EDGES) for word in text.split()]
+    """Give the words of a text as written, without quotes or punctuation around them.
+
+    Args:
+        text (str): Text of a value or a fact.
+
+    Returns:
+        list[str]: Its words, in order.
+    """
+    return _WORD.findall(text)
 
 
 def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Retouch]:
