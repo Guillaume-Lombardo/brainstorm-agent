@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.language import BENCHMARK_RATIONALE
 from brainstorm_agent.core.models import StageState
@@ -115,3 +116,47 @@ def test_deselection_regenerates_main_decisions(tmp_path: Path) -> None:
         ):
             asyncio.run(service.research.run(sid))
         assert len(service.research.list_benchmarks(sid)) == 1
+
+
+def test_help_after_a_benchmark_keeps_the_stored_framing_document(tmp_path: Path) -> None:
+    settings = Settings(
+        llm_mode=LLMMode.FAKE,
+        search_provider=SearchProviderName.FAKE,
+        database_url=f"sqlite:///{tmp_path / 'help.db'}",
+    )
+    engine = create_engine(settings.database_url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        service = SessionService(db_session=db, settings=settings)
+        sid = service.create_session().session_id
+        record = service.sessions.get(sid)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
+        state.stage_states[state.current_stage.value] = StageState.model_validate({
+            "stage": state.current_stage,
+            "extracted_fields": {"problem_statement": "Teams need framing"},
+        })
+        service.sessions.save_state(sid, state)
+        db.commit()
+        service.process_user_message(session_id=sid, content="constraints: Browser only")
+        result = asyncio.run(service.research.run(sid))
+        service.research.select_features(
+            sid,
+            result.id,
+            FeatureSelection(selected_ids=[result.synthesis.features[0].id]),
+        )
+        stored = service.list_documents(sid)
+        question = service.get_session(sid).open_questions[0]
+        option = next(item for item in question.options if AnswerKind.of(item) is AnswerKind.SIMPLER)
+
+        output = service.process_user_message(
+            session_id=sid,
+            content="",
+            answers=[QuestionAnswer(question_id=question.id, question=question.question, option=option)],
+        )
+
+        framing = service.get_session(sid).stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value]
+        assert service.list_documents(sid) == stored
+        assert framing.latest_markdown == stored[-1].markdown
+        assert output.step_markdown == stored[-1].markdown

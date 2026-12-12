@@ -358,7 +358,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   // decision now would be about a version nobody read. Without it on screen, the user chose
   // to decide without reading, as from the chat on a phone.
   const documentOnScreen =
-    tab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
+    shownTab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
   const reviewBehind =
     documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
   const pendingReview = session.pending_human_review ?? null;
@@ -580,6 +580,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 stage={stage}
                 revision={state.documentFetch}
                 pushed={state.pushedDocuments}
+                stored={running ? undefined : session.stage_states?.[stage]?.latest_markdown}
                 asked={stage === session.current_stage}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
@@ -590,7 +591,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
               />
             </TabsContent>
             {researchShown ? (
-              <TabsContent value="benchmark" className="min-h-0 overflow-y-auto">
+              // Kept mounted: leaving the tab keeps the selection and a search in progress.
+              <TabsContent value="benchmark" keepMounted className="min-h-0 overflow-y-auto">
                 <ResearchPanel
                   sessionId={sessionId}
                   disabled={busy || archived}

@@ -328,6 +328,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         answers: list[QuestionAnswer] | None = None,
         turn_id: str | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -338,6 +339,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta: Optional async reply delta consumer.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
+            recorded (list[str] | None): Receives the id of the document version the turn
+                writes, if it writes one.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -349,6 +352,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta=on_delta,
             answers=answers or [],
             turn_id=turn_id,
+            recorded=recorded,
         )
 
     async def aopen_stage(
@@ -356,12 +360,14 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         *,
         session_id: str,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Let the assistant start the current stage from what earlier stages established.
 
         Args:
             session_id (str): Session identifier.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
+            recorded (list[str] | None): Receives the id of the document version written.
 
         Returns:
             AssistantTurnOutput: Prepared proposals and first questions; never a transition.
@@ -372,6 +378,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             modality=Modality.TEXT,
             on_delta=on_delta,
             answers=[],
+            recorded=recorded,
         )
 
     @staticmethod
@@ -439,6 +446,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         on_delta: Callable[[str], Awaitable[None]] | None,
         answers: list[QuestionAnswer],
         turn_id: str | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -449,6 +457,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
             answers (list[QuestionAnswer]): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
+            recorded (list[str] | None): Receives the id of the document version the turn writes.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -512,7 +521,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            if output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
+            if turn.asks_only_help and previous is not None:
+                # The reply shows the stored document: help gives it no new content.
+                output.step_markdown = previous.latest_markdown
+            elif output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
                 self.research.render_benchmark_stage(
                     processed_stage_state,
                     self.research.list_benchmarks(session_id),
@@ -548,7 +560,12 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             for comment in comments:
                 comment.consumed = True
             if content is not None:
-                state.transcript.append({"role": "user", "content": turn.shown, "typed": turn.typed})
+                state.transcript.append({
+                    "role": "user",
+                    "content": turn.shown,
+                    "typed": turn.typed,
+                    "stage": current_stage.value,
+                })
                 self.messages.add(
                     ConversationTurn(
                         id=turn_id or str(uuid4()),
@@ -559,7 +576,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                         stage=current_stage,
                     ),
                 )
-            state.transcript.append({"role": "assistant", "content": output.assistant_message})
+            state.transcript.append({
+                "role": "assistant",
+                "content": output.assistant_message,
+                "stage": output.processed_stage.value,
+            })
             # Language detection looks further back than the model context, which is cut on use.
             state.transcript = state.transcript[
                 -max(self.settings.llm_context_turns, LANGUAGE_MEMORY_MESSAGES) :
@@ -588,7 +609,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             # A turn that only asks for help changes nothing the document or the gate records: the
             # help lives in the questions, so neither a document version nor a decision is written.
             if not turn.asks_only_help:
-                self._record_turn(session_id, output, graph_output)
+                self._record_turn(session_id, output, graph_output, recorded)
             self.db_session.commit()
             return output
 
@@ -597,6 +618,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         session_id: str,
         output: AssistantTurnOutput,
         graph_output: dict[str, Any],
+        recorded: list[str] | None,
     ) -> None:
         """Write the document version and the transition decision of an analysed turn.
 
@@ -604,6 +626,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Session the turn belongs to.
             output (AssistantTurnOutput): Turn output.
             graph_output (dict[str, Any]): Completed graph state.
+            recorded (list[str] | None): Receives the id of the document version written.
         """
         version = (
             len([
@@ -611,7 +634,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ])
             + 1
         )
-        self.documents.create_version(
+        document = self.documents.create_version(
             StepDocument(
                 session_id=session_id,
                 stage=output.processed_stage,
@@ -632,6 +655,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             to_stage=output.next_stage,
             validation=graph_output["validation"],
         )
+        if recorded is not None:
+            recorded.append(document.id)
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.
@@ -1147,15 +1172,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=stage)
         yield AnalysisStatus()
-        # A turn that only asks for help writes no document: only a new version is announced.
-        known = {item.id for item in self.list_documents(session_id)}
+        # Only the version this turn wrote is announced: none for a turn that only asks for help,
+        # never one another request wrote meanwhile.
+        recorded: list[str] = []
         queue: asyncio.Queue[str] = asyncio.Queue()
 
         async def on_delta(delta: str) -> None:
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta)
+            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded)
             if content is None
             else self.aprocess_user_message(
                 session_id=session_id,
@@ -1163,6 +1189,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 on_delta=on_delta,
                 answers=answers,
                 turn_id=turn_id,
+                recorded=recorded,
             ),
         )
         waiter: asyncio.Task[str] | None = None
@@ -1178,11 +1205,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                         await waiter
             output = await task
             document = next(
-                (
-                    item
-                    for item in reversed(self.list_documents(session_id))
-                    if item.stage == output.processed_stage and item.id not in known
-                ),
+                (item for item in self.list_documents(session_id) if item.id in recorded),
                 None,
             )
             overview = self.get_session(session_id)

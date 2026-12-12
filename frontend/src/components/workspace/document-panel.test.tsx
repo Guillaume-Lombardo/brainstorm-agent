@@ -23,6 +23,7 @@ function panel(
   revision: number,
   onBehind?: (updating: boolean) => void,
   pushed: StepDocument[] = [],
+  stored?: string,
 ) {
   return (
     <DocumentPanel
@@ -30,6 +31,7 @@ function panel(
       stage="stage_0_pitch"
       revision={revision}
       pushed={pushed}
+      stored={stored}
       asked
       comments={[]}
       readOnly={false}
@@ -75,6 +77,40 @@ describe("DocumentPanel", () => {
     expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v2 (latest)");
     expect(onBehind).toHaveBeenLastCalledWith(false);
     expect(list).toHaveBeenCalledOnce();
+  });
+
+  it("reads the documents again when a pushed version follows one written elsewhere", async () => {
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockResolvedValueOnce([
+        version(1, "First take."),
+        version(2, "Another tab's take."),
+        version(3, "Third take."),
+      ]);
+    const { rerender } = render(panel(0));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    rerender(panel(0, undefined, [version(3, "Third take.")]));
+    expect(await screen.findByRole("option", { name: "v2" })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the documents again when the stored session holds a version not read", async () => {
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockResolvedValue([version(1, "First take."), version(2, "Another tab's take.")]);
+    const { rerender } = render(panel(0, undefined, [], version(1, "First take.").markdown));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    expect(list).toHaveBeenCalledOnce();
+
+    // A turn that only asked for help pushes nothing; another tab wrote a version meanwhile.
+    rerender(panel(0, undefined, [], version(2, "Another tab's take.").markdown));
+    expect(await screen.findByText("Another tab's take.")).toBeVisible();
+    // One more read for the revision, never a loop.
+    rerender(panel(0, undefined, [], "# Something else\n"));
+    await screen.findByText("Another tab's take.");
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("tells while the latest version is not on screen", async () => {

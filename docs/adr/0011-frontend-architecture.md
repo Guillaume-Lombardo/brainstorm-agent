@@ -61,7 +61,11 @@ ends a stream that stays silent for 60 seconds (four backend keepalives) with a 
 `error` frame and cancels the backend request; the LLM timeout no longer bounds a turn there. The browser reducer applies `message.delta` as tentative text and
 `coverage.updated`, `stage.changed` and `review.required` as state patches, and shows the version
 `document.updated` carries without reading the documents again. It reloads the stored session
-after `turn.completed`; that reload reads no document either, since the turn pushed its version. A terminal `error`, or a refused request, restores the message in
+after `turn.completed`; that reload reads no document either, since the turn pushed its version.
+The stream announces only the version its own turn wrote. The stored session then serves as the
+check: when the latest version known on screen has gaps in its numbers, or differs from the stage's
+`latest_markdown` (another tab wrote a version, maybe during a turn that only asked for help), the
+panel reads the documents again, once per revision. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The
@@ -103,7 +107,9 @@ exports keep everything.
 
 **Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
 in the right column, beside the document and the delivery plan, instead of a band above the
-conversation: the conversation keeps its height, and the benchmark its room.
+conversation: the conversation keeps its height, and the benchmark its room. The tab stays
+mounted when another one is shown, so a selection or a search in progress survives a look at the
+document.
 
 **Errors.** Every proxy error is `{"error": {"code", "message", "retryAfterSeconds?"}}` with the
 status relayed:

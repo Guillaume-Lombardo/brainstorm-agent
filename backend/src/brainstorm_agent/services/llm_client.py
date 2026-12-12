@@ -161,6 +161,28 @@ def _drop_server_fields(schema: dict[str, Any], model: type[BaseModel]) -> dict[
     }
 
 
+def _held_transcript(
+    transcript: list[dict[str, str]],
+    stage: Stage,
+    earlier: dict[str, StageState],
+) -> list[dict[str, str]]:
+    """Keep the exchanges of the stage being worked on and of the earlier stages that still hold.
+
+    An exchange of a stale or a later stage would bring back answers the session no longer holds.
+    Exchanges saved before they carried their stage are kept.
+
+    Args:
+        transcript (list[dict[str, str]]): Bounded conversation transcript.
+        stage (Stage): Stage being worked on.
+        earlier (dict[str, StageState]): Earlier stages that still hold, by stage key.
+
+    Returns:
+        list[dict[str, str]]: Exchanges that may ground the analysis, in order.
+    """
+    held = {stage.value, *earlier}
+    return [item for item in transcript if item.get("stage", stage.value) in held]
+
+
 def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:
     """Give a provider the schema of what it must write, and nothing the server owns.
 
@@ -755,7 +777,9 @@ class OpenAICompatibleBrainstormLLM:
             "previous_fields": {
                 key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
             },
-            "transcript": session_state.transcript[-self.settings.llm_context_turns :]
+            "transcript": _held_transcript(session_state.transcript, stage, earlier)[
+                -self.settings.llm_context_turns :
+            ]
             if self.settings.llm_context_turns
             else [],
             "previous_stages": {key: value.summary for key, value in earlier.items()},

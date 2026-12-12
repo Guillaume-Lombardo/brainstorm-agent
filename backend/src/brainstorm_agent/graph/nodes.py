@@ -503,18 +503,18 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
 
 
 def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | None:
-    """Write the reply of a turn that only asked for help, when the help was given.
+    """Write the reply of a turn that only asked for help, given or not.
 
     Args:
         state (TurnGraphState): Current graph state, after the help node.
         analysis (AssistantAnalysis): Analysis carrying the questions with their help.
 
     Returns:
-        str | None: The reply, or None when a model must write it.
+        str | None: The reply, or None when the turn holds more than help and a model writes it.
     """
-    given = state.get("help_given", [])
-    if not given or not _only_help(state):
+    if not _only_help(state):
         return None
+    given = state.get("help_given", [])
     questions = {question.id: question.question for question in analysis.open_questions}
     simpler = [
         questions[item["question_id"]]
@@ -546,7 +546,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
         callback = state.get("on_delta")
         composed = _help_reply(state, analysis)
         if composed is not None:
-            # Only help was asked for, and given: the server words the reply, with no model call.
+            # Only help was asked for: the server words the reply, with no model call.
             analysis.assistant_message = composed
             if callback is not None:
                 for part in composed.splitlines(keepends=True):

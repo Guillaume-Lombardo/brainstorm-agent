@@ -77,7 +77,8 @@ describe("OpenQuestions", () => {
     // The third question offers its answers, then its help under them, named once.
     expect(screen.getByRole("button", { name: "Small" })).toBeInTheDocument();
     expect(screen.getAllByText("Which budget?")).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Suggest answers" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Suggest answers: / })).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Suggest answers: Which budget?" })).toBeVisible();
     expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
     expect(screen.queryByText("★")).not.toBeInTheDocument();
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
@@ -85,12 +86,43 @@ describe("OpenQuestions", () => {
     const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
     const goal = within(screen.getByRole("group", { name: "Which goal?" }));
-    expect(goal.getByRole("button", { name: "Suggest answers" })).not.toHaveAttribute(
+    expect(goal.getByRole("button", { name: "Suggest answers: Which goal?" })).not.toHaveAttribute(
       "data-recommended",
     );
-    await userEvent.click(goal.getByRole("button", { name: "Simpler question" }));
+    await userEvent.click(goal.getByRole("button", { name: "Simpler question: Which goal?" }));
     // Help goes to the one question it is asked on, with the text the server offered.
     expect(onAnswer).toHaveBeenCalledWith([questions[1]], simpler);
+  });
+
+  it("names questions on the same field by their wording", () => {
+    const help = {
+      options: ["Suggest answers", "Simpler question"],
+      help_options: [
+        { kind: "suggest" as const, option: "Suggest answers" },
+        { kind: "simpler" as const, option: "Simpler question" },
+      ],
+      field: "target_users",
+      recommended_option: null,
+    };
+    render(
+      <OpenQuestions
+        questions={[
+          questionFixture({ id: "q-1", question: "Who buys it?", ...help }),
+          questionFixture({ id: "q-2", question: "Who uses it daily?", ...help }),
+        ]}
+        reply="**Who buys it?** And **who uses it daily?**"
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    const rows = screen.getAllByRole("group");
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Who buys it?",
+      "Who uses it daily?",
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Suggest answers: Who uses it daily?" }),
+    ).toBeVisible();
   });
 
   it("does not repeat the questions the reply above already words", () => {

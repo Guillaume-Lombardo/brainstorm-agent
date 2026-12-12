@@ -8,7 +8,7 @@ import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 from sqlalchemy import String
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
+from brainstorm_agent.core.answers import NO_HELP_REPLY, AnswerKind, ChosenAnswer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -1191,5 +1191,39 @@ def test_a_help_only_turn_is_answered_without_a_model_reply(mocker: MockerFixtur
         "A few possible answers are below: pick one, or write your own."
     )
     assert "".join(delivered) == message
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()
+
+
+def test_help_on_a_question_that_is_gone_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    gone = OpenQuestionItem(id="gate:gone", question="Who uses it?", options=["Sales"])
+    kept = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads"])
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)({
+            "session_id": "session",
+            "current_stage": "stage_1_problem_framing",
+            "session_state": {},
+            "user_message": "",
+            "user_text": "",
+            "answers": [_chosen(gone, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+            "help_given": [],
+            "analysis": AssistantAnalysis(
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+                summary="",
+                assistant_message="",
+                open_questions=[kept],
+            ).model_dump(mode="json"),
+            "validation": {"stage": "stage_1_problem_framing", "transition_decision_reason": "Incomplete"},
+        })
+
+    result = asyncio.run(render())
+
+    assert (
+        AssistantAnalysis.model_validate(result["analysis"]).assistant_message == NO_HELP_REPLY[Language.EN]
+    )
     llm.reply.assert_not_called()
     llm.stream_reply.assert_not_called()

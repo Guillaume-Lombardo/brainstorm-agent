@@ -434,6 +434,17 @@ SUGGEST_REPLY = {
     Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
 }
 
+NO_HELP_REPLY = {
+    Language.EN: (
+        "No help could be prepared for that question: it may have changed since it was shown. "
+        "Read the questions below again, then ask for help on one of them."
+    ),
+    Language.FR: (
+        "Aucune aide n'a pu être préparée pour cette question : elle a peut-être changé depuis son "
+        "affichage. Relisez les questions ci-dessous, puis redemandez de l'aide sur l'une d'elles."
+    ),
+}
+
 
 def help_reply(language: Language, simpler: list[str], *, suggested: bool) -> str:
     """Write the reply of a turn that only asked for help, without a model call.
@@ -447,11 +458,12 @@ def help_reply(language: Language, simpler: list[str], *, suggested: bool) -> st
         suggested (bool): Candidate answers were prepared this turn.
 
     Returns:
-        str: Markdown reply.
+        str: Markdown reply, saying so when no help could be prepared.
     """
     parts: list[str] = []
     if simpler:
         parts.append("\n".join([SIMPLER_REPLY[language], "", *(f"- **{question}**" for question in simpler)]))
     if suggested:
         parts.append(SUGGEST_REPLY[language])
-    return "\n\n".join(parts)
+    # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
+    return "\n\n".join(parts) or NO_HELP_REPLY[language]

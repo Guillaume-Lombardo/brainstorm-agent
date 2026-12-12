@@ -9,7 +9,21 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 
 import { Workspace } from "./workspace";
 
-vi.mock("./research-panel", () => ({ ResearchPanel: () => <p>Benchmark panel</p> }));
+/** A benchmark panel holding what the user picked, as the real one holds its selection. */
+vi.mock("./research-panel", async () => {
+  const { useState } = await import("react");
+  return {
+    ResearchPanel: () => {
+      const [picked, setPicked] = useState(false);
+      return (
+        <label>
+          <input type="checkbox" checked={picked} onChange={() => setPicked(!picked)} />
+          Benchmark panel
+        </label>
+      );
+    },
+  };
+});
 /** What the document panel reports: the latest version of its stage is not on screen. */
 const documentBehind = vi.hoisted(() => ({ value: false }));
 vi.mock("./document-panel", async () => {
@@ -183,6 +197,45 @@ describe("Workspace layout", () => {
     expect(screen.getByText("Benchmark panel")).toBeVisible();
     const conversation = screen.getByRole("region", { name: "Conversation" });
     expect(within(conversation).queryByText("Benchmark panel")).not.toBeInTheDocument();
+  });
+
+  it("keeps what the user picked in the benchmark while they read the document", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Benchmark panel" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Document" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Benchmark" }));
+    expect(screen.getByRole("checkbox", { name: "Benchmark panel" })).toBeChecked();
+  });
+
+  it("holds a decision when the document takes the place of a benchmark tab that went away", async () => {
+    documentBehind.value = true;
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    // Meanwhile the pitch was reopened and framed again: it waits for a decision.
+    stored(
+      { session: framing, messages: pitchTurns },
+      { session: { ...pitching, pending_human_review: review }, messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await send("More details");
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    const panels = screen.getByRole("group", { name: "Panels" });
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
+    expect(approve).toBeDisabled();
   });
 
   it("offers no benchmark tab where the deployment does not search the web", async () => {

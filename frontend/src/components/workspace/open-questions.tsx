@@ -90,9 +90,12 @@ export function OpenQuestions({
   }
   // With several groups, each wording tells which buttons answer which question.
   const repeated = groups.length === 1 && askedIn(groups[0].questions, reply);
-  // A question the reply already words is named by its field, shorter than its wording.
+  // A question the reply already words is named by its field, shorter than its wording, unless
+  // another question asks about the same field.
   const label = (question: OpenQuestionItem) =>
-    question.field && askedIn([question], reply)
+    question.field &&
+    askedIn([question], reply) &&
+    questions.every((other) => other === question || other.field !== question.field)
       ? fieldLabel(question.field, messages)
       : question.question;
   return (
@@ -154,6 +157,7 @@ export function OpenQuestions({
               {group.questions.length === 1 ? (
                 <HelpButtons
                   question={group.questions[0]}
+                  name={label(group.questions[0])}
                   disabled={disabled}
                   onAnswer={onAnswer}
                 />
@@ -174,7 +178,12 @@ export function OpenQuestions({
                 className="flex flex-wrap items-center gap-x-2 gap-y-1"
               >
                 <span className="min-w-0 text-[13px] text-pretty">{label(question)}</span>
-                <HelpButtons question={question} disabled={disabled} onAnswer={onAnswer} />
+                <HelpButtons
+                  question={question}
+                  name={label(question)}
+                  disabled={disabled}
+                  onAnswer={onAnswer}
+                />
               </li>
             ))}
           </ul>
@@ -187,10 +196,13 @@ export function OpenQuestions({
 /** The help a question offers, quieter than its answers: it answers nothing. */
 function HelpButtons({
   question,
+  name,
   disabled,
   onAnswer,
 }: {
   question: OpenQuestionItem;
+  /** Names the question, so each button tells which one it helps with. */
+  name: string;
   disabled: boolean;
   onAnswer: (questions: OpenQuestionItem[], option: string) => void;
 }) {
@@ -205,6 +217,7 @@ function HelpButtons({
           type="button"
           className="min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
           disabled={disabled}
+          aria-label={`${t.help[item.kind]}: ${name}`}
           // The server recognises the help by the option text it offered.
           onClick={() => onAnswer([question], item.option)}
         >

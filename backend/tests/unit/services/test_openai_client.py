@@ -211,6 +211,21 @@ def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
             session_state=BrainstormSessionState(
                 session_id="test",
                 stage_states={stage.value: state for stage, state in states.items()},
+                transcript=[
+                    {"role": "user", "content": "Untagged pitch words"},
+                    {"role": "user", "content": "Pitch words", "stage": Stage.STAGE_0_PITCH.value},
+                    {
+                        "role": "user",
+                        "content": "Stale framing words",
+                        "stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+                    },
+                    {"role": "user", "content": "Story words", "stage": stage.value},
+                    {
+                        "role": "user",
+                        "content": "Later event words",
+                        "stage": Stage.STAGE_3_EVENT_STORMING.value,
+                    },
+                ],
             ),
             current_stage_state=None,
         ),
@@ -219,6 +234,10 @@ def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
     assert "Pitch summary" in prompt
     assert "Stale framing summary" not in prompt
     assert "Later events summary" not in prompt
+    # The exchanges of a stale or a later stage do not reach the model either.
+    assert all(words in prompt for words in ("Untagged pitch words", "Pitch words", "Story words"))
+    assert "Stale framing words" not in prompt
+    assert "Later event words" not in prompt
 
 
 def test_prompts_state_the_session_language():

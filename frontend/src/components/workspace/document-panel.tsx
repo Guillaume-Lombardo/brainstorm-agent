@@ -42,6 +42,7 @@ export function DocumentPanel({
   stage,
   revision,
   pushed = [],
+  stored,
   asked,
   comments,
   readOnly,
@@ -54,6 +55,11 @@ export function DocumentPanel({
   revision: number;
   /** Versions the turns pushed since the last read, of any stage. */
   pushed?: StepDocument[];
+  /**
+   * Markdown of the stage's latest version, as the stored session holds it once no turn runs;
+   * undefined while a turn runs. A version written elsewhere, by another tab, makes it differ.
+   */
+  stored?: string;
   /** The conversation offers the answer options of this stage's questions. */
   asked: boolean;
   comments: SectionComment[];
@@ -65,7 +71,10 @@ export function DocumentPanel({
 }) {
   const messages = useMessages();
   const t = messages.document;
-  const key = `${stage}:${revision}`;
+  // Read again once per revision when what was read and pushed misses a version.
+  const [resynced, setResynced] = useState<string | null>(null);
+  const base = `${stage}:${revision}`;
+  const key = resynced === base ? `${base}:again` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
@@ -95,6 +104,13 @@ export function DocumentPanel({
     selection.version !== shownVersions.at(-1)?.version &&
     shownVersions.some((version) => version.version === selection.version);
   const behind = shown === null || shown.key !== key || readingOlder;
+  const missing =
+    shown?.key === key &&
+    resynced !== base &&
+    (shownVersions.some((version, index) => version.version !== index + 1) ||
+      (stored !== undefined && stored !== "" && shownVersions.at(-1)?.markdown !== stored));
+  // Adjusted while rendering, as React advises for state derived from props: once per revision.
+  if (missing) setResynced(base);
   useEffect(() => {
     onBehind?.(behind);
   }, [onBehind, behind]);

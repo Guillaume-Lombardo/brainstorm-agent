@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,7 +12,11 @@ from sqlalchemy import event, select
 from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnError
 from brainstorm_agent.core.enums import LLMMode, MessageRole, Stage
-from brainstorm_agent.core.models import AssistantAnalysis, OpenQuestionItem, QuestionPriority
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    OpenQuestionItem,
+    QuestionPriority,
+)
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError
 from brainstorm_agent.persistence.models import TransitionDecisionRecord
 from brainstorm_agent.persistence.session import (
@@ -25,6 +30,7 @@ from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.settings import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -481,3 +487,50 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
         assert service.list_documents(session_id) == before
         assert db_session.scalars(select(TransitionDecisionRecord)).all() == transitions
         assert service.get_current_document(session_id).markdown == before[-1].markdown
+
+
+def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        latest = service.list_documents(session_id)[-1]
+        original = service.lock_manager.lock
+        written: list[str] = []
+
+        @contextmanager
+        def other_request_first(lock_id: str) -> Iterator[None]:
+            # Another tab writes a version after this stream started, while its turn waits.
+            if not written:
+                other = latest.model_copy(update={"id": "other", "version": latest.version + 1})
+                written.append(service.documents.create_version(other).id)
+                db_session.commit()
+            with original(lock_id):
+                yield
+
+        mocker.patch.object(service.lock_manager, "lock", side_effect=other_request_first)
+        first = service.get_session(session_id).open_questions[0]
+        help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
+        answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
+
+        async def consume() -> list[str]:
+            return [event.type async for event in service.stream_turn(session_id, "", answers)]
+
+        events = asyncio.run(consume())
+
+        assert events[-1] == "turn.completed"
+        assert written
+        assert "document.updated" not in events
+        # Each exchange carries its stage, so an invalidated stage can be left out of the context.
+        record = service.sessions.get(session_id)
+        assert record is not None
+        assert [item.get("stage") for item in service.sessions.to_state(record).transcript[1:]] == [
+            Stage.STAGE_0_PITCH.value,
+        ] * 4

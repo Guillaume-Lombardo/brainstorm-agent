@@ -592,7 +592,9 @@ the facade; fake mode reports zero. No word-count estimates are used.
 
 `LLM_MAX_TOKENS=32768` bounds each response (a detailed stage analysis needs several thousand
 tokens). `LLM_CONTEXT_TURNS=4` bounds the messages sent to the provider (the last two exchanges).
-Older messages are replaced by the structured state the stage document is rendered from: fields,
+Only the messages of the stage being worked on and of the earlier stages that still hold are sent:
+those of a stale or a later stage are left out, like their state. Older messages are replaced by
+the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.
 Previous stages contribute their fields and summaries only. The session language is detected from
@@ -795,7 +797,8 @@ nothing typed and no answer left is refused with a `conflict`. A turn that only 
 leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
 session to the next stage; the stage keeps its last readiness verdict and its document, with no
 new version nor transition record. The server words its reply from the help given, without a model
-call. Questions given help are shown first among the three shown, the help of the last turn first,
+call; when no help could be given (the question changed since it was shown, or nothing usable came
+back), the reply says so and asks to read the questions again. Questions given help are shown first among the three shown, the help of the last turn first,
 in the order it was asked. Shown questions and options are cut to 2,000 characters (the
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
