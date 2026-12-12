@@ -119,6 +119,17 @@ def test_stage_fields_are_written_as_text_not_python_values() -> None:
     assert "- pitch_summary: A meal planner" in markdown
     assert "- clear_points: weekly plan; shopping list" in markdown
     assert "['" not in markdown
+    # An empty value says nothing: neither its line nor, alone, its part is written.
+    empty = renderer.render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(clear_points=[]),
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "### Stage Fields" not in empty
 
 
 def test_field_values_are_flattened_to_readable_text() -> None:

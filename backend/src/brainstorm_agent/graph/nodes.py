@@ -696,6 +696,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     updated: dict[str, set[str]] = {}
     settled: dict[str, set[str]] = {}
     for collection in ("facts", "assumptions", "decisions"):
+        # An item listed twice counts as its last occurrence, the one the merge keeps.
+        setattr(patch, collection, list({item.id: item for item in getattr(patch, collection)}.values()))
         known = {item.id: item for item in getattr(previous, collection)}
         updated[collection] = {
             item.id for item in getattr(patch, collection) if item.id in known and item != known[item.id]

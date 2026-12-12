@@ -100,6 +100,13 @@ function oneLine(text: string): string {
     .join(" ");
 }
 
+/** The rest of a question line without the options that end it: its reason may quote some. */
+function withoutOptions(rest: string): string {
+  const options = rest.lastIndexOf(" | Options: ");
+  const end = options >= 0 ? options : rest.lastIndexOf(" | Recommended: ");
+  return end >= 0 ? rest.slice(0, end) : rest;
+}
+
 /** Parts whose only content says they are empty. */
 const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
 
@@ -234,9 +241,7 @@ export function translateDocument(
         : undefined;
       const shown = assessmentText(
         section,
-        question === undefined
-          ? text
-          : question + text.slice(question.length).replace(/ \| (Options|Recommended): .*$/, ""),
+        question === undefined ? text : question + withoutOptions(text.slice(question.length)),
         messages,
       );
       const translated = rules.reduce(

@@ -193,8 +193,10 @@ class MarkdownRenderer:
             *self._part(
                 "### Stage Fields",
                 [
-                    f"- {name}: {format_field_value(value)}"
+                    f"- {name}: {text}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
+                    # An empty value, such as a list with no item yet, says nothing.
+                    if (text := format_field_value(value)).strip()
                 ],
             ),
             "### Readiness",

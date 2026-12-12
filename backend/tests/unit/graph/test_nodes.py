@@ -745,6 +745,22 @@ def test_a_fact_listed_twice_under_its_id_is_kept_once():
     assert [item.id for item in merge_analysis(previous=None, patch=patch).facts] == ["f-1"]
 
 
+def test_an_item_returned_twice_unchanged_last_does_not_drop_one_worded_alike():
+    decisions = [
+        DecisionItem(id="d-1", statement="Web first", rationale="Users are on desktop"),
+        DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, decisions=decisions)
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # Listed twice, the decision ends as stored: the turn did not change it.
+        decisions=[decisions[0].model_copy(update={"rationale": "Changed"}), decisions[0]],
+    )
+    assert merge_analysis(previous=previous, patch=patch).decisions == decisions
+
+
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])

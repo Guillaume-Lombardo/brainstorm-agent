@@ -299,6 +299,14 @@ Alors it is saved`);
     ).toBe("## Open Questions and Uncertainties\n\n* Who reviews leads? On weekends?");
   });
 
+  it("hides only the options that end a question line", () => {
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Which format?: The CSV reads `sku | Options: raw`, then more. | Options: CSV; JSON | Recommended: CSV";
+    expect(translateDocument(gaps, MESSAGES.en, { hideOptionsOf: ["Which format?"] })).toBe(
+      "## Open Questions and Uncertainties\n\n* Which format?: The CSV reads `sku | Options: raw`, then more.",
+    );
+  });
+
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",
