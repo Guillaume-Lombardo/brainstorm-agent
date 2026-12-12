@@ -845,14 +845,15 @@ field empty) and its missing-field note are dropped, and its fact states the new
 question the user answered is resolved: another stored question on the same field asks something
 else ("Who validates?" next to "Who uses it?") and stays open until it is answered. A turn of
 clicks with no typed text and no section comment for the analysis answers the clicked questions
-only; a comment read beside clicks answers like typed text. The analysis can neither resolve nor
+only; a comment read beside clicks answers like typed text, joined to it when both are given. The analysis can neither resolve nor
 restate another stored question, whatever it extracted, nor ask it again under another id (same
 field, its own or the one its help names, and its shown or first wording). It confirms only the fields the clicks answer (the
 confirmation of every proposal is added by its own option). A proposed field the turn changes, as
 an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
 confirmation or a suggested answer chosen for that proposed text (whatever its case or final
 punctuation, even the proposed text itself) settles it. An item of a proposed collection leaves only on a click about that
-collection, and such a turn never empties a proposal. The conflicting statements stay unless a
+collection, and such a turn never empties a proposal nor fills a field no click answers from
+nothing (the action of a rule question, such as adding MVP items to the capabilities, may). The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the
 explanation, wherever and however it is offered); a conflict question saved by an older version is
@@ -916,7 +917,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   fact `<field>: <value>` stating it; a fact in that form with another value, or on a field left
   with no usable value, gives way, and one stating it in other words is kept instead. A collection
   an edit or a turn only adds to keeps the facts on its items, and the fact stating its whole
-  former value follows the new one; an empty collection states nothing.
+  former value follows the new one (an edit states it when no fact on it remains); an empty
+  collection states nothing.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
   that only asks for help on questions is not analysed and leaves them pending). A comment on a

@@ -2033,6 +2033,45 @@ def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
     }
 
 
+def test_a_click_alone_never_fills_a_field_the_user_left_unanswered():
+    out = OpenQuestionItem(id="q-n", question="What stays out of scope?", field="non_goals")
+    hypotheses = OpenQuestionItem(id="q-h", question="Which hypotheses hold?", field="hypotheses")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[out, hypotheses])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Leave the CRM intact"], hypotheses=["The CRM stays"]),
+            facts=[FactItem(statement="hypotheses: The CRM stays", field="hypotheses")],
+        ),
+        previous=previous,
+        answers=[_chosen(out, "Leave the CRM intact")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["non_goals"] == ["Leave the CRM intact"]
+    assert "hypotheses" not in fields
+    assert "hypotheses" not in {fact.field for fact in analysis.facts}
+
+
+def test_a_comment_and_typed_text_beside_a_click_both_answer():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Keep an audit log.",
+        answers=[_chosen(who, "Ops")],
+        comment="Legal validates every request.",
+    )
+    [answer] = [item.answer for item in analysis.clarifications if item.question_id == "q-2"]
+    assert "Legal validates every request." in answer
+
+
 def test_the_fact_on_a_whole_collection_follows_an_item_a_turn_adds():
     plan = {**RISK, "id": "risk-1"}
     launch = {**RISK, "id": "risk-2", "description": "Outage"}

@@ -89,6 +89,18 @@ def test_the_fact_on_a_whole_collection_follows_an_item_added_by_hand() -> None:
     assert "statement: Launch" in fact.statement
 
 
+def test_an_item_added_by_hand_to_a_collection_with_no_fact_is_stated() -> None:
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    plan = BacklogItem(id="s1", statement="Plan")
+    launch = BacklogItem(id="s2", statement="Launch")
+    before = StageState(stage=backlog, extracted_fields=BacklogFields(mvp_user_stories=[plan]))
+    after = StageState(stage=backlog, extracted_fields=BacklogFields(mvp_user_stories=[plan, launch]))
+
+    [fact] = _settled(before, after).facts
+    assert "statement: Plan" in fact.statement
+    assert "statement: Launch" in fact.statement
+
+
 def test_an_empty_collection_states_nothing() -> None:
     backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
     emptied = _settled(

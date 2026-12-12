@@ -43,6 +43,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_questions,
     gate_rule,
     proposed_fields,
+    rule_check,
     settles_contradictions,
 )
 from brainstorm_agent.core.language import session_language
@@ -223,8 +224,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         current_stage_state = session_state.stage_states.get(stage.value)
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
         typed = _typed(state)
-        # What the analysis read beside the clicks: typed text, else the owner's section comments.
-        said = typed or state.get("comment_text", "")
+        # What the analysis read beside the clicks: typed text and the owner's section comments.
+        said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
         if current_stage_state and _only_help(state):
             # Only help was asked for: nothing the user said can change the stage, so the patch
@@ -325,7 +326,7 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
     stored question, nor ask it again under another id (on the same field, in its shown or first
     wording). It confirms only the fields the clicks answer: the confirmation of every proposal is
     added by its own click (`confirms_proposals`). A proposal no click answers keeps its items and
-    is never emptied. The conflicting statements stay unless a click names the correct one.
+    is never emptied, and a field no click answers is never filled from nothing. The conflicting statements stay unless a click names the correct one.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
@@ -371,7 +372,19 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
         if concrete(getattr(previous.extracted_fields, name, None))
         and not concrete(getattr(analysis.extracted_fields, name, None))
     }
-    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
+    # Nor fill a field the user never answered: that would invent it. The action of a rule
+    # question, such as adding MVP items to the capabilities, may write beyond its own field.
+    names = type(analysis.extracted_fields).model_fields
+    invented = set()
+    if not any(rule_check(item.question_id, item.field) for item in clicked):
+        invented = {
+            name
+            for name in set(names) - fields
+            if not concrete(getattr(previous.extracted_fields, name, None))
+            and concrete(getattr(analysis.extracted_fields, name, None))
+        }
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied | invented))
+    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in invented]
     if not _settles_conflict(clicked, previous):
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
 

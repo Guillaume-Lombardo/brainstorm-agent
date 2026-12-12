@@ -184,6 +184,12 @@ class StageEditService:
             if not _states_another_value(bound := fact.bound_to(names), texts)
             and (bound.field, statement_key(bound.statement)) not in stale
         ]
+        # A collection the edit only adds to is stated too when no fact on it remains.
+        texts |= {
+            name: format_field_value(new[name])
+            for name in names
+            if name not in texts and old.get(name) != new.get(name) and concrete(new.get(name))
+        }
         stated = {fact.bound_to(names).field for fact in kept}
         after.facts = distinct_facts([
             *follow_collections(kept, before.extracted_fields, after.extracted_fields),
