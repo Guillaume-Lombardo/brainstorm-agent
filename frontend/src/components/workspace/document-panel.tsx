@@ -71,10 +71,12 @@ export function DocumentPanel({
 }) {
   const messages = useMessages();
   const t = messages.document;
-  // Read again once per revision when what was read and pushed misses a version.
-  const [resynced, setResynced] = useState<string | null>(null);
+  // Read again when what was read and pushed misses a version: once for each stored state.
+  const [resync, setResync] = useState<{ base: string; stored?: string; count: number } | null>(
+    null,
+  );
   const base = `${stage}:${revision}`;
-  const key = resynced === base ? `${base}:again` : base;
+  const key = resync?.base === base ? `${base}:${resync.count}` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
@@ -106,11 +108,13 @@ export function DocumentPanel({
   const behind = shown === null || shown.key !== key || readingOlder;
   const missing =
     shown?.key === key &&
-    resynced !== base &&
+    !(resync?.base === base && resync.stored === stored) &&
     (shownVersions.some((version, index) => version.version !== index + 1) ||
       (stored !== undefined && stored !== "" && shownVersions.at(-1)?.markdown !== stored));
   // Adjusted while rendering, as React advises for state derived from props: once per revision.
-  if (missing) setResynced(base);
+  if (missing) {
+    setResync({ base, stored, count: resync?.base === base ? resync.count + 1 : 1 });
+  }
   useEffect(() => {
     onBehind?.(behind);
   }, [onBehind, behind]);

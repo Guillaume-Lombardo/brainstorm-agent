@@ -65,7 +65,8 @@ after `turn.completed`; that reload reads no document either, since the turn pus
 The stream announces only the version its own turn wrote. The stored session then serves as the
 check: when the latest version known on screen has gaps in its numbers, or differs from the stage's
 `latest_markdown` (another tab wrote a version, maybe during a turn that only asked for help), the
-panel reads the documents again, once per revision. A terminal `error`, or a refused request, restores the message in
+panel reads the documents again, once for each stored state it sees. A request refused before it starts (the clicked questions closed in another tab, for instance)
+reloads the stored session and gives back only the clicks whose question is still open. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The

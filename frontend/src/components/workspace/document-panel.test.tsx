@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -107,10 +107,25 @@ describe("DocumentPanel", () => {
     // A turn that only asked for help pushes nothing; another tab wrote a version meanwhile.
     rerender(panel(0, undefined, [], version(2, "Another tab's take.").markdown));
     expect(await screen.findByText("Another tab's take.")).toBeVisible();
-    // One more read for the revision, never a loop.
-    rerender(panel(0, undefined, [], "# Something else\n"));
-    await screen.findByText("Another tab's take.");
+    // One read for that stored state, never a loop.
+    rerender(panel(0, undefined, [], version(2, "Another tab's take.").markdown));
     expect(list).toHaveBeenCalledTimes(2);
+
+    // The other tab writes again, and this tab only asks for help again: one more read.
+    list.mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Another tab's take."),
+      version(3, "Its next take."),
+    ]);
+    rerender(panel(0, undefined, [], version(3, "Its next take.").markdown));
+    expect(await screen.findByText("Its next take.")).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(3);
+
+    // A stored state no read can match is read for once, not in a loop.
+    rerender(panel(0, undefined, [], "# Never written\n"));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(list).toHaveBeenCalledTimes(4);
   });
 
   it("tells while the latest version is not on screen", async () => {

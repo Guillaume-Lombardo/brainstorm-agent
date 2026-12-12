@@ -304,7 +304,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         state = BrainstormSessionState(
             session_id=session_id,
             title=title,
-            transcript=[{"role": "assistant", "content": WELCOME[language]}],
+            transcript=[
+                {"role": "assistant", "content": WELCOME[language], "stage": Stage.STAGE_0_PITCH.value},
+            ],
         )
         self.sessions.create(state, owner_id=self.owner_id)
         welcome_turn = ConversationTurn(

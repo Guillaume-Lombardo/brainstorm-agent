@@ -331,6 +331,38 @@ describe("Workspace layout", () => {
     ]);
   });
 
+  it("shows the stored questions when a click on a question closed elsewhere is refused", async () => {
+    const help = {
+      options: ["Yes", "No", "Suggest answers"],
+      help_options: [{ kind: "suggest" as const, option: "Suggest answers" }],
+    };
+    const closed = questionFixture({ id: "q-1", question: "Who uses it?", ...help });
+    const open = questionFixture({ id: "q-2", question: "Which goal?", options: ["Now", "Later"] });
+    const asking = (...questions: (typeof closed)[]): SessionOverview => ({
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: questions }) },
+    });
+    stored(
+      { session: asking(closed, open), messages: pitchTurns },
+      // Another tab answered the first question meanwhile.
+      { session: asking(open), messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(409, "conflict", "These questions are no longer open.");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(
+      within(options).getByRole("button", { name: "Suggest answers: Who uses it?" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Who uses it\?/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Later" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Waiting answers" })).not.toBeInTheDocument();
+  });
+
   it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
     const shared = { options: ["Yes", "Later"] };
     const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });

@@ -516,13 +516,14 @@ def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | Non
         return None
     given = state.get("help_given", [])
     questions = {question.id: question.question for question in analysis.open_questions}
-    simpler = [
-        questions[item["question_id"]]
-        for item in given
-        if item["kind"] == AnswerKind.SIMPLER and item["question_id"] in questions
-    ]
-    suggested = any(item["kind"] == AnswerKind.SUGGEST for item in given)
-    return help_reply(turn_language(state), simpler, suggested=suggested)
+    return help_reply(
+        turn_language(state),
+        [
+            (AnswerKind(item["kind"]), questions[item["question_id"]])
+            for item in given
+            if item["question_id"] in questions
+        ],
+    )
 
 
 def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode:

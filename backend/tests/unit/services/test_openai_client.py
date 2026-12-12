@@ -159,7 +159,7 @@ def test_analysis_context_replaces_older_messages_by_the_structured_state():
             session_state=BrainstormSessionState(
                 session_id="test",
                 transcript=[
-                    {"role": role, "content": f"{role} message {turn}"}
+                    {"role": role, "content": f"{role} message {turn}", "stage": stage.value}
                     for turn in range(4)
                     for role in ("user", "assistant")
                 ],
@@ -235,7 +235,9 @@ def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
     assert "Stale framing summary" not in prompt
     assert "Later events summary" not in prompt
     # The exchanges of a stale or a later stage do not reach the model either.
-    assert all(words in prompt for words in ("Untagged pitch words", "Pitch words", "Story words"))
+    assert all(words in prompt for words in ("Pitch words", "Story words"))
+    # An exchange saved before exchanges carried their stage may belong to any of them.
+    assert "Untagged pitch words" not in prompt
     assert "Stale framing words" not in prompt
     assert "Later event words" not in prompt
 

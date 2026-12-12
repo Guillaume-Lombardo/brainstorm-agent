@@ -344,9 +344,15 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
     """
     kept = []
     for item, question in assign_help(questions, help_items):
-        question.question = item.question
-        question.options = list(item.options)
-        question.recommended_option = item.recommended_option
+        # Validated again, so the options asking for help among the new ones stay typed as help.
+        helped = question.model_validate({
+            **question.model_dump(),
+            "question": item.question,
+            "options": list(item.options),
+            "recommended_option": item.recommended_option,
+        })
+        question.question, question.options = helped.question, helped.options
+        question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
         kept.append(item.model_copy(update={"question_id": question.id}))
     return kept
 
@@ -446,24 +452,27 @@ NO_HELP_REPLY = {
 }
 
 
-def help_reply(language: Language, simpler: list[str], *, suggested: bool) -> str:
+def help_reply(language: Language, given: list[tuple[AnswerKind, str]]) -> str:
     """Write the reply of a turn that only asked for help, without a model call.
 
     The candidate answers are the options shown under the reply: the reply does not repeat the
-    questions they answer. A simpler wording is the help itself, so the reply gives it.
+    questions they answer. A simpler wording is the help itself, so the reply gives it. Each kind
+    of help is told once, in the order it was first asked for.
 
     Args:
         language (Language): Session language.
-        simpler (list[str]): Questions as reworded this turn, in the order they were asked.
-        suggested (bool): Candidate answers were prepared this turn.
+        given (list[tuple[AnswerKind, str]]): Help given this turn, in the order it was asked:
+            its kind and the question as worded now.
 
     Returns:
         str: Markdown reply, saying so when no help could be prepared.
     """
     parts: list[str] = []
-    if simpler:
-        parts.append("\n".join([SIMPLER_REPLY[language], "", *(f"- **{question}**" for question in simpler)]))
-    if suggested:
-        parts.append(SUGGEST_REPLY[language])
+    for kind in dict.fromkeys(kind for kind, _ in given):
+        if kind is AnswerKind.SIMPLER:
+            reworded = [f"- **{question}**" for item, question in given if item is AnswerKind.SIMPLER]
+            parts.append("\n".join([SIMPLER_REPLY[language], "", *reworded]))
+        elif kind is AnswerKind.SUGGEST:
+            parts.append(SUGGEST_REPLY[language])
     # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
     return "\n\n".join(parts) or NO_HELP_REPLY[language]

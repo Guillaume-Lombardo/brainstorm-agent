@@ -169,7 +169,8 @@ def _held_transcript(
     """Keep the exchanges of the stage being worked on and of the earlier stages that still hold.
 
     An exchange of a stale or a later stage would bring back answers the session no longer holds.
-    Exchanges saved before they carried their stage are kept.
+    An exchange saved before exchanges carried their stage is left out: nothing tells that its stage
+    still holds, and the structured state already carries what it established.
 
     Args:
         transcript (list[dict[str, str]]): Bounded conversation transcript.
@@ -180,7 +181,7 @@ def _held_transcript(
         list[dict[str, str]]: Exchanges that may ground the analysis, in order.
     """
     held = {stage.value, *earlier}
-    return [item for item in transcript if item.get("stage", stage.value) in held]
+    return [item for item in transcript if item.get("stage") in held]
 
 
 def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:

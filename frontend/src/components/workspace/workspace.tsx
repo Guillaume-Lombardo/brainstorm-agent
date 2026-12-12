@@ -259,12 +259,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       }
       dispatch({ type: "turn.failed", error: errorToFailure(error) });
       if (error instanceof ApiError && turnId === null) {
-        // Refused before it started: the backend kept nothing.
-        if ("opening" in input) {
-          // Started from another tab for instance: show that state.
-          await refresh();
-        }
-        keepAnswers();
+        // Refused before it started: the backend kept nothing. An opening may have been started
+        // from another tab, the clicked questions closed there: show the stored state, and give
+        // back only the clicks whose question is still open.
+        const refused =
+          "opening" in input || input.answers.length > 0 ? await refresh() : undefined;
+        keepAnswers(refused);
         return null;
       }
       terminal = "failed";
