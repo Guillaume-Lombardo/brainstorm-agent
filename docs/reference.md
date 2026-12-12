@@ -345,6 +345,9 @@ The OpenAI-compatible facade remains stateful.
 
 The facade processes the latest user message from `messages[]`.
 It does not attempt to reconstruct the full persistent state from client-side chat history alone.
+The assistant content is the reply, then the stage document, then one line per open question that
+offers help (`- <question> | Help: <option>; <option>`): the document leaves the help options out,
+and a chat client shows only this text.
 
 ### Example `chat/completions` request
 

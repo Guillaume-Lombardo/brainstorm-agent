@@ -134,15 +134,13 @@ class MarkdownRenderer:
             str: Rendered Markdown.
         """
         template = self.prompt_loader.markdown_prompt()
-        lines = [
-            "# Structured Summary",
-            "",
-            f"## {stage.label}",
-            "",
-            analysis.summary,
-            "",
+        summary = [
+            *self._part(f"## {stage.label}", [analysis.summary] if analysis.summary.strip() else []),
             # A `##` section, so the questions can be commented in the interface.
             *self._part("## Open Questions and Uncertainties", self._gap_lines(analysis)),
+        ]
+        lines = [
+            *(["# Structured Summary", "", *summary] if summary else []),
             "# Stage Deliverable",
             "",
             f"## {stage.label}",

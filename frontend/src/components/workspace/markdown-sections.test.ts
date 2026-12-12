@@ -168,7 +168,7 @@ describe("translateDocument", () => {
   it("only rewrites template words in their own section", () => {
     const said =
       "### Facts\n\n- toString\n- Wave 2: later | Options: [a, b]\n\nGiven up.  \nEnd.\n\n### Open Questions\n\n- Is `?: ` fine";
-    expect(translateDocument(said, MESSAGES.fr, { hideOptions: true })).toBe(
+    expect(translateDocument(said, MESSAGES.fr, { hideOptionsOf: ["Is `?: ` fine"] })).toBe(
       said.replace("Facts", "Faits").replace("Open Questions", "Questions ouvertes"),
     );
   });
@@ -229,13 +229,12 @@ Alors it is saved`);
     expect(translateDocument(lines, MESSAGES.fr)).toBe(
       "## Questions ouvertes\n\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which price?\u00a0: Sets the margin.",
     );
-    expect(translateDocument(lines, MESSAGES.en, { hideOptions: true })).toBe(
+    const asked = { hideOptionsOf: ["Who buys?", "Which price?"] };
+    expect(translateDocument(lines, MESSAGES.en, asked)).toBe(
       "## Open Questions\n\n- Who buys? (blocking)\n- Which price?: Sets the margin.",
     );
     // The questions panel shows the options: the French mark still reads in French.
-    expect(translateDocument(lines, MESSAGES.fr, { hideOptions: true })).toContain(
-      "- Who buys? (bloquante)\n",
-    );
+    expect(translateDocument(lines, MESSAGES.fr, asked)).toContain("- Who buys? (bloquante)\n");
   });
 
   it("reads the gaps and the questions of one section", () => {
@@ -244,13 +243,18 @@ Alors it is saved`);
     expect(translateDocument(gaps, MESSAGES.fr)).toBe(
       "# Questions ouvertes et incertitudes\n\n- Encore manquant\u00a0: Points clairs\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which goal? (bloquante)",
     );
-    expect(translateDocument(gaps, MESSAGES.en, { hideOptions: true })).toBe(
+    const asked = { hideOptionsOf: ["Who buys?", "Which goal?"] };
+    expect(translateDocument(gaps, MESSAGES.en, asked)).toBe(
       "# Open Questions and Uncertainties\n\n- Still missing: What is clear\n- Who buys? (blocking)\n- Which goal? (blocking)",
     );
+    // An uncertainty may quote what looks like options: only a question line ends with them.
+    const quoted =
+      "## Open Questions and Uncertainties\n\n- Verify whether `id | Options: raw` is accepted.";
+    expect(translateDocument(quoted, MESSAGES.en, asked)).toBe(quoted);
   });
 
   it("leaves the options of the current questions to the questions panel", () => {
-    expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptions: true })).toContain(
+    expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",
     );
   });

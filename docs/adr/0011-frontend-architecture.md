@@ -77,8 +77,9 @@ starts, or a change saved, discards a session read still running, so an older re
 replaces it. The versions pushed stay known while the workspace is open (each one is stored), so
 a failed read keeps them on screen with a notice. A pushed version shows at once, even before
 the history is first read. A session read the panel asked for and the workspace dropped (a
-change answered meanwhile) is asked again. An open comparison belongs to the version it was
-opened on: a newer version shows its own document, never a comparison still loading. Choosing the latest version in the version list follows the
+change answered meanwhile) is asked again. An open comparison belongs to the stage and version it
+was opened on: another stage or a newer version shows its own document, never a comparison still
+loading. Choosing the latest version in the version list follows the
 latest one: a version pushed next replaces it. A request refused before it starts (the clicked questions closed in another tab, for instance)
 reloads the stored session and gives back only the clicks whose question is still open. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.

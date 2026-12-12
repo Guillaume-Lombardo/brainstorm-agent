@@ -159,3 +159,17 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
     assert "- Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
     assert "- Which price?: Sets the margin.\n" in markdown
     assert "- 2026-12-11 21:05: Who uses it? -> Sales" in markdown
+
+
+def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(summary="", assistant_message="Thanks."),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Done.",
+        ),
+    )
+
+    assert "# Structured Summary" not in markdown
+    assert markdown.startswith("# Stage Deliverable")

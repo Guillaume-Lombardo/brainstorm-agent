@@ -171,7 +171,8 @@ const QUESTION_SECTIONS = new Set(["Open Questions", "Open Questions and Uncerta
 export function translateDocument(
   markdown: string,
   messages: Messages,
-  { hideOptions = false } = {},
+  /** Questions whose options the questions panel shows: their lines leave the options out. */
+  { hideOptionsOf = [] as string[] } = {},
 ): string {
   const words = messages.document;
   let section = "";
@@ -193,10 +194,17 @@ export function translateDocument(
       }
       const rules = Object.hasOwn(words.sections, section) ? words.sections[section] : [];
       // The options of the current questions are in the questions panel.
-      const shown =
-        hideOptions && QUESTION_SECTIONS.has(section)
-          ? assessmentText(section, text.replace(/ \| (Options|Recommended): .*$/, ""), messages)
-          : assessmentText(section, text, messages);
+      // Only a question line ends with options: an uncertainty may quote ` | Options: ` itself.
+      const question = QUESTION_SECTIONS.has(section)
+        ? hideOptionsOf.find((asked) => text.startsWith(asked))
+        : undefined;
+      const shown = assessmentText(
+        section,
+        question === undefined
+          ? text
+          : question + text.slice(question.length).replace(/ \| (Options|Recommended): .*$/, ""),
+        messages,
+      );
       const translated = rules.reduce(
         (result, [source, word]) => result.replace(source, word),
         shown,

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import AssistantTurnOutput
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, AssistantTurnOutput, OpenQuestionItem
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade
 
 
@@ -75,3 +75,32 @@ def test_openai_facade_reuses_metadata_session_id() -> None:
     assert result.session_id == "existing-session"
     assert session_service.created_session_ids == []
     assert session_service.processed_messages == [("existing-session", "Continue this brainstorm")]
+
+
+def test_openai_facade_names_the_help_a_question_offers() -> None:
+    session_service = _FakeSessionService()
+    asked = session_service.process_user_message
+    help_only = OpenQuestionItem(
+        question="Who buys it?",
+        options=[SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]],
+    )
+
+    def with_question(*, session_id: str, content: str) -> AssistantTurnOutput:
+        return asked(session_id=session_id, content=content).model_copy(
+            update={"open_questions": [help_only]},
+        )
+
+    session_service.process_user_message = with_question  # ty: ignore[invalid-assignment]
+    facade = OpenAIChatFacade(session_service=session_service, public_model_name="brainstorm-agent")
+
+    result = facade.process_chat_completion(
+        model="brainstorm-agent",
+        messages=[("user", "Pitch")],
+        metadata={},
+    )
+
+    # A chat client shows only this text: the help it may ask for must be in it.
+    assert (
+        f"- Who buys it? | Help: {SUGGEST_OPTION[Language.EN]}; {SIMPLER_OPTION[Language.EN]}"
+        in result.content
+    )

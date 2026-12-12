@@ -47,7 +47,10 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   model answers. Help is never recommended: a question recommending a help option, as older
   versions stored them, loads without a recommendation. The interface offers help one question at
   a time, apart from the answers and quieter than them; one click answers several questions only
-  with a business option.
+  with a business option. The document lists the answers only; the OpenAI-compatible facade,
+  whose clients show only the text, names the help each question offers after the document.
+  The document panel hides the options of a line only when it starts with a question the
+  conversation offers, so an uncertainty quoting ` | Options: ` is shown whole.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with

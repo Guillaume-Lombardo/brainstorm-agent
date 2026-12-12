@@ -136,27 +136,33 @@ def render_benchmark(benchmarks: list[Benchmark]) -> str:
     if not benchmarks:
         return ""
     benchmark = benchmarks[-1]
-    lines = ["\n\n## Benchmark", f"\nVersion: {benchmark.version}", "\n### Facts (sourced snippets)"]
+    facts: list[str] = []
     for product in benchmark.synthesis.products:
-        lines.append(
+        facts.append(
             f"- [{escape_markdown(product.name)}](<{product.url}>): {escape_markdown(product.summary)}",
         )
-        lines.extend(f"  - Evidence: {url}" for url in product.evidence_urls)
-        lines.extend(f"  - {escape_markdown(feature)}" for feature in product.key_features)
+        facts.extend(f"  - Evidence: {url}" for url in product.evidence_urls)
+        facts.extend(f"  - {escape_markdown(feature)}" for feature in product.key_features)
         if product.pricing:
-            lines.append(f"  - Pricing (as reported): {escape_markdown(product.pricing)}")
-    lines.append("\n### Assumptions (to confirm)")
-    lines.extend(f"- {escape_markdown(text)}" for text in benchmark.synthesis.assumptions)
-    lines.extend(
+            facts.append(f"  - Pricing (as reported): {escape_markdown(product.pricing)}")
+    assumptions = [f"- {escape_markdown(text)}" for text in benchmark.synthesis.assumptions] + [
         f"- {escape_markdown(item.feature)}: {item.recommendation.value} — {escape_markdown(item.justification)}"
         for item in benchmark.synthesis.features
-    )
-    lines.append("\n### Decisions (owner selected)")
-    lines.extend(
+    ]
+    decisions = [
         f"- {escape_markdown(item.feature)}"
         for item in benchmark.synthesis.features
         if item.id in benchmark.selected_ids
-    )
-    lines.append("\n### Open questions")
-    lines.extend(f"- {escape_markdown(text)}" for text in benchmark.synthesis.open_questions)
+    ]
+    questions = [f"- {escape_markdown(text)}" for text in benchmark.synthesis.open_questions]
+    lines = ["\n\n## Benchmark", f"\nVersion: {benchmark.version}"]
+    # A part with nothing in it is left out, as in the rest of the document.
+    for heading, part in (
+        ("Facts (sourced snippets)", facts),
+        ("Assumptions (to confirm)", assumptions),
+        ("Decisions (owner selected)", decisions),
+        ("Open questions", questions),
+    ):
+        if part:
+            lines.extend([f"\n### {heading}", *part])
     return "\n".join(lines) + "\n"

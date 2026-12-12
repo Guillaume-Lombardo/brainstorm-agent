@@ -33,7 +33,7 @@ function panel(
       revision={revision}
       pushed={pushed}
       stored={stored}
-      asked
+      asked={[]}
       comments={[]}
       readOnly={false}
       onComment={vi.fn(async () => true)}
@@ -223,7 +223,7 @@ describe("DocumentPanel", () => {
         stage={stage}
         revision={0}
         stored={1}
-        asked
+        asked={[]}
         comments={[]}
         readOnly={false}
         onComment={vi.fn(async () => true)}
@@ -268,6 +268,37 @@ describe("DocumentPanel", () => {
     );
   });
 
+  it("shows another stage's document, not a comparison opened on the first", async () => {
+    vi.spyOn(api, "listDocuments").mockImplementation(async (_session, stage) =>
+      [version(1, `First ${stage}.`), version(2, `Second ${stage}.`)].map((item) => ({
+        ...item,
+        stage,
+      })),
+    );
+    vi.spyOn(api, "documentDiff").mockImplementation(() => new Promise(() => {}));
+    const staged = (stage: StepDocument["stage"]) => (
+      <DocumentPanel
+        sessionId={SESSION}
+        stage={stage}
+        revision={0}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+      />
+    );
+    const { rerender } = render(staged("stage_0_pitch"));
+    await screen.findByText("Second stage_0_pitch.");
+    await userEvent.click(screen.getByRole("button", { name: "Compare with v1" }));
+
+    rerender(staged("stage_1_problem_framing"));
+    expect(await screen.findByText("Second stage_1_problem_framing.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Compare with v1" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
   it("shows a pushed version before the history is first read", async () => {
     vi.spyOn(api, "listDocuments").mockImplementation(() => new Promise(() => {}));
     const { rerender } = render(panel(0));
@@ -289,7 +320,7 @@ describe("DocumentPanel", () => {
         stage="stage_0_pitch"
         revision={0}
         stored={1}
-        asked
+        asked={[]}
         comments={[]}
         readOnly={false}
         onComment={vi.fn(async () => true)}

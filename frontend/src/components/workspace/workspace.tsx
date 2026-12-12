@@ -617,7 +617,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     ? undefined
                     : (session.document_versions[stage] ?? 0)
                 }
-                asked={stage === session.current_stage}
+                asked={
+                  stage === session.current_stage
+                    ? (session.open_questions ?? []).map((question) => question.question)
+                    : []
+                }
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
                 onComment={(section, body) =>

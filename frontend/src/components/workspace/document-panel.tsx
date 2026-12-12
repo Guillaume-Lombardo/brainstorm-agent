@@ -64,7 +64,8 @@ export function DocumentPanel({
    */
   stored?: number;
   /** The conversation offers the answer options of this stage's questions. */
-  asked: boolean;
+  /** Questions of this stage the conversation offers the answer options of. */
+  asked: string[];
   comments: SectionComment[];
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
@@ -86,8 +87,11 @@ export function DocumentPanel({
   const key = resync?.base === base ? `${base}:${resync.count}` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
-  /** Version whose comparison is open: a newer version shows its own document, not a diff. */
-  const [diffOf, setDiffOf] = useState<number | null>(null);
+  /**
+   * Stage and version whose comparison is open: another stage or a newer version shows its own
+   * document, not a diff.
+   */
+  const [diffOf, setDiffOf] = useState<{ stage: Stage; version: number } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -183,7 +187,7 @@ export function DocumentPanel({
       ? (versions.find((version) => version.version === selection.version) ?? latest)
       : latest;
   const previous = versions.find((version) => version.version === selectedVersion.version - 1);
-  const showDiff = diffOf === selectedVersion.version;
+  const showDiff = diffOf?.stage === stage && diffOf.version === selectedVersion.version;
   const { body, record } = readableDocument(selectedVersion.markdown);
   const sections = splitSections(body);
   const headings = new Set(sections.map((section) => section.heading));
@@ -226,7 +230,7 @@ export function DocumentPanel({
             size="sm"
             variant="outline"
             aria-pressed={showDiff}
-            onClick={() => setDiffOf(showDiff ? null : selectedVersion.version)}
+            onClick={() => setDiffOf(showDiff ? null : { stage, version: selectedVersion.version })}
           >
             {t.compare(previous.version)}
           </Button>
@@ -255,7 +259,7 @@ export function DocumentPanel({
               comments={comments.filter(
                 (comment) => comment.stage === stage && comment.section === section.heading,
               )}
-              hideOptions={asked && selectedVersion === latest}
+              hideOptionsOf={selectedVersion === latest ? asked : []}
               readOnly={readOnly}
               onComment={onComment}
             />
@@ -299,14 +303,14 @@ function DocumentSection({
   heading,
   markdown,
   comments,
-  hideOptions,
+  hideOptionsOf,
   readOnly,
   onComment,
 }: {
   heading: string | null;
   markdown: string;
   /** The conversation shows the options of these questions. */
-  hideOptions: boolean;
+  hideOptionsOf: string[];
   comments: SectionComment[];
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
@@ -334,7 +338,7 @@ function DocumentSection({
           <MessageSquarePlusIcon />
         </Button>
       ) : null}
-      <Markdown>{translateDocument(text, messages, { hideOptions })}</Markdown>
+      <Markdown>{translateDocument(text, messages, { hideOptionsOf })}</Markdown>
       {comments.length > 0 || draft !== null ? (
         <div className="my-2 flex flex-col gap-2">
           {comments.map((comment, index) => (
