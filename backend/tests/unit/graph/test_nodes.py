@@ -234,6 +234,24 @@ def test_a_fact_on_a_field_the_stage_does_not_have_names_no_field():
     ]
 
 
+def test_a_fact_repeated_as_it_was_keeps_the_other_facts_of_its_field():
+    """Repeating one stored fact of an unchanged field states nothing new: its other facts stay."""
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Ops", "Sales"]),
+        facts=[
+            FactItem(id="ops", statement="Ops plan the work", field="users_actors"),
+            FactItem(id="sales", statement="Sales follow up", field="users_actors"),
+        ],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Ops", "Sales"], constraints=["Budget"]),
+        FactItem(id="ops", statement="Ops plan the work", field="users_actors"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops", "sales"]
+
+
 def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():
     previous = _framing(five_w_one_h="Who and why")
     patch = AssistantAnalysis(
