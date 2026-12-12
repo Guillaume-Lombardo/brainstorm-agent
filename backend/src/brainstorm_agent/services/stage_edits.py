@@ -155,7 +155,11 @@ class StageEditService:
         after.partial_fields = {
             key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }
-        after.open_questions = [q for q in after.open_questions if q.field not in filled]
+        # A question reworded on request may know its field only through its help.
+        helped = {item.question_id: item.field for item in after.question_help}
+        after.open_questions = [
+            q for q in after.open_questions if q.field not in filled and helped.get(q.id) not in filled
+        ]
         after.uncertainties = [
             note
             for note in after.uncertainties

@@ -771,4 +771,7 @@ def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> 
             return False
     elif rule != gate_rule(gate_id("contradictions")):
         return False
+    if any(answer.option in options[2:] for options in wording.options.values()):
+        # Putting the choice off is no choice, whichever list offered it.
+        return False
     return suggested or any(answer.option in options[:2] for options in wording.options.values())

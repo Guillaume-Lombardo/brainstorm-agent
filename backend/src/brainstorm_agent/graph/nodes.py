@@ -382,6 +382,10 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
     reasons = {item.field: item.reason for item in merged.partial_fields}
     for name in proposed_fields(previous.partial_fields) - set(merged.confirmed_fields) - replaced:
         reasons[name] = previous.partial_fields[name]
+    for name in replaced:
+        # Choosing a text, even the proposed one, is settling it.
+        if reasons.get(name) in PROPOSED_REASON.values():
+            del reasons[name]
     merged.partial_fields = [PartialField(field=key, reason=value) for key, value in reasons.items()]
 
 

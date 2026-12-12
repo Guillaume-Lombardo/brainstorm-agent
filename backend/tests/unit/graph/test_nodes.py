@@ -1951,6 +1951,35 @@ def test_a_suggested_answer_naming_one_of_the_conflicting_statements_settles_the
     assert analysis.contradictions == []
 
 
+def test_putting_the_conflict_off_among_suggested_answers_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "Both, depending on the context: I will explain"
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
+    what = OpenQuestionItem(id="q-p", question="Which problem should we keep?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Leads wait.", "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait.")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
 def test_a_suggested_answer_the_model_writes_without_its_final_period_still_replaces_the_proposal():
     what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
     previous = StageState(

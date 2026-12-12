@@ -215,7 +215,7 @@ def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
     ) in markdown
 
 
-def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification() -> None:
+def test_only_an_answer_a_fact_states_whole_is_not_listed_again_as_a_clarification() -> None:
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
@@ -242,7 +242,7 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
                     answer="Leads wait days; quotes get lost",
                     field="problem_statement",
                 ),
-                # One item of a list field is stated by the fact on the whole list, as stored.
+                # A fact on a whole list states none of its items alone: which one first, say.
                 Clarification(
                     question_id="r",
                     question="Who uses it?",
@@ -283,6 +283,8 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
 
     assert (
         "### Clarifications\n\n"
+        "- Q: Who uses it? / A: Ops; after legal review\n"
+        "- Q: Who else uses it? / A: Sales\n"
         "- Q: Who first? / Who pays? / A: Ops\n"
         "- Q: Since when? / A: Quotes get lost\n"
         "- Q: Keep a history? / A: Yes\n"

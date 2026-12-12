@@ -1,7 +1,7 @@
 """Fields an edit writes by hand are answered as a turn would answer them."""
 
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import FactItem, OpenQuestionItem, StageState
+from brainstorm_agent.core.models import FactItem, OpenQuestionItem, QuestionHelp, StageState
 from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, ProblemFields
 from brainstorm_agent.services.stage_edits import StageEditService
 
@@ -52,6 +52,23 @@ def test_a_fact_the_stage_held_while_the_field_had_no_value_gives_way() -> None:
     after = _settled(_stage(["TBD"], pending), _stage(["Ops"], pending))
 
     assert [(fact.field, fact.statement) for fact in after.facts] == [("users_actors", "users_actors: Ops")]
+
+
+def test_a_question_whose_field_only_its_help_knows_is_answered_by_the_edit() -> None:
+    reworded = OpenQuestionItem(id="q-2", question="Who works with it?")
+    help_given = QuestionHelp(
+        question_id="q-2",
+        asked="Who uses it?",
+        question="Who works with it?",
+        options=[],
+        field="users_actors",
+    )
+    before = _stage(None)
+    before.open_questions, before.question_help = [reworded], [help_given]
+    after = _stage(["Ops"])
+    after.open_questions, after.question_help = [reworded], [help_given]
+
+    assert _settled(before, after).open_questions == []
 
 
 def test_a_fact_sent_unbound_with_the_value_written_is_not_repeated() -> None:
