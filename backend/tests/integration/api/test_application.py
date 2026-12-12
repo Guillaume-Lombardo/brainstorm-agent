@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response  # noqa: TC002
+from pytest_mock import MockerFixture  # noqa: TC002
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
@@ -589,6 +590,26 @@ def test_a_turn_that_only_asks_for_help_leaves_the_comments_for_the_next_analysi
     client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
     assert not client.get(base).json()["comments"][0]["consumed"]
     client.post(base + "/messages", json={"content": "Les équipes de vente"})
+    assert client.get(base).json()["comments"][0]["consumed"]
+
+
+def test_a_click_turn_hands_the_comments_it_consumes_to_the_analysis(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Check adoption"})
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
+    helped = next(item for item in _open_questions(client, sid) if item["id"] == first["id"])
+    graph = mocker.spy(SessionService, "_invoke_graph")
+
+    client.post(base + "/messages", json={"answers": [_answer(helped, "Réponse proposée 1")]})
+
+    assert graph.call_args.args[1]["comment_text"] == "Check adoption"
     assert client.get(base).json()["comments"][0]["consumed"]
 
 

@@ -28,7 +28,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
-from brainstorm_agent.graph.nodes import apply_stage_rules
+from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections
 from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
 if TYPE_CHECKING:
@@ -167,31 +167,26 @@ class StageEditService:
             for note in after.uncertainties
             if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
         ]
-        written = changed_fields(before.extracted_fields, after.extracted_fields) | filled
         # The text of each field the edit wrote; None for one left without a usable value.
-        texts = {name: format_field_value(new[name]) if concrete(new.get(name)) else None for name in written}
-        # A collection an edit only added to keeps the facts on its items; the one stating its
-        # whole former value is outdated and follows it.
-        added = {name for name in names if old.get(name) != new.get(name)} - written
-        texts |= {name: format_field_value(new[name]) for name in added}
+        texts = {
+            name: format_field_value(new[name]) if concrete(new.get(name)) else None
+            for name in changed_fields(before.extracted_fields, after.extracted_fields) | filled
+        }
         # What the stage said of a field while it had no value no longer holds once it has one.
         stale = {
             (fact.bound_to(names).field, statement_key(fact.statement))
             for fact in before.facts
             if fact.bound_to(names).field in filled
-        } | {(name, statement_key(f"{name}: {format_field_value(old[name])}")) for name in added}
+        }
         kept = [
             fact
             for fact in after.facts
-            if not _states_another_value(
-                bound := fact.bound_to(names),
-                {name: texts[name] for name in written},
-            )
+            if not _states_another_value(bound := fact.bound_to(names), texts)
             and (bound.field, statement_key(bound.statement)) not in stale
         ]
         stated = {fact.bound_to(names).field for fact in kept}
         after.facts = distinct_facts([
-            *kept,
+            *follow_collections(kept, before.extracted_fields, after.extracted_fields),
             *(
                 FactItem(statement=f"{name}: {text}", field=name)
                 for name in sorted(texts)

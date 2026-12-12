@@ -578,6 +578,7 @@ class SessionService:
                     "user_message": self._turn_context(state, turn.model_input, comments),
                     "user_text": turn.shown,
                     "typed_text": turn.typed,
+                    "comment_text": "\n".join(item.body for item in comments),
                     "answers": [item.model_dump(mode="json") for item in turn.answers],
                     "opening": content is None,
                     "on_delta": on_delta,

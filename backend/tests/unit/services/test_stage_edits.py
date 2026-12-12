@@ -89,6 +89,18 @@ def test_the_fact_on_a_whole_collection_follows_an_item_added_by_hand() -> None:
     assert "statement: Launch" in fact.statement
 
 
+def test_an_empty_collection_states_nothing() -> None:
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    emptied = _settled(
+        StageState(stage=backlog),
+        StageState(stage=backlog, extracted_fields=BacklogFields(mvp_user_stories=[])),
+    )
+    cleared = _settled(emptied, StageState(stage=backlog))
+
+    assert emptied.facts == []
+    assert cleared.facts == []
+
+
 def test_a_fact_sent_unbound_with_the_value_written_is_not_repeated() -> None:
     sent = [FactItem(statement="users_actors: Ops", field=None)]
 

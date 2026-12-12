@@ -146,11 +146,12 @@ def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
         state (TurnGraphState): Current graph state.
 
     Returns:
-        list[ChosenAnswer] | None: The chosen options when the turn is clicks only, else None.
+        list[ChosenAnswer] | None: The chosen options when the turn is clicks only, with nothing
+            typed and no section comment for the analysis to read, else None.
     """
     answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
     values = [item for item in answers if item.kind is AnswerKind.VALUE]
-    return values if values and not _typed(state) else None
+    return values if values and not _typed(state) and not state.get("comment_text") else None
 
 
 def _settles_conflict(clicked: list[ChosenAnswer], previous: StageState) -> bool:
@@ -163,8 +164,16 @@ def _settles_conflict(clicked: list[ChosenAnswer], previous: StageState) -> bool
     Returns:
         bool: True when a clicked option settles the conflict.
     """
+    statements = [statement_key(item) for item in previous.contradictions]
     return any(
-        settles_contradictions(item, suggested=is_suggested(item, previous.question_help)) for item in clicked
+        settles_contradictions(
+            item,
+            # A suggested answer settles it only by naming one of the conflicting statements: one
+            # putting the choice off, however worded, names none.
+            suggested=is_suggested(item, previous.question_help)
+            and any(statement_key(item.option) in text for text in statements),
+        )
+        for item in clicked
     )
 
 
@@ -214,6 +223,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         current_stage_state = session_state.stage_states.get(stage.value)
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
         typed = _typed(state)
+        # What the analysis read beside the clicks: typed text, else the owner's section comments.
+        said = typed or state.get("comment_text", "")
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
         if current_stage_state and _only_help(state):
             # Only help was asked for: nothing the user said can change the stage, so the patch
@@ -280,10 +291,10 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                     if q.id in values
                     # A click on the same field may be what the model extracted: the text answers.
                     else (None if q.field in clicked_fields else field_answer(analysed, stored, q.field))
-                    or typed,
+                    or said,
                 )
                 for q in current_stage_state.open_questions
-                if q.id in analysis.resolved_question_ids and (q.id in values or typed)
+                if q.id in analysis.resolved_question_ids and (q.id in values or said)
             ]
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
@@ -947,4 +958,37 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
+    patch.facts = follow_collections(patch.facts, previous.extracted_fields, patch.extracted_fields)
     return drop_repeated_statements(patch, updated, settled)
+
+
+def follow_collections(facts: list[FactItem], before: StageFields, after: StageFields) -> list[FactItem]:
+    """Bring the facts stating a whole merged collection up to its new value.
+
+    Items added to a collection keep the facts on the others, but the fact in the
+    `<field>: <value>` form stating its whole former value is outdated: it now states the new
+    value, or goes when the collection has none.
+
+    Args:
+        facts (list[FactItem]): Current facts.
+        before (StageFields): Fields before the change.
+        after (StageFields): Fields after the change.
+
+    Returns:
+        list[FactItem]: Facts, each whole-collection one stating the current value.
+    """
+    old = before.model_dump(mode="json")
+    new = after.model_dump(mode="json")
+    outdated = {
+        statement_key(f"{name}: {format_field_value(old[name])}"): name
+        for name in MERGED_COLLECTIONS
+        if concrete(old.get(name)) and old.get(name) != new.get(name)
+    }
+    result: list[FactItem] = []
+    for fact in facts:
+        name = outdated.get(statement_key(fact.statement))
+        if name is None:
+            result.append(fact)
+        elif concrete(new.get(name)):
+            result.append(fact.model_copy(update={"statement": f"{name}: {format_field_value(new[name])}"}))
+    return result

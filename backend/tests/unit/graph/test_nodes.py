@@ -54,6 +54,7 @@ from brainstorm_agent.graph.nodes import (
 from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
+from brainstorm_agent.services.markdown import format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
@@ -907,13 +908,14 @@ PROPOSED = PROPOSED_REASON[Language.FR]
 TODAY = "Nous voulons réduire le temps de qualification des prospects."
 
 
-def _extract(
+def _extract(  # noqa: PLR0913 - one argument per turn input
     patch: AssistantAnalysis,
     *,
     previous: StageState | None = None,
     user_text: str = "",
     opening: bool = False,
     answers: list[ChosenAnswer] | None = None,
+    comment: str = "",
 ) -> AssistantAnalysis:
     """Run the extract node on a scripted provider answer.
 
@@ -923,6 +925,7 @@ def _extract(
         user_text (str): What the user typed.
         opening (bool): Whether the assistant opens the stage.
         answers (list[ChosenAnswer] | None): Options the user chose.
+        comment (str): Section comments the analysis reads this turn.
 
     Returns:
         AssistantAnalysis: Merged analysis.
@@ -947,6 +950,7 @@ def _extract(
             "user_text": user_text,
             "typed_text": user_text,
             "answers": [item.model_dump(mode="json") for item in answers or []],
+            "comment_text": comment,
             "opening": opening,
         })
 
@@ -1996,6 +2000,60 @@ def test_a_suggested_answer_for_another_field_never_settles_a_proposed_text():
         answers=[_chosen(confirm, "I would rather check"), _chosen(who, "Manual validation")],
     )
     assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_naming_no_conflicting_statement_leaves_the_conflict():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "Les deux, selon le contexte: je précise."
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+        comment="Legal validates every request.",
+    )
+    assert analysis.open_questions == []
+    assert ("q-2", "Legal validates every request.") in {
+        (item.question_id, item.answer) for item in analysis.clarifications
+    }
+
+
+def test_the_fact_on_a_whole_collection_follows_an_item_a_turn_adds():
+    plan = {**RISK, "id": "risk-1"}
+    launch = {**RISK, "id": "risk-2", "description": "Outage"}
+    summary = f"risks_by_category: {format_field_value([plan])}"
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        extracted_fields=RiskFields.model_validate({"risks_by_category": [plan]}),
+        facts=[FactItem(statement=summary, field="risks_by_category")],
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields.model_validate({"risks_by_category": [launch]}),
+        ),
+    )
+    assert [fact.statement for fact in merged.facts] == [
+        f"risks_by_category: {format_field_value([plan, launch])}",
+    ]
 
 
 def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
