@@ -288,6 +288,17 @@ Alors it is saved`);
     );
   });
 
+  it("hides the options of a shown question asked on several lines", () => {
+    // The document writes each question on one line.
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Who reviews leads? On weekends? | Options: Support; Sales";
+    expect(
+      translateDocument(gaps, MESSAGES.en, {
+        hideOptionsOf: ["Who reviews leads?\n  On weekends?"],
+      }),
+    ).toBe("## Open Questions and Uncertainties\n\n* Who reviews leads? On weekends?");
+  });
+
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",

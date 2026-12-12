@@ -735,6 +735,16 @@ def test_a_new_decision_repeating_another_is_dropped_even_with_the_id_of_a_fact(
     assert [item.id for item in merged.decisions] == ["d-1"]
 
 
+def test_a_fact_listed_twice_under_its_id_is_kept_once():
+    patch = AssistantAnalysis(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        summary="",
+        assistant_message="",
+        facts=[FactItem(id="f-1", statement="Leads come by email")] * 2,
+    )
+    assert [item.id for item in merge_analysis(previous=None, patch=patch).facts] == ["f-1"]
+
+
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])

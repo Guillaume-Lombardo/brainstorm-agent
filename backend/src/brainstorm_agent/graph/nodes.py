@@ -633,6 +633,8 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
 ) -> list[T]:
     kept: dict[str, T] = {}
     dropped: set[str] = set()
+    # One item per id first: an item listed twice is not a repeat of another one.
+    items = list({item.id: item for item in items}.values())
     for item in items:
         key = _statement_key(item.statement)
         first = kept.get(key)

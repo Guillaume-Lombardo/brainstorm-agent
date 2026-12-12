@@ -91,6 +91,15 @@ export function readableDocument(markdown: string): { body: string; record: stri
 /** What may follow the question on its line: its mark, its reason or its options. */
 const QUESTION_END = /^(?:$| \(blocking\)|: | \| )/;
 
+/** A question as the document writes it: its lines joined with spaces. */
+function oneLine(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** Parts whose only content says they are empty. */
 const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
 
@@ -219,9 +228,9 @@ export function translateDocument(
           : [];
       // The options of the current questions are in the questions panel.
       const question = questionLine
-        ? hideOptionsOf.find(
-            (asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)),
-          )
+        ? hideOptionsOf
+            .map(oneLine)
+            .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
       const shown = assessmentText(
         section,
