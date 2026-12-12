@@ -113,6 +113,18 @@ class ConflictError(PackageError):
             reason=ConflictReason.QUESTIONS_CLOSED,
         )
 
+    @classmethod
+    def selection_changed(cls) -> ConflictError:
+        """Build a conflict error for a benchmark selection another tab saved meanwhile.
+
+        Returns:
+            ConflictError: Conflict telling the client to read the saved selection again.
+        """
+        return cls(
+            message="Another tab saved a different selection meanwhile. Check it before saving yours.",
+            reason=ConflictReason.SELECTION_CHANGED,
+        )
+
     def __str__(self) -> str:
         """Return error message payload."""
         return self.message

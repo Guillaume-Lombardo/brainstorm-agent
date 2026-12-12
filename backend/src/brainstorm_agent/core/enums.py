@@ -155,6 +155,7 @@ class ConflictReason(StrEnum):
     REVIEW_PENDING = "review_pending"
     STAGE_CHANGED = "stage_changed"
     QUESTIONS_CLOSED = "questions_closed"
+    SELECTION_CHANGED = "selection_changed"
 
     @classmethod
     def from_string(cls, value: str) -> ConflictReason:

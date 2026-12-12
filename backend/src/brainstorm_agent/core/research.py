@@ -80,6 +80,8 @@ class FeatureSelection(BaseModel):
     """Replacement selection for a specific benchmark version."""
 
     selected_ids: list[str] = Field(max_length=40)
+    # Selection the client read before changing it: a different stored one was saved meanwhile.
+    read_ids: list[str] | None = Field(default=None, max_length=40)
 
 
 def validate_evidence(synthesis: ResearchSynthesis, results: list[SearchResult]) -> ResearchSynthesis:

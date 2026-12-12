@@ -501,7 +501,8 @@
           "session_archived",
           "review_pending",
           "stage_changed",
-          "questions_closed"
+          "questions_closed",
+          "selection_changed"
         ],
         "title": "ConflictReason",
         "type": "string"
@@ -1181,6 +1182,21 @@
       "FeatureSelection": {
         "description": "Replacement selection for a specific benchmark version.",
         "properties": {
+          "read_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 40,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Ids"
+          },
           "selected_ids": {
             "items": {
               "type": "string"

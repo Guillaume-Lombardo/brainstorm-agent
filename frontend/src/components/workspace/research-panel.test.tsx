@@ -80,7 +80,11 @@ it("keeps the benchmark readable once the selected features are validated", asyn
   expect(screen.getByText("Spliit: No account needed.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
   expect(await screen.findByText(/1 feature kept/)).toBeVisible();
-  expect(api.selectFeatures).toHaveBeenCalledWith("one", "b1", { selected_ids: ["f1"] });
+  // The selection the tab read goes along: another tab's save is then not overwritten.
+  expect(api.selectFeatures).toHaveBeenCalledWith("one", "b1", {
+    selected_ids: ["f1"],
+    read_ids: [],
+  });
   expect(changed).toHaveBeenCalledOnce();
   // The tab has room for it: the benchmark stays open, with the kept feature checked.
   expect(screen.getByRole("checkbox")).toBeChecked();
@@ -143,6 +147,68 @@ it("tells a research stopped because the session changed, and reads the session 
   expect(alert).toHaveTextContent("Session archived");
   expect(alert).not.toHaveTextContent("The research failed");
   expect(changed).toHaveBeenCalledOnce();
+});
+
+/** The benchmark with a second proposed feature. */
+const twoFeatures = (selected_ids: string[]): Benchmark => {
+  const base = benchmark(selected_ids);
+  const [first] = base.synthesis.features;
+  return {
+    ...base,
+    synthesis: {
+      ...base.synthesis,
+      features: [first, { ...first, id: "f2", feature: "Offline mode" }],
+    },
+  };
+};
+
+it("says a selection is being saved, not searched", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [benchmark([])] });
+  let resolve: (value: Benchmark) => void = () => undefined;
+  vi.mocked(api.selectFeatures).mockReturnValue(
+    new Promise<Benchmark>((done) => {
+      resolve = done;
+    }),
+  );
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn()} />);
+  await userEvent.click(await screen.findByRole("checkbox"));
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+  expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+  resolve(benchmark(["f1"]));
+  await vi.waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+});
+
+it("shows the selection another tab saved and keeps the user's picks to save over it", async () => {
+  vi.mocked(api.getResearch)
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [twoFeatures([])] })
+    .mockResolvedValue({ enabled: true, benchmarks: [twoFeatures(["f2"])] });
+  vi.mocked(api.selectFeatures)
+    .mockRejectedValueOnce(
+      new ApiError(
+        409,
+        "selection_changed",
+        "Another tab saved a different selection meanwhile. Check it before saving yours.",
+      ),
+    )
+    .mockResolvedValueOnce(twoFeatures(["f1"]));
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  const [first, second] = await screen.findAllByRole("checkbox");
+  await userEvent.click(first);
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The selection changed");
+  // The saved selection is told; the picks of this tab stay, ready to be saved over it.
+  expect(await screen.findByText(/1 feature kept/)).toBeVisible();
+  expect(first).toBeChecked();
+  expect(second).not.toBeChecked();
+  const keep = screen.getByRole("button", { name: "Keep selected features" });
+  expect(keep).toBeEnabled();
+  await userEvent.click(keep);
+  expect(api.selectFeatures).toHaveBeenLastCalledWith("one", "b1", {
+    selected_ids: ["f1"],
+    read_ids: ["f2"],
+  });
 });
 
 it("tells why a research could not start", async () => {

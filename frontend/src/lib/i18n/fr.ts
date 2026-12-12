@@ -301,6 +301,7 @@ export const fr: Messages = {
     region: "Benchmark",
     run: "Rechercher des produits similaires",
     running: "Recherche en cours…",
+    saving: "Enregistrement…",
     unreadable: "Impossible de lire le benchmark.",
     unavailable: "Recherche indisponible.",
     failed: "La recherche a échoué. Réessayez.",
@@ -368,6 +369,7 @@ export const fr: Messages = {
     reviewPendingHint: "Validez l'étape ou faites-la corriger avant d'écrire.",
     session_archived: "Session archivée",
     stage_changed: "L'étape a changé",
+    selection_changed: "La sélection a changé",
     rate_limited: "Trop de requêtes",
     rateLimitedHint: "Réessayez dans un instant.",
     retryIn: (seconds) => `Réessayez dans ${seconds} s.`,
@@ -395,6 +397,8 @@ export const fr: Messages = {
     "Reopen the stage before editing it.": "Rouvrez l'étape avant de la modifier.",
     "The session moved to another stage meanwhile. Read it again before sending.":
       "La session est passée à une autre étape entre-temps. Relisez-la avant d'envoyer.",
+    "Another tab saved a different selection meanwhile. Check it before saving yours.":
+      "Un autre onglet a enregistré une autre sélection entre-temps. Vérifiez-la avant d'enregistrer la vôtre.",
     "This session is archived. Unarchive it before changing it.":
       "Cette session est archivée. Désarchivez-la avant de la modifier.",
     "Edit does not match the stage contract.": "Cette valeur ne convient pas à ce champ.",
