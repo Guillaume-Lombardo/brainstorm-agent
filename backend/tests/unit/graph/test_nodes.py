@@ -8,7 +8,7 @@ import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 from sqlalchemy import String
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
+from brainstorm_agent.core.answers import NO_HELP_REPLY, AnswerKind, ChosenAnswer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -156,7 +156,7 @@ def test_failed_gate_asks_readable_questions_in_the_session_language(message: st
     assert gate
     assert any(q.question.startswith(expected) for q in gate)
     assert not any("Please clarify" in q.question or "Required field" in q.question for q in gate)
-    assert all(2 <= len(q.options) <= 4 and q.recommended_option in q.options for q in gate)
+    assert all(2 <= len(q.options) <= 4 and q.help_options and q.recommended_option is None for q in gate)
     assert all(q.why_it_matters and q.field for q in gate)
 
 
@@ -702,6 +702,65 @@ def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
     assert (analysis.contradictions, analysis.uncertainties) == (["Sales or support?"], ["Budget"])
 
 
+def test_a_turn_that_only_asks_for_help_keeps_decisions_worded_alike():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    # Two decisions an edit saved with one wording and their own rationale.
+    decisions = [
+        DecisionItem(id="d-1", statement="Web first", rationale="Users are on desktop"),
+        DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who], decisions=decisions)
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, SIMPLER_OPTION[Language.EN])],
+    )
+    assert analysis.decisions == decisions
+
+
+def test_a_new_decision_repeating_another_is_dropped_even_with_the_id_of_a_fact():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        facts=[FactItem(id="fact-1", statement="Leads come by email")],
+        decisions=[DecisionItem(id="d-1", statement="Use email")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # Ids are per collection: this decision is new, whatever the facts hold.
+        decisions=[DecisionItem(id="fact-1", statement="Use email.")],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in merged.decisions] == ["d-1"]
+
+
+def test_a_fact_listed_twice_under_its_id_is_kept_once():
+    patch = AssistantAnalysis(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        summary="",
+        assistant_message="",
+        facts=[FactItem(id="f-1", statement="Leads come by email")] * 2,
+    )
+    assert [item.id for item in merge_analysis(previous=None, patch=patch).facts] == ["f-1"]
+
+
+def test_an_item_returned_twice_unchanged_last_does_not_drop_one_worded_alike():
+    decisions = [
+        DecisionItem(id="d-1", statement="Web first", rationale="Users are on desktop"),
+        DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, decisions=decisions)
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # Listed twice, the decision ends as stored: the turn did not change it.
+        decisions=[decisions[0].model_copy(update={"rationale": "Changed"}), decisions[0]],
+    )
+    assert merge_analysis(previous=previous, patch=patch).decisions == decisions
+
+
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
@@ -1128,3 +1187,102 @@ def test_help_on_a_gate_question_saved_by_an_older_version_is_given():
     rebuilt = legacy.model_copy(update={"id": gate_id("field:users_actors")})
     update = _help([rebuilt], [_chosen(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
     assert [item.question for item in _questions(update)] == ["Simply put: Who uses it?"]
+
+
+def test_help_on_several_questions_keeps_the_order_they_were_asked_in():
+    first = OpenQuestionItem(id="gate:1", question="Who uses it?", options=["Sales", "Support"])
+    second = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads", "Margin"])
+    update = _help(
+        [first, second],
+        [_chosen(first, SIMPLER_OPTION[Language.EN]), _chosen(second, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
+    assert [item["asked"] for item in update["question_help"]] == ["Who uses it?", "Which goal?"]
+    assert update["help_given"] == [
+        {"question_id": "gate:1", "kind": "simpler"},
+        {"question_id": "gate:2", "kind": "simpler"},
+    ]
+
+
+def test_a_help_only_turn_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    delivered: list[str] = []
+
+    async def consume(delta: str) -> None:
+        await asyncio.sleep(0)
+        delivered.append(delta)
+
+    simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
+    suggested = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads"])
+    answers = [
+        _chosen(simpler, SIMPLER_OPTION[Language.EN]),
+        _chosen(suggested, SUGGEST_OPTION[Language.EN]),
+    ]
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)({
+            "session_id": "session",
+            "current_stage": "stage_1_problem_framing",
+            "session_state": {},
+            "user_message": "",
+            "user_text": "",
+            "answers": [item.model_dump(mode="json") for item in answers],
+            "help_given": [
+                {"question_id": "gate:1", "kind": "simpler"},
+                {"question_id": "gate:2", "kind": "suggest"},
+            ],
+            "on_delta": consume,
+            "analysis": AssistantAnalysis(
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+                summary="",
+                assistant_message="",
+                open_questions=[simpler, suggested],
+            ).model_dump(mode="json"),
+            "validation": {"stage": "stage_1_problem_framing", "transition_decision_reason": "Incomplete"},
+        })
+
+    result = asyncio.run(render())
+    message = AssistantAnalysis.model_validate(result["analysis"]).assistant_message
+    assert message == (
+        "Put more simply:\n\n- **Simply put: Who uses it?**\n\n"
+        "A few possible answers are below: pick one, or write your own."
+    )
+    assert "".join(delivered) == message
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()
+
+
+def test_help_on_a_question_that_is_gone_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    gone = OpenQuestionItem(id="gate:gone", question="Who uses it?", options=["Sales"])
+    kept = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads"])
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)({
+            "session_id": "session",
+            "current_stage": "stage_1_problem_framing",
+            "session_state": {},
+            "user_message": "",
+            "user_text": "",
+            "answers": [_chosen(gone, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+            "help_given": [],
+            "analysis": AssistantAnalysis(
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+                summary="",
+                assistant_message="",
+                open_questions=[kept],
+            ).model_dump(mode="json"),
+            "validation": {"stage": "stage_1_problem_framing", "transition_decision_reason": "Incomplete"},
+        })
+
+    result = asyncio.run(render())
+
+    assert (
+        AssistantAnalysis.model_validate(result["analysis"]).assistant_message == NO_HELP_REPLY[Language.EN]
+    )
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()

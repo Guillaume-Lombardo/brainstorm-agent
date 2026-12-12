@@ -146,7 +146,16 @@ class OpenAIChatFacade:
         Args:
             output: Structured assistant turn output.
 
+        The document leaves out the options asking for help: a chat client shows only this text,
+        so the help each question offers is named after the document.
+
         Returns:
             str: Assistant content returned by the OpenAI-compatible facade.
         """
-        return f"{output.assistant_message.strip()}\n\n{output.step_markdown.strip()}".strip()
+        help_lines = [
+            f"- {question.question} | Help: {'; '.join(item.option for item in question.help_options)}"
+            for question in output.open_questions
+            if question.help_options
+        ]
+        parts = [output.assistant_message.strip(), output.step_markdown.strip(), "\n".join(help_lines)]
+        return "\n\n".join(part for part in parts if part)

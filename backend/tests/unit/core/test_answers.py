@@ -12,6 +12,7 @@ from brainstorm_agent.core.answers import (
     apply_help,
     assign_help,
     clean_suggestions,
+    help_reply,
     helped_question,
     match_answers,
     usable_help,
@@ -24,7 +25,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_check,
     gate_id,
 )
-from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
 
 
 @pytest.mark.parametrize(
@@ -220,6 +221,30 @@ def test_help_follows_its_question_reworded_for_the_same_field():
     apply_help(twice, [given])
     # The help goes to the question it was given to, once.
     assert [item.question for item in twice] == ["Simply put: who?", "Who else?"]
+
+
+def test_help_given_to_a_rebuilt_question_keeps_its_help_typed():
+    simpler = SIMPLER_OPTION[Language.EN]
+    given = QuestionHelp(
+        asked="Who uses it?",
+        question="Who uses it?",
+        options=["Sales", simpler],
+        field="users",
+    )
+    rebuilt = OpenQuestionItem(id="gate:4", question="Who uses it?", field="users", options=["Yes", "No"])
+    apply_help([rebuilt], [given])
+    # The candidates replace the options: the help among them stays help, never an answer.
+    assert rebuilt.options == ["Sales", simpler]
+    assert [(item.kind, item.option) for item in rebuilt.help_options] == [(HelpKind.SIMPLER, simpler)]
+
+
+def test_the_help_reply_tells_each_help_in_the_order_it_was_asked():
+    suggest = (AnswerKind.SUGGEST, "Which goal?")
+    simpler = (AnswerKind.SIMPLER, "Simply put: who?")
+    pointer = "A few possible answers are below: pick one, or write your own."
+    reworded = "Put more simply:\n\n- **Simply put: who?**"
+    assert help_reply(Language.EN, [suggest, simpler]) == f"{pointer}\n\n{reworded}"
+    assert help_reply(Language.EN, [simpler, suggest, suggest]) == f"{reworded}\n\n{pointer}"
 
 
 def test_a_resolved_question_takes_no_answer():
@@ -420,3 +445,20 @@ def test_help_given_to_a_question_is_not_taken_by_its_twin():
 )
 def test_suggestions_count_as_they_are_shown(options: list[str]):
     assert clean_suggestions(options) == []
+
+
+def test_a_saved_question_recommending_help_loads_with_typed_help_and_no_recommendation():
+    suggest = SUGGEST_OPTION[Language.FR]
+    question = OpenQuestionItem.model_validate({
+        "id": "gate:1",
+        "question": "Qui utilise le produit ?",
+        "options": ["Ventes", suggest, SIMPLER_OPTION[Language.FR]],
+        "recommended_option": suggest,
+        # A client cannot impose help options: the server derives them from the options.
+        "help_options": [],
+    })
+    assert question.recommended_option is None
+    assert [(item.kind, item.option) for item in question.help_options] == [
+        (HelpKind.SUGGEST, suggest),
+        (HelpKind.SIMPLER, SIMPLER_OPTION[Language.FR]),
+    ]

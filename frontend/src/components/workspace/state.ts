@@ -1,4 +1,9 @@
-import type { SessionOverview, SessionSnapshot, TurnEvent } from "@/lib/backend/types";
+import type {
+  SessionOverview,
+  SessionSnapshot,
+  StepDocument,
+  TurnEvent,
+} from "@/lib/backend/types";
 
 import { chatMessages, type ChatMessage } from "./view-model";
 
@@ -26,14 +31,23 @@ export interface WorkspaceState {
   messages: ChatMessage[];
   streaming: StreamingTurn | null;
   turnError: TurnFailure | null;
-  /** Incremented when the stage documents may have changed, so panels refetch. */
+  /** Incremented whenever the stage documents may have changed. */
   documentRevision: number;
+  /** Incremented when the stage documents must be read again from the backend. */
+  documentFetch: number;
+  /** Versions a turn pushed since the last read: shown without reading them again. */
+  pushedDocuments: StepDocument[];
   /** Composer text; a failed turn puts its message back here. */
   draft: string;
 }
 
 export type WorkspaceAction =
-  | { type: "snapshot.loaded"; snapshot: SessionSnapshot }
+  | {
+      type: "snapshot.loaded";
+      snapshot: SessionSnapshot;
+      /** The documents are already known: the completed turn pushed its version. */
+      documentsKnown?: boolean;
+    }
   | { type: "session.updated"; session: SessionOverview }
   | { type: "turn.submitted"; message: ChatMessage }
   | { type: "opening.started" }
@@ -50,6 +64,8 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     streaming: null,
     turnError: null,
     documentRevision: 0,
+    documentFetch: 0,
+    pushedDocuments: [],
     draft: "",
   };
 }
@@ -96,6 +112,7 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         ...state,
         streaming: { ...streaming, status: "document" },
         documentRevision: state.documentRevision + 1,
+        pushedDocuments: [...state.pushedDocuments, event.document],
       };
     case "coverage.updated":
       return {
@@ -132,6 +149,17 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
   }
 }
 
+/**
+ * The documents changed in a way no turn pushed: panels read them again. The versions pushed
+ * stay: each is stored, and a read that fails must not take them off the screen.
+ */
+function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
+  return {
+    documentRevision: state.documentRevision + 1,
+    documentFetch: state.documentFetch + 1,
+  };
+}
+
 /** Pure reducer applying user actions and streamed turn events to the workspace. */
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
@@ -140,10 +168,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         session: action.snapshot.session,
         messages: chatMessages(action.snapshot.messages),
-        documentRevision: state.documentRevision + 1,
+        ...(action.documentsKnown ? {} : documentsChanged(state)),
       };
     case "session.updated":
-      return { ...state, session: action.session, documentRevision: state.documentRevision + 1 };
+      return { ...state, session: action.session, ...documentsChanged(state) };
     case "turn.submitted":
       return {
         ...state,

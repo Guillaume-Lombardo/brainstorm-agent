@@ -121,7 +121,7 @@ export const en = {
     conversation: "Conversation",
     panels: "Panels",
     views: { conversation: "Chat", stages: "Stages", document: "Document" },
-    tabs: { document: "Document", delivery: "Delivery" },
+    tabs: { document: "Document", benchmark: "Benchmark", delivery: "Delivery" },
     blocked: {
       archived: "Archived session, read-only.",
       review: "Review the stage to continue.",
@@ -186,6 +186,8 @@ export const en = {
     loading: "Loading document",
     updating: "Updating the document…",
     empty: "No document yet for this stage.",
+    historyFailed:
+      "The version history could not be read: the versions already received are shown.",
     version: "Version",
     latest: "latest",
     compare: (version: number) => `Compare with v${version}`,
@@ -209,13 +211,16 @@ export const en = {
     queueing: "Analysis running. The answers you pick now are sent together when it ends.",
     recommended: "recommended",
     together: (count: number) => `One answer for these ${count} questions:`,
+    help: {
+      title: "Need help with a question?",
+      suggest: "Suggest answers",
+      simpler: "Simpler question",
+    },
   },
   research: {
     region: "Benchmark",
     run: "Find similar products",
     running: "Searching…",
-    show: "Show benchmark",
-    hide: "Hide benchmark",
     unreadable: "The benchmark could not be read.",
     unavailable: "Research is unavailable.",
     failed: "The research failed. Try again.",

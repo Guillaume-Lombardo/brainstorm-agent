@@ -59,15 +59,38 @@ many sign-in attempts".
 unchanged and unbuffered, keepalive comments included (the parser ignores comments). The relay
 ends a stream that stays silent for 60 seconds (four backend keepalives) with a `turn_failed`
 `error` frame and cancels the backend request; the LLM timeout no longer bounds a turn there. The browser reducer applies `message.delta` as tentative text and
-`coverage.updated`, `stage.changed` and `review.required` as state patches. It reloads the stored
-session after `turn.completed`. A terminal `error`, or a refused request, restores the message in
+`coverage.updated`, `stage.changed` and `review.required` as state patches, and shows the version
+`document.updated` carries without reading the documents again. It reloads the stored session
+after `turn.completed`; that reload reads no document either, since the turn pushed its version.
+The stream announces only the version its own turn wrote. The stored session then serves as the
+check: when the latest version known on screen has gaps in its numbers, or is not the stage's
+latest version in `document_versions` (another tab wrote one, maybe during a turn that only asked
+for help, even with the same Markdown), the panel reads the documents again, once for each stored
+version it sees. Until the version the stored session names is on screen (or while its read
+fails), the review decision waits. A version newer than the stored session knows (written
+meanwhile) has the session read again, so the review decided is the one of the version on
+screen. A stage missing from `document_versions` counts as version 0, and the session is read
+again once for each stage and stored version. Every response that returns the whole session
+(reads, comments, edits, reviews, renames) carries `document_versions`, read with the state it
+goes with (the read is retried when a write lands between the two). A change or a turn that
+starts, or a change saved, discards a session read still running, so an older read never
+replaces it. The versions pushed stay known while the workspace is open (each one is stored), so
+a failed read keeps them on screen with a notice. A pushed version shows at once, even before
+the history is first read. A session read the panel asked for and the workspace dropped (a
+change answered meanwhile) is asked again. An open comparison belongs to the stage and version it
+was opened on: another stage or a newer version shows its own document, never a comparison still
+loading. Choosing the latest version in the version list follows the
+latest one: a version pushed next replaces it. A request refused before it starts (the clicked questions closed in another tab, for instance)
+reloads the stored session and gives back only the clicks whose question is still open. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The
 options of the retained questions are buttons under the last assistant message; the reply itself
-asks the questions without listing the options. Questions offering the same options share one row of
+asks the questions without listing the options. Questions offering the same answers share one row of
 buttons: one click answers each of them, in one turn. When they all share it and the reply already
-words them, the buttons do not repeat the questions. A click is sent as structured answers
+words them, the buttons do not repeat the questions. Help (candidate answers, a simpler wording) is
+not an answer: it is offered one question at a time, under the answers of a question asked alone or
+in a quieter list named by field, never recommended and never shared by several questions. A click is sent as structured answers
 (ADR 0013), and the conversation shows it as one line per option. What is sent while a turn runs
 joins a queue, in browser memory only, and goes as one turn when the running one completes, so
 several answers cost one turn. Answered
@@ -94,8 +117,15 @@ language renders the server components again and keeps the client state, a runni
 The language of the interface does not change the conversation, which follows the language the user
 writes in, nor stored documents and exports. The workspace translates on display what the backend
 writes in English: fixed lines of the document template, readiness messages and errors, by exact
-text. An unknown text is shown as received. The document tab also leaves out the repeated question
-lists and folds the assessment of the stage (fields, readiness, transition); exports keep everything.
+text. An unknown text is shown as received. The document tab also leaves out the question lists
+older versions repeated and folds the assessment of the stage (fields, readiness, transition),
+with any heading left with nothing under it; exports keep everything.
+
+**Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
+in the right column, beside the document and the delivery plan, instead of a band above the
+conversation: the conversation keeps its height, and the benchmark its room. The tab stays
+mounted when another one is shown, so a selection or a search in progress survives a look at the
+document.
 
 **Errors.** Every proxy error is `{"error": {"code", "message", "retryAfterSeconds?"}}` with the
 status relayed:

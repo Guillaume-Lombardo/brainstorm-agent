@@ -157,6 +157,27 @@ class TurnText:
         return asks_only_help(self.typed, self.answers)
 
 
+# Attempts to read a session state and its document versions with no write in between.
+SNAPSHOT_READS = 3
+
+
+def _held_comments(state: BrainstormSessionState) -> list[SectionComment]:
+    """Give the section comments an analysed turn reads, and so consumes.
+
+    A turn that only asks for help is not analysed: the comments wait for one that is. A comment on
+    a later or a stale stage waits for that stage to hold again.
+
+    Args:
+        state (BrainstormSessionState): Session state.
+
+    Returns:
+        list[SectionComment]: Comments not consumed yet, on the current stage or an earlier one that
+            still holds.
+    """
+    held = {state.current_stage.value, *state.earlier_stage_states(state.current_stage)}
+    return [item for item in state.comments if not item.consumed and item.stage.value in held]
+
+
 def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
     """Log why a streamed turn failed and build the error the client may see.
 
@@ -304,7 +325,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         state = BrainstormSessionState(
             session_id=session_id,
             title=title,
-            transcript=[{"role": "assistant", "content": WELCOME[language]}],
+            transcript=[
+                {"role": "assistant", "content": WELCOME[language], "stage": Stage.STAGE_0_PITCH.value},
+            ],
         )
         self.sessions.create(state, owner_id=self.owner_id)
         welcome_turn = ConversationTurn(
@@ -328,6 +351,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         answers: list[QuestionAnswer] | None = None,
         turn_id: str | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -338,6 +362,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta: Optional async reply delta consumer.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
+            recorded (list[str] | None): Receives the id of the document version the turn
+                writes, if it writes one.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -349,6 +375,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta=on_delta,
             answers=answers or [],
             turn_id=turn_id,
+            recorded=recorded,
         )
 
     async def aopen_stage(
@@ -356,12 +383,14 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         *,
         session_id: str,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Let the assistant start the current stage from what earlier stages established.
 
         Args:
             session_id (str): Session identifier.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
+            recorded (list[str] | None): Receives the id of the document version written.
 
         Returns:
             AssistantTurnOutput: Prepared proposals and first questions; never a transition.
@@ -372,6 +401,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             modality=Modality.TEXT,
             on_delta=on_delta,
             answers=[],
+            recorded=recorded,
         )
 
     @staticmethod
@@ -439,6 +469,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         on_delta: Callable[[str], Awaitable[None]] | None,
         answers: list[QuestionAnswer],
         turn_id: str | None = None,
+        recorded: list[str] | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -449,6 +480,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
             answers (list[QuestionAnswer]): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
+            recorded (list[str] | None): Receives the id of the document version the turn writes.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -467,8 +499,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
-            # A turn that only asks for help is not analysed: the comments wait for one that is.
-            comments = [] if turn.asks_only_help else [item for item in state.comments if not item.consumed]
+            comments = [] if turn.asks_only_help else _held_comments(state)
             graph_output = await self._invoke_graph(
                 {
                     "session_id": session_id,
@@ -505,11 +536,17 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 open_questions=graph_output["analysis"]["open_questions"],
                 question_help=graph_output.get("question_help", []),
                 risks=output.risks,
-                latest_markdown=output.step_markdown,
+                # Help writes no document version (see below): the latest one stays the stored one.
+                latest_markdown=previous.latest_markdown
+                if turn.asks_only_help and previous is not None
+                else output.step_markdown,
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            if output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
+            if turn.asks_only_help and previous is not None:
+                # The reply shows the stored document: help gives it no new content.
+                output.step_markdown = previous.latest_markdown
+            elif output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
                 self.research.render_benchmark_stage(
                     processed_stage_state,
                     self.research.list_benchmarks(session_id),
@@ -545,7 +582,12 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             for comment in comments:
                 comment.consumed = True
             if content is not None:
-                state.transcript.append({"role": "user", "content": turn.shown, "typed": turn.typed})
+                state.transcript.append({
+                    "role": "user",
+                    "content": turn.shown,
+                    "typed": turn.typed,
+                    "stage": current_stage.value,
+                })
                 self.messages.add(
                     ConversationTurn(
                         id=turn_id or str(uuid4()),
@@ -556,7 +598,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                         stage=current_stage,
                     ),
                 )
-            state.transcript.append({"role": "assistant", "content": output.assistant_message})
+            state.transcript.append({
+                "role": "assistant",
+                "content": output.assistant_message,
+                "stage": output.processed_stage.value,
+            })
             # Language detection looks further back than the model context, which is cut on use.
             state.transcript = state.transcript[
                 -max(self.settings.llm_context_turns, LANGUAGE_MEMORY_MESSAGES) :
@@ -577,45 +623,62 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                     stage=output.processed_stage,
                 ),
             )
-            version = (
-                len(
-                    [
-                        item
-                        for item in self.documents.list_all(session_id)
-                        if item.stage is output.processed_stage
-                    ],
-                )
-                + 1
-            )
-            self.documents.create_version(
-                StepDocument(
-                    session_id=session_id,
-                    stage=output.processed_stage,
-                    version=version,
-                    markdown=output.step_markdown,
-                    summary=output.summary,
-                    facts=output.facts,
-                    assumptions=output.assumptions,
-                    decisions=output.decisions,
-                    uncertainties=output.uncertainties,
-                    open_questions=graph_output["analysis"]["open_questions"],
-                    risks=output.risks,
-                ),
-            )
             self.open_questions.sync_stage_questions(
                 session_id=session_id,
                 stage=output.processed_stage,
                 questions=processed_stage_state.open_questions,
             )
-            validation = graph_output["validation"]
-            self.transitions.add(
-                session_id=session_id,
-                from_stage=output.processed_stage,
-                to_stage=output.next_stage,
-                validation=validation,
-            )
+            # A turn that only asks for help changes nothing the document or the gate records: the
+            # help lives in the questions, so neither a document version nor a decision is written.
+            if not turn.asks_only_help:
+                self._record_turn(session_id, output, graph_output, recorded)
             self.db_session.commit()
             return output
+
+    def _record_turn(
+        self,
+        session_id: str,
+        output: AssistantTurnOutput,
+        graph_output: dict[str, Any],
+        recorded: list[str] | None,
+    ) -> None:
+        """Write the document version and the transition decision of an analysed turn.
+
+        Args:
+            session_id (str): Session the turn belongs to.
+            output (AssistantTurnOutput): Turn output.
+            graph_output (dict[str, Any]): Completed graph state.
+            recorded (list[str] | None): Receives the id of the document version written.
+        """
+        version = (
+            len([
+                item for item in self.documents.list_all(session_id) if item.stage is output.processed_stage
+            ])
+            + 1
+        )
+        document = self.documents.create_version(
+            StepDocument(
+                session_id=session_id,
+                stage=output.processed_stage,
+                version=version,
+                markdown=output.step_markdown,
+                summary=output.summary,
+                facts=output.facts,
+                assumptions=output.assumptions,
+                decisions=output.decisions,
+                uncertainties=output.uncertainties,
+                open_questions=graph_output["analysis"]["open_questions"],
+                risks=output.risks,
+            ),
+        )
+        self.transitions.add(
+            session_id=session_id,
+            from_stage=output.processed_stage,
+            to_stage=output.next_stage,
+            validation=graph_output["validation"],
+        )
+        if recorded is not None:
+            recorded.append(document.id)
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.
@@ -673,8 +736,25 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         """
         record = self.require_owned(session_id)
-        state = self.sessions.to_state(record)
-        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
+        for _ in range(SNAPSHOT_READS):
+            read_at = record.updated_at
+            state = self.sessions.to_state(record)
+            questions = self.open_questions.list_open(session_id)
+            versions = self.documents.latest_versions(session_id)
+            # Every write of a document saves the session row in the same commit: an unchanged
+            # row means the versions read belong to the state read, not to a later one.
+            self.db_session.refresh(record)
+            if record.updated_at == read_at:
+                break
+        else:
+            # Still written to: versions read after the state can only be newer, which a review
+            # decision then refuses instead of approving a version nobody read.
+            state = self.sessions.to_state(record)
+            questions = self.open_questions.list_open(session_id)
+            versions = self.documents.latest_versions(session_id)
+        overview = self._overview_with_question_metadata(record, state, questions)
+        overview.document_versions = versions
+        return overview
 
     def _overview_with_question_metadata(
         self,
@@ -812,8 +892,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state.pending_human_review = None
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
-            state = self.sessions.to_state(record)
-        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
+        return self.get_session(session_id)
 
     def list_human_reviews(self, session_id: str) -> list[HumanReviewRecord]:
         """Return all human review decisions for a session.
@@ -888,8 +967,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state.deleted = delete
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
-            state = self.sessions.to_state(record)
-            return self.sessions.overview(record, state, self.open_questions.list_open(session_id))
+            if delete:
+                return self.sessions.overview(record, self.sessions.to_state(record), [])
+            return self.get_session(session_id)
 
     def reopen_stage(self, session_id: str, stage: Stage) -> SessionOverview:
         """Reopen an earlier visited stage and invalidate all downstream state.
@@ -914,9 +994,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ):
                 message = "Only an earlier visited stage can be reopened."
                 raise ConflictError(message)
-            for key, value in state.stage_states.items():
-                if ordered.index(Stage(key)) > ordered.index(stage):
-                    value.stale = True
+            state.invalidate_after(stage)
             state.current_stage = stage
             state.pending_human_review = None
             state.stage_states[stage.value].stage_is_clear_enough = False
@@ -1131,13 +1209,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=stage)
         yield AnalysisStatus()
+        # Only the version this turn wrote is announced: none for a turn that only asks for help,
+        # never one another request wrote meanwhile.
+        recorded: list[str] = []
         queue: asyncio.Queue[str] = asyncio.Queue()
 
         async def on_delta(delta: str) -> None:
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta)
+            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded)
             if content is None
             else self.aprocess_user_message(
                 session_id=session_id,
@@ -1145,6 +1226,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 on_delta=on_delta,
                 answers=answers,
                 turn_id=turn_id,
+                recorded=recorded,
             ),
         )
         waiter: asyncio.Task[str] | None = None
@@ -1160,12 +1242,12 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                         await waiter
             output = await task
             document = next(
-                item
-                for item in reversed(self.list_documents(session_id))
-                if item.stage == output.processed_stage
+                (item for item in self.list_documents(session_id) if item.id in recorded),
+                None,
             )
             overview = self.get_session(session_id)
-            yield DocumentUpdated(document=document)
+            if document is not None:
+                yield DocumentUpdated(document=document)
             yield CoverageUpdated(stage=overview.stage_states[stage.value])
             if output.current_stage != stage:
                 yield StageChanged(from_stage=stage, to_stage=output.current_stage)

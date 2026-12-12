@@ -136,6 +136,9 @@ describe("workspaceReducer", () => {
       },
     );
     expect(state.documentRevision).toBe(1);
+    // The pushed version is shown as is: the panels do not read the documents again.
+    expect(state.documentFetch).toBe(0);
+    expect(state.pushedDocuments.map((document) => document.version)).toEqual([3]);
     expect(state.streaming?.status).toBe("document");
     expect(state.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
     expect(state.session.stage_states?.stage_0_pitch).toBe(session.stage_states?.stage_0_pitch);
@@ -209,5 +212,31 @@ describe("workspaceReducer", () => {
     expect(state.session.title).toBe("Renamed");
     expect(state.messages).toEqual([]);
     expect(state.documentRevision).toBe(1);
+    expect(state.documentFetch).toBe(1);
+  });
+
+  it("reads the documents again after a reload only when no turn pushed them", () => {
+    const pushed = apply(submitted(), {
+      type: "document.updated",
+      document: {
+        session_id: session.session_id,
+        stage: STAGE,
+        version: 2,
+        markdown: "# Story map",
+        summary: "",
+      },
+    });
+    const snapshot = { session: sessionFixture(), messages: [] };
+    const known = workspaceReducer(pushed, {
+      type: "snapshot.loaded",
+      snapshot,
+      documentsKnown: true,
+    });
+    expect([known.documentRevision, known.documentFetch]).toEqual([1, 0]);
+    expect(known.pushedDocuments).toHaveLength(1);
+    const unknown = workspaceReducer(pushed, { type: "snapshot.loaded", snapshot });
+    expect([unknown.documentRevision, unknown.documentFetch]).toEqual([2, 1]);
+    // Pushed versions are stored ones: they stay on screen even if the next read fails.
+    expect(unknown.pushedDocuments).toHaveLength(1);
   });
 });

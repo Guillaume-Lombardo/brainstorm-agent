@@ -15,6 +15,7 @@ from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage,
 from brainstorm_agent.core.gate_questions import field_question
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
+    INVALIDATED,
     AssistantAnalysis,
     AssumptionItem,
     BrainstormSessionState,
@@ -105,14 +106,30 @@ def _risk_item_from_mapping(item: dict[str, object]) -> RiskItem:
     )
 
 
+# Question fields the server derives: a provider never writes them.
+SERVER_QUESTION_FIELDS = frozenset({"help_options"})
+SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind"})
+
+
 def _strip_gate_metadata(value: object) -> None:
-    """Remove application-only metadata from the provider schema.
+    """Remove application-only metadata and server-derived fields from the provider schema.
 
     Args:
         value (object): Schema tree modified in place.
     """
     if isinstance(value, dict):
-        cast("dict[str, object]", value).pop("gate_required", None)
+        node = cast("dict[str, object]", value)
+        node.pop("gate_required", None)
+        properties = node.get("properties")
+        if isinstance(properties, dict) and SERVER_QUESTION_FIELDS & properties.keys():
+            fields = cast("dict[str, object]", properties)
+            for name in SERVER_QUESTION_FIELDS:
+                fields.pop(name, None)
+            if isinstance(required := node.get("required"), list):
+                node["required"] = [name for name in required if name not in SERVER_QUESTION_FIELDS]
+        if isinstance(definitions := node.get("$defs"), dict):
+            for name in SERVER_DEFINITIONS:
+                cast("dict[str, object]", definitions).pop(name, None)
         for child in value.values():
             _strip_gate_metadata(child)
     elif isinstance(value, list):
@@ -143,6 +160,44 @@ def _drop_server_fields(schema: dict[str, Any], model: type[BaseModel]) -> dict[
         },
         "required": [name for name in schema["required"] if name not in SERVER_OWNED_FIELDS],
     }
+
+
+def _held_transcript(
+    transcript: list[dict[str, str]],
+    stage: Stage,
+    earlier: dict[str, StageState],
+) -> list[dict[str, str]]:
+    """Keep the exchanges of the stage being worked on and of the earlier stages that still hold.
+
+    An exchange of a stale or a later stage would bring back answers the session no longer holds,
+    and so would one a reopening or a benchmark invalidated. An exchange saved before exchanges carried their stage is left out: nothing tells that its stage
+    still holds, and the structured state already carries what it established.
+
+    Args:
+        transcript (list[dict[str, str]]): Bounded conversation transcript.
+        stage (Stage): Stage being worked on.
+        earlier (dict[str, StageState]): Earlier stages that still hold, by stage key.
+
+    Returns:
+        list[dict[str, str]]: Exchanges that may ground the analysis, in order.
+    """
+    held = {stage.value, *earlier}
+    return [item for item in transcript if item.get("stage") in held and INVALIDATED not in item]
+
+
+def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:
+    """Give a provider the schema of what it must write, and nothing the server owns.
+
+    Args:
+        schema (dict[str, Any]): JSON schema of the model.
+        model (type[BaseModel]): Output contract.
+
+    Returns:
+        dict[str, Any]: Schema the prompt and the structured output options both use.
+    """
+    limited = _drop_server_fields(schema, model)
+    _strip_gate_metadata(limited)
+    return limited
 
 
 def _language_rule(language: Language | None) -> list[str]:
@@ -602,11 +657,10 @@ class OpenAICompatibleBrainstormLLM:
             {"role": "system", "content": self.prompt_loader.system_prompt()},
             {"role": "user", "content": prompt},
         ]
-        schema = _drop_server_fields(
+        schema = _provider_schema(
             cast("dict[str, Any]", pydantic_function_tool(model)["function"]["parameters"]),
             model,
         )
-        _strip_gate_metadata(schema)
         options: Any
         if self.settings.llm_output_mode is StructuredOutputMode.TOOL:
             options = {
@@ -709,6 +763,7 @@ class OpenAICompatibleBrainstormLLM:
             if current_stage_state
             else {}
         )
+        earlier = session_state.earlier_stage_states(stage)
         context = {
             "current": current,
             "coverage": validate_stage(
@@ -717,27 +772,24 @@ class OpenAICompatibleBrainstormLLM:
                 open_questions=[],
                 partial_fields=current.get("partial_fields", {}),
             ).model_dump(mode="json")["coverage"],
+            # Only earlier stages that still hold ground the analysis (`earlier_stage_states`).
             "reference_catalog": reference_catalog({
-                key: value.extracted_fields.model_dump(exclude_none=True)
-                for key, value in session_state.stage_states.items()
-                if key != stage.value
+                key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
             }),
             "previous_fields": {
-                key: value.extracted_fields.model_dump(exclude_none=True)
-                for key, value in session_state.stage_states.items()
-                if key != stage.value
+                key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
             },
-            "transcript": session_state.transcript[-self.settings.llm_context_turns :]
+            "transcript": _held_transcript(session_state.transcript, stage, earlier)[
+                -self.settings.llm_context_turns :
+            ]
             if self.settings.llm_context_turns
             else [],
-            "previous_stages": {
-                key: value.summary for key, value in session_state.stage_states.items() if key != stage.value
-            },
+            "previous_stages": {key: value.summary for key, value in earlier.items()},
         }
         prompt = "\n\n".join([
             self.prompt_loader.stage_prompt(stage),
             self.prompt_loader.completeness_prompt(),
-            json.dumps(_drop_server_fields(model.model_json_schema(), model)),
+            json.dumps(_provider_schema(model.model_json_schema(), model)),
             json.dumps(context),
             *_language_rule(language),
             user_message,

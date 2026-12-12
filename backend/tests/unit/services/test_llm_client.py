@@ -25,7 +25,8 @@ def test_fake_llm_asks_for_missing_required_fields() -> None:
     fields = {item.field for item in analysis.open_questions}
     assert {"users_actors", "constraints"} <= fields
     assert not any("Please clarify" in item.question for item in analysis.open_questions)
-    assert all(item.recommended_option in item.options for item in analysis.open_questions)
+    # Questions with nothing to pick offer help, which is never recommended.
+    assert all(item.help_options and item.recommended_option is None for item in analysis.open_questions)
 
 
 def test_fake_llm_asks_missing_fields_in_the_user_language() -> None:

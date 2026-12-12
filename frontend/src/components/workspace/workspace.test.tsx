@@ -1,22 +1,77 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
-import type { SessionOverview, SessionSnapshot, Stage, TurnEvent } from "@/lib/backend/types";
+import type {
+  OpenQuestionItem,
+  SessionOverview,
+  SessionSnapshot,
+  Stage,
+  TurnEvent,
+} from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
 import { Workspace } from "./workspace";
 
-vi.mock("./research-panel", () => ({ ResearchPanel: () => null }));
+/** A benchmark panel holding what the user picked, as the real one holds its selection. */
+vi.mock("./research-panel", async () => {
+  const { useState } = await import("react");
+  return {
+    ResearchPanel: () => {
+      const [picked, setPicked] = useState(false);
+      return (
+        <label>
+          <input type="checkbox" checked={picked} onChange={() => setPicked(!picked)} />
+          Benchmark panel
+        </label>
+      );
+    },
+  };
+});
 /** What the document panel reports: the latest version of its stage is not on screen. */
-const documentBehind = vi.hoisted(() => ({ value: false }));
+const documentBehind = vi.hoisted(() => ({
+  value: false,
+  ahead: false,
+  stored: undefined as number | undefined,
+  /** Reports, as the panel would, a version on screen newer than the session knows. */
+  aheadNow: undefined as (() => void) | undefined,
+  comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
+  comments: [] as unknown[],
+  dropped: 0,
+  asked: [] as string[],
+}));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
   return {
-    DocumentPanel: ({ onBehind }: { onBehind?: (behind: boolean) => void }) => {
+    DocumentPanel: ({
+      onBehind,
+      onAhead,
+      stored,
+      onComment,
+      comments,
+      aheadDropped,
+      asked,
+    }: {
+      onBehind?: (behind: boolean) => void;
+      onAhead?: () => void;
+      stored?: number;
+      onComment?: (section: string, body: string) => Promise<boolean>;
+      comments?: unknown[];
+      aheadDropped?: number;
+      asked?: string[];
+    }) => {
+      documentBehind.asked = asked ?? [];
+      documentBehind.dropped = aheadDropped ?? 0;
+      documentBehind.comment = onComment;
+      documentBehind.comments = comments ?? [];
+      documentBehind.stored = stored;
+      documentBehind.aheadNow = onAhead;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
+      useEffect(() => {
+        if (documentBehind.ahead) onAhead?.();
+      }, [onAhead]);
       return null;
     },
   };
@@ -164,6 +219,79 @@ describe("Workspace layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     documentBehind.value = false;
+    documentBehind.ahead = false;
+    documentBehind.stored = undefined;
+    documentBehind.dropped = 0;
+    documentBehind.asked = [];
+  });
+
+  it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
+    const research = vi
+      .spyOn(api, "getResearch")
+      .mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: pitching, messages: pitchTurns });
+    const { unmount } = render(<Workspace sessionId={pitching.session_id} />);
+    expect(await screen.findByRole("tab", { name: "Document" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
+    expect(research).not.toHaveBeenCalled();
+    unmount();
+
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    expect(screen.getByText("Benchmark panel")).toBeVisible();
+    const conversation = screen.getByRole("region", { name: "Conversation" });
+    expect(within(conversation).queryByText("Benchmark panel")).not.toBeInTheDocument();
+  });
+
+  it("keeps what the user picked in the benchmark while they read the document", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Benchmark panel" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Document" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Benchmark" }));
+    expect(screen.getByRole("checkbox", { name: "Benchmark panel" })).toBeChecked();
+  });
+
+  it("holds a decision when the document takes the place of a benchmark tab that went away", async () => {
+    documentBehind.value = true;
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    // Meanwhile the pitch was reopened and framed again: it waits for a decision.
+    stored(
+      { session: framing, messages: pitchTurns },
+      { session: { ...pitching, pending_human_review: review }, messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await send("More details");
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    const panels = screen.getByRole("group", { name: "Panels" });
+    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
+    expect(approve).toBeDisabled();
+  });
+
+  it("offers no benchmark tab where the deployment does not search the web", async () => {
+    const research = vi
+      .spyOn(api, "getResearch")
+      .mockResolvedValue({ enabled: false, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(research).toHaveBeenCalled());
+    expect(await screen.findByRole("tab", { name: "Document" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {
@@ -247,6 +375,58 @@ describe("Workspace layout", () => {
       [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
     ]);
   });
+
+  /** The two ways a backend refuses a turn: before the stream, or as its first event after it starts. */
+  const refusals = {
+    "before the stream": () => {
+      throw new ApiError(409, "conflict", "These questions are no longer open.");
+    },
+    "in the stream": async function* () {
+      yield { type: "turn.started", turn_id: "t-refused", stage: PITCH } as const;
+      yield {
+        type: "error",
+        code: "conflict",
+        message: "These questions are no longer open.",
+      } as const;
+    },
+  };
+
+  it.each(Object.entries(refusals))(
+    "shows the stored questions when a click on a question closed elsewhere is refused %s",
+    async (_form, refuse) => {
+      const help = {
+        options: ["Yes", "No", "Suggest answers"],
+        help_options: [{ kind: "suggest" as const, option: "Suggest answers" }],
+      };
+      const closed = questionFixture({ id: "q-1", question: "Who uses it?", ...help });
+      const open = questionFixture({
+        id: "q-2",
+        question: "Which goal?",
+        options: ["Now", "Later"],
+      });
+      const asking = (...questions: (typeof closed)[]): SessionOverview => ({
+        ...pitching,
+        stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: questions }) },
+      });
+      stored(
+        { session: asking(closed, open), messages: pitchTurns },
+        // Another tab answered the first question meanwhile.
+        { session: asking(open), messages: pitchTurns },
+      );
+      vi.spyOn(api, "sendMessage").mockImplementation(refuse);
+      render(<Workspace sessionId={pitching.session_id} />);
+      const options = await screen.findByRole("region", { name: "Questions to answer" });
+      await userEvent.click(
+        within(options).getByRole("button", { name: "Suggest answers: Who uses it?" }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: /Who uses it\?/ })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("button", { name: "Later" })).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Waiting answers" })).not.toBeInTheDocument();
+    },
+  );
 
   it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
     const shared = { options: ["Yes", "Later"] };
@@ -399,6 +579,128 @@ describe("Workspace layout", () => {
       shown.requested_at,
       current.requested_at,
     ]);
+  });
+
+  it("reads the session again when the document on screen is newer than its review", async () => {
+    documentBehind.ahead = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+    } as const;
+    stored(
+      {
+        session: {
+          ...pitching,
+          pending_human_review: { ...review, requested_at: "2026-12-11T20:05:42Z" },
+        },
+        messages: pitchTurns,
+      },
+      {
+        session: {
+          ...pitching,
+          pending_human_review: { ...review, requested_at: "2026-12-11T20:09:00Z" },
+        },
+        messages: pitchTurns,
+      },
+    );
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(pitching);
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    // The decision is about the review of the version on screen, not the one first read.
+    expect(submitReview.mock.calls[0][1].requested_at).toBe("2026-12-11T20:09:00Z");
+  });
+
+  it("leaves to the document the options of the questions the conversation does not show", async () => {
+    const asked = ["technical", "scope", "ux", "security/compliance"].map((priority, index) =>
+      questionFixture({
+        id: `q${index}`,
+        question: `Question on ${priority}?`,
+        priority: priority as OpenQuestionItem["priority"],
+      }),
+    );
+    stored({
+      session: {
+        ...pitching,
+        stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: asked }) },
+      },
+      messages: pitchTurns,
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    // Three questions are asked at a time: the fourth keeps its options in the document.
+    await waitFor(() =>
+      expect(documentBehind.asked).toEqual([
+        "Question on scope?",
+        "Question on security/compliance?",
+        "Question on ux?",
+      ]),
+    );
+  });
+
+  it("tells the document panel a stage without a stored document is at version 0", async () => {
+    stored({ session: { ...pitching, document_versions: {} }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.stored).toBe(0));
+  });
+
+  it("keeps a decision made while an older read of the session was still running", async () => {
+    documentBehind.ahead = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42Z",
+    } as const;
+    const before = { session: { ...pitching, pending_human_review: review }, messages: pitchTurns };
+    let answer: (snapshot: SessionSnapshot) => void = () => {};
+    vi.spyOn(api, "getSession")
+      .mockResolvedValueOnce(before)
+      .mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    vi.spyOn(api, "submitReview").mockResolvedValue({ ...pitching, current_stage: PROBLEM });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument(),
+    );
+
+    // The read started before the decision answers last, with the review still pending.
+    await act(async () => answer(before));
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a comment when a read started while saving it answers after it", async () => {
+    const before = { session: pitching, messages: pitchTurns };
+    let answer: (snapshot: SessionSnapshot) => void = () => {};
+    vi.spyOn(api, "getSession")
+      .mockResolvedValueOnce(before)
+      .mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    let save: (session: SessionOverview) => void = () => {};
+    vi.spyOn(api, "addComment").mockImplementation(() => new Promise((done) => (save = done)));
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.comment).toBeDefined());
+    let saved: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      saved = documentBehind.comment!("Facts", "Name the teams.");
+    });
+    // While the comment is saved, the panel asks for the session again: that read sees it before.
+    act(() => documentBehind.aheadNow?.());
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    const comment = {
+      stage: PITCH,
+      section: "Facts",
+      body: "Name the teams.",
+      consumed: false,
+    } as const;
+    await act(async () => save({ ...pitching, comments: [comment] }));
+    expect(await saved).toBe(true);
+    await act(async () => answer(before));
+    expect(documentBehind.comments).toEqual([comment]);
+    // The dropped read may have been the one that knew the version on screen: the panel asks again.
+    expect(documentBehind.dropped).toBe(1);
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {

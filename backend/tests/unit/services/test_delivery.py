@@ -52,7 +52,9 @@ def test_exports_and_stage_renderer(delivery_plan):
         ),
     )
     assert markdown in rendered
-    assert "### Facts" in rendered
+    # A part with nothing to say is left out, instead of saying so.
+    assert "### Facts" not in rendered
+    assert "None explicitly" not in rendered
 
 
 def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
@@ -63,4 +65,14 @@ def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
     for export in (export_slice_specs, export_backlog_json):
         with pytest.raises(ValueError, match="not ready"):
             export(typed, previous)
-    assert "Delivery slices" in render_delivery(DeliveryFields())
+    # A plan with no slice yet writes no empty heading nor header-only table.
+    assert not render_delivery(DeliveryFields())
+
+
+def test_a_slice_with_only_a_goal_writes_no_empty_part():
+    markdown = render_delivery(
+        DeliveryFields.model_validate({"slices": [{"id": "slice-0", "goal": "Foundation"}]}),
+    )
+    assert "### Goal\n\nFoundation" in markdown
+    for heading in ("### Provided contracts", "### Integration scenarios", "### Required stubs"):
+        assert heading not in markdown

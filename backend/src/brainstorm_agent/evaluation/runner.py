@@ -107,8 +107,8 @@ async def run_scenario(  # noqa: C901, PLR0912, PLR0915 - bounded sequential con
                 })
                 state.current_stage = Stage(output["current_stage"])
                 state.transcript.extend([
-                    {"role": "user", "content": answer},
-                    {"role": "assistant", "content": output["assistant_message"]},
+                    {"role": "user", "content": answer, "stage": turn.stage.value},
+                    {"role": "assistant", "content": output["assistant_message"], "stage": turn.stage.value},
                 ])
                 question = (
                     output["assistant_message"]

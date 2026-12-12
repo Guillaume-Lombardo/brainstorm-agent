@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDownIcon, ChevronUpIcon, LoaderCircleIcon, SearchIcon } from "lucide-react";
+import { LoaderCircleIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useMessages } from "@/components/preferences/provider";
@@ -14,15 +14,13 @@ type ResearchError = "unreadable" | "unavailable" | "failed" | "saveFailed";
 
 const RECOMMENDATION_BADGE = { adopt: "good", adapt: "accent", skip: "muted" } as const;
 
-/** Optional, explicitly triggered snippet benchmark. */
+/** Optional, explicitly triggered snippet benchmark, in its own tab beside the document. */
 export function ResearchPanel({
   sessionId,
-  available,
   disabled,
   onChanged,
 }: {
   sessionId: string;
-  available: boolean;
   disabled: boolean;
   onChanged: () => Promise<void>;
 }) {
@@ -32,7 +30,6 @@ export function ResearchPanel({
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ResearchError | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
   async function load() {
     const data = await api.getResearch(sessionId);
     setEnabled(data.enabled);
@@ -41,25 +38,23 @@ export function ResearchPanel({
   }
   useEffect(() => {
     let active = true;
-    if (available)
-      api
-        .getResearch(sessionId)
-        .then((data) => {
-          if (active) {
-            setEnabled(data.enabled);
-            setHistory(data.benchmarks);
-            setSelected(data.benchmarks.at(-1)?.selected_ids ?? []);
-            setCollapsed(Boolean(data.benchmarks.at(-1)?.selected_ids?.length));
-          }
-        })
-        .catch(() => {
-          if (active) setError("unreadable");
-        });
+    api
+      .getResearch(sessionId)
+      .then((data) => {
+        if (active) {
+          setEnabled(data.enabled);
+          setHistory(data.benchmarks);
+          setSelected(data.benchmarks.at(-1)?.selected_ids ?? []);
+        }
+      })
+      .catch(() => {
+        if (active) setError("unreadable");
+      });
     return () => {
       active = false;
     };
-  }, [sessionId, available]);
-  if (!available || (!enabled && !error)) return null;
+  }, [sessionId]);
+  if (!enabled && !error) return null;
   const latest = history.at(-1);
   async function run() {
     setBusy(true);
@@ -74,7 +69,6 @@ export function ResearchPanel({
         return;
       }
       await load();
-      setCollapsed(false);
       await onChanged();
     } catch {
       setError("unavailable");
@@ -89,7 +83,6 @@ export function ResearchPanel({
     try {
       await api.selectFeatures(sessionId, latest.id, { selected_ids: selected });
       await load();
-      setCollapsed(true);
       await onChanged();
     } catch {
       setError("saveFailed");
@@ -99,40 +92,22 @@ export function ResearchPanel({
   }
   const locked = disabled || busy;
   return (
-    <section
-      className="flex max-h-[45vh] shrink-0 flex-col gap-3 overflow-y-auto border-b px-4 py-1.5"
-      aria-label={t.region}
-    >
+    <section className="flex flex-col gap-3 p-4" aria-label={t.region}>
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         {latest ? (
           <p className="mr-auto text-[13px]">
             {t.summary(latest.version)} · {t.kept(latest.selected_ids?.length ?? 0)}
           </p>
         ) : null}
-        {latest ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="order-last"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? t.show : t.hide}
-            title={collapsed ? t.show : t.hide}
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {collapsed ? <ChevronDownIcon /> : <ChevronUpIcon />}
-          </Button>
-        ) : null}
-        {latest && collapsed ? null : (
-          <Button
-            variant={latest ? "outline" : "ghost"}
-            size="sm"
-            disabled={locked || !enabled}
-            onClick={() => void run()}
-          >
-            {busy ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
-            {t.run}
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={locked || !enabled}
+          onClick={() => void run()}
+        >
+          {busy ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
+          {t.run}
+        </Button>
         {busy ? (
           <p role="status" className="text-xs text-muted-foreground">
             {t.running}
@@ -144,7 +119,7 @@ export function ResearchPanel({
           {t[error]}
         </p>
       ) : null}
-      {latest && !collapsed ? (
+      {latest ? (
         <>
           {latest.synthesis.products.length === 0 ? (
             <p className="text-muted-foreground">{t.none}</p>
@@ -224,7 +199,7 @@ export function ResearchPanel({
               );
             })}
           </fieldset>
-          <Button className="mb-1.5 self-start" disabled={locked} onClick={() => void save()}>
+          <Button className="self-start" disabled={locked} onClick={() => void save()}>
             {t.save}
           </Button>
         </>

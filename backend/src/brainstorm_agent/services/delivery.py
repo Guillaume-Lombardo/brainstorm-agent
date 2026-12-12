@@ -27,18 +27,25 @@ def _slice_spec(item: DeliverySlice) -> str:
         f"### Goal\n\n{item.goal}",
         f"### Backlog items\n\n{', '.join(item.backlog_item_ids) or 'None'}",
         f"### Owned domain\n\n{', '.join(item.owned_domain) or 'Cross-cutting foundation'}",
-        "### Provided contracts",
-        "",
-        *[f"- {c.id}: {c.specification}" for c in item.provided_contracts],
+        *_listed("### Provided contracts", [f"- {c.id}: {c.specification}" for c in item.provided_contracts]),
         f"### Consumed contracts\n\n{', '.join(item.consumed_contracts) or 'None'}",
         f"### Declared dependencies\n\n{', '.join(item.dependencies) or 'None'}",
-        "### Integration scenarios",
-        "",
-        *scenarios,
-        "### Required stubs",
-        "",
-        *[f"- {stub}" for stub in item.stubs],
+        *_listed("### Integration scenarios", scenarios),
+        *_listed("### Required stubs", [f"- {stub}" for stub in item.stubs]),
     ])
+
+
+def _listed(heading: str, lines: list[str]) -> list[str]:
+    """Write a listed part of a slice, or nothing when its list is empty.
+
+    Args:
+        heading (str): Markdown heading line.
+        lines (list[str]): Items of the part.
+
+    Returns:
+        list[str]: The heading, a blank line and the items, or no line at all.
+    """
+    return [heading, "", *lines] if lines else []
 
 
 def render_delivery(fields: DeliveryFields) -> str:
@@ -48,7 +55,8 @@ def render_delivery(fields: DeliveryFields) -> str:
         fields (DeliveryFields): Accumulated delivery fields.
 
     Returns:
-        str: Slice table, waves, contract matrix and individual specifications.
+        str: Slice table, waves, contract matrix and individual specifications; each part only
+        with something in it, so a plan with no slice yet writes nothing.
     """
     slices = fields.slices or []
     try:
@@ -56,29 +64,26 @@ def render_delivery(fields: DeliveryFields) -> str:
         wave_text = [f"- Wave {index}: {', '.join(wave)}" for index, wave in enumerate(waves)]
     except ValueError as exc:
         wave_text = [f"- Unavailable: {exc}"]
-    return "\n".join([
-        "### Delivery slices",
-        "",
-        "| Slice | Goal | Backlog |",
-        "| --- | --- | --- |",
-        *[f"| {s.id} | {_cell(s.goal)} | {_cell(', '.join(s.backlog_item_ids))} |" for s in slices],
-        "",
-        "### Delivery waves",
-        "",
-        *wave_text,
-        "",
-        "### Contract matrix",
-        "",
-        "| Contract | Owner | Consumers | Specification |",
-        "| --- | --- | --- | --- |",
-        *[
-            f"| {_cell(c.id)} | {s.id} | {', '.join(x.id for x in slices if c.id in x.consumed_contracts)} | {_cell(c.specification)} |"
-            for s in slices
-            for c in s.provided_contracts
-        ],
-        "",
-        *[_slice_spec(s) for s in slices],
-    ])
+    contracts = [
+        f"| {_cell(c.id)} | {s.id} | {', '.join(x.id for x in slices if c.id in x.consumed_contracts)} | {_cell(c.specification)} |"
+        for s in slices
+        for c in s.provided_contracts
+    ]
+    parts = [
+        (
+            "### Delivery slices",
+            ["| Slice | Goal | Backlog |", "| --- | --- | --- |"],
+            [f"| {s.id} | {_cell(s.goal)} | {_cell(', '.join(s.backlog_item_ids))} |" for s in slices],
+        ),
+        ("### Delivery waves", [], wave_text),
+        (
+            "### Contract matrix",
+            ["| Contract | Owner | Consumers | Specification |", "| --- | --- | --- | --- |"],
+            contracts,
+        ),
+    ]
+    lines = [line for heading, header, rows in parts if rows for line in (heading, "", *header, *rows, "")]
+    return "\n".join([*lines, *[_slice_spec(s) for s in slices]])
 
 
 def _validated_slices(fields: DeliveryFields, previous: dict[str, Any]) -> list[DeliverySlice]:

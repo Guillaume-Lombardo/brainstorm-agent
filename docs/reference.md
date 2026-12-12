@@ -233,7 +233,9 @@ Business endpoints:
 - `POST /sessions`
 - `POST /sessions/{session_id}/messages`
 - `POST /sessions/{session_id}/messages/stream`
-- `GET /sessions/{session_id}`
+- `GET /sessions/{session_id}` (with `document_versions`: the latest document version of each
+  stage that has one; the responses of the changes below that return the session carry it too,
+  the session list leaves it empty)
 - `GET /sessions/{session_id}/messages`
 - `GET /sessions/{session_id}/document`
 - `GET /sessions/{session_id}/documents`
@@ -343,6 +345,9 @@ The OpenAI-compatible facade remains stateful.
 
 The facade processes the latest user message from `messages[]`.
 It does not attempt to reconstruct the full persistent state from client-side chat history alone.
+The assistant content is the reply, then the stage document, then one line per open question that
+offers help (`- <question> | Help: <option>; <option>`): the document leaves the help options out,
+and a chat client shows only this text.
 
 ### Example `chat/completions` request
 
@@ -508,11 +513,15 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
 
 - Facts, assumptions, decisions, risks, and open questions stay separated.
 - A failed coded gate check becomes a question with two help options, "Suggest a few answers I
-  can choose from" (recommended) and "Ask me a simpler question about it", worded
+  can choose from" and "Ask me a simpler question about it" (help is never recommended), worded
   deterministically in the session language (French or English, detected from the user's
   messages; English otherwise). The gate skips a field the model already asks about (`field` on
   the question), and the workspace shows at most three questions.
-- Each turn creates a versioned Markdown document for the processed stage.
+- Each analysed turn creates a versioned Markdown document for the processed stage; a turn that
+  only asks for help keeps the last one. What the stage still lacks is in one section, `Open
+  Questions and Uncertainties` (the gaps, then the questions with their business options); parts
+  with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
+  are left out, while the readiness checks and the transition decision are always there.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -588,7 +597,12 @@ the facade; fake mode reports zero. No word-count estimates are used.
 
 `LLM_MAX_TOKENS=32768` bounds each response (a detailed stage analysis needs several thousand
 tokens). `LLM_CONTEXT_TURNS=4` bounds the messages sent to the provider (the last two exchanges).
-Older messages are replaced by the structured state the stage document is rendered from: fields,
+Only the messages of the stage being worked on and of the earlier stages that still hold are sent:
+those of a stale or a later stage are left out, like their state, and so are those saved before
+exchanges carried their stage. Reopening a stage, or a benchmark that changes the framing,
+marks the exchanges of the later stages invalidated: they no longer reach the model, even once
+those stages hold again, and still tell the language of the session. Older messages are replaced by
+the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.
 Previous stages contribute their fields and summaries only. The session language is detected from
@@ -667,7 +681,9 @@ SHALL ...); MVP items also supply `capability` from stage 2 MVP scope. The provi
 `<stage>:<field>:<zero-based-index>`. Revalidate links when an upstream list changes.
 
 At most three active questions are presented per turn, ordered scope, security/compliance, UX,
-technical, with `why_it_matters`, optional `options` and `recommended_option`. The full unresolved
+technical, with `why_it_matters`, optional `options` and `recommended_option`, and `help_options`
+(`[{"kind": "suggest" | "simpler", "option": "..."}]`): the options that ask for help, derived by
+the server, never written by the model nor recommended. The full unresolved
 collection stays in session JSON and continues to block gates. Resolved question ids append a
 server-timestamped question/answer entry to the document's `Clarifications` log.
 
@@ -675,7 +691,8 @@ A chosen option is sent as a structured answer (ADR 0013). A business option res
 question and becomes the clarification. The two help options never resolve a question: the
 `help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
 options, none recommended) or for a plainer wording (options kept). That help is stored in the
-stage's `question_help` list, most recent first, with the id of the question it was given to. A
+stage's `question_help` list, the help of the last turn first in the order it was asked, with the
+id of the question it was given to. A
 gate question keeps the key of its check at the start of its id, so the help finds it again when
 the gate rebuilds it; help also follows a question the model words differently for the same field,
 except help on a rule question (such as a dependency cycle), which stays with that rule and what
@@ -701,6 +718,9 @@ slices with backlog ids, owned domain, provided/consumed contracts, dependencies
 scenarios (Given/When/Then or EARS) and stubs. Slice lists replace completely on updates.
 Domain checks enforce MVP assignment, contract ownership, cross-cutting work in slice-0 and an
 acyclic graph. Waves derive from explicit dependencies, contract owners and the slice-0 foundation.
+The stage document writes the slice table, the waves and the contract matrix only when they have
+rows, and a slice its contracts, scenarios and stubs only when it has some: a plan with no slice
+yet adds nothing.
 `services.delivery.export_slice_specs(fields, previous_fields)` returns filename-to-Markdown contents;
 `export_backlog_json(fields, previous_fields)` returns JSON including backlog, dependencies and waves.
 Both reject invalid plans. `previous_fields` maps stage string identifiers to serialized fields.
@@ -773,7 +793,8 @@ user writes in a clear language. Session PATCH accepts
 (either may be empty, not both; at most 20 answers; `stage` and `field` optional; the legacy message endpoints
 accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
-`analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
+`analysis.status`, live `message.delta`, committed `document.updated` (with the new version;
+absent on a turn that only asks for help, which writes none), `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
 that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
@@ -785,8 +806,11 @@ option its question offers (help options always count); any other answer is drop
 reaches the model. When several answers reach the same question, the last one wins. A turn with
 nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
 leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
-session to the next stage; the stage keeps its last readiness verdict, in the document as in the transition. Questions given
-help are shown first among the three shown, the help given last first. Shown questions and options are cut to 2,000 characters (the
+session to the next stage; the stage keeps its last readiness verdict and its document, with no
+new version nor transition record. The server words its reply from the help given, without a model
+call; when no help could be given (the question changed since it was shown, or nothing usable came
+back), the reply says so and asks to read the questions again. Questions given help are shown first among the three shown, the help of the last turn first,
+in the order it was asked. Shown questions and options are cut to 2,000 characters (the
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
@@ -807,7 +831,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
-  that only asks for help on questions is not analysed and leaves them pending).
+  that only asks for help on questions is not analysed and leaves them pending). A comment on a
+  later or a stale stage waits until that stage holds again.
 - POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.

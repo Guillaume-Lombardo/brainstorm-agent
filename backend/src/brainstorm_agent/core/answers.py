@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.enums import (
+    Language,
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION, gate_check, rule_check
-from brainstorm_agent.core.models import QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
+from brainstorm_agent.core.gate_questions import gate_check, rule_check
+from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
@@ -45,12 +46,8 @@ class AnswerKind(StrEnum):
         Returns:
             AnswerKind: Help kind, or `VALUE` for a business answer.
         """
-        text = option.strip()
-        if text in SUGGEST_OPTION.values():
-            return cls.SUGGEST
-        if text in SIMPLER_OPTION.values():
-            return cls.SIMPLER
-        return cls.VALUE
+        kind = HELP_KINDS.get(option.strip())
+        return cls.VALUE if kind is None else cls(kind.value)
 
 
 # Longest question or option wording a client may send back with an answer.
@@ -347,9 +344,15 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
     """
     kept = []
     for item, question in assign_help(questions, help_items):
-        question.question = item.question
-        question.options = list(item.options)
-        question.recommended_option = item.recommended_option
+        # Validated again, so the options asking for help among the new ones stay typed as help.
+        helped = question.model_validate({
+            **question.model_dump(),
+            "question": item.question,
+            "options": list(item.options),
+            "recommended_option": item.recommended_option,
+        })
+        question.question, question.options = helped.question, helped.options
+        question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
         kept.append(item.model_copy(update={"question_id": question.id}))
     return kept
 
@@ -425,3 +428,51 @@ def clean_suggestions(options: list[str]) -> list[str]:
     kept = list(dict.fromkeys(text for text in shown if text and text not in RETIRED_OPTIONS))
     kept = [option for option in kept if AnswerKind.of(option) is AnswerKind.VALUE][:MAX_SUGGESTIONS]
     return kept if len(kept) >= MIN_SUGGESTIONS else []
+
+
+# Reply of a turn that only asked for help, written by the server: the help is in the questions.
+SIMPLER_REPLY = {
+    Language.EN: "Put more simply:",
+    Language.FR: "Plus simplement :",
+}
+SUGGEST_REPLY = {
+    Language.EN: "A few possible answers are below: pick one, or write your own.",
+    Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
+}
+
+NO_HELP_REPLY = {
+    Language.EN: (
+        "No help could be prepared for that question: it may have changed since it was shown. "
+        "Read the questions below again, then ask for help on one of them."
+    ),
+    Language.FR: (
+        "Aucune aide n'a pu être préparée pour cette question : elle a peut-être changé depuis son "
+        "affichage. Relisez les questions ci-dessous, puis redemandez de l'aide sur l'une d'elles."
+    ),
+}
+
+
+def help_reply(language: Language, given: list[tuple[AnswerKind, str]]) -> str:
+    """Write the reply of a turn that only asked for help, without a model call.
+
+    The candidate answers are the options shown under the reply: the reply does not repeat the
+    questions they answer. A simpler wording is the help itself, so the reply gives it. Each kind
+    of help is told once, in the order it was first asked for.
+
+    Args:
+        language (Language): Session language.
+        given (list[tuple[AnswerKind, str]]): Help given this turn, in the order it was asked:
+            its kind and the question as worded now.
+
+    Returns:
+        str: Markdown reply, saying so when no help could be prepared.
+    """
+    parts: list[str] = []
+    for kind in dict.fromkeys(kind for kind, _ in given):
+        if kind is AnswerKind.SIMPLER:
+            reworded = [f"- **{question}**" for item, question in given if item is AnswerKind.SIMPLER]
+            parts.append("\n".join([SIMPLER_REPLY[language], "", *reworded]))
+        elif kind is AnswerKind.SUGGEST:
+            parts.append(SUGGEST_REPLY[language])
+    # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
+    return "\n\n".join(parts) or NO_HELP_REPLY[language]

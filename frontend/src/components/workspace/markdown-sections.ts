@@ -88,18 +88,75 @@ export function readableDocument(markdown: string): { body: string; record: stri
   return { body: joinFilled(body), record: joinFilled(record) };
 }
 
+/** What may follow the question on its line: its mark, its reason or its options. */
+const QUESTION_END = /^(?:$| \(blocking\)|: | \| )/;
+
+/** A question as the document writes it: its lines joined with spaces. */
+function oneLine(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The rest of a question line without the options that end it: its reason may quote some. */
+function withoutOptions(rest: string): string {
+  const options = rest.lastIndexOf(" | Options: ");
+  const end = options >= 0 ? options : rest.lastIndexOf(" | Recommended: ");
+  return end >= 0 ? rest.slice(0, end) : rest;
+}
+
+/** Options asking for help that versions older than the questions panel listed as answers. */
+const LEGACY_HELP = new Set([
+  "Suggest a few answers I can choose from",
+  "Ask me a simpler question about it",
+  "Propose-moi quelques réponses à choisir",
+  "Pose-moi une question plus simple à ce sujet",
+]);
+
+/** A question line without the help options older versions listed and recommended. */
+function withoutLegacyHelp(text: string): string {
+  let line = text;
+  const recommended = line.lastIndexOf(" | Recommended: ");
+  if (recommended >= 0 && LEGACY_HELP.has(line.slice(recommended + 16).trim())) {
+    line = line.slice(0, recommended);
+  }
+  const start = line.lastIndexOf(" | Options: ");
+  if (start < 0) {
+    return line;
+  }
+  const after = line.indexOf(" | Recommended: ", start);
+  const end = after >= 0 ? after : line.length;
+  const kept = line
+    .slice(start + 12, end)
+    .split("; ")
+    .filter((option) => !LEGACY_HELP.has(option.trim()));
+  return (
+    line.slice(0, start) + (kept.length ? ` | Options: ${kept.join("; ")}` : "") + line.slice(end)
+  );
+}
+
 /** Parts whose only content says they are empty. */
 const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
 
 function joinFilled(parts: { heading: string; level: number; lines: string[] }[]): string {
+  // From the end: a heading stays when it has content or a part under it stays.
+  const kept = new Array<boolean>(parts.length).fill(false);
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const { heading, level, lines } = parts[index];
+    const content = lines.slice(level ? 1 : 0).filter((line) => line.trim());
+    const empty =
+      content.length === 0 ||
+      (EMPTY_WHEN_NONE.has(heading) && content.every((line) => line.trim() === "- None."));
+    let under = false;
+    for (let next = index + 1; next < parts.length && parts[next].level > level; next++) {
+      under ||= kept[next];
+    }
+    kept[index] = !empty || under;
+  }
   return parts
-    .filter(({ heading, level, lines }, index) => {
-      const content = lines.slice(level ? 1 : 0).filter((line) => line.trim());
-      const empty =
-        content.length === 0 ||
-        (EMPTY_WHEN_NONE.has(heading) && content.every((line) => line.trim() === "- None."));
-      return (parts[index + 1]?.level ?? 0) > level || !empty;
-    })
+    .filter((_, index) => kept[index])
     .flatMap(({ lines }) => lines)
     .join("\n");
 }
@@ -124,7 +181,8 @@ const FIELD_LABELS = new Map(
   Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name, label }) => [name, label])),
 ) as ReadonlyMap<string, string>;
 
-function fieldLabel(name: string, messages: Messages): string {
+/** Readable label of a stage field, in the interface language when it has one. */
+export function fieldLabel(name: string, messages: Messages): string {
   return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
 }
 
@@ -163,17 +221,28 @@ function assessmentText(section: string, text: string, messages: Messages): stri
   return text;
 }
 
+/**
+ * Whether a line is one of the stage's questions: a `* ` bullet since the questions share their
+ * section with the gaps, any bullet of the section that held only questions before.
+ */
+function isQuestionLine(marker: string, section: string): boolean {
+  return marker === "* "
+    ? section === "Open Questions and Uncertainties" || section === "Open Questions"
+    : marker === "- " && section === "Open Questions";
+}
+
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
 export function translateDocument(
   markdown: string,
   messages: Messages,
-  { hideOptions = false } = {},
+  /** Questions whose options the questions panel shows: their lines leave the options out. */
+  { hideOptionsOf = [] as string[] } = {},
 ): string {
   const words = messages.document;
   let section = "";
   return markdownLines(markdown)
     .map(({ text: line, code }) => {
-      const match = code ? null : /^(#{1,6}\s+|- |\| |)(.+?)(\s*)$/.exec(line);
+      const match = code ? null : /^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$/.exec(line);
       if (!match) {
         return line;
       }
@@ -187,12 +256,31 @@ export function translateDocument(
       if (marker.startsWith("#")) {
         return marker + text.replace(/^Slice (?=\S+$)/, words.slice) + end;
       }
-      const rules = Object.hasOwn(words.sections, section) ? words.sections[section] : [];
+      // Only a question line ends with options: an uncertainty may quote ` | Options: ` itself.
+      const questionLine = isQuestionLine(marker, section);
+      const rules =
+        Object.hasOwn(words.sections, section) &&
+        (questionLine || section !== "Open Questions and Uncertainties")
+          ? words.sections[section]
+          : [];
       // The options of the current questions are in the questions panel.
-      const shown =
-        hideOptions && section === "Open Questions"
-          ? text.replace(/ \| Options: .* \| Recommended: .+$/, "")
-          : assessmentText(section, text, messages);
+      const question = questionLine
+        ? hideOptionsOf
+            .map(oneLine)
+            .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
+        : undefined;
+      // Older versions put the options of a reason on several lines on its last line.
+      const answers =
+        questionLine || (marker === "" && section === "Open Questions")
+          ? withoutLegacyHelp(text)
+          : text;
+      const shown = assessmentText(
+        section,
+        question === undefined
+          ? answers
+          : question + withoutOptions(answers.slice(question.length)),
+        messages,
+      );
       const translated = rules.reduce(
         (result, [source, word]) => result.replace(source, word),
         shown,

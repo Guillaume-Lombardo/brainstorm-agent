@@ -1,19 +1,27 @@
 import { useMessages } from "@/components/preferences/provider";
-import type { OpenQuestionItem } from "@/lib/backend/types";
+import type { HelpOption, OpenQuestionItem } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
-/** Questions that offer the same options, answered with one click. */
+import { fieldLabel } from "./markdown-sections";
+
+/** Questions that offer the same answers, answered with one click. */
 interface OptionGroup {
   questions: OpenQuestionItem[];
   options: string[];
   recommended: string | null;
 }
 
-/** Groups the questions by their options, in the order they are asked. */
+/** The answers a question offers, without the help it also offers. */
+function answerOptions(question: OpenQuestionItem): string[] {
+  const help = new Set((question.help_options ?? []).map((item) => item.option));
+  return (question.options ?? []).filter((option) => !help.has(option));
+}
+
+/** Groups the questions by the answers they offer, in the order they are asked. */
 export function groupByOptions(questions: OpenQuestionItem[]): OptionGroup[] {
   const groups = new Map<string, OptionGroup>();
   for (const question of questions) {
-    const options = question.options ?? [];
+    const options = answerOptions(question);
     if (options.length === 0) continue;
     const recommended = question.recommended_option ?? null;
     const key = JSON.stringify([options, recommended]);
@@ -45,9 +53,12 @@ export function askedIn(questions: OpenQuestionItem[], reply: string | null): bo
 /**
  * Answer options of the open questions, under the assistant reply that asks them. The reply
  * already words each question and why it matters: this block only names it and offers its
- * options as buttons; the recommended one stands out. Questions offering the same options
+ * answers as buttons; the recommended one stands out. Questions offering the same answers
  * share one row of buttons, which answers all of them. When they all share it and the reply
  * already words them, the block does not repeat them.
+ *
+ * Help (candidate answers, a simpler wording) answers nothing: it is offered apart, one
+ * question at a time, never recommended and never shared by several questions.
  */
 export function OpenQuestions({
   questions,
@@ -64,71 +75,155 @@ export function OpenQuestions({
   queueing?: boolean;
   onAnswer: (questions: OpenQuestionItem[], option: string) => void;
 }) {
-  const t = useMessages().questions;
+  const messages = useMessages();
+  const t = messages.questions;
   const groups = groupByOptions(questions);
-  if (groups.length === 0) {
+  // A question answered on its own offers its help under its answers; the others, apart.
+  const alone = new Set(
+    groups.flatMap((group) => (group.questions.length === 1 ? group.questions : [])),
+  );
+  const helped = questions.filter(
+    (question) => (question.help_options ?? []).length > 0 && !alone.has(question),
+  );
+  if (groups.length === 0 && helped.length === 0) {
     return null;
   }
   // With several groups, each wording tells which buttons answer which question.
   const repeated = groups.length === 1 && askedIn(groups[0].questions, reply);
+  // A question the reply already words is named by its field, shorter than its wording, unless
+  // another question asks about the same field.
+  const label = (question: OpenQuestionItem) =>
+    question.field &&
+    askedIn([question], reply) &&
+    questions.every((other) => other === question || other.field !== question.field)
+      ? fieldLabel(question.field, messages)
+      : question.question;
   return (
     <section aria-label={t.region} className="flex max-w-[75ch] flex-col gap-3 border-l-2 pl-3">
       {queueing ? <p className="text-xs text-muted-foreground">{t.queueing}</p> : null}
-      <ul className="flex flex-col gap-3">
-        {groups.map((group, groupIndex) => (
-          <li
-            key={group.questions.map((question) => question.id).join(" ") || groupIndex}
-            className="flex flex-col gap-1.5"
-          >
-            {repeated ? (
-              group.questions.length > 1 ? (
-                <p className="text-xs font-medium">{t.together(group.questions.length)}</p>
-              ) : null
-            ) : group.questions.length === 1 ? (
-              <p className="text-[13px] text-pretty text-muted-foreground">
-                {group.questions[0].question}
-              </p>
-            ) : (
-              <>
-                <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[13px] text-pretty text-muted-foreground">
-                  {group.questions.map((question, index) => (
-                    <li key={question.id ?? index}>{question.question}</li>
-                  ))}
-                </ul>
-                <p className="text-xs font-medium">{t.together(group.questions.length)}</p>
-              </>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-              {group.options.map((option) => {
-                const recommended = option === group.recommended;
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    // Options are model-written sentences: they wrap within the conversation.
-                    className={cn(
-                      // `relative` keeps the screen-reader-only "(recommended)" inside the scrolling log.
-                      "relative min-h-9 max-w-full cursor-pointer rounded-md border bg-card px-3 py-1.5 text-left text-[13px] hover:border-primary disabled:pointer-events-none disabled:opacity-50",
-                      recommended && "border-primary",
-                    )}
-                    disabled={disabled}
-                    onClick={() => onAnswer(group.questions, option)}
-                    data-recommended={recommended || undefined}
-                  >
-                    {recommended ? (
-                      <span aria-hidden className="mr-1 text-star">
-                        ★
-                      </span>
-                    ) : null}
-                    {option}
-                    {recommended ? <span className="sr-only"> ({t.recommended})</span> : null}
-                  </button>
-                );
-              })}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {groups.length > 0 ? (
+        <ul className="flex flex-col gap-3">
+          {groups.map((group, groupIndex) => (
+            <li
+              key={group.questions.map((question) => question.id).join(" ") || groupIndex}
+              className="flex flex-col gap-1.5"
+            >
+              {repeated ? (
+                group.questions.length > 1 ? (
+                  <p className="text-xs font-medium">{t.together(group.questions.length)}</p>
+                ) : null
+              ) : group.questions.length === 1 ? (
+                <p className="text-[13px] text-pretty text-muted-foreground">
+                  {group.questions[0].question}
+                </p>
+              ) : (
+                <>
+                  <ul className="flex list-disc flex-col gap-0.5 pl-4 text-[13px] text-pretty text-muted-foreground">
+                    {group.questions.map((question, index) => (
+                      <li key={question.id ?? index}>{question.question}</li>
+                    ))}
+                  </ul>
+                  <p className="text-xs font-medium">{t.together(group.questions.length)}</p>
+                </>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {group.options.map((option) => {
+                  const recommended = option === group.recommended;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      // Options are model-written sentences: they wrap within the conversation.
+                      className={cn(
+                        // `relative` keeps the screen-reader-only "(recommended)" inside the scrolling log.
+                        "relative min-h-9 max-w-full cursor-pointer rounded-md border bg-card px-3 py-1.5 text-left text-[13px] hover:border-primary disabled:pointer-events-none disabled:opacity-50",
+                        recommended && "border-primary",
+                      )}
+                      disabled={disabled}
+                      onClick={() => onAnswer(group.questions, option)}
+                      data-recommended={recommended || undefined}
+                    >
+                      {recommended ? (
+                        <span aria-hidden className="mr-1 text-star">
+                          ★
+                        </span>
+                      ) : null}
+                      {option}
+                      {recommended ? <span className="sr-only"> ({t.recommended})</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+              {group.questions.length === 1 ? (
+                <HelpButtons
+                  question={group.questions[0]}
+                  name={label(group.questions[0])}
+                  disabled={disabled}
+                  onAnswer={onAnswer}
+                />
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {helped.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs text-muted-foreground">{t.help.title}</p>
+          <ul className="flex flex-col gap-1.5">
+            {helped.map((question, index) => (
+              <li
+                key={question.id ?? index}
+                role="group"
+                aria-label={label(question)}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1"
+              >
+                <span className="min-w-0 text-[13px] text-pretty">{label(question)}</span>
+                <HelpButtons
+                  question={question}
+                  name={label(question)}
+                  disabled={disabled}
+                  onAnswer={onAnswer}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
+  );
+}
+
+/** The help a question offers, quieter than its answers: it answers nothing. */
+function HelpButtons({
+  question,
+  name,
+  disabled,
+  onAnswer,
+}: {
+  question: OpenQuestionItem;
+  /** Names the question, so each button tells which one it helps with. */
+  name: string;
+  disabled: boolean;
+  onAnswer: (questions: OpenQuestionItem[], option: string) => void;
+}) {
+  const t = useMessages().questions;
+  const help = question.help_options ?? [];
+  if (help.length === 0) return null;
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {help.map((item: HelpOption) => (
+        <button
+          key={item.kind}
+          type="button"
+          className="min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          disabled={disabled}
+          aria-label={`${t.help[item.kind]}: ${name}`}
+          // The server recognises the help by the option text it offered.
+          onClick={() => onAnswer([question], item.option)}
+        >
+          {t.help[item.kind]}
+        </button>
+      ))}
+    </span>
   );
 }

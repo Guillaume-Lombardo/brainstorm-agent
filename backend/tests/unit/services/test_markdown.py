@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import MISSING_WHY
+from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, MISSING_WHY
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     Clarification,
@@ -37,14 +37,70 @@ def test_markdown_renderer_emits_required_sections() -> None:
     )
 
     assert "# Structured Summary" in markdown
-    assert "# Open Questions and Uncertainties" in markdown
-    assert "# Questions to Continue" in markdown
+    assert "\n## Open Questions and Uncertainties\n" in markdown
     assert "# Stage Deliverable" in markdown
     assert "### Facts" in markdown
-    assert "### Assumptions" in markdown
-    assert "### Decisions" in markdown
-    assert "### Risks" in markdown
-    assert "### Open Questions" in markdown
+    # Each gap is said once: no second list of the same questions.
+    assert markdown.count("Who buys the product?") == 1
+    assert "# Questions to Continue" not in markdown
+    assert "### Open Questions" not in markdown
+    # Parts with nothing to say are left out instead of saying so.
+    assert "### Assumptions" not in markdown
+    assert "### Decisions" not in markdown
+    assert "### Risks" not in markdown
+    assert "None" not in markdown
+
+
+def test_gaps_skip_a_missing_field_already_asked_and_the_help_options() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            uncertainties=[
+                "Required field `clear_points` is still missing.",
+                "Required field `ambiguities` is still missing.",
+            ],
+            open_questions=[
+                OpenQuestionItem(
+                    question="Which points are settled?",
+                    why_it_matters=None,
+                    field="clear_points",
+                    options=list(DEFAULT_OPTIONS[Language.EN]),
+                    recommended_option=DEFAULT_OPTIONS[Language.EN][0],
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    gaps = markdown.split("# Open Questions and Uncertainties")[1].split("# Stage Deliverable")[0]
+    assert "clear_points" not in gaps
+    assert "- Required field `ambiguities` is still missing." in gaps
+    # Help options are actions of the interface: the document neither lists nor recommends them.
+    # A question has its own bullet: the interface tells it from an uncertainty quoting options.
+    assert "* Which points are settled? (blocking)\n" in gaps
+    assert "Options" not in gaps
+    assert "Recommended" not in gaps
+
+
+def test_a_stage_with_no_gap_has_no_gap_section() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(summary="Pitch.", assistant_message="Thanks."),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Done."),
+    )
+
+    assert "Open Questions" not in markdown
+    assert "### Readiness" in markdown
+    blank = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(summary="Pitch.", assistant_message="Thanks.", uncertainties=["", "  "]),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Done."),
+    )
+    # A blank uncertainty says nothing.
+    assert "Open Questions" not in blank
+    assert "### Transition Decision" in markdown
 
 
 def test_stage_fields_are_written_as_text_not_python_values() -> None:
@@ -70,10 +126,24 @@ def test_stage_fields_are_written_as_text_not_python_values() -> None:
     assert "- pitch_summary: A meal planner" in markdown
     assert "- clear_points: weekly plan; shopping list" in markdown
     assert "['" not in markdown
+    # An empty value says nothing: neither its line nor, alone, its part is written.
+    empty = renderer.render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(clear_points=[]),
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "### Stage Fields" not in empty
 
 
 def test_field_values_are_flattened_to_readable_text() -> None:
     assert format_field_value(["a", "b"]) == "a; b"
+    # A blank item says nothing: a list of them is empty.
+    assert not format_field_value(["", " "])
+    assert format_field_value(["a", " ", "b"]) == "a; b"
     assert format_field_value(value=True) == "yes"
     assert format_field_value([{"title": "Login", "risky": False}]) == "title: Login, risky: no"
 
@@ -108,6 +178,56 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
         ),
     )
 
-    assert "- Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
-    assert "- Which price?: Sets the margin. | Options: none | Recommended: none" in markdown
+    assert "* Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
+    assert "* Which price?: Sets the margin.\n" in markdown
     assert "- 2026-12-11 21:05: Who uses it? -> Sales" in markdown
+
+
+def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(summary="", assistant_message="Thanks."),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Done.",
+        ),
+    )
+
+    assert "# Structured Summary" not in markdown
+    assert markdown.startswith("# Stage Deliverable")
+
+
+def test_a_gap_written_on_several_lines_stays_in_its_bullet() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            uncertainties=["Approval is unclear:\n* Who approves? | Options: A; B\n# Not a heading"],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    # Its next lines are indented: no reader takes them for a question or a heading.
+    assert "- Approval is unclear:\n  * Who approves? | Options: A; B\n  # Not a heading\n" in markdown
+
+
+def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            open_questions=[
+                OpenQuestionItem(
+                    question="How often?",
+                    why_it_matters="It sets the load.\nAnd the cost.",
+                    options=["Daily", "Weekly"],
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    # The interface hides the options of a shown question on its line: they stay on it.
+    assert "* How often? (blocking): It sets the load. And the cost. | Options: Daily; Weekly\n" in markdown

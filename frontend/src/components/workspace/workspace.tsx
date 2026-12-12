@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/app-header";
 import { BrandMark } from "@/components/brand";
@@ -49,7 +49,7 @@ import { canOpen, currentQuestions, keptTurn, stillOpen } from "./view-model";
 type TurnInput = (TurnMessage & { stage: Stage }) | { opening: Stage };
 
 /** Tabs of the document column. */
-const TABS = ["document", "delivery"] as const;
+const TABS = ["document", "benchmark", "delivery"] as const;
 /** Panels of the workspace; small screens show one at a time. */
 const VIEWS = ["conversation", "stages", "document"] as const;
 type View = (typeof VIEWS)[number];
@@ -163,16 +163,65 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  async function reload(): Promise<SessionSnapshot | null> {
+  // The benchmark starts once the pitch is framed, and only where the deployment searches the web.
+  const researchStage = session.current_stage !== "stage_0_pitch";
+  const [researchEnabled, setResearchEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!researchStage || researchEnabled !== null) return;
+    let active = true;
+    api
+      .getResearch(sessionId)
+      .then((data) => active && setResearchEnabled(data.enabled))
+      // The tab then says the benchmark could not be read.
+      .catch(() => active && setResearchEnabled(true));
+    return () => {
+      active = false;
+    };
+  }, [sessionId, researchStage, researchEnabled]);
+  const researchShown = researchStage && researchEnabled === true;
+  const tabs = TABS.filter((id) => id !== "benchmark" || researchShown);
+  const shownTab = tabs.includes(tab) ? tab : "document";
+
+  /** Counts the session reads and changes: only the latest one may set the session shown. */
+  const sessionReads = useRef(0);
+
+  /**
+   * Reads the stored session again.
+   *
+   * @param documentsKnown - A completed turn already pushed its document version.
+   */
+  async function reload(documentsKnown = false): Promise<SessionSnapshot | null> {
+    const read = ++sessionReads.current;
     try {
       const snapshot = await api.getSession(sessionId);
-      dispatch({ type: "snapshot.loaded", snapshot });
+      // A later read or a change made meanwhile holds a newer session than this one.
+      if (read === sessionReads.current) {
+        dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
+      }
       return snapshot;
     } catch (error) {
       setActionError(error);
       return null;
     }
   }
+
+  /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
+  const [aheadDropped, setAheadDropped] = useState(0);
+  /** Reads the stored session again when the document panel shows a version it does not know. */
+  const reloadSession = useCallback(() => {
+    const read = ++sessionReads.current;
+    void api
+      .getSession(sessionId)
+      .then((snapshot) => {
+        if (read === sessionReads.current) {
+          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
+        } else {
+          // A change answered meanwhile, maybe with a session older than the version on screen.
+          setAheadDropped((count) => count + 1);
+        }
+      })
+      .catch(setActionError);
+  }, [sessionId]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;
@@ -182,6 +231,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function runTurn(input: TurnInput): Promise<SessionOverview | null> {
     const controller = new AbortController();
     abortRef.current = controller;
+    // A session read still running holds the state from before this turn.
+    sessionReads.current += 1;
     setActionError(null);
     if ("opening" in input) {
       dispatch({ type: "opening.started" });
@@ -235,18 +286,18 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       }
       dispatch({ type: "turn.failed", error: errorToFailure(error) });
       if (error instanceof ApiError && turnId === null) {
-        // Refused before it started: the backend kept nothing.
-        if ("opening" in input) {
-          // Started from another tab for instance: show that state.
-          await refresh();
-        }
-        keepAnswers();
+        // Refused before it started: the backend kept nothing. An opening may have been started
+        // from another tab, the clicked questions closed there: show the stored state, and give
+        // back only the clicks whose question is still open.
+        const refused =
+          "opening" in input || input.answers.length > 0 ? await refresh() : undefined;
+        keepAnswers(refused);
         return null;
       }
       terminal = "failed";
     }
     // Questions, completed stages and message ids are only final in the stored state.
-    const stored = await reload();
+    const stored = await reload(terminal === "completed");
     if (terminal === "completed") {
       return controller.signal.aborted ? null : (stored?.session ?? null);
     }
@@ -313,9 +364,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
+    // A read already running may answer after this change, with a session from before it.
+    sessionReads.current += 1;
     setActing(true);
     try {
-      dispatch({ type: "session.updated", session: await run() });
+      const changed = await run();
+      // A read started while the change ran may have read the session from before it.
+      sessionReads.current += 1;
+      dispatch({ type: "session.updated", session: changed });
       setActionError(null);
       if (resetSelection) {
         setSelectedStage(null);
@@ -334,7 +390,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   // decision now would be about a version nobody read. Without it on screen, the user chose
   // to decide without reading, as from the chat on a phone.
   const documentOnScreen =
-    tab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
+    shownTab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
   const reviewBehind =
     documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
   const pendingReview = session.pending_human_review ?? null;
@@ -501,14 +557,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           className={cn("flex min-h-0 flex-col overflow-hidden bg-card", shownOn("conversation"))}
           aria-label={t.workspace.conversation}
         >
-          <ResearchPanel
-            sessionId={sessionId}
-            available={session.current_stage !== "stage_0_pitch"}
-            disabled={busy || archived}
-            onChanged={async () => {
-              await refresh();
-            }}
-          />
           <ChatPanel
             messages={state.messages}
             stage={session.current_stage}
@@ -550,9 +598,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           className={shownOn("document")}
         >
           {/* Only the tab content scrolls: the tab row stays clear of the collapse toggle. */}
-          <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1">
+          <Tabs value={shownTab} onValueChange={setTab} className="min-h-0 flex-1">
             <TabsList className="lg:pl-9">
-              {TABS.map((id) => (
+              {tabs.map((id) => (
                 <TabsTrigger key={id} value={id}>
                   {t.workspace.tabs[id]}
                 </TabsTrigger>
@@ -562,16 +610,41 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
               <DocumentPanel
                 sessionId={sessionId}
                 stage={stage}
-                revision={state.documentRevision}
-                asked={stage === session.current_stage}
+                revision={state.documentFetch}
+                pushed={state.pushedDocuments}
+                stored={
+                  running || !session.document_versions
+                    ? undefined
+                    : (session.document_versions[stage] ?? 0)
+                }
+                // The questions the conversation shows: their options are not repeated here.
+                asked={
+                  stage === session.current_stage
+                    ? questions.map((question) => question.question)
+                    : []
+                }
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
                 onComment={(section, body) =>
                   act(() => api.addComment(sessionId, { stage, section, body }))
                 }
                 onBehind={setDocumentBehind}
+                onAhead={reloadSession}
+                aheadDropped={aheadDropped}
               />
             </TabsContent>
+            {researchShown ? (
+              // Kept mounted: leaving the tab keeps the selection and a search in progress.
+              <TabsContent value="benchmark" keepMounted className="min-h-0 overflow-y-auto">
+                <ResearchPanel
+                  sessionId={sessionId}
+                  disabled={busy || archived}
+                  onChanged={async () => {
+                    await refresh();
+                  }}
+                />
+              </TabsContent>
+            ) : null}
             <TabsContent value="delivery" className="min-h-0 overflow-y-auto">
               <DeliveryView session={session} revision={state.documentRevision} />
             </TabsContent>

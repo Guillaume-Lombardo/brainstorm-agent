@@ -137,6 +137,30 @@ describe("readableDocument", () => {
     expect(body).toContain("### Facts\n\n- None.");
   });
 
+  it("drops a heading whose parts all moved or were empty", () => {
+    const markdown = [
+      "# Structured Summary",
+      "",
+      "A planner.",
+      "",
+      "# Stage Deliverable",
+      "",
+      "## Stage 0 - Initial Pitch",
+      "",
+      "### Readiness",
+      "",
+      "- 1/2 passed/total",
+      "",
+      "### Transition Decision",
+      "",
+      "- Stage clear enough: no",
+    ].join("\n");
+    const { body, record } = readableDocument(markdown);
+    expect(body).not.toContain("Stage Deliverable");
+    expect(body).not.toContain("## Stage 0");
+    expect(record).toContain("### Readiness");
+  });
+
   it("leaves code blocks as they are", () => {
     const code = "# A\n\n```sh\n# Questions to Continue\n## Facts\n- None.\n```";
     expect(readableDocument(code)).toEqual({ body: code, record: "" });
@@ -168,7 +192,7 @@ describe("translateDocument", () => {
   it("only rewrites template words in their own section", () => {
     const said =
       "### Facts\n\n- toString\n- Wave 2: later | Options: [a, b]\n\nGiven up.  \nEnd.\n\n### Open Questions\n\n- Is `?: ` fine";
-    expect(translateDocument(said, MESSAGES.fr, { hideOptions: true })).toBe(
+    expect(translateDocument(said, MESSAGES.fr, { hideOptionsOf: ["Is `?: ` fine"] })).toBe(
       said.replace("Facts", "Faits").replace("Open Questions", "Questions ouvertes"),
     );
   });
@@ -229,17 +253,76 @@ Alors it is saved`);
     expect(translateDocument(lines, MESSAGES.fr)).toBe(
       "## Questions ouvertes\n\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which price?\u00a0: Sets the margin.",
     );
-    expect(translateDocument(lines, MESSAGES.en, { hideOptions: true })).toBe(
+    const asked = { hideOptionsOf: ["Who buys?", "Which price?"] };
+    expect(translateDocument(lines, MESSAGES.en, asked)).toBe(
       "## Open Questions\n\n- Who buys? (blocking)\n- Which price?: Sets the margin.",
     );
     // The questions panel shows the options: the French mark still reads in French.
-    expect(translateDocument(lines, MESSAGES.fr, { hideOptions: true })).toContain(
-      "- Who buys? (bloquante)\n",
+    expect(translateDocument(lines, MESSAGES.fr, asked)).toContain("- Who buys? (bloquante)\n");
+  });
+
+  it("reads the gaps and the questions of one section", () => {
+    const gaps =
+      "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n* Who buys? (blocking) | Options: Teams; Shops | Recommended: Teams\n* Which goal? (blocking)";
+    expect(translateDocument(gaps, MESSAGES.fr)).toBe(
+      "# Questions ouvertes et incertitudes\n\n- Encore manquant\u00a0: Points clairs\n* Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n* Which goal? (bloquante)",
+    );
+    const asked = { hideOptionsOf: ["Who buys?", "Which goal?"] };
+    expect(translateDocument(gaps, MESSAGES.en, asked)).toBe(
+      "# Open Questions and Uncertainties\n\n- Still missing: What is clear\n* Who buys? (blocking)\n* Which goal? (blocking)",
+    );
+    // An uncertainty may quote what looks like options: only a question line ends with them.
+    const quoted =
+      "## Open Questions and Uncertainties\n\n- Who buys? remains unclear: the CSV holds `sku | Options: raw`.\n- Pricing | Options: none | Recommended: none";
+    expect(translateDocument(quoted, MESSAGES.en, asked)).toBe(quoted);
+    expect(translateDocument(quoted, MESSAGES.fr, asked)).toContain(
+      "- Who buys? remains unclear: the CSV holds `sku | Options: raw`.\n- Pricing | Options: none | Recommended: none",
+    );
+  });
+
+  it("keeps the options of a question that only starts like a shown one", () => {
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Who approves? | Options: Board; CEO\n* Who approves? In which country? | Options: France; Spain";
+    expect(translateDocument(gaps, MESSAGES.en, { hideOptionsOf: ["Who approves?"] })).toBe(
+      "## Open Questions and Uncertainties\n\n* Who approves?\n* Who approves? In which country? | Options: France; Spain",
+    );
+  });
+
+  it("hides the options of a shown question asked on several lines", () => {
+    // The document writes each question on one line.
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Who reviews leads? On weekends? | Options: Support; Sales";
+    expect(
+      translateDocument(gaps, MESSAGES.en, {
+        hideOptionsOf: ["Who reviews leads?\n  On weekends?"],
+      }),
+    ).toBe("## Open Questions and Uncertainties\n\n* Who reviews leads? On weekends?");
+  });
+
+  it("hides only the options that end a question line", () => {
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Which format?: The CSV reads `sku | Options: raw`, then more. | Options: CSV; JSON | Recommended: CSV";
+    expect(translateDocument(gaps, MESSAGES.en, { hideOptionsOf: ["Which format?"] })).toBe(
+      "## Open Questions and Uncertainties\n\n* Which format?: The CSV reads `sku | Options: raw`, then more.",
+    );
+  });
+
+  it("leaves out the help options older versions listed and recommended", () => {
+    const legacy =
+      "## Open Questions\n\n- Who pays? (blocking) | Options: Ads; Suggest a few answers I can choose from; Ask me a simpler question about it | Recommended: Suggest a few answers I can choose from\n- Which goal? | Options: Propose-moi quelques réponses à choisir";
+    expect(translateDocument(legacy, MESSAGES.en)).toBe(
+      "## Open Questions\n\n- Who pays? (blocking) | Options: Ads\n- Which goal?",
+    );
+    // A reason on several lines put the options on its last line.
+    const continued =
+      "## Open Questions\n\n- Who pays? (blocking): It sets the scope.\nAnd the price. | Options: Ads; Ask me a simpler question about it | Recommended: Ask me a simpler question about it";
+    expect(translateDocument(continued, MESSAGES.en)).toBe(
+      "## Open Questions\n\n- Who pays? (blocking): It sets the scope.\nAnd the price. | Options: Ads",
     );
   });
 
   it("leaves the options of the current questions to the questions panel", () => {
-    expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptions: true })).toContain(
+    expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",
     );
   });

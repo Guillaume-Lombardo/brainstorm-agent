@@ -154,6 +154,24 @@ def test_new_endpoints_hide_other_owners(tmp_path: Path, method: str, path: str,
     assert client.get("/api/v1/sessions").json()["items"] == []
 
 
+def test_every_change_answers_with_the_stored_document_versions(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    assert isinstance(client.app, FastAPI)
+    client.app.state.settings.require_human_validation_for_transitions = True
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).json()["requires_human_review"]
+    stored = client.get(base).json()["document_versions"]
+    assert stored == {STAGE: 1}
+    # The client compares the document on screen with these versions after every change.
+    assert client.patch(base, json={"title": "Renamed"}).json()["document_versions"] == stored
+    comment = {"stage": STAGE, "section": "Facts", "body": "Name the teams."}
+    assert client.post(base + "/comments", json=comment).json()["document_versions"] == stored
+    reviewed = client.post(base + "/review", json={"stage": STAGE, "action": "reject"})
+    assert reviewed.json()["document_versions"] == stored
+    assert client.delete(base).status_code == 204
+
+
 @pytest.mark.parametrize("action", ["approve", "reject", "request_changes"])
 def test_explicit_reviews_persist_action_and_note(tmp_path: Path, action: str) -> None:
     client = client_for(tmp_path)

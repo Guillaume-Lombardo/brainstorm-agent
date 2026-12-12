@@ -2,16 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import event
+from sqlalchemy import event, select
 
+from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnError
-from brainstorm_agent.core.enums import LLMMode, MessageRole, Stage
-from brainstorm_agent.core.models import AssistantAnalysis, OpenQuestionItem, QuestionPriority
+from brainstorm_agent.core.enums import Language, LLMMode, MessageRole, Stage
+from brainstorm_agent.core.language import session_language
+from brainstorm_agent.core.models import (
+    INVALIDATED,
+    AssistantAnalysis,
+    OpenQuestionItem,
+    QuestionPriority,
+    SectionComment,
+    StageState,
+)
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError
+from brainstorm_agent.persistence.models import TransitionDecisionRecord
 from brainstorm_agent.persistence.session import (
     create_all,
     create_engine_from_settings,
@@ -23,6 +34,7 @@ from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.settings import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -52,7 +64,9 @@ def test_list_sessions_query_count_is_independent_of_page_size(tmp_path: Path) -
             )
             overview = service.get_session(session_id)
             assert overview.open_questions
-            expected[session_id] = overview
+            assert overview.document_versions == {Stage.STAGE_0_PITCH.value: 1}
+            # A list does not read the documents of each session.
+            expected[session_id] = overview.model_copy(update={"document_versions": {}})
 
         query_count = 0
 
@@ -447,3 +461,194 @@ def test_stream_turn_tells_a_busy_session_apart_from_a_failure(
         event = asyncio.run(last_event(service, session_id))
 
     assert event == TurnError(message=TURN_LOCKED_MESSAGE)
+
+
+def test_a_help_only_turn_writes_no_document_version_and_no_transition(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    async def consume(service: SessionService, session_id: str, answers: list[QuestionAnswer]) -> list[str]:
+        return [event.type async for event in service.stream_turn(session_id, "", answers)]
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        # The server words the reply of a help-only turn: no second model call.
+        mocker.patch.object(FakeBrainstormLLM, "reply", side_effect=AssertionError("no reply"))
+        before = service.list_documents(session_id)
+        transitions = db_session.scalars(select(TransitionDecisionRecord)).all()
+        assert transitions
+        first = service.get_session(session_id).open_questions[0]
+        help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
+        answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
+        events = asyncio.run(consume(service, session_id, answers))
+
+        assert events[-1] == "turn.completed"
+        assert "document.updated" not in events
+        assert service.list_documents(session_id) == before
+        assert db_session.scalars(select(TransitionDecisionRecord)).all() == transitions
+        assert service.get_current_document(session_id).markdown == before[-1].markdown
+
+
+def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        latest = service.list_documents(session_id)[-1]
+        original = service.lock_manager.lock
+        written: list[str] = []
+
+        @contextmanager
+        def other_request_first(lock_id: str) -> Iterator[None]:
+            # Another tab writes a version after this stream started, while its turn waits.
+            if not written:
+                other = latest.model_copy(update={"id": "other", "version": latest.version + 1})
+                written.append(service.documents.create_version(other).id)
+                db_session.commit()
+            with original(lock_id):
+                yield
+
+        mocker.patch.object(service.lock_manager, "lock", side_effect=other_request_first)
+        first = service.get_session(session_id).open_questions[0]
+        help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
+        answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
+
+        async def consume() -> list[str]:
+            return [event.type async for event in service.stream_turn(session_id, "", answers)]
+
+        events = asyncio.run(consume())
+
+        assert events[-1] == "turn.completed"
+        assert written
+        assert "document.updated" not in events
+        # The stored session tells the client a version it has not read was written meanwhile.
+        assert service.get_session(session_id).document_versions == {
+            Stage.STAGE_0_PITCH.value: latest.version + 1,
+        }
+        # Each exchange carries its stage, so an invalidated stage can be left out of the context.
+        record = service.sessions.get(session_id)
+        assert record is not None
+        assert [item.get("stage") for item in service.sessions.to_state(record).transcript[1:]] == [
+            Stage.STAGE_0_PITCH.value,
+        ] * 4
+
+
+def test_a_comment_on_a_stage_no_longer_held_waits_for_that_stage(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        record = service.sessions.get(session_id)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        # The pitch was reopened after a comment on the story map, now stale.
+        state.comments = [
+            SectionComment(stage=Stage.STAGE_2_USER_STORY_MAPPING, section="Facts", body="Later stage note"),
+            SectionComment(stage=Stage.STAGE_0_PITCH, section="Facts", body="Pitch note"),
+        ]
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+        analyze = mocker.spy(FakeBrainstormLLM, "analyze")
+
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+
+        sent = analyze.call_args.kwargs["user_message"]
+        assert "Pitch note" in sent
+        assert "Later stage note" not in sent
+        record = service.sessions.get(session_id)
+        assert record is not None
+        consumed = {item.body: item.consumed for item in service.sessions.to_state(record).comments}
+        assert consumed == {"Later stage note": False, "Pitch note": True}
+
+
+def test_a_reopening_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path: Path) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        record = service.sessions.get(session_id)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        state.stage_states = {
+            Stage.STAGE_0_PITCH.value: StageState(stage=Stage.STAGE_0_PITCH, stage_is_clear_enough=True),
+            Stage.STAGE_1_PROBLEM_FRAMING.value: StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING),
+        }
+        state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
+        state.transcript += [
+            {"role": "user", "content": "SaaS B2B", "stage": Stage.STAGE_0_PITCH.value},
+            {
+                "role": "user",
+                "content": "Les équipes perdent une journée par semaine",
+                "stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+            },
+            {"role": "assistant", "content": "Qui la perd ?", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
+        ]
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+
+        service.reopen_stage(session_id, Stage.STAGE_0_PITCH)
+
+        record = service.sessions.get(session_id)
+        assert record is not None
+        reopened = service.sessions.to_state(record)
+        # The framing answers were about the pitch as it was: they must not come back once it holds.
+        held = [item["content"] for item in reopened.transcript if INVALIDATED not in item]
+        assert held[1:] == ["SaaS B2B"]
+        # They still tell the language the session is held in.
+        assert session_language("OK", reopened.transcript) is Language.FR
+
+
+def test_a_session_read_gives_the_versions_of_the_state_it_returns(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    factory = create_session_factory(engine)
+
+    with factory() as db_session, factory() as other_db:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        other = SessionService(db_session=other_db, settings=settings)
+        other.get_session(session_id)
+        other_db.commit()
+        original = service.documents.latest_versions
+        written: list[bool] = []
+
+        def other_turn_first(read_id: str) -> dict[str, int]:
+            # Another tab's turn commits a version and its state between the two reads.
+            if not written:
+                written.append(True)
+                other.process_user_message(session_id=session_id, content="target: product teams")
+            return original(read_id)
+
+        mocker.patch.object(service.documents, "latest_versions", side_effect=other_turn_first)
+        overview = service.get_session(session_id)
+
+        assert written
+        assert overview.document_versions == {Stage.STAGE_0_PITCH.value: 2}
+        assert overview == other.get_session(session_id)

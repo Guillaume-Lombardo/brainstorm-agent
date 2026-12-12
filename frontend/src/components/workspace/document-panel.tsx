@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -25,44 +25,89 @@ import {
   translateDocument,
 } from "./markdown-sections";
 
-type Loaded = ({ versions: StepDocument[] } | { error: unknown }) & { key: string; stage: Stage };
+/** Versions read for a stage; a failed read keeps those read before for it, with its error. */
+type Loaded = { key: string; stage: Stage; versions: StepDocument[]; error?: unknown };
+
+/** The versions read, with those a turn pushed since, in version order and each once. */
+function withPushed(versions: StepDocument[], pushed: StepDocument[]): StepDocument[] {
+  const byVersion = new Map(versions.map((version) => [version.version, version]));
+  for (const version of pushed) {
+    byVersion.set(version.version, version);
+  }
+  return [...byVersion.values()].sort((a, b) => a.version - b.version);
+}
 
 /** Versioned stage document with diff view and section comments. */
 export function DocumentPanel({
   sessionId,
   stage,
   revision,
+  pushed = [],
+  stored,
   asked,
   comments,
   readOnly,
   onComment,
   onBehind,
+  onAhead,
+  aheadDropped = 0,
 }: {
   sessionId: string;
   stage: Stage;
+  /** Changes when the documents must be read again from the backend. */
   revision: number;
+  /** Versions the turns pushed while the workspace is open, of any stage. */
+  pushed?: StepDocument[];
+  /**
+   * Number of the stage's latest version, as the stored session holds it once no turn runs:
+   * 0 when the stage has no document yet, undefined while a turn runs.
+   */
+  stored?: number;
   /** The conversation offers the answer options of this stage's questions. */
-  asked: boolean;
+  /** Questions of this stage the conversation offers the answer options of. */
+  asked: string[];
   comments: SectionComment[];
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
   /** Whether the latest version of the stage is not on screen: still loading, or an older one read. */
   onBehind?: (behind: boolean) => void;
+  /** A version newer than the stored session knows is on screen: that session must be read again. */
+  onAhead?: () => void;
+  /** Counts the reads asked by `onAhead` the workspace dropped: each one may be asked again. */
+  aheadDropped?: number;
 }) {
   const messages = useMessages();
   const t = messages.document;
-  const key = `${stage}:${revision}`;
+  // Read again when what was read and pushed misses a version: once for each stored state.
+  const [resync, setResync] = useState<{ base: string; stored?: number; count: number } | null>(
+    null,
+  );
+  const base = `${stage}:${revision}`;
+  const key = resync?.base === base ? `${base}:${resync.count}` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
-  const [showDiff, setShowDiff] = useState(false);
+  /**
+   * Stage and version whose comparison is open: another stage or a newer version shows its own
+   * document, not a diff.
+   */
+  const [diffOf, setDiffOf] = useState<{ stage: Stage; version: number } | null>(null);
 
   useEffect(() => {
     let active = true;
     api
       .listDocuments(sessionId, stage)
       .then((versions) => active && setLoaded({ key, stage, versions }))
-      .catch((error: unknown) => active && setLoaded({ key, stage, error }));
+      .catch(
+        (error: unknown) =>
+          active &&
+          setLoaded((previous) => ({
+            key,
+            stage,
+            versions: previous?.stage === stage ? previous.versions : [],
+            error,
+          })),
+      );
     return () => {
       active = false;
     };
@@ -73,20 +118,51 @@ export function DocumentPanel({
     loaded && (loaded.key === key || (loaded.stage === stage && !("error" in loaded)))
       ? loaded
       : null;
-  const updating = shown !== null && shown.key !== key;
-  const shownVersions = shown && !("error" in shown) ? shown.versions : [];
+  // The workspace keeps every version pushed while it is open, maybe for another session.
+  const stagePushed = pushed.filter(
+    (version) => version.session_id === sessionId && version.stage === stage,
+  );
+  // A pushed version shows at once, even before the history is read for the first time.
+  const updating = shown === null ? stagePushed.length > 0 : shown.key !== key;
+  const shownVersions = withPushed(shown?.versions ?? [], stagePushed);
+  const shownLatest = shownVersions.at(-1)?.version ?? 0;
+  // A failed read still shows the versions read before and those the turns pushed.
+  const failed = shown !== null && "error" in shown;
+  const unreadable = failed && shownVersions.length === 0;
   const readingOlder =
     selection !== null &&
     selection.key === shown?.key &&
     selection.version !== shownVersions.at(-1)?.version &&
     shownVersions.some((version) => version.version === selection.version);
-  const behind = shown === null || shown.key !== key || readingOlder;
+  // The stored session names a version not on screen: a read failed or is still to come.
+  const expected = stored !== undefined && shownLatest !== stored;
+  const behind = shown === null || shown.key !== key || unreadable || readingOlder || expected;
+  // The panel shows a version the stored session does not know yet: that session is older.
+  const ahead = stored !== undefined && shownLatest > stored;
+  // Once for each stage and stored version (the same number on another stage is another state),
+  // and again when the workspace dropped the read asked before.
+  const aheadOf = useRef<string | null>(null);
+  useEffect(() => {
+    const state = `${stage}:${stored}:${aheadDropped}`;
+    if (ahead && aheadOf.current !== state) {
+      aheadOf.current = state;
+      onAhead?.();
+    }
+  }, [ahead, stage, stored, aheadDropped, onAhead]);
+  const missing =
+    shown?.key === key &&
+    !(resync?.base === base && resync.stored === stored) &&
+    (shownVersions.some((version, index) => version.version !== index + 1) || expected);
+  // Adjusted while rendering, as React advises for state derived from props: once per revision.
+  if (missing) {
+    setResync({ base, stored, count: resync?.base === base ? resync.count + 1 : 1 });
+  }
   useEffect(() => {
     onBehind?.(behind);
   }, [onBehind, behind]);
   useEffect(() => () => onBehind?.(false), [onBehind]);
 
-  if (!shown) {
+  if (!shown && shownVersions.length === 0) {
     return (
       <div className="flex flex-col gap-2 p-4" aria-label={t.loading}>
         <Skeleton className="h-6 w-1/2" />
@@ -94,10 +170,10 @@ export function DocumentPanel({
       </div>
     );
   }
-  if ("error" in shown) {
-    return <ErrorState error={shown.error} className="m-4" />;
+  if (unreadable) {
+    return <ErrorState error={shown?.error} className="m-4" />;
   }
-  const { versions } = shown;
+  const versions = shownVersions;
   if (versions.length === 0 && !updating) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
@@ -107,10 +183,11 @@ export function DocumentPanel({
   }
   // A choice holds for the versions it was made among, including while newer ones load.
   const selectedVersion =
-    selection?.key === shown.key
+    selection !== null && selection.key === shown?.key
       ? (versions.find((version) => version.version === selection.version) ?? latest)
       : latest;
   const previous = versions.find((version) => version.version === selectedVersion.version - 1);
+  const showDiff = diffOf?.stage === stage && diffOf.version === selectedVersion.version;
   const { body, record } = readableDocument(selectedVersion.markdown);
   const sections = splitSections(body);
   const headings = new Set(sections.map((section) => section.heading));
@@ -130,9 +207,11 @@ export function DocumentPanel({
             aria-label={t.version}
             className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-card pr-7 pl-2.5 text-[13px]"
             value={selectedVersion.version}
-            onChange={(event) =>
-              setSelection({ key: shown.key, version: Number(event.target.value) })
-            }
+            onChange={(event) => {
+              const version = Number(event.target.value);
+              // Choosing the latest version follows the latest one, also when a newer arrives.
+              setSelection(version === latest.version ? null : { key: shown?.key ?? key, version });
+            }}
           >
             {versions.map((version) => (
               <option key={version.version} value={version.version}>
@@ -151,13 +230,18 @@ export function DocumentPanel({
             size="sm"
             variant="outline"
             aria-pressed={showDiff}
-            onClick={() => setShowDiff((value) => !value)}
+            onClick={() => setDiffOf(showDiff ? null : { stage, version: selectedVersion.version })}
           >
             {t.compare(previous.version)}
           </Button>
         ) : null}
         {updating ? <Updating /> : null}
       </div>
+      {failed ? (
+        <p role="alert" className="text-xs text-destructive">
+          {t.historyFailed}
+        </p>
+      ) : null}
       {showDiff && previous ? (
         <BackendDiff
           sessionId={sessionId}
@@ -175,7 +259,7 @@ export function DocumentPanel({
               comments={comments.filter(
                 (comment) => comment.stage === stage && comment.section === section.heading,
               )}
-              hideOptions={asked && selectedVersion === latest}
+              hideOptionsOf={selectedVersion === latest ? asked : []}
               readOnly={readOnly}
               onComment={onComment}
             />
@@ -219,14 +303,14 @@ function DocumentSection({
   heading,
   markdown,
   comments,
-  hideOptions,
+  hideOptionsOf,
   readOnly,
   onComment,
 }: {
   heading: string | null;
   markdown: string;
   /** The conversation shows the options of these questions. */
-  hideOptions: boolean;
+  hideOptionsOf: string[];
   comments: SectionComment[];
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
@@ -254,7 +338,7 @@ function DocumentSection({
           <MessageSquarePlusIcon />
         </Button>
       ) : null}
-      <Markdown>{translateDocument(text, messages, { hideOptions })}</Markdown>
+      <Markdown>{translateDocument(text, messages, { hideOptionsOf })}</Markdown>
       {comments.length > 0 || draft !== null ? (
         <div className="my-2 flex flex-col gap-2">
           {comments.map((comment, index) => (

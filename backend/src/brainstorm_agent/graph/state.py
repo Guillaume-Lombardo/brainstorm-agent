@@ -21,6 +21,8 @@ class TurnGraphState(TypedDict):
     answers: NotRequired[list[dict[str, Any]]]
     # Help given to the open questions, kept on the stage state (`QuestionHelp` dumps).
     question_help: NotRequired[list[dict[str, Any]]]
+    # Help prepared in this turn, in the order it was asked: `{"question_id", "kind"}`.
+    help_given: NotRequired[list[dict[str, str]]]
     # The assistant opens the stage: there is no user message.
     opening: NotRequired[bool]
     analysis: NotRequired[dict[str, Any]]

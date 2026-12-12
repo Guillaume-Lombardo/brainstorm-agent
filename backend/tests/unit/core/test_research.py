@@ -61,3 +61,18 @@ def test_benchmark_escapes_untrusted_markdown() -> None:
     assert hostile not in markdown
     assert escape_markdown(hostile) in markdown
     assert "\\!\\[x\\]" in markdown
+
+
+def test_a_benchmark_without_results_writes_no_empty_part() -> None:
+    benchmark = Benchmark(
+        id="empty",
+        version=1,
+        queries=[],
+        results=[],
+        synthesis=ResearchSynthesis(products=[], features=[], assumptions=[], open_questions=[]),
+    )
+
+    markdown = render_benchmark([benchmark])
+
+    assert "## Benchmark" in markdown
+    assert "###" not in markdown

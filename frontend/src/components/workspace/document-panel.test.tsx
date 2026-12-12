@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,17 +19,26 @@ function version(number: number, summary: string): StepDocument {
   };
 }
 
-function panel(revision: number, onBehind?: (updating: boolean) => void) {
+function panel(
+  revision: number,
+  onBehind?: (updating: boolean) => void,
+  pushed: StepDocument[] = [],
+  stored?: number,
+  onAhead?: () => void,
+) {
   return (
     <DocumentPanel
       sessionId={SESSION}
       stage="stage_0_pitch"
       revision={revision}
-      asked
+      pushed={pushed}
+      stored={stored}
+      asked={[]}
       comments={[]}
       readOnly={false}
       onComment={vi.fn(async () => true)}
       onBehind={onBehind}
+      onAhead={onAhead}
     />
   );
 }
@@ -55,6 +64,290 @@ describe("DocumentPanel", () => {
     resolve([version(1, "First take."), version(2, "Second take.")]);
     expect(await screen.findByText("Second take.")).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows a version a turn pushed without reading the documents again", async () => {
+    const list = vi.spyOn(api, "listDocuments").mockResolvedValue([version(1, "First take.")]);
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    const other = { ...version(7, "Another stage."), stage: "stage_1_problem_framing" as const };
+    rerender(panel(0, onBehind, [version(2, "Second take."), other]));
+    expect(screen.getByText("Second take.")).toBeVisible();
+    expect(screen.queryByText("Another stage.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v2 (latest)");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it("reads the documents again when a pushed version follows one written elsewhere", async () => {
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockResolvedValueOnce([
+        version(1, "First take."),
+        version(2, "Another tab's take."),
+        version(3, "Third take."),
+      ]);
+    const { rerender } = render(panel(0));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    rerender(panel(0, undefined, [version(3, "Third take.")]));
+    expect(await screen.findByRole("option", { name: "v2" })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the documents again when the stored session holds a version not read", async () => {
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockResolvedValue([version(1, "First take."), version(2, "Another tab's take.")]);
+    const { rerender } = render(panel(0, undefined, [], 1));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    expect(list).toHaveBeenCalledOnce();
+
+    // A turn that only asked for help pushes nothing; another tab wrote a version meanwhile.
+    rerender(panel(0, undefined, [], 2));
+    expect(await screen.findByText("Another tab's take.")).toBeVisible();
+    // One read for that stored state, never a loop.
+    rerender(panel(0, undefined, [], 2));
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // The other tab writes the same document again, and this tab only asks for help again: the
+    // version number alone tells there is one more to read.
+    list.mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Another tab's take."),
+      version(3, "Another tab's take."),
+    ]);
+    rerender(panel(0, undefined, [], 3));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v3 (latest)"),
+    );
+    expect(list).toHaveBeenCalledTimes(3);
+
+    // A stored version no read can match is read for once, not in a loop.
+    rerender(panel(0, undefined, [], 9));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets the user comment on the questions and gaps of the stage", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      {
+        ...version(1, "First take."),
+        markdown:
+          "# Structured Summary\n\nFirst take.\n\n## Open Questions and Uncertainties\n\n- Who buys?\n",
+      },
+    ]);
+    render(panel(0));
+    expect(
+      await screen.findByRole("button", { name: "Comment on Open Questions and Uncertainties" }),
+    ).toBeVisible();
+  });
+
+  it("stays behind when the stored session names a version the panel could not read", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockRejectedValue(new Error("offline"));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 1));
+    await screen.findByText("First take.");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    // Another tab wrote v2 and asks for its review; reading it fails.
+    rerender(panel(0, onBehind, [], 2));
+    await waitFor(() => expect(api.listDocuments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+  });
+
+  it("keeps a pushed version on screen when the history cannot be read", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockRejectedValue(new Error("offline"));
+    const { rerender } = render(panel(0));
+    await screen.findByText("First take.");
+
+    // v2 was written in another tab: the gap is read for, and that read fails.
+    rerender(panel(0, undefined, [version(3, "Third take.")]));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The version history could not be read",
+    );
+    expect(screen.getByText("Third take.")).toBeVisible();
+  });
+
+  it("asks for the stored session again when it does not know the version on screen", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+      version(3, "Third take."),
+    ]);
+    const onAhead = vi.fn();
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 2, onAhead));
+    await screen.findByText("Third take.");
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+    // Decisions wait until the session and the document agree.
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+
+    rerender(panel(0, onBehind, [], 3, onAhead));
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
+    expect(onAhead).toHaveBeenCalledOnce();
+  });
+
+  it("takes a stage without a document as version 0 of the stored session", async () => {
+    const list = vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    const onAhead = vi.fn();
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 0, onAhead));
+    expect(await screen.findByText(/No document yet/i)).toBeVisible();
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
+    expect(list).toHaveBeenCalledOnce();
+
+    // Another request wrote v1 the session read before it does not know.
+    rerender(panel(0, onBehind, [version(1, "First take.")], 0, onAhead));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+  });
+
+  it("asks again for the stored session of each stage it is ahead of", async () => {
+    vi.spyOn(api, "listDocuments").mockImplementation(async (_session, stage) =>
+      [version(1, "First take."), version(2, "Second take.")].map((item) => ({ ...item, stage })),
+    );
+    const onAhead = vi.fn();
+    const staged = (stage: StepDocument["stage"]) => (
+      <DocumentPanel
+        sessionId={SESSION}
+        stage={stage}
+        revision={0}
+        stored={1}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+        onAhead={onAhead}
+      />
+    );
+    const { rerender } = render(staged("stage_0_pitch"));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+    // The same number on another stage is another stored state.
+    rerender(staged("stage_1_problem_framing"));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows only the pushed versions of its own session", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([version(1, "First take.")]);
+    const { rerender } = render(panel(0));
+    await screen.findByText("First take.");
+    const elsewhere = { ...version(2, "Another session."), session_id: "another-session" };
+    rerender(panel(0, undefined, [elsewhere]));
+    expect(screen.getByText("First take.")).toBeVisible();
+    expect(screen.queryByText("Another session.")).not.toBeInTheDocument();
+  });
+
+  it("shows a newer version's document, not the comparison still loading", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    vi.spyOn(api, "documentDiff").mockImplementation(() => new Promise(() => {}));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    await screen.findByText("Second take.");
+    await userEvent.click(screen.getByRole("button", { name: "Compare with v1" }));
+    expect(screen.queryByText("Second take.")).not.toBeInTheDocument();
+
+    // An edit elsewhere writes v3: the review is about it, so its document is what shows.
+    rerender(panel(0, onBehind, [version(3, "Third take.")]));
+    expect(screen.getByText("Third take.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Compare with v2" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("shows another stage's document, not a comparison opened on the first", async () => {
+    vi.spyOn(api, "listDocuments").mockImplementation(async (_session, stage) =>
+      [version(1, `First ${stage}.`), version(2, `Second ${stage}.`)].map((item) => ({
+        ...item,
+        stage,
+      })),
+    );
+    vi.spyOn(api, "documentDiff").mockImplementation(() => new Promise(() => {}));
+    const staged = (stage: StepDocument["stage"]) => (
+      <DocumentPanel
+        sessionId={SESSION}
+        stage={stage}
+        revision={0}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+      />
+    );
+    const { rerender } = render(staged("stage_0_pitch"));
+    await screen.findByText("Second stage_0_pitch.");
+    await userEvent.click(screen.getByRole("button", { name: "Compare with v1" }));
+
+    rerender(staged("stage_1_problem_framing"));
+    expect(await screen.findByText("Second stage_1_problem_framing.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Compare with v1" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("shows a pushed version before the history is first read", async () => {
+    vi.spyOn(api, "listDocuments").mockImplementation(() => new Promise(() => {}));
+    const { rerender } = render(panel(0));
+    expect(screen.getByLabelText("Loading document")).toBeInTheDocument();
+    rerender(panel(0, undefined, [version(1, "First take.")]));
+    expect(screen.getByText("First take.")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the document…");
+  });
+
+  it("asks for the stored session again when the workspace dropped the read it asked for", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    const onAhead = vi.fn();
+    const ahead = (dropped: number) => (
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        stored={1}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+        onAhead={onAhead}
+        aheadDropped={dropped}
+      />
+    );
+    const { rerender } = render(ahead(0));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+    rerender(ahead(1));
+    await waitFor(() => expect(onAhead).toHaveBeenCalledTimes(2));
+  });
+
+  it("follows the latest version once the user chose it again", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    await screen.findByText("Second take.");
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "1");
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "2");
+
+    rerender(panel(0, onBehind, [version(3, "Third take.")]));
+    expect(await screen.findByText("Third take.")).toBeVisible();
+    expect(onBehind).toHaveBeenLastCalledWith(false);
   });
 
   it("tells while the latest version is not on screen", async () => {

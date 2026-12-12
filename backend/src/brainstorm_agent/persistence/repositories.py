@@ -346,6 +346,22 @@ class DocumentRepository:
             return None
         return self._to_model(record)
 
+    def latest_versions(self, session_id: str) -> dict[str, int]:
+        """Give the number of the latest document version of each stage.
+
+        Args:
+            session_id (str): Session identifier.
+
+        Returns:
+            dict[str, int]: Latest version by stage key, for the stages with a document.
+        """
+        query = (
+            select(DocumentRecord.stage, func.max(DocumentRecord.version))
+            .where(DocumentRecord.session_id == session_id)
+            .group_by(DocumentRecord.stage)
+        )
+        return dict(self.db_session.execute(query).tuples().all())
+
     def list_all(self, session_id: str) -> list[StepDocument]:
         """List all versioned documents for a session.
 

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import LLMMode, Stage
-from brainstorm_agent.core.models import PendingHumanReview, StageState
+from brainstorm_agent.core.models import INVALIDATED, PendingHumanReview, StageState
 from brainstorm_agent.core.research import Benchmark  # noqa: TC001
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.persistence.session import upgrade_database
@@ -165,3 +165,40 @@ def test_a_benchmark_version_renews_the_pending_review_of_its_stage(tmp_path: Pa
     assert renewed != shown
     stale = {"stage": "stage_1_problem_framing", "action": "reject", "requested_at": shown}
     assert client.post(base + "/review", json=stale).status_code == 409
+
+
+def test_a_benchmark_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path: Path) -> None:
+    """Later answers were given on the framing as it was: they must not reach the model again."""
+    database_url = f"sqlite:///{tmp_path / 'research-stale.db'}"
+    upgrade_database(database_url=database_url)
+    settings = Settings(
+        llm_mode=LLMMode.FAKE,
+        search_provider=SearchProviderName.FAKE,
+        database_url=database_url,
+        redis_url="redis://localhost:6399/0",
+    )
+    client = TestClient(create_app(settings))
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    pitch = "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target"
+    assert client.post(base + "/messages", json={"content": pitch}).status_code == 200
+    assert isinstance(client.app, FastAPI)
+    later = Stage.STAGE_2_USER_STORY_MAPPING
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.stage_states[later.value] = StageState(stage=later)
+        state.transcript.append({"role": "user", "content": "Story map answer", "stage": later.value})
+        repository.save_state(sid, state)
+        db.commit()
+
+    assert "event: research.completed" in client.post(base + "/research").text
+
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+    assert state.stage_states[later.value].stale
+    # Kept for the language of the session, out of the model's context once the stage holds again.
+    invalidated = [item for item in state.transcript if item.get("stage") == later.value]
+    assert invalidated
+    assert all(INVALIDATED in item for item in invalidated)
