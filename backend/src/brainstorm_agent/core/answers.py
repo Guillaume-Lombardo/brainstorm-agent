@@ -517,6 +517,20 @@ def _suggestion_help(answer: ChosenAnswer, helps: list[QuestionHelp]) -> Questio
     return None
 
 
+def answer_field(answer: ChosenAnswer, helps: list[QuestionHelp]) -> str | None:
+    """Tell the field a clicked suggested answer is a value of.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        str | None: The answer's own field, else that of the help that suggested it, else None.
+    """
+    found = _suggestion_help(answer, helps)
+    return answer.field or (found.field if found else None)
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,
@@ -543,9 +557,13 @@ def suggested_fields(
     set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
     updates: dict[str, object] = {}
     for answer in answers:
-        found = _suggestion_help(answer, helps)
-        name = answer.field or (found.field if found else None)
-        if found is None or name is None or name in set_by_turn or name not in contract:
+        name = answer_field(answer, helps)
+        if (
+            _suggestion_help(answer, helps) is None
+            or name is None
+            or name in set_by_turn
+            or name not in contract
+        ):
             continue
         annotation = contract[name].annotation
         if annotation == (str | None):

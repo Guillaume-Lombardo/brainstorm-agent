@@ -743,3 +743,25 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
         on = "" if item.id.startswith("field:") else checked
         questions.append(question.model_copy(update={"id": gate_id(item.id, on)}))
     return questions
+
+
+def settles_contradictions(answer: ChosenAnswer) -> bool:
+    """Tell whether a chosen option settles the conflicting statements the gate asked about.
+
+    Only naming the correct statement settles them: "Both, depending on the context: I will
+    explain" waits for the explanation. A question saved by an older version, whose `gate:` id
+    names no check, is recognized by the option alone.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+
+    Returns:
+        bool: True when the option picks one of the conflicting statements.
+    """
+    rule = gate_rule(answer.question_id)
+    if not answer.question_id.startswith(GATE_ID_PREFIX) or rule not in {
+        None,
+        gate_rule(gate_id("contradictions")),
+    }:
+        return False
+    return any(answer.option in options[:2] for options in RULE_QUESTIONS["contradictions"].options.values())

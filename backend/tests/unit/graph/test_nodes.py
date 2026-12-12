@@ -1743,6 +1743,144 @@ def test_a_click_on_the_conflict_question_lets_the_model_settle_the_conflict():
     assert analysis.contradictions == []
 
 
+def _conflict(question_id: str) -> tuple[OpenQuestionItem, StageState]:
+    conflict = OpenQuestionItem(
+        id=question_id,
+        question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        contradictions=["Ops pay vs Sales pay"],
+    )
+    return conflict, previous
+
+
+def test_a_promise_to_explain_the_conflict_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_an_answer_to_a_conflict_question_saved_by_an_older_version_settles_it():
+    conflict, previous = _conflict("gate:contradictions")
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "The most recent statement")],
+    )
+    assert analysis.contradictions == []
+
+
+def test_a_click_alone_keeps_a_proposal_it_does_not_answer_even_rewritten():
+    who, _, previous = _users_questions()
+    previous.extracted_fields = ProblemFields(problem_statement="Leads wait.")
+    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Leads wait for days."),
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait."
+    assert {item.field: item.reason for item in analysis.partial_fields}["problem_statement"] == (
+        PROPOSED_REASON[Language.EN]
+    )
+
+
+def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem that leads wait?",
+        field="problem_statement",
+        options=["Yes", "No"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["problem_statement", "users_actors"],
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, "Yes")],
+    )
+    assert "problem_statement" not in {item.field for item in analysis.partial_fields}
+
+
+def test_a_click_alone_drops_a_question_asked_again_on_its_field_only():
+    who, validates, previous = _users_questions()
+    previous.question_help = [
+        *previous.question_help,
+        QuestionHelp(
+            question_id=validates.id,
+            asked="Which people approve each request?",
+            question=validates.question,
+            options=[SIMPLER_OPTION[Language.EN]],
+            field="users_actors",
+        ),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[
+                # The first wording of the question, under a new id: a repeat.
+                OpenQuestionItem(question="Which people approve each request?", field="users_actors"),
+                # The same words on another field ask something else.
+                OpenQuestionItem(question="Who validates?", field="constraints"),
+            ],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert sorted((q.field, q.question) for q in analysis.open_questions) == [
+        ("constraints", "Who validates?"),
+        ("users_actors", "Who validates?"),
+    ]
+
+
+def test_text_beside_a_click_whose_field_comes_from_its_help_answers_the_other_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    validates = OpenQuestionItem(id="q-2", question="Who validates?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who, validates],
+        question_help=[_suggested(who, "Ops", "Sales").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
+
+
 def test_a_click_alone_leaves_the_conflict_for_the_challenge_too(mocker: MockerFixture) -> None:
     question = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
