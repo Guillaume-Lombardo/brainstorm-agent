@@ -821,7 +821,7 @@ characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
 and one line per help request naming its question: `<help option>: <field>`, or the question's
-wording on one line when it has no field. The interface shows it as the short help label and the
+wording on one line when it has no field or another help request of the turn shares that field. The interface shows it as the short help label and the
 field's label ("Simpler question: What is clear").
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
@@ -843,7 +843,10 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - A fact may name the stage `field` whose value it states. It holds the current value of that
   field: a turn or an edit that changes the field (retracting its last item included), or a turn
   that states it in another fact, replaces it. Earlier document versions keep the older fact. A
-  fact saved earlier in the generated form `<field>: <value>` counts as naming that field.
+  fact saved earlier in the generated form `<field>: <value>` counts as naming that field. Facts
+  sent back in `items` as read do not bring back the fact of a field the same edit changes.
+  Stories, risks, spikes and cross-cutting work merge by item id: their facts give way only when a
+  stored item changes or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
@@ -896,7 +899,8 @@ For dev, set the secret, `SEARCH_PROVIDER=searxng`, and use `docker compose --pr
 
 Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
 (`{"enabled": bool, "benchmarks": [...]}`); `POST` streams `research.started` and
-`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`), all described
+`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`; a conflict met
+while running, such as the session archived meanwhile, gives its own message), all described
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
 replaces `selected_ids`. Saving the same set again changes nothing: no framing version, no stale
 stage. A new selection versions the framing and makes later stages stale, dropping a review pending

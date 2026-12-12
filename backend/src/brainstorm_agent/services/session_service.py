@@ -1035,6 +1035,28 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             self.db_session.commit()
             return self.get_session(session_id)
 
+    @staticmethod
+    def _edited_facts(current: StageState, previous_fields: dict[str, Any], patch: StagePatch) -> list[Any]:
+        """Keep the facts that still state the current value of their field after an edit.
+
+        A fact on a field the edit changes goes, even when the client sends the facts back as it
+        read them.
+
+        Args:
+            current (StageState): Stage before the edit.
+            previous_fields (dict[str, Any]): Field values before the edit.
+            patch (StagePatch): The edit.
+
+        Returns:
+            list[Any]: Facts to store, as sent or as kept, before validation.
+        """
+        changed = {key for key, value in patch.fields.items() if value != previous_fields.get(key)}
+        kept = current_facts(current.facts, previous_fields, changed)
+        if "facts" not in patch.items:
+            return [item.model_dump() for item in kept]
+        stale = {(item.id, item.statement) for item in current.facts if item not in kept}
+        return [item for item in patch.items["facts"] if (item.get("id"), item.get("statement")) not in stale]
+
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
 
@@ -1066,14 +1088,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
                 raise ConflictError(message)
-            if "facts" not in patch.items:
-                # A fact states the current value of its field: the edit replaces it.
-                data["facts"] = current_facts(
-                    current.facts,
-                    previous_fields,
-                    {key for key, value in patch.fields.items() if value != previous_fields.get(key)},
-                )
             data.update(patch.items)
+            data["facts"] = self._edited_facts(current, previous_fields, patch)
             try:
                 current = StageState.model_validate(data)
             except ValidationError as exc:

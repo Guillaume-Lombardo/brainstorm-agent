@@ -34,6 +34,7 @@ from brainstorm_agent.core.application import (
 from brainstorm_agent.core.enums import Stage  # noqa: TC001
 from brainstorm_agent.core.models import SessionOverview, StepDocument  # noqa: TC001
 from brainstorm_agent.core.research import Benchmark, FeatureSelection  # noqa: TC001
+from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.streaming import Keepalive, stream_in_worker, stream_research_in_worker
@@ -402,6 +403,10 @@ async def research_products(session_id: str, service: Service) -> StreamingRespo
                         yield ": keepalive\n\n"
                     else:
                         yield _research_sse(ResearchCompleted(data=result))
+        except ConflictError as exc:
+            # The session changed meanwhile, e.g. archived: say why instead of blaming the provider.
+            await run_in_threadpool(service.db_session.rollback)
+            yield _research_sse(ResearchError(data=ResearchErrorData(message=str(exc))))
         except Exception:
             # The client only gets a generic error: keep the cause in the server logs.
             get_logger(__name__).exception("research_failed", session_id=session_id)

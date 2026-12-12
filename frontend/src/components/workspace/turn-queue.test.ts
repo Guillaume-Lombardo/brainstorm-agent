@@ -57,6 +57,18 @@ describe("turn queue", () => {
     );
   });
 
+  it("keeps a line per help request when two share a field, as the backend does", () => {
+    const suggest = "Suggest a few answers I can choose from";
+    const answers = [
+      { question_id: "q1", question: "Which slice first?", option: suggest, field: "slices" },
+      { question_id: "q2", question: "Which slice next?", option: suggest, field: "slices" },
+      { question_id: "q3", question: "Who?", option: suggest, field: "users" },
+    ];
+    expect(shownMessage({ message: "", answers })).toBe(
+      `${suggest}: Which slice first?\n${suggest}: Which slice next?\n${suggest}: users`,
+    );
+  });
+
   it("goes on only when the turn stayed on its stage and input is accepted", () => {
     const stage = "stage_2_user_story_mapping";
     expect(acceptsNext(stage2Session(), stage)).toBe(true);

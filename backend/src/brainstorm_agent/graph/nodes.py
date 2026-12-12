@@ -703,6 +703,34 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     return kept
 
 
+def _superseded_fields(previous: StageState, merged: AssistantAnalysis) -> set[str]:
+    """Tell the fields whose stored facts no longer state the current value.
+
+    Fields are compared once merged and resolved, so retracting the last item of a collection
+    changes it too. A collection merged by item id only supersedes its facts when a stored item
+    changed or left: an added item leaves the facts on the others true, and a new fact on it states
+    that item, not the whole collection.
+
+    Args:
+        previous (StageState): Persisted accumulated state.
+        merged (AssistantAnalysis): Turn update with its fields already merged.
+
+    Returns:
+        set[str]: Fields whose stored facts must go.
+    """
+    before = previous.extracted_fields.model_dump(exclude_none=True)
+    after = merged.extracted_fields.model_dump(exclude_none=True)
+    superseded = {item.field for item in merged.facts if item.field and item.field not in MERGED_COLLECTIONS}
+    for name in before.keys() | after.keys():
+        if name in MERGED_COLLECTIONS:
+            kept = {item["id"]: item for item in after.get(name, [])}
+            if any(kept.get(item["id"]) != item for item in before.get(name, [])):
+                superseded.add(name)
+        elif before.get(name) != after.get(name):
+            superseded.add(name)
+    return superseded
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -767,16 +795,12 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         if name in fields:
             fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
-    # Compared once merged and resolved: retracting the last item of a collection changes it too.
-    before = previous.extracted_fields.model_dump(exclude_none=True)
-    after = patch.extracted_fields.model_dump(exclude_none=True)
-    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
     previous = previous.model_copy(
         update={
             "facts": current_facts(
                 previous.facts,
                 type(previous.extracted_fields).model_fields,
-                changed | {item.field for item in patch.facts if item.field},
+                _superseded_fields(previous, patch),
             ),
         },
     )

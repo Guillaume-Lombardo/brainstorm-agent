@@ -25,11 +25,17 @@ deletion stay allowed: archiving keeps the work, it does not forbid discarding i
 Only earlier visited stages may be reopened. This clears pending review and marks every visited
 downstream stage stale. Whatever makes a stage stale (a reopening, a new benchmark selection) drops
 a review pending on it: approving it would move the session past a stage that no longer holds. A
-session saved with such a review by an older version loads without it, so the chat goes on. Direct edits require the active stage, replace supplied field values or
+session saved with such a review by an older version loads without it, so the chat goes on.
+Research that meets such a conflict while it runs (the session archived meanwhile) ends its stream
+with that conflict's message, not the generic provider error. A completed turn carries the stage it
+left the session on, which the interface applies even when its reload fails. Direct edits require the active stage, replace supplied field values or
 item collections, run the shared deterministic gate and create an immutable document version.
 Edits never advance the workflow. A fact may name the field whose value it states; an edit or a
 turn that changes that field (retracting its last item included) replaces the fact, so the document
-shows the current value and earlier versions keep the older one. Facts saved before that rule are
+shows the current value and earlier versions keep the older one. An edit that sends the facts back
+as read does not bring that fact back. Collections merged by item id (stories, risks, spikes,
+cross-cutting work) replace their facts only when a stored item changes or leaves: an added item
+keeps the facts on the others. Facts saved before that rule are
 bound to their field when they have the generated form `<field>: <value>`. Complete edits rebuild pending human review when configured.
 Blocking questions cannot be removed through direct edits; they require a conversational answer.
 Unchanged values retain partial-coverage findings. Section comments enter the next analysis context and are marked

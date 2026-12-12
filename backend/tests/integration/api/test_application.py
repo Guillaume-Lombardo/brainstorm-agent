@@ -626,6 +626,26 @@ def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_pa
     assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
 
 
+def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(tmp_path: Path) -> None:
+    """Facts sent back as read do not bring back the fact of the field the same edit changes."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    assert [item for item in facts if item["field"] == "pitch_summary"]
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}, "items": {"facts": facts}},
+    )
+    assert edited.status_code == 200
+    kept = edited.json()["stage_states"][STAGE]["facts"]
+    assert not [item for item in kept if item["field"] == "pitch_summary"]
+    assert len(kept) == len(facts) - 1
+
+
 def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     """A changed field leaves one fact, with its new value; the older version keeps the old one."""
     client = client_for(tmp_path)

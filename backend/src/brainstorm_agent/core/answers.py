@@ -316,22 +316,33 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
     """Write the chosen options as the user message shown in the conversation.
 
     The questions are already in the reply above: one line per option is enough, with the
-    number of questions it answers. A help request names the question it is about, by its field
-    when it has one (the interface shows the field's label), else by its wording on one line.
+    number of questions it answers. Each help request has its own line, naming the question it
+    is about: by its field when no other help request of the turn shares it (the interface
+    shows the field's label), else by its wording on one line.
 
     Args:
         answers (list[ChosenAnswer]): Chosen answers.
 
     Returns:
-        str: One line per distinct option or help request.
+        str: One line per distinct option and one per help request.
     """
-    counts = Counter(
-        answer.option
-        if answer.kind is AnswerKind.VALUE
-        else f"{answer.option}: {answer.field or ' '.join(answer.question.split())}"
-        for answer in answers
+    helped = Counter(
+        answer.field for answer in answers if answer.kind is not AnswerKind.VALUE and answer.field
     )
-    return "\n".join(line if count == 1 else f"{line} ({count} questions)" for line, count in counts.items())
+    counts: Counter[tuple[str, int]] = Counter()
+    for index, answer in enumerate(answers):
+        if answer.kind is AnswerKind.VALUE:
+            counts[answer.option, -1] += 1
+        else:
+            about = (
+                answer.field
+                if answer.field and helped[answer.field] == 1
+                else " ".join(answer.question.split())
+            )
+            counts[f"{answer.option}: {about}", index] += 1
+    return "\n".join(
+        line if count == 1 else f"{line} ({count} questions)" for (line, _), count in counts.items()
+    )
 
 
 def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:

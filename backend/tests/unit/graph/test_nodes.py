@@ -148,6 +148,28 @@ def test_retracting_the_last_item_of_a_collection_drops_its_fact():
     assert result.facts == []
 
 
+def test_a_story_added_to_the_backlog_keeps_the_facts_on_the_others():
+    """Stories merge by id: a fact on the new story does not replace the one on the first."""
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(id="story-1", statement="Plan")]),
+        facts=[FactItem(id="plan", statement="mvp_user_stories: Plan", field="mvp_user_stories")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(id="story-2", statement="Launch")]),
+        facts=[FactItem(id="launch", statement="mvp_user_stories: Launch", field="mvp_user_stories")],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item["id"] for item in result.extracted_fields.model_dump()["mvp_user_stories"]] == [
+        "story-1",
+        "story-2",
+    ]
+    assert [item.id for item in result.facts] == ["plan", "launch"]
+
+
 def test_identified_backlog_patch_preserves_empty_lists_and_retracts_by_id():
     previous = StageState(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,

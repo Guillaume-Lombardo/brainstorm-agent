@@ -49,14 +49,27 @@ export function shownMessage({ message, answers }: TurnMessage): string {
     last.delete(answer.question_id);
     last.set(answer.question_id, answer);
   }
-  const counts = new Map<string, number>();
-  for (const answer of last.values()) {
-    const option = answer.option.trim();
-    // A help request names its question: two of them ask about two questions.
-    const line = HELP_OPTIONS.has(option) ? helpLine(option, answer) : option;
-    counts.set(line, (counts.get(line) ?? 0) + 1);
+  const chosen = [...last.values()];
+  const isHelp = (answer: QuestionAnswer) => HELP_OPTIONS.has(answer.option.trim());
+  const helped = new Map<string, number>();
+  for (const { field } of chosen.filter(isHelp)) {
+    if (field) helped.set(field, (helped.get(field) ?? 0) + 1);
   }
-  const lines = [...counts].map(([line, count]) =>
+  // Each help request has its own line; options are counted.
+  const counts = new Map<string, { line: string; count: number }>();
+  chosen.forEach((answer, index) => {
+    const option = answer.option.trim();
+    if (!isHelp(answer)) {
+      const seen = counts.get(option);
+      counts.set(option, { line: option, count: (seen?.count ?? 0) + 1 });
+      return;
+    }
+    // A field shared by two help requests names neither question: use their wording.
+    const shared = Boolean(answer.field) && (helped.get(answer.field ?? "") ?? 0) > 1;
+    const line = helpLine(option, shared ? { question: answer.question } : answer);
+    counts.set(`${index}\u0000${line}`, { line, count: 1 });
+  });
+  const lines = [...counts.values()].map(({ line, count }) =>
     count === 1 ? line : `${line} (${count} questions)`,
   );
   return [message.trim(), lines.join("\n")].filter(Boolean).join("\n\n");

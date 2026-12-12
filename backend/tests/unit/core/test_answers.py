@@ -192,6 +192,19 @@ def test_a_help_line_names_the_question_it_helps():
     assert answers_text(answers) == f"{suggest}: clear_points\nSales\n{suggest}: What is missing?"
 
 
+def test_two_help_requests_on_one_field_keep_a_line_each():
+    """Help on two questions of one field names each question, not the shared field twice."""
+    suggest = SUGGEST_OPTION[Language.EN]
+    answers = [
+        _chosen("Which slice first?", suggest, "slices"),
+        _chosen("Which slice next?", suggest, "slices"),
+        _chosen("Who?", SIMPLER_OPTION[Language.EN], "users"),
+    ]
+    assert answers_text(answers) == (
+        f"{suggest}: Which slice first?\n{suggest}: Which slice next?\n{SIMPLER_OPTION[Language.EN]}: users"
+    )
+
+
 def test_the_model_reads_each_answer_with_its_question():
     context = answers_context([
         _chosen("Who?", "Sales"),

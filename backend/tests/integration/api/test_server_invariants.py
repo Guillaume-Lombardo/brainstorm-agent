@@ -1,5 +1,6 @@
 """Server-side invariants the interface must not be the only one to hold."""
 
+import asyncio
 from pathlib import Path  # noqa: TC003
 
 import pytest
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import LLMMode, Stage
 from brainstorm_agent.core.models import PendingHumanReview, StageState
+from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.persistence.repositories import SessionRepository
+from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.search import SearchProviderName
 from brainstorm_agent.settings import Settings
 
@@ -214,3 +217,24 @@ def test_an_archived_session_keeps_its_benchmark_selection(tmp_path: Path) -> No
     assert client.patch(url, json={"selected_ids": selected[:1]}).status_code == 409
 
     assert client.get(base + "/research").json()["benchmarks"][-1]["selected_ids"] == selected
+
+
+def test_research_tells_why_it_stopped_when_the_session_is_archived_meanwhile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An archive that lands while research runs ends the stream with its own reason."""
+
+    async def archived(_service: ResearchService, _session_id: str) -> None:
+        await asyncio.sleep(0)
+        raise ConflictError.archived_session()
+
+    monkeypatch.setattr(ResearchService, "run", archived)
+    client = _client(tmp_path)
+    base = _framed(client)
+
+    stream = client.post(base + "/research").text
+
+    assert "event: error" in stream
+    assert "Unarchive it before changing it." in stream
+    assert "Check the search provider" not in stream
