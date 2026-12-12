@@ -47,6 +47,7 @@ from brainstorm_agent.core.models import (
     AssistantTurnOutput,
     BrainstormSessionState,
     Clarification,
+    FactItem,
     OpenQuestionItem,
     PartialField,
     QuestionHelp,
@@ -56,8 +57,10 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.services.llm_client import StreamingReply
+from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
 if TYPE_CHECKING:
+    from brainstorm_agent.core.stage_contracts import StageFields
     from brainstorm_agent.graph.state import TurnGraphState
     from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
     from brainstorm_agent.services.markdown import MarkdownRenderer
@@ -195,18 +198,22 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         filter_defaults(analysis)
         if current_stage_state:
             stored = current_stage_state.extracted_fields
+            analysed = analysis.extracted_fields
             analysis.extracted_fields = suggested_fields(
-                analysis.extracted_fields,
+                analysed,
                 stored,
                 list(values.values()),
                 current_stage_state.question_help,
             )
+            _settle_filled(analysis, analysed, current_stage_state)
+            # The question as it was first asked: a simpler wording given on request is help.
+            asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             # A typed message answers each question with what it set in the question's field:
             # the whole message once per question would repeat it.
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
-                    question=q.question,
+                    question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
                     answer=values[q.id].option
                     if q.id in values
                     else field_answer(analysis.extracted_fields, stored, q.field) or typed,
@@ -222,6 +229,49 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         return {"analysis": analysis.model_dump(mode="json")}
 
     return extract_structured_state
+
+
+def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous: StageState) -> None:
+    """Treat a field a chosen suggested answer filled as answered, as the user gave it.
+
+    The model analysed the turn before the server filled the field: what it said about the field
+    is about the empty one. Its questions and its missing-field note on it go, the stored questions
+    on it are resolved, and its fact states the new value.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
+            in place.
+        analysed (StageFields): Fields as the model set them, before the chosen answers.
+        previous (StageState): Stored stage.
+    """
+    filled = {
+        name
+        for name in type(analysed).model_fields
+        if getattr(analysis.extracted_fields, name) != getattr(analysed, name)
+    }
+    if not filled:
+        return
+    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled]
+    analysis.uncertainties = [
+        note
+        for note in analysis.uncertainties
+        if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
+    ]
+    analysis.resolved_question_ids = list(
+        dict.fromkeys(
+            [*analysis.resolved_question_ids, *(q.id for q in previous.open_questions if q.field in filled)],
+        ),
+    )
+    analysis.facts = [
+        *(fact for fact in analysis.facts if fact.field not in filled),
+        *(
+            FactItem(
+                statement=f"{name}: {format_field_value(getattr(analysis.extracted_fields, name))}",
+                field=name,
+            )
+            for name in sorted(filled)
+        ),
+    ]
 
 
 def make_challenge_node(llm: BrainstormLLM) -> TurnNode:

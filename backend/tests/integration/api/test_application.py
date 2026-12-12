@@ -506,6 +506,13 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
         (first["question"], "Réponse proposée 2"),
     ]
     assert "Réponse proposée 2" in str(stage["extracted_fields"][str(first["field"])])
+    # The field is answered: nothing asks for it again or calls it missing, and a fact states it.
+    assert all(item["field"] != first["field"] for item in stage["open_questions"])
+    assert not [note for note in stage["uncertainties"] if f"`{first['field']}`" in note]
+    assert any(
+        fact["field"] == first["field"] and "Réponse proposée 2" in fact["statement"]
+        for fact in stage["facts"]
+    )
 
 
 def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -> None:

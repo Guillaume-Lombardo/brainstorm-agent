@@ -1586,6 +1586,60 @@ def test_a_clicked_suggested_answer_leaves_what_the_model_set_in_its_field():
     }
 
 
+def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
+    # The question was given a simpler wording on request before its suggestions were picked.
+    what = OpenQuestionItem(
+        id="q-1",
+        question="Put simply: what goes wrong?",
+        field="problem_statement",
+    )
+    again = OpenQuestionItem(id="q-2", question="Which problem, in one sentence?", field="problem_statement")
+    who = OpenQuestionItem(id="q-3", question="Who uses it?", field="users_actors")
+    help_given = _suggested(what, "Leads wait days.").model_copy(
+        update={"asked": "What is the problem?", "question": what.question},
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, again, who],
+        question_help=[help_given],
+        facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+    )
+    click = _chosen(what, "Leads wait days.").model_copy(update={"asked": "What is the problem?"})
+    analysis = _extract(
+        # The model analysed the turn before the click filled the field: for it, the field is empty.
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[
+                OpenQuestionItem(question="What is the problem?", field="problem_statement"),
+                OpenQuestionItem(question="Which goals?", field="business_objectives"),
+            ],
+            uncertainties=[
+                "Required field `problem_statement` is still missing.",
+                "Required field `business_objectives` is still missing.",
+            ],
+            facts=[FactItem(statement="problem_statement: unknown", field="problem_statement")],
+        ),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait days."
+    assert [(q.id, q.field) for q in analysis.open_questions if q.field != "business_objectives"] == [
+        ("q-3", "users_actors"),
+    ]
+    assert analysis.uncertainties == ["Required field `business_objectives` is still missing."]
+    assert {(fact.field, fact.statement) for fact in analysis.facts} == {
+        ("users_actors", "users_actors: Ops"),
+        ("problem_statement", "problem_statement: Leads wait days."),
+    }
+    # The answer is recorded under the question as first asked, not its simpler wording.
+    assert [(item.question, item.answer) for item in analysis.clarifications] == [
+        ("What is the problem?", "Leads wait days."),
+    ]
+
+
 def test_an_action_option_of_a_question_fills_no_field():
     scope = OpenQuestionItem(
         id="q-1",
