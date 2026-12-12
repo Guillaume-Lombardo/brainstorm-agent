@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { Benchmark, ResearchEvent } from "@/lib/backend/types";
 
 import { ResearchPanel } from "./research-panel";
@@ -84,4 +85,70 @@ it("keeps the benchmark readable once the selected features are validated", asyn
   // The tab has room for it: the benchmark stays open, with the kept feature checked.
   expect(screen.getByRole("checkbox")).toBeChecked();
   expect(screen.getByText("Spliit")).toBeVisible();
+});
+
+it("keeps the selected features only once the selection changed", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [benchmark(["f1"])] });
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn()} />);
+  const keep = await screen.findByRole("button", { name: "Keep selected features" });
+  expect(keep).toBeDisabled();
+  await userEvent.click(screen.getByRole("checkbox"));
+  expect(keep).toBeEnabled();
+  // Back to the stored selection: nothing left to keep.
+  await userEvent.click(screen.getByRole("checkbox"));
+  expect(keep).toBeDisabled();
+});
+
+it("tells why a selection was refused, and reads the session again", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [benchmark([])] });
+  vi.mocked(api.selectFeatures).mockRejectedValue(
+    new ApiError(
+      409,
+      "session_archived",
+      "This session is archived. Unarchive it before changing it.",
+    ),
+  );
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("checkbox"));
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Session archived");
+  expect(alert).toHaveTextContent("This session is archived");
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it("tells a research stopped because the session changed, and reads the session again", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [] });
+  vi.mocked(api.startResearch).mockImplementation(
+    async function* (): AsyncGenerator<ResearchEvent> {
+      yield { type: "research.started", data: {} };
+      yield {
+        type: "error",
+        data: {
+          message: "This session is archived. Unarchive it before changing it.",
+          reason: "session_archived",
+        },
+      };
+    },
+  );
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Session archived");
+  expect(alert).not.toHaveTextContent("The research failed");
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it("tells why a research could not start", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [] });
+  vi.mocked(api.startResearch).mockImplementation(() => {
+    throw new ApiError(429, "rate_limited", "Too many requests.", 30);
+  });
+  const changed = vi.fn();
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 30 s.");
+  expect(changed).not.toHaveBeenCalled();
 });

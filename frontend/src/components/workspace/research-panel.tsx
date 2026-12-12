@@ -3,14 +3,26 @@
 import { LoaderCircleIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { useMessages } from "@/components/preferences/provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { codeForConflict, isConflict } from "@/lib/backend/errors";
 import type { Benchmark } from "@/lib/backend/types";
 
-/** Error texts of the panel, by key of `messages.research`. */
-type ResearchError = "unreadable" | "unavailable" | "failed" | "saveFailed";
+/**
+ * What went wrong: a text of `messages.research` when the panel knows no more, or the error the
+ * backend gave, which tells why (a session archived meanwhile, too many requests…).
+ */
+type ResearchError = "unreadable" | "unavailable" | "failed" | "saveFailed" | ApiError;
+
+/** Whether two selections keep the same features, in any order. */
+function sameSelection(left: readonly string[], right: readonly string[]): boolean {
+  const kept = new Set(left);
+  return kept.size === new Set(right).size && right.every((id) => kept.has(id));
+}
 
 const RECOMMENDATION_BADGE = { adopt: "good", adapt: "accent", skip: "muted" } as const;
 
@@ -56,6 +68,13 @@ export function ResearchPanel({
   }, [sessionId]);
   if (!enabled && !error) return null;
   const latest = history.at(-1);
+  /** Show why a request failed; a session changed elsewhere is read again. */
+  async function fail(caught: unknown, fallback: ResearchError) {
+    setError(caught instanceof ApiError ? caught : fallback);
+    if (caught instanceof ApiError && isConflict(caught.code)) {
+      await onChanged();
+    }
+  }
   async function run() {
     setBusy(true);
     setError(null);
@@ -63,6 +82,12 @@ export function ResearchPanel({
       let completed = false;
       for await (const event of api.startResearch(sessionId)) {
         if (event.type === "research.completed") completed = true;
+        if (event.type === "error" && event.data.reason) {
+          // The session changed meanwhile (archived from another tab): the provider is not at fault.
+          const code = codeForConflict(event.data.reason);
+          await fail(new ApiError(409, code, event.data.message), "failed");
+          return;
+        }
       }
       if (!completed) {
         setError("failed");
@@ -70,8 +95,8 @@ export function ResearchPanel({
       }
       await load();
       await onChanged();
-    } catch {
-      setError("unavailable");
+    } catch (caught) {
+      await fail(caught, "unavailable");
     } finally {
       setBusy(false);
     }
@@ -84,13 +109,15 @@ export function ResearchPanel({
       await api.selectFeatures(sessionId, latest.id, { selected_ids: selected });
       await load();
       await onChanged();
-    } catch {
-      setError("saveFailed");
+    } catch (caught) {
+      await fail(caught, "saveFailed");
     } finally {
       setBusy(false);
     }
   }
   const locked = disabled || busy;
+  // Keeping the stored selection again would change nothing.
+  const unchanged = latest ? sameSelection(selected, latest.selected_ids ?? []) : true;
   return (
     <section className="flex flex-col gap-3 p-4" aria-label={t.region}>
       <div className="flex min-h-7 flex-wrap items-center gap-2">
@@ -114,7 +141,9 @@ export function ResearchPanel({
           </p>
         ) : null}
       </div>
-      {error ? (
+      {error instanceof ApiError ? (
+        <ErrorState error={error} />
+      ) : error ? (
         <p role="alert" className="text-[13px] text-destructive">
           {t[error]}
         </p>
@@ -199,7 +228,7 @@ export function ResearchPanel({
               );
             })}
           </fieldset>
-          <Button className="self-start" disabled={locked} onClick={() => void save()}>
+          <Button className="self-start" disabled={locked || unchanged} onClick={() => void save()}>
             {t.save}
           </Button>
         </>
