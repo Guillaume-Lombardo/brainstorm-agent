@@ -522,7 +522,8 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Questions and Uncertainties` (the gaps, then the questions with their business options); parts
   with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
   are left out, while the readiness checks and the transition decision are always there.
-  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date.
+  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date; an answer a
+  current fact already states (the value of a field, or one item of it) is not listed again.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -837,9 +838,10 @@ characters each. Text in the form
 A suggested answer the user picks (one of the candidates "Suggest a few answers" gave the question)
 is a value of the question's field: when the turn leaves that field empty, a text field takes it
 and a list of texts gets it added. The other options of a question, such as actions, fill nothing.
-A field filled that way is answered: the questions the turn's analysis asked about it and its
-missing-field note are dropped, the stored questions about it are resolved, and its fact states the
-new value.
+A field filled that way is answered: the questions the turn's analysis asked about it (it saw the
+field empty) and its missing-field note are dropped, and its fact states the new value. Only the
+question the user answered is resolved: another stored question on the same field asks something
+else ("Who validates?" next to "Who uses it?") and stays open until it is answered.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn
@@ -889,6 +891,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   send it whole. Either way their facts give way only when a stored item changes or leaves, not when
   an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
+  A field an edit fills from empty is answered as a turn would answer it: the open questions on it
+  and its missing-field note go. A field an edit changes loses its partial-coverage reason and gets
+  a fact stating its new value, unless a fact the edit sends already states it.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
   that only asks for help on questions is not analysed and leaves them pending). A comment on a
@@ -945,6 +950,7 @@ while running, such as the session archived meanwhile, gives its own message), a
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
 replaces `selected_ids`. The optional `read_ids` is the selection the client showed as kept: when
 the stored one differs, another tab saved meanwhile and the save is refused with a 409 of reason
-`selection_changed`; the client reads it again before saving over it. Saving the same set again changes nothing: no framing version, no stale
-stage. A new selection versions the framing and makes later stages stale, dropping a review pending
+`selection_changed`; the client reads it again before saving over it. Saving the set already
+stored changes nothing and is never refused, even when another tab saved it first: no framing
+version, no stale stage. A new selection versions the framing and makes later stages stale, dropping a review pending
 on one of them. Empty results are valid. No search result page is downloaded.

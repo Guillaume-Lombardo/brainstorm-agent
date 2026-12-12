@@ -499,3 +499,20 @@ ADR impact: ADR 0014 updated.
 - [x] A benchmark selection sends the selection the tab read (`read_ids`); a different stored one
       is refused under the lock with 409 `selection_changed`, the tab marks the saved features
       ("kept") and keeps the user's picks. The tab says "Saving…" for a save, "Searching…" only for a search.
+
+### Lot 23: Precise question closure, edits answer fields, lean clarifications
+
+Validated scope: steps 1, 2, 3 and 5 of the eighth project-state review. Answering one question
+closes that question only, a field written by hand is answered as a turn would answer it, the
+benchmark never refuses a selection both tabs agree on, and the document no longer repeats an
+answer a fact states.
+ADR impact: ADR 0014 updated.
+
+- [x] Saving the benchmark selection already stored is a no-op checked before `read_ids`: no 409
+      `selection_changed` when another tab saved the same set.
+- [x] A chosen suggested answer resolves its own question only: another stored question on the
+      same field stays open; the analysis' questions on the field it saw empty still go.
+- [x] An edit that fills an empty field drops the open questions and missing-field note on it; a
+      changed field loses its partial reason and gets a fact stating its new value.
+- [x] The `Clarifications` part leaves out an answer a current fact already states (a field value
+      or one item of it).

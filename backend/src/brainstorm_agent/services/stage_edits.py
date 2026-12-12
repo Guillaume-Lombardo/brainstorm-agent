@@ -28,6 +28,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules
+from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.application import SessionOverview, StagePatch
@@ -131,6 +132,50 @@ class StageEditService:
         retouched = retouched_fields(before.extracted_fields, after.extracted_fields)
         return distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
 
+    @staticmethod
+    def settle_edited_fields(before: StageState, after: StageState) -> None:
+        """Treat the fields an edit set as stated by the user, as a turn would.
+
+        A field the edit fills from empty no longer needs its questions or its missing-field note:
+        they asked for a value the user has now written. A field the edit changes loses its
+        partial-coverage reason and gets a fact stating its new value, unless a fact the edit sent
+        already states it.
+
+        Args:
+            before (StageState): Stage before the edit.
+            after (StageState): Validated stage after the edit; updated in place.
+        """
+        names = type(before.extracted_fields).model_fields
+        filled = {
+            name
+            for name in names
+            if _blank(getattr(before.extracted_fields, name))
+            and not _blank(getattr(after.extracted_fields, name))
+        }
+        changed = {
+            name
+            for name in names
+            if getattr(before.extracted_fields, name) != getattr(after.extracted_fields, name)
+        }
+        after.partial_fields = {
+            key: value for key, value in after.partial_fields.items() if key not in changed
+        }
+        after.open_questions = [q for q in after.open_questions if q.field not in filled]
+        after.uncertainties = [
+            note
+            for note in after.uncertainties
+            if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
+        ]
+        stated = {fact.bound_to(names).field for fact in after.facts}
+        after.facts = [
+            *after.facts,
+            *(
+                FactItem(statement=f"{name}: {format_field_value(value)}", field=name)
+                for name in sorted(changed_fields(before.extracted_fields, after.extracted_fields) | filled)
+                if name not in stated and not _blank(value := getattr(after.extracted_fields, name))
+            ),
+        ]
+
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
 
@@ -171,11 +216,7 @@ class StageEditService:
                 message = "Edit does not match the stage contract."
                 raise ConflictError(message) from exc
             current.facts = self.edited_facts(before, current, sent="facts" in patch.items)
-            current.partial_fields = {
-                key: value
-                for key, value in current.partial_fields.items()
-                if key not in patch.fields or patch.fields[key] == previous_fields.get(key)
-            }
+            self.settle_edited_fields(before, current)
             analysis_data = {
                 key: value
                 for key, value in current.model_dump().items()
@@ -250,3 +291,15 @@ class StageEditService:
             self.session.sessions.save_state(session_id, state)
             self.session.db_session.commit()
             return self.session.get_session(session_id)
+
+
+def _blank(value: object) -> bool:
+    """Tell whether a field value states nothing, as a missing field.
+
+    Args:
+        value (object): Field value as stored in the stage contract.
+
+    Returns:
+        bool: True for no value, an empty text or a list of blank items.
+    """
+    return value is None or not format_field_value(value).strip()

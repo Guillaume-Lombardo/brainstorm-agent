@@ -215,6 +215,33 @@ def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
     ) in markdown
 
 
+def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            summary="Framing.",
+            assistant_message="Thanks.",
+            facts=[
+                FactItem(statement="problem_statement: Leads wait days.", field="problem_statement"),
+                FactItem(statement="users_actors: Ops; Sales", field="users_actors"),
+            ],
+            clarifications=[
+                Clarification(question_id="q", question="What is the problem?", answer="Leads wait days"),
+                # One item of a list field is stated by the fact on the whole list.
+                Clarification(question_id="r", question="Who else uses it?", answer="Sales"),
+                Clarification(question_id="s", question="Which price?", answer="Low"),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert "### Clarifications\n\n- Q: Which price? / A: Low\n\n" in markdown
+    assert markdown.count("Leads wait days") == 1
+
+
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,

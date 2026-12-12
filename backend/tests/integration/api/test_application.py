@@ -217,10 +217,34 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     )
     assert result.status_code == 200
     edited = result.json()["stage_states"][STAGE]
-    assert not edited["stage_is_clear_enough"]
+    # The fields written by hand answer the questions asked for them: nothing blocks the stage.
+    assert edited["stage_is_clear_enough"]
     assert client.patch(base + f"/stages/{STAGE}", json={"items": {"open_questions": []}}).status_code == 409
-    assert all(check["passed"] for check in edited["readiness"] if check["id"] != "blocking_questions")
+    assert all(check["passed"] for check in edited["readiness"])
     assert not any(question["id"].startswith("gate:") for question in edited["open_questions"])
+
+
+def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: Path) -> None:
+    """A field written by hand is no longer asked or missing, and a fact states its value."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    before = client.get(base).json()["stage_states"][STAGE]
+    assert [item for item in before["open_questions"] if item["field"] == "clear_points"]
+    assert "Required field `clear_points` is still missing." in before["uncertainties"]
+
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"clear_points": ["Guided framing"]}})
+
+    assert edited.status_code == 200
+    stage = edited.json()["stage_states"][STAGE]
+    assert not [item for item in stage["open_questions"] if item["field"] == "clear_points"]
+    assert "Required field `clear_points` is still missing." not in stage["uncertainties"]
+    assert "Required field `ambiguities` is still missing." in stage["uncertainties"]
+    assert ("clear_points", "clear_points: Guided framing") in {
+        (item["field"], item["statement"]) for item in stage["facts"]
+    }
+    assert "Which points of the idea are already settled?" not in stage["latest_markdown"]
 
 
 def test_edit_rebuilds_pending_review(tmp_path: Path) -> None:
@@ -652,8 +676,11 @@ def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(t
     )
     assert edited.status_code == 200
     kept = edited.json()["stage_states"][STAGE]["facts"]
-    assert not [item for item in kept if item["field"] == "pitch_summary"]
-    assert len(kept) == len(facts) - 1
+    # The old fact goes; the fact of the field states the value the edit wrote.
+    assert [item["statement"] for item in kept if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A coach for project framing.",
+    ]
+    assert len(kept) == len(facts)
 
 
 def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_path: Path) -> None:
@@ -688,7 +715,11 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
     )
 
     assert edited.status_code == 200
-    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
+    # The old fact of the changed field goes; a new one states the value written.
+    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == [
+        *others,
+        "pitch_summary: A coach for project framing.",
+    ]
 
 
 def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_path: Path) -> None:
@@ -787,7 +818,11 @@ def test_an_edit_drops_the_old_fact_of_its_field_by_field_and_words(tmp_path: Pa
     )
     assert edited.status_code == 200
     facts = edited.json()["stage_states"][framing]["facts"]
-    assert [(item["id"], item["field"]) for item in facts] == [("f1", "constraints")]
+    assert facts[0]["id"] == "f1"
+    assert [(item["field"], item["statement"]) for item in facts] == [
+        ("constraints", "Ops only"),
+        ("users_actors", "users_actors: Ops"),
+    ]
 
 
 def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(tmp_path: Path) -> None:
@@ -805,7 +840,9 @@ def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(t
 
     assert [item["id"] for item in bound.json()["stage_states"][framing]["facts"]] == ["b"]
     changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
-    assert changed.json()["stage_states"][framing]["facts"] == []
+    assert [item["statement"] for item in changed.json()["stage_states"][framing]["facts"]] == [
+        "users_actors: Sales",
+    ]
 
 
 @pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool."])
@@ -828,9 +865,15 @@ def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(
 
     edited = client.patch(url, json={"fields": {"constraints": ["Time"]}, "items": {"facts": sent}})
 
-    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == ["users_actors"]
+    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == [
+        "users_actors",
+        "constraints",
+    ]
     changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
-    assert changed.json()["stage_states"][framing]["facts"] == []
+    assert [item["statement"] for item in changed.json()["stage_states"][framing]["facts"]] == [
+        "constraints: Time",
+        "users_actors: Sales",
+    ]
 
 
 @pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool"])
@@ -1017,7 +1060,9 @@ def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     )
     assert edited.status_code == 200
     facts = edited.json()["stage_states"][STAGE]["facts"]
-    assert not [item for item in facts if item["field"] == "pitch_summary"]
+    assert [item["statement"] for item in facts if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A framing coach for teams.",
+    ]
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
     assert "pitch_summary: A tool for teams to frame projects." in versions[0]["markdown"]
     assert "pitch_summary: A tool for teams" not in versions[-1]["markdown"]

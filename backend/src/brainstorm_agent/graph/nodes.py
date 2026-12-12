@@ -205,7 +205,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 list(values.values()),
                 current_stage_state.question_help,
             )
-            _settle_filled(analysis, analysed, current_stage_state)
+            _settle_filled(analysis, analysed, current_stage_state, set(values))
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             # A typed message answers each question with what it set in the question's field:
@@ -231,18 +231,25 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     return extract_structured_state
 
 
-def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous: StageState) -> None:
+def _settle_filled(
+    analysis: AssistantAnalysis,
+    analysed: StageFields,
+    previous: StageState,
+    answered: set[str],
+) -> None:
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
     The model analysed the turn before the server filled the field: what it said about the field
-    is about the empty one. Its questions, partial-coverage reason and missing-field note on it go,
-    the stored questions on it are resolved, and its fact states the new value.
+    is about the empty one. Its new questions, partial-coverage reason and missing-field note on it
+    go, and its fact states the new value. Another stored question on the same field asks something
+    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
             in place.
         analysed (StageFields): Fields as the model set them, before the chosen answers.
         previous (StageState): Stored stage.
+        answered (set[str]): Ids of the questions the chosen answers answer.
     """
     filled = {
         name
@@ -251,18 +258,15 @@ def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous:
     }
     if not filled:
         return
-    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled]
+    # Stored questions on a filled field that the user did not answer; the model may restate them.
+    pending = {q.id for q in previous.open_questions if q.field in filled and q.id not in answered}
+    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled or q.id in pending]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in filled]
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties
         if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
     ]
-    analysis.resolved_question_ids = list(
-        dict.fromkeys(
-            [*analysis.resolved_question_ids, *(q.id for q in previous.open_questions if q.field in filled)],
-        ),
-    )
     analysis.facts = [
         # A fact may name its field only by its `<field>: <value>` form: bind it as the merge will.
         *(fact for fact in analysis.facts if fact.bound_to(type(analysed).model_fields).field not in filled),

@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.services.delivery import render_delivery
@@ -15,7 +16,7 @@ MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
-    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, StageValidationResult
+    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, FactItem, StageValidationResult
     from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
@@ -57,21 +58,30 @@ def _indented(text: str) -> str:
     return "\n  ".join(text.splitlines())
 
 
-def _clarification_lines(clarifications: list[Clarification]) -> list[str]:
-    """List each answer once, after the questions it answered.
+def _clarification_lines(clarifications: list[Clarification], facts: list[FactItem]) -> list[str]:
+    """List each answer once, after the questions it answered, unless a fact already states it.
 
     When a question was answered tells the reader nothing, and a message that answered several
-    questions is read once.
+    questions is read once. An answer that is now the value of a field, or one item of it, is read
+    in the fact on that field: listing it again would say it twice.
 
     Args:
         clarifications (list[Clarification]): Clarifications of the stage, oldest first.
+        facts (list[FactItem]): Current facts of the stage.
 
     Returns:
-        list[str]: One line per distinct answer, in the order answers were first given.
+        list[str]: One line per distinct answer no fact states, in the order answers were first
+            given.
     """
+    stated = {statement_key(fact.statement) for fact in facts}
+    for fact in facts:
+        if fact.field and fact.statement.startswith(f"{fact.field}: "):
+            value = fact.statement.removeprefix(f"{fact.field}: ")
+            stated |= {statement_key(part) for part in [value, *value.split("; ")]}
     questions: dict[str, dict[str, None]] = {}
     for item in clarifications:
-        questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
+        if statement_key(_one_line(item.answer)) not in stated:
+            questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
     return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
 
 
@@ -229,7 +239,7 @@ class MarkdownRenderer:
             ],
             *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
-            *self._part("### Clarifications", _clarification_lines(analysis.clarifications)),
+            *self._part("### Clarifications", _clarification_lines(analysis.clarifications, analysis.facts)),
             "### Transition Decision",
             "",
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",

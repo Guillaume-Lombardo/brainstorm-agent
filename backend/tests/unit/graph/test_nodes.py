@@ -1593,14 +1593,15 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         question="Put simply: what goes wrong?",
         field="problem_statement",
     )
-    again = OpenQuestionItem(id="q-2", question="Which problem, in one sentence?", field="problem_statement")
+    # Another question on the same field asks something else: answering the first does not answer it.
+    since = OpenQuestionItem(id="q-2", question="Since when does it happen?", field="problem_statement")
     who = OpenQuestionItem(id="q-3", question="Who uses it?", field="users_actors")
     help_given = _suggested(what, "Leads wait days.").model_copy(
         update={"asked": "What is the problem?", "question": what.question},
     )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[what, again, who],
+        open_questions=[what, since, who],
         question_help=[help_given],
         facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
         extracted_fields=ProblemFields(users_actors=["Ops"]),
@@ -1628,7 +1629,9 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         answers=[click],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait days."
+    # The model's question on the field it saw empty goes; the stored question not answered stays.
     assert [(q.id, q.field) for q in analysis.open_questions if q.field != "business_objectives"] == [
+        ("q-2", "problem_statement"),
         ("q-3", "users_actors"),
     ]
     assert analysis.uncertainties == ["Required field `business_objectives` is still missing."]

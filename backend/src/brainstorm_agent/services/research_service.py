@@ -174,11 +174,12 @@ class ResearchService:
             }:
                 raise ConflictError("Select known features from the latest benchmark version.")  # noqa: TRY003 - Sanitized actionable application error
             selected_ids = list(dict.fromkeys(selection.selected_ids))
+            if set(selected_ids) == set(latest.selected_ids):
+                # Saving the same selection changes nothing: no framing version, no stale stage,
+                # and nothing to refuse even if another tab saved it first.
+                return latest
             if selection.read_ids is not None and set(selection.read_ids) != set(latest.selected_ids):
                 raise ConflictError.selection_changed()
-            if set(selected_ids) == set(latest.selected_ids):
-                # Saving the same selection changes nothing: no framing version, no stale stage.
-                return latest
             latest.selected_ids = selected_ids
             row = self.session.db_session.get(BenchmarkRecord, benchmark_id)
             if row is None:
