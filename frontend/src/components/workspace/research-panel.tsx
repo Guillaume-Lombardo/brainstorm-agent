@@ -42,11 +42,15 @@ export function ResearchPanel({
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ResearchError | null>(null);
-  async function load() {
+  /** Read the benchmarks again; `keep` leaves the user's picks while the latest one is the same. */
+  async function load(keep = false) {
     const data = await api.getResearch(sessionId);
+    const stored = data.benchmarks.at(-1);
     setEnabled(data.enabled);
     setHistory(data.benchmarks);
-    setSelected(data.benchmarks.at(-1)?.selected_ids ?? []);
+    if (!keep || stored?.id !== history.at(-1)?.id) {
+      setSelected(stored?.selected_ids ?? []);
+    }
   }
   useEffect(() => {
     let active = true;
@@ -73,7 +77,7 @@ export function ResearchPanel({
     setError(caught instanceof ApiError ? caught : fallback);
     if (caught instanceof ApiError && isConflict(caught.code)) {
       // Another tab may have run a newer benchmark too: show the stored one.
-      await load().catch(() => undefined);
+      await load(true).catch(() => undefined);
       await onChanged();
     }
   }

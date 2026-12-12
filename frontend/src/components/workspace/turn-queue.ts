@@ -13,6 +13,8 @@ export interface QueuedMessage {
   answer?: QuestionAnswer;
   /** Its turn did not end normally: it only leaves when the user sends or removes it. */
   held?: boolean;
+  /** Stage shown when the typed text was started: it only leaves by itself for that stage. */
+  stage?: Stage;
 }
 
 /** What one turn sends: the typed text and the options chosen. */
@@ -95,10 +97,13 @@ export function acceptsNext(session: SessionOverview, stage: Stage): boolean {
 
 export interface TurnQueue {
   queue: QueuedMessage[];
-  add: (message: Pick<QueuedMessage, "content" | "answer">) => void;
+  add: (message: Pick<QueuedMessage, "content" | "answer" | "stage">) => void;
   remove: (id: string) => void;
-  /** Takes messages out, all of them or only those not held, even from an outdated render. */
-  take: (options?: { held: boolean }) => QueuedMessage[];
+  /**
+   * Takes messages out, all of them or only those not held, even from an outdated render; with
+   * a stage, only those written for it (or for no stage in particular).
+   */
+  take: (options?: { held: boolean; stage?: Stage }) => QueuedMessage[];
   /** Keeps what is left for the user to send or remove. */
   hold: () => void;
 }
@@ -118,8 +123,10 @@ export function useTurnQueue(): TurnQueue {
     ),
     remove: useCallback((id) => update(ref.current.filter((item) => item.id !== id)), [update]),
     take: useCallback(
-      ({ held } = { held: true }) => {
-        const taken = ref.current.filter((item) => held || !item.held);
+      ({ held, stage }: { held: boolean; stage?: Stage } = { held: true }) => {
+        const taken = ref.current.filter(
+          (item) => (held || !item.held) && (!stage || !item.stage || item.stage === stage),
+        );
         update(ref.current.filter((item) => !taken.includes(item)));
         return taken;
       },

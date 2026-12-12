@@ -1533,6 +1533,37 @@ def test_a_clicked_suggested_answer_fills_a_field_the_model_left_blank_or_set_by
     }
 
 
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ([], ["Ops"]),
+        (["Managers", "TBD"], ["Managers", "Ops"]),
+    ],
+)
+def test_a_clicked_suggested_answer_keeps_a_list_the_model_left_incomplete(
+    listed: list[str],
+    expected: list[str],
+) -> None:
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+        question_help=[_suggested(who, "Ops", "Sales teams")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=listed),
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": expected}
+
+
 def test_a_clicked_suggested_answer_leaves_what_the_model_set_in_its_field():
     what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
     previous = StageState(

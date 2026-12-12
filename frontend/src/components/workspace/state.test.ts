@@ -293,4 +293,16 @@ describe("workspaceReducer", () => {
     state = workspaceReducer(state, { type: "draft.changed", draft: "" });
     expect(state.draftStage).toBeNull();
   });
+
+  it("keeps the stage of a draft when an opening fails before it starts", () => {
+    let state = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "About the pitch" });
+    state = workspaceReducer(state, { type: "opening.started" });
+    state = workspaceReducer(state, {
+      type: "turn.failed",
+      error: { code: "backend_unavailable", message: "Down" },
+    });
+    expect(state.draft).toBe("About the pitch");
+    expect(state.draftStage).toBe("stage_0_pitch");
+  });
 });

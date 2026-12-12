@@ -116,8 +116,10 @@ it("tells why a selection was refused, and reads the session again", async () =>
   expect(alert).toHaveTextContent("Session archived");
   expect(alert).toHaveTextContent("This session is archived");
   expect(changed).toHaveBeenCalledOnce();
-  // The stored benchmark is read again too: another tab may have run a newer one.
+  // The stored benchmark is read again too: another tab may have run a newer one. The same one
+  // keeps the user's picks.
   expect(api.getResearch).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("checkbox")).toBeChecked();
 });
 
 it("tells a research stopped because the session changed, and reads the session again", async () => {

@@ -91,15 +91,15 @@ function restoredDraft(content: string | undefined, draft: string): string {
 function failTurn(state: WorkspaceState, error: TurnFailure): WorkspaceState {
   const local = state.messages.filter((message) => message.local);
   const announced = Boolean(state.streaming?.turnId);
+  const given = announced ? undefined : (local.at(-1)?.draft ?? local.at(-1)?.content);
   return {
     ...state,
     messages: state.messages.filter((message) => !message.local),
     streaming: null,
     turnError: error,
-    draft: announced
-      ? state.draft
-      : restoredDraft(local.at(-1)?.draft ?? local.at(-1)?.content, state.draft),
-    draftStage: announced ? state.draftStage : null,
+    draft: restoredDraft(given, state.draft),
+    // A draft given back is about the stage on screen when it is sent again.
+    draftStage: given ? null : state.draftStage,
   };
 }
 

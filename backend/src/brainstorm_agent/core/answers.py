@@ -551,9 +551,11 @@ def suggested_fields(
         if annotation == (str | None):
             updates.setdefault(name, answer.option)
         elif annotation == (list[str] | None):
-            items = cast("list[str]", updates.get(name, list(getattr(stored, name, None) or [])))
-            if answer.option not in items:
-                updates[name] = [*items, answer.option]
+            # The turn's own items when it listed any, else the stored ones: a blank or empty
+            # list from the model must not wipe the field the user just answered.
+            listed = [item for item in getattr(fields, name, None) or [] if concrete(item)]
+            items = cast("list[str]", updates.get(name, listed or list(getattr(stored, name, None) or [])))
+            updates[name] = items if answer.option in items else [*items, answer.option]
     return fields.model_copy(update=updates) if updates else fields
 
 

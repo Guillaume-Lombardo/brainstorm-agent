@@ -342,7 +342,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         hold();
         next = { opening: stored.current_stage };
       } else if (stored && acceptsNext(stored, turnStage)) {
-        const taken = take({ held: false });
+        // A text started on another stage waits for the user (`hold` below).
+        const taken = take({ held: false, stage: turnStage });
         if (taken.length > 0) {
           next = { ...mergeQueue(taken), stage: turnStage };
         }
@@ -359,7 +360,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   function sendMessage(message: string, stage: Stage) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message });
+      add({ content: message, stage });
       return;
     }
     setSelectedStage(null);
@@ -392,8 +393,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     } catch (error) {
       setActionError(error);
       if (error instanceof ApiError && isConflict(error.code)) {
-        // Changed elsewhere (archived, moved to another stage): show what is stored now.
+        // Changed elsewhere (archived, moved to another stage): show what is stored now, and
+        // still say why the change was refused if that read fails.
         await refresh();
+        setActionError(error);
       }
       return false;
     } finally {
