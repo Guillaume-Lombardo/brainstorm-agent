@@ -252,6 +252,26 @@ def test_a_fact_repeated_as_it_was_keeps_the_other_facts_of_its_field():
     assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops", "sales"]
 
 
+def test_a_stored_fact_repeated_without_its_field_keeps_it():
+    """A provider repeating a fact by id and text, field left out, does not unbind it."""
+    previous = _framing(problem_statement="Slow discovery")
+    repeated = FactItem.model_validate({"id": "fact-problem_statement", "statement": "Discovery is slow"})
+    previous.facts[-1] = previous.facts[-1].model_copy(update={"statement": "Discovery is slow"})
+    patch = _turn(
+        previous, ProblemFields(problem_statement="Slow discovery", constraints=["Budget"]), repeated,
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.field) for item in merged.facts] == [
+        ("said", None),
+        ("fact-problem_statement", "problem_statement"),
+    ]
+    stored = previous.model_copy(update={"facts": merged.facts})
+    changed = merge_analysis(
+        previous=stored, patch=_turn(stored, ProblemFields(problem_statement="Lost leads")),
+    )
+    assert [item.id for item in changed.facts] == ["said"]
+
+
 def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():
     previous = _framing(five_w_one_h="Who and why")
     patch = AssistantAnalysis(

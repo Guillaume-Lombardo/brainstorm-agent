@@ -764,6 +764,37 @@ def without_outdated(
     ]
 
 
+def _keep_stored_fields(
+    facts: list[FactItem], previous: list[FactItem], fields: Iterable[str],
+) -> list[FactItem]:
+    """Give a stored fact repeated by id and text, its field left out, the field it was stored with.
+
+    An explicit null or another field stays as given, and so does a field its text names.
+
+    Args:
+        facts (list[FactItem]): Facts a turn gives.
+        previous (list[FactItem]): Facts stored before it.
+        fields (Iterable[str]): Field names of the stage contract.
+
+    Returns:
+        list[FactItem]: The facts, repeats bound as stored.
+    """
+    names = set(fields)
+    stored = {item.id: item for item in current_facts(previous, names, set())}
+    kept = []
+    for item in facts:
+        known = stored.get(item.id)
+        if (
+            known is not None
+            and known.statement == item.statement
+            and "field" not in item.model_fields_set
+            and item.bound_to(names).field is None
+        ):
+            item = item.model_copy(update={"field": known.field})  # noqa: PLW2901 - Repeat bound as stored
+        kept.append(item)
+    return kept
+
+
 def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     """Tell the fields whose value changed, so their stored facts no longer hold.
 
@@ -859,7 +890,9 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)
     # The old fact of a changed field is no longer current, even when the turn lists it again.
-    patch.facts = without_outdated(patch.facts, previous.facts, names, changed)
+    patch.facts = without_outdated(
+        _keep_stored_fields(patch.facts, previous.facts, names), previous.facts, names, changed,
+    )
     # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
     # A stored fact repeated as it was states nothing new.
     stored = {(item.field, item.statement) for item in current_facts(previous.facts, names, set())}
