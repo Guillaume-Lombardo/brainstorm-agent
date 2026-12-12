@@ -857,14 +857,14 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   read, or listed again by the turn, do not bring back the fact of a field the same edit or turn
   changes (the same field and the same words, whatever the id, case, spacing or final punctuation; a
   fact that carries what the change only retouched in the field (a word whose case changed, as
-  written, or a text retouched only in spacing or final punctuation, even next to added items)
-  states the new value; the old fact sent back as it was stays old); a fact naming a field the stage
-  does not have is refused by an edit and names no field from a turn (from its first turn on,
-  whatever its text says). The facts of unchanged fields stay. The same words stating two fields are
-  two facts, and a fact given again with its field replaces the same words saved without one, in
-  turns and edits alike. A turn merges stories, risks, spikes and cross-cutting work by item id; an
-  edit replaces each list it sends, so send it whole. Either way their facts give way only when a
-  stored item changes or leaves, not when an item is added.
+  written, or a text whose words stayed the same and only its spacing, apostrophes or punctuation
+  changed, even next to added items) states the new value; the old fact sent back as it was stays
+  old); a fact naming a field the stage does not have is refused by an edit and names no field from
+  a turn (from its first turn on, whatever its text says). The facts of unchanged fields stay. The
+  same words stating two fields are two facts, and a fact given again with its field replaces the
+  same words saved without one, in turns and edits alike. A turn merges stories, risks, spikes and
+  cross-cutting work by item id; an edit replaces each list it sends, so send it whole. Either way
+  their facts give way only when a stored item changes or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn

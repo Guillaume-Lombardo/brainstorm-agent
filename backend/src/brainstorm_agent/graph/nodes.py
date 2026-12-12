@@ -888,6 +888,18 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text)
 
 
+def _word_key(text: str) -> tuple[str, ...]:
+    """Key a value by its words, whatever their case and the marks between them.
+
+    Args:
+        text (str): Text of a value.
+
+    Returns:
+        tuple[str, ...]: Its words, casefolded.
+    """
+    return tuple(word.casefold() for word in _words(text))
+
+
 def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Retouch]:
     """Tell what a change only retouched, by field.
 
@@ -904,12 +916,12 @@ def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Re
     for name in before.keys() & after.keys():
         if before[name] == after[name]:
             continue
-        spellings: dict[str, set[str]] = {}
+        spellings: dict[tuple[str, ...], set[str]] = {}
         for text in _texts(before[name]):
-            spellings.setdefault(statement_key(text), set()).add(text)
+            spellings.setdefault(_word_key(text), set()).add(text)
         retouch = Retouch(words=set(), texts=[])
         for text in _texts(after[name]):
-            for old in spellings.get(statement_key(text), set()) - {text}:
+            for old in spellings.get(_word_key(text), set()) - {text}:
                 recased = {new for was, new in zip(_words(old), _words(text), strict=False) if was != new}
                 retouch.words.update(recased)
                 if not recased:
