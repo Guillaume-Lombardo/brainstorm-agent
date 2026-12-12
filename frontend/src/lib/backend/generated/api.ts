@@ -2421,6 +2421,10 @@ export interface components {
        */
       created_at: string;
       current_stage: components["schemas"]["Stage"];
+      /** Document Versions */
+      document_versions?: {
+        [key: string]: number;
+      };
       /** Open Questions */
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       pending_human_review?: components["schemas"]["PendingHumanReview"] | null;
@@ -2485,6 +2489,10 @@ export interface components {
        */
       created_at: string;
       current_stage: components["schemas"]["Stage"];
+      /** Document Versions */
+      document_versions?: {
+        [key: string]: number;
+      };
       /** Open Questions */
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       pending_human_review?: components["schemas"]["PendingHumanReview"] | null;

@@ -580,7 +580,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 stage={stage}
                 revision={state.documentFetch}
                 pushed={state.pushedDocuments}
-                stored={running ? undefined : session.stage_states?.[stage]?.latest_markdown}
+                stored={running ? undefined : session.document_versions?.[stage]}
                 asked={stage === session.current_stage}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}

@@ -717,7 +717,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         """
         record = self.require_owned(session_id)
         state = self.sessions.to_state(record)
-        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
+        overview = self._overview_with_question_metadata(
+            record, state, self.open_questions.list_open(session_id),
+        )
+        overview.document_versions = self.documents.latest_versions(session_id)
+        return overview
 
     def _overview_with_question_metadata(
         self,

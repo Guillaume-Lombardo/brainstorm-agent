@@ -233,7 +233,8 @@ Business endpoints:
 - `POST /sessions`
 - `POST /sessions/{session_id}/messages`
 - `POST /sessions/{session_id}/messages/stream`
-- `GET /sessions/{session_id}`
+- `GET /sessions/{session_id}` (with `document_versions`: the latest document version of each
+  stage; the session list leaves it empty)
 - `GET /sessions/{session_id}/messages`
 - `GET /sessions/{session_id}/document`
 - `GET /sessions/{session_id}/documents`

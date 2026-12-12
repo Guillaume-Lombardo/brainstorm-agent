@@ -492,6 +492,9 @@ class SessionOverview(BaseModel):
     open_questions: list[OpenQuestionItem] = Field(default_factory=list)
     completed_stages: list[Stage] = Field(default_factory=list)
     pending_human_review: PendingHumanReview | None = None
+    # Latest document version of each stage, by stage key; filled when one session is read, so a
+    # client can tell a version it has not read, even one whose Markdown repeats the previous one.
+    document_versions: dict[str, int] = Field(default_factory=dict)
 
 
 class AuthenticatedPrincipal(BaseModel):

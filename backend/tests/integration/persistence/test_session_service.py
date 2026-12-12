@@ -60,7 +60,9 @@ def test_list_sessions_query_count_is_independent_of_page_size(tmp_path: Path) -
             )
             overview = service.get_session(session_id)
             assert overview.open_questions
-            expected[session_id] = overview
+            assert overview.document_versions == {Stage.STAGE_0_PITCH.value: 1}
+            # A list does not read the documents of each session.
+            expected[session_id] = overview.model_copy(update={"document_versions": {}})
 
         query_count = 0
 
@@ -528,6 +530,10 @@ def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
         assert events[-1] == "turn.completed"
         assert written
         assert "document.updated" not in events
+        # The stored session tells the client a version it has not read was written meanwhile.
+        assert service.get_session(session_id).document_versions == {
+            Stage.STAGE_0_PITCH.value: latest.version + 1,
+        }
         # Each exchange carries its stage, so an invalidated stage can be left out of the context.
         record = service.sessions.get(session_id)
         assert record is not None

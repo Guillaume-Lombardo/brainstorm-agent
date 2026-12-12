@@ -141,7 +141,8 @@ class MarkdownRenderer:
             "",
             analysis.summary,
             "",
-            *self._part("# Open Questions and Uncertainties", self._gap_lines(analysis)),
+            # A `##` section, so the questions can be commented in the interface.
+            *self._part("## Open Questions and Uncertainties", self._gap_lines(analysis)),
             "# Stage Deliverable",
             "",
             f"## {stage.label}",

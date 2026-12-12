@@ -3216,6 +3216,13 @@
           "current_stage": {
             "$ref": "#/components/schemas/Stage"
           },
+          "document_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Document Versions",
+            "type": "object"
+          },
           "open_questions": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestionItem"
@@ -3357,6 +3364,13 @@
           },
           "current_stage": {
             "$ref": "#/components/schemas/Stage"
+          },
+          "document_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Document Versions",
+            "type": "object"
           },
           "open_questions": {
             "items": {

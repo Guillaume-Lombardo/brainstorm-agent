@@ -23,7 +23,7 @@ function panel(
   revision: number,
   onBehind?: (updating: boolean) => void,
   pushed: StepDocument[] = [],
-  stored?: string,
+  stored?: number,
 ) {
   return (
     <DocumentPanel
@@ -100,32 +100,49 @@ describe("DocumentPanel", () => {
       .spyOn(api, "listDocuments")
       .mockResolvedValueOnce([version(1, "First take.")])
       .mockResolvedValue([version(1, "First take."), version(2, "Another tab's take.")]);
-    const { rerender } = render(panel(0, undefined, [], version(1, "First take.").markdown));
+    const { rerender } = render(panel(0, undefined, [], 1));
     expect(await screen.findByText("First take.")).toBeVisible();
     expect(list).toHaveBeenCalledOnce();
 
     // A turn that only asked for help pushes nothing; another tab wrote a version meanwhile.
-    rerender(panel(0, undefined, [], version(2, "Another tab's take.").markdown));
+    rerender(panel(0, undefined, [], 2));
     expect(await screen.findByText("Another tab's take.")).toBeVisible();
     // One read for that stored state, never a loop.
-    rerender(panel(0, undefined, [], version(2, "Another tab's take.").markdown));
+    rerender(panel(0, undefined, [], 2));
     expect(list).toHaveBeenCalledTimes(2);
 
-    // The other tab writes again, and this tab only asks for help again: one more read.
+    // The other tab writes the same document again, and this tab only asks for help again: the
+    // version number alone tells there is one more to read.
     list.mockResolvedValue([
       version(1, "First take."),
       version(2, "Another tab's take."),
-      version(3, "Its next take."),
+      version(3, "Another tab's take."),
     ]);
-    rerender(panel(0, undefined, [], version(3, "Its next take.").markdown));
-    expect(await screen.findByText("Its next take.")).toBeVisible();
+    rerender(panel(0, undefined, [], 3));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v3 (latest)"),
+    );
     expect(list).toHaveBeenCalledTimes(3);
 
-    // A stored state no read can match is read for once, not in a loop.
-    rerender(panel(0, undefined, [], "# Never written\n"));
+    // A stored version no read can match is read for once, not in a loop.
+    rerender(panel(0, undefined, [], 9));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets the user comment on the questions and gaps of the stage", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      {
+        ...version(1, "First take."),
+        markdown:
+          "# Structured Summary\n\nFirst take.\n\n## Open Questions and Uncertainties\n\n- Who buys?\n",
+      },
+    ]);
+    render(panel(0));
+    expect(
+      await screen.findByRole("button", { name: "Comment on Open Questions and Uncertainties" }),
+    ).toBeVisible();
   });
 
   it("tells while the latest version is not on screen", async () => {

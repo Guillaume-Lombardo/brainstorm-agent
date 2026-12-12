@@ -37,7 +37,7 @@ def test_markdown_renderer_emits_required_sections() -> None:
     )
 
     assert "# Structured Summary" in markdown
-    assert "# Open Questions and Uncertainties" in markdown
+    assert "\n## Open Questions and Uncertainties\n" in markdown
     assert "# Stage Deliverable" in markdown
     assert "### Facts" in markdown
     # Each gap is said once: no second list of the same questions.

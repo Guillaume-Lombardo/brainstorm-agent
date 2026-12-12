@@ -56,10 +56,10 @@ export function DocumentPanel({
   /** Versions the turns pushed since the last read, of any stage. */
   pushed?: StepDocument[];
   /**
-   * Markdown of the stage's latest version, as the stored session holds it once no turn runs;
-   * undefined while a turn runs. A version written elsewhere, by another tab, makes it differ.
+   * Number of the stage's latest version, as the stored session holds it once no turn runs;
+   * undefined while a turn runs or before the stage has a document.
    */
-  stored?: string;
+  stored?: number;
   /** The conversation offers the answer options of this stage's questions. */
   asked: boolean;
   comments: SectionComment[];
@@ -72,7 +72,7 @@ export function DocumentPanel({
   const messages = useMessages();
   const t = messages.document;
   // Read again when what was read and pushed misses a version: once for each stored state.
-  const [resync, setResync] = useState<{ base: string; stored?: string; count: number } | null>(
+  const [resync, setResync] = useState<{ base: string; stored?: number; count: number } | null>(
     null,
   );
   const base = `${stage}:${revision}`;
@@ -110,7 +110,7 @@ export function DocumentPanel({
     shown?.key === key &&
     !(resync?.base === base && resync.stored === stored) &&
     (shownVersions.some((version, index) => version.version !== index + 1) ||
-      (stored !== undefined && stored !== "" && shownVersions.at(-1)?.markdown !== stored));
+      (stored !== undefined && shownVersions.at(-1)?.version !== stored));
   // Adjusted while rendering, as React advises for state derived from props: once per revision.
   if (missing) {
     setResync({ base, stored, count: resync?.base === base ? resync.count + 1 : 1 });
