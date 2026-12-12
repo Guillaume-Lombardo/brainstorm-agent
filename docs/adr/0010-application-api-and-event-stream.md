@@ -40,7 +40,7 @@ field changed. Collections merged by item id (stories, risks, spikes,
 cross-cutting work) replace their facts only when a stored item changes or leaves: an added item
 keeps the facts on the others. Facts saved before that rule are
 bound to their field when they have the generated form `<field>: <value>`, once, when the stage
-state loads; from then on every stored fact names its field, `null` included, and a `null` is
+state or a stage document loads; from then on every stored fact names its field, `null` included, and a `null` is
 never inferred again. An edit replaces each list it sends; a turn merges collections by id. Complete edits rebuild pending human review when configured.
 Blocking questions cannot be removed through direct edits; they require a conversational answer.
 Unchanged values retain partial-coverage findings. Section comments enter the next analysis context and are marked

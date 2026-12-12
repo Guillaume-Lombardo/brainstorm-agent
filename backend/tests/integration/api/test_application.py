@@ -24,6 +24,7 @@ from brainstorm_agent.core.gate_questions import (
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
+from brainstorm_agent.persistence.models import DocumentRecord
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
@@ -679,6 +680,45 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
 
     assert edited.status_code == 200
     assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
+
+
+def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_path: Path) -> None:
+    """Facts read back from an older document and sent in an edit keep their field."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(
+        base + "/messages",
+        json={
+            "content": "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nmissing: Adoption target",
+        },
+    )
+    client.post(base + f"/stages/{STAGE}/reopen")
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        for record in db.query(DocumentRecord).filter(DocumentRecord.session_id == sid):
+            # As saved before facts named their field: no `field` at all.
+            record.facts_payload = [
+                {k: v for k, v in item.items() if k != "field"} for item in record.facts_payload
+            ]
+        db.commit()
+    documents = client.get(base + f"/stages/{STAGE}/documents").json()
+    facts = documents[-1]["facts"]
+    assert [item["field"] for item in facts if item["statement"].startswith("pitch_summary: ")] == [
+        "pitch_summary",
+    ]
+
+    client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"missing_information": ["Budget"]}, "items": {"facts": facts}},
+    )
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}},
+    )
+
+    statements = [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]]
+    assert not [item for item in statements if item.startswith("pitch_summary: A tool")]
 
 
 def _at_framing(client: TestClient, facts: list[dict[str, str]]) -> str:

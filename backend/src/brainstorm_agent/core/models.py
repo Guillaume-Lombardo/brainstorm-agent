@@ -306,6 +306,17 @@ class StepDocument(BaseModel):
     risks: list[RiskItem] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
+    @model_validator(mode="after")
+    def bind_facts(self) -> StepDocument:
+        """Bind facts saved before facts named their field, as the stage state does.
+
+        Returns:
+            StepDocument: Document whose facts name their field, null included.
+        """
+        fields = STAGE_MODELS[self.stage].model_fields
+        self.facts = [item.bound_to(fields) for item in self.facts]
+        return self
+
 
 class PendingHumanReview(BaseModel):
     """Pending transition awaiting explicit human review."""
