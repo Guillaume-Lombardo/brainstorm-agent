@@ -269,7 +269,11 @@ export function translateDocument(
             .map(oneLine)
             .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
-      const answers = questionLine ? withoutLegacyHelp(text) : text;
+      // Older versions put the options of a reason on several lines on its last line.
+      const answers =
+        questionLine || (marker === "" && section === "Open Questions")
+          ? withoutLegacyHelp(text)
+          : text;
       const shown = assessmentText(
         section,
         question === undefined

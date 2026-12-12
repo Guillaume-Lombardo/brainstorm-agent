@@ -109,7 +109,9 @@ class MarkdownRenderer:
         uncertainties = [
             item
             for item in analysis.uncertainties
-            if (missing := MISSING_FIELD.match(item)) is None or missing.group(1) not in asked
+            # A blank uncertainty says nothing.
+            if item.strip()
+            and ((missing := MISSING_FIELD.match(item)) is None or missing.group(1) not in asked)
         ]
         # The generic reason says nothing a blocking mark does not say already.
         generic = set(MISSING_WHY.values())

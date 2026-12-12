@@ -313,6 +313,12 @@ Alors it is saved`);
     expect(translateDocument(legacy, MESSAGES.en)).toBe(
       "## Open Questions\n\n- Who pays? (blocking) | Options: Ads\n- Which goal?",
     );
+    // A reason on several lines put the options on its last line.
+    const continued =
+      "## Open Questions\n\n- Who pays? (blocking): It sets the scope.\nAnd the price. | Options: Ads; Ask me a simpler question about it | Recommended: Ask me a simpler question about it";
+    expect(translateDocument(continued, MESSAGES.en)).toBe(
+      "## Open Questions\n\n- Who pays? (blocking): It sets the scope.\nAnd the price. | Options: Ads",
+    );
   });
 
   it("leaves the options of the current questions to the questions panel", () => {

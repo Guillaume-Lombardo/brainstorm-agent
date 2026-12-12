@@ -93,6 +93,13 @@ def test_a_stage_with_no_gap_has_no_gap_section() -> None:
 
     assert "Open Questions" not in markdown
     assert "### Readiness" in markdown
+    blank = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(summary="Pitch.", assistant_message="Thanks.", uncertainties=["", "  "]),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Done."),
+    )
+    # A blank uncertainty says nothing.
+    assert "Open Questions" not in blank
     assert "### Transition Decision" in markdown
 
 
