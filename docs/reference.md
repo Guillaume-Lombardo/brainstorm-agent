@@ -847,9 +847,13 @@ else ("Who validates?" next to "Who uses it?") and stays open until it is answer
 clicks with no typed text answers the clicked questions only. The analysis can neither resolve nor
 restate another stored question, whatever it extracted, nor ask it again under another id (same
 field, its shown or first wording). It confirms only the fields the clicks answer (the
-confirmation of every proposal is added by its own option), a proposal no click answers keeps its
-value, and the conflicting statements stay unless a click names the correct one ("Both, depending
-on the context: I will explain" waits for the explanation). When typed text settles another
+confirmation of every proposal is added by its own option). A proposed field the turn changes, as
+an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
+confirmation or a suggested answer replacing a proposed text settles it. An item of a proposed
+collection leaves only on a click about that collection. The conflicting statements stay unless a
+click names the correct one ("Both, depending on the context: I will explain" waits for the
+explanation); a conflict question saved by an older version is recognized by its wording. A
+clicked suggestion's clarification names the field its help fills. When typed text settles another
 question on a field a click answered, its clarification is the typed text, not the clicked value.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the

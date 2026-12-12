@@ -750,7 +750,7 @@ def settles_contradictions(answer: ChosenAnswer) -> bool:
 
     Only naming the correct statement settles them: "Both, depending on the context: I will
     explain" waits for the explanation. A question saved by an older version, whose `gate:` id
-    names no check, is recognized by the option alone.
+    names no check, is recognized by the wording it was asked in.
 
     Args:
         answer (ChosenAnswer): Option chosen.
@@ -758,10 +758,15 @@ def settles_contradictions(answer: ChosenAnswer) -> bool:
     Returns:
         bool: True when the option picks one of the conflicting statements.
     """
+    wording = RULE_QUESTIONS["contradictions"]
     rule = gate_rule(answer.question_id)
-    if not answer.question_id.startswith(GATE_ID_PREFIX) or rule not in {
-        None,
-        gate_rule(gate_id("contradictions")),
-    }:
+    if rule is None:
+        # An older id names no check: the question asked must be the conflict one.
+        heads = (text.partition("{items}")[0] for text in wording.question.values())
+        if not answer.question_id.startswith(GATE_ID_PREFIX) or not any(
+            answer.asked.startswith(head) for head in heads
+        ):
+            return False
+    elif rule != gate_rule(gate_id("contradictions")):
         return False
-    return any(answer.option in options[:2] for options in RULE_QUESTIONS["contradictions"].options.values())
+    return any(answer.option in options[:2] for options in wording.options.values())

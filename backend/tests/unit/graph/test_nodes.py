@@ -1776,7 +1776,7 @@ def test_an_answer_to_a_conflict_question_saved_by_an_older_version_settles_it()
     assert analysis.contradictions == []
 
 
-def test_a_click_alone_keeps_a_proposal_it_does_not_answer_even_rewritten():
+def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewritten():
     who, _, previous = _users_questions()
     previous.extracted_fields = ProblemFields(problem_statement="Leads wait.")
     previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
@@ -1790,10 +1790,136 @@ def test_a_click_alone_keeps_a_proposal_it_does_not_answer_even_rewritten():
         previous=previous,
         answers=[_chosen(who, "Ops")],
     )
-    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait."
     assert {item.field: item.reason for item in analysis.partial_fields}["problem_statement"] == (
         PROPOSED_REASON[Language.EN]
     )
+
+
+def _proposed_users() -> tuple[OpenQuestionItem, StageState]:
+    who, _, previous = _users_questions()
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    return who, previous
+
+
+def _reasons(analysis: AssistantAnalysis) -> dict[str, str]:
+    return {item.field: item.reason for item in analysis.partial_fields}
+
+
+def test_a_click_alone_never_drops_an_item_of_a_proposal_it_does_not_answer():
+    owner = OpenQuestionItem(id="q-r", question="Who owns the backups?")
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        open_questions=[owner],
+        extracted_fields=RiskFields.model_validate({"risks_by_category": [RISK]}),
+        partial_fields={"risks_by_category": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["risk-1"],
+        ),
+        previous=previous,
+        answers=[_chosen(owner, "Ops")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert [item["id"] for item in fields["risks_by_category"]] == ["risk-1"]
+
+
+def test_a_suggested_answer_added_to_a_proposed_list_keeps_it_to_confirm():
+    who, previous = _proposed_users()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, "Sales")],
+    )
+    assert "Sales" in analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_replacing_a_proposed_text_settles_it():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Quotes get lost"
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_an_action_click_changes_a_proposed_field_and_leaves_it_to_confirm():
+    add = OpenQuestionItem(
+        id="q-a",
+        question="Sales also uses it. Add them?",
+        options=["Add them to the users"],
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [add]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops", "Sales"]),
+        ),
+        previous=previous,
+        answers=[_chosen(add, "Add them to the users")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops", "Sales"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_click_confirming_every_proposal_settles_them_all():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposals"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_an_answer_to_another_question_saved_by_an_older_version_leaves_the_conflict():
+    legacy = OpenQuestionItem(id="gate:legacy", question="Which version counts?")
+    _, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.open_questions = [*previous.open_questions, legacy]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(legacy, "The most recent statement")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_clicked_suggestion_names_the_field_its_help_fills():
+    who = OpenQuestionItem(id="q-w", question="Who uses it?")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        question_help=[_suggested(who, "Ops").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert [(item.field, item.answer) for item in analysis.clarifications] == [("users_actors", "Ops")]
 
 
 def test_a_click_confirming_the_value_of_its_own_field_confirms_it():

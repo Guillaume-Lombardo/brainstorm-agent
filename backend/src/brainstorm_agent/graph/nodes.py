@@ -252,7 +252,13 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
-                    field=q.field,
+                    # A clicked suggestion fills the field its help names when the question lost it.
+                    field=(
+                        answer_field(values[q.id], current_stage_state.question_help)
+                        if q.id in values
+                        else None
+                    )
+                    or q.field,
                     question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
                     answer=values[q.id].option
                     if q.id in values
@@ -267,8 +273,17 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
-        analysis = merge_analysis(previous=current_stage_state, patch=analysis)
-        return {"analysis": analysis.model_dump(mode="json")}
+        merged = merge_analysis(previous=current_stage_state, patch=analysis)
+        if current_stage_state and _clicks_only(state):
+            # A text a clicked option now holds was replaced by it; "No" to a proposal replaces nothing.
+            options = {item.option for item in values.values()}
+            texts = {
+                name
+                for name in clicked_fields
+                if isinstance(text := getattr(merged.extracted_fields, name, None), str) and text in options
+            }
+            _keep_proposed(merged, current_stage_state, replaced=texts)
+        return {"analysis": merged.model_dump(mode="json")}
 
     return extract_structured_state
 
@@ -279,8 +294,8 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
     Clicks answer the clicked questions only. The model can neither settle nor restate another
     stored question, nor ask it again under another id (on the same field, in its shown or first
     wording). It confirms only the fields the clicks answer: the confirmation of every proposal is
-    added by its own click (`confirms_proposals`). A proposal no click answers keeps its value and
-    stays to confirm. The conflicting statements stay unless a click names the correct one.
+    added by its own click (`confirms_proposals`). Items of a proposal no click answers stay. The
+    conflicting statements stay unless a click names the correct one.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
@@ -306,14 +321,34 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
         if item.id not in {q.id for q in others} and (item.field, statement_key(item.question)) not in asked
     ]
     analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in fields]
-    names = type(analysis.extracted_fields).model_fields
-    kept = proposed_fields(previous.partial_fields) - fields
-    if kept:
-        analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(kept))
-        analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in kept]
-        analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in kept]
+    # Items of a proposed collection no click answers stay: only a click on it may drop one.
+    kept = {
+        item.id
+        for name in proposed_fields(previous.partial_fields) - fields
+        if name in MERGED_COLLECTIONS
+        for item in getattr(previous.extracted_fields, name, None) or []
+    }
+    analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
     if not any(settles_contradictions(item) for item in clicked):
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
+
+
+def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced: set[str]) -> None:
+    """Keep to confirm the proposals a turn of clicks alone neither confirmed nor replaced.
+
+    A click may change a proposed field, as an action adding to the capabilities or a suggested
+    answer added to a proposed list; what was proposed is still not confirmed. Only a confirmation,
+    or a suggested answer replacing a proposed text, settles it.
+
+    Args:
+        merged (AssistantAnalysis): Merged turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        replaced (set[str]): Text fields the clicks answered: a text is replaced as a whole.
+    """
+    reasons = {item.field: item.reason for item in merged.partial_fields}
+    for name in proposed_fields(previous.partial_fields) - set(merged.confirmed_fields) - replaced:
+        reasons[name] = previous.partial_fields[name]
+    merged.partial_fields = [PartialField(field=key, reason=value) for key, value in reasons.items()]
 
 
 def _settle_filled(
