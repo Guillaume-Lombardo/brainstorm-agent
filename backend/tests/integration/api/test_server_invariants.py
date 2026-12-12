@@ -114,6 +114,28 @@ def test_an_unchanged_benchmark_selection_changes_nothing(tmp_path: Path) -> Non
     assert session["pending_human_review"]["requested_at"] == shown
 
 
+def test_a_selection_saved_by_another_tab_is_not_overwritten_silently(tmp_path: Path) -> None:
+    """A tab saving over a selection it did not read is refused; one that read it saves."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    url, selected = _selected(client, base)
+    versions = client.get(base + f"/stages/{FRAMING.value}/documents").json()
+
+    # Both tabs read the full selection; the first saves one feature only.
+    assert client.patch(url, json={"selected_ids": selected[:1], "read_ids": selected}).status_code == 200
+    saved = client.get(base + "/research").json()["benchmarks"][-1]["selected_ids"]
+    stale = client.patch(url, json={"selected_ids": selected[1:], "read_ids": selected})
+
+    assert stale.status_code == 409
+    assert stale.json()["reason"] == "selection_changed"
+    assert client.get(base + "/research").json()["benchmarks"][-1]["selected_ids"] == saved
+    assert len(client.get(base + f"/stages/{FRAMING.value}/documents").json()) == len(versions) + 1
+    # Once it read the saved selection, the second tab saves its own.
+    again = client.patch(url, json={"selected_ids": selected[1:], "read_ids": saved})
+    assert again.status_code == 200
+    assert again.json()["selected_ids"] == selected[1:]
+
+
 def test_a_benchmark_drops_the_review_of_a_stage_it_makes_stale(tmp_path: Path) -> None:
     """A review shown before the framing changed cannot move the session past a stale stage."""
     client = _client(tmp_path)

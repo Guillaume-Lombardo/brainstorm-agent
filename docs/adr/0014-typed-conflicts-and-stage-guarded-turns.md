@@ -14,7 +14,7 @@ the interface. Two tabs on one session then broke in ways the user could not see
 ## Decision
 
 - `ConflictError` carries a `ConflictReason` (`StrEnum`): `session_archived`, `review_pending`,
-  `stage_changed`, `questions_closed`, or `conflict`. Each factory sets its reason, so the place
+  `stage_changed`, `questions_closed`, `selection_changed`, or `conflict`. Each factory sets its reason, so the place
   that raises a conflict decides what it means.
 - The 409 handler returns `{"detail", "reason"}`. Stream `error` events of code `conflict` (turn
   and research) carry the same `reason`. The proxy maps the reason to its error code and never
@@ -30,6 +30,10 @@ the interface. Two tabs on one session then broke in ways the user could not see
 - The benchmark tab shows the error it got (HTTP or stream) with the shared error component and
   reads the session again on a conflict. "Keep selected features" stays disabled while the
   selection equals the stored one, which the server would ignore anyway.
+- A benchmark selection names the selection the tab read (`read_ids`). Under the lock, a different
+  stored one means another tab saved meanwhile: the save is refused with `selection_changed`. The
+  tab reads the benchmark again, marks the features the saved selection keeps ("kept") and keeps
+  the user's picks, so a second save is a deliberate override. The tab tells a save ("Saving…") from a search ("Searching…").
 
 ## Alternatives considered
 

@@ -50,6 +50,25 @@ describe("HttpBackend", () => {
     expect(payload.exp! - payload.iat!).toBe(60);
   });
 
+  it("sends the selection a tab read with the one it saves, and maps a selection conflict", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          detail:
+            "Another tab saved a different selection meanwhile. Check it before saving yours.",
+          reason: "selection_changed",
+        },
+        { status: 409 },
+      ),
+    );
+    const saving = client(fetchImpl).selectResearch({ userId: "u" }, SESSION, "b1", ["f1"], ["f2"]);
+    await expect(saving).rejects.toMatchObject({ code: "selection_changed" });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      selected_ids: ["f1"],
+      read_ids: ["f2"],
+    });
+  });
+
   it("checks passwords through the login bridge and maps 401 to null", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       Response.json({ detail: "Invalid credentials" }, { status: 401 }),

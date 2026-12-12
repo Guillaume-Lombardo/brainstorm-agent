@@ -800,7 +800,8 @@ Every 409 that a change of the stored session causes has the body
 messages: `session_archived` (archived, maybe from another tab), `review_pending` (a review waits
 for the owner), `stage_changed` (the session is no longer on the stage the request was made for,
 or the review shown was replaced), `questions_closed` (the questions answered are no longer open),
-or `conflict` for anything else. Stream `error` events of code `conflict` carry the same `reason`
+`selection_changed` (another tab saved a different benchmark selection), or `conflict` for anything
+else. Stream `error` events of code `conflict` carry the same `reason`
 (`null` for any other code), and so does a research `error` (`null` when the provider failed).
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
@@ -836,7 +837,11 @@ characters each. Text in the form
 A suggested answer the user picks (one of the candidates "Suggest a few answers" gave the question)
 is a value of the question's field: when the turn leaves that field empty, a text field takes it
 and a list of texts gets it added. The other options of a question, such as actions, fill nothing.
-Each question a turn resolves gets a clarification: the option chosen, or, for typed text, what the
+A field filled that way is answered: the questions the turn's analysis asked about it and its
+missing-field note are dropped, the stored questions about it are resolved, and its fact states the
+new value.
+Each question a turn resolves gets a clarification, under the question as first asked (not a
+simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn
 left it as it was). The document lists each distinct answer once, after the questions it answered.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
@@ -938,6 +943,8 @@ Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
 `research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`; a conflict met
 while running, such as the session archived meanwhile, gives its own message), all described
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
-replaces `selected_ids`. Saving the same set again changes nothing: no framing version, no stale
+replaces `selected_ids`. The optional `read_ids` is the selection the client showed as kept: when
+the stored one differs, another tab saved meanwhile and the save is refused with a 409 of reason
+`selection_changed`; the client reads it again before saving over it. Saving the same set again changes nothing: no framing version, no stale
 stage. A new selection versions the framing and makes later stages stale, dropping a review pending
 on one of them. Empty results are valid. No search result page is downloaded.

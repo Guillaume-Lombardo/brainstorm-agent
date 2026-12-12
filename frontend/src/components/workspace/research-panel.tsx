@@ -40,7 +40,12 @@ export function ResearchPanel({
   const [enabled, setEnabled] = useState(false);
   const [history, setHistory] = useState<Benchmark[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  /**
+   * The request running, so its own control tells it: a save is not a search. `reloading` reads
+   * the session again after a refusal: nothing runs that the user should wait for, but nothing
+   * may be sent before the stored state is shown.
+   */
+  const [pending, setPending] = useState<"searching" | "saving" | "reloading" | null>(null);
   const [error, setError] = useState<ResearchError | null>(null);
   /** Read the benchmarks again; `keep` leaves the user's picks while the latest one is the same. */
   async function load(keep = false) {
@@ -82,7 +87,7 @@ export function ResearchPanel({
     }
   }
   async function run() {
-    setBusy(true);
+    setPending("searching");
     setError(null);
     try {
       let completed = false;
@@ -102,26 +107,34 @@ export function ResearchPanel({
       await load();
       await onChanged();
     } catch (caught) {
+      // The request is over; reading the session again is not part of it, yet locks the panel.
+      setPending("reloading");
       await fail(caught, "unavailable");
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
   async function save() {
     if (!latest) return;
-    setBusy(true);
+    setPending("saving");
     setError(null);
     try {
-      await api.selectFeatures(sessionId, latest.id, { selected_ids: selected });
+      // The selection this tab shows as kept: one saved meanwhile by another tab is refused.
+      await api.selectFeatures(sessionId, latest.id, {
+        selected_ids: selected,
+        read_ids: latest.selected_ids ?? [],
+      });
       await load();
       await onChanged();
     } catch (caught) {
+      // The request is over; reading the session again is not part of it, yet locks the panel.
+      setPending("reloading");
       await fail(caught, "saveFailed");
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
-  const locked = disabled || busy;
+  const locked = disabled || pending !== null;
   // Keeping the stored selection again would change nothing.
   const unchanged = latest ? sameSelection(selected, latest.selected_ids ?? []) : true;
   return (
@@ -138,12 +151,12 @@ export function ResearchPanel({
           disabled={locked || !enabled}
           onClick={() => void run()}
         >
-          {busy ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
+          {pending === "searching" ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
           {t.run}
         </Button>
-        {busy ? (
+        {pending === "searching" || pending === "saving" ? (
           <p role="status" className="text-xs text-muted-foreground">
-            {t.running}
+            {pending === "searching" ? t.running : t.saving}
           </p>
         ) : null}
       </div>
@@ -225,7 +238,10 @@ export function ResearchPanel({
                     <span className="font-semibold">{feature.feature}</span>{" "}
                     <Badge variant={RECOMMENDATION_BADGE[feature.recommendation]}>
                       {t.recommendation[feature.recommendation]}
-                    </Badge>
+                    </Badge>{" "}
+                    {latest.selected_ids?.includes(id) ? (
+                      <Badge variant="muted">{t.stored}</Badge>
+                    ) : null}
                     <span className="block text-muted-foreground">
                       {t.seenIn(feature.products.join(", "), feature.justification)}
                     </span>
@@ -235,6 +251,7 @@ export function ResearchPanel({
             })}
           </fieldset>
           <Button className="self-start" disabled={locked || unchanged} onClick={() => void save()}>
+            {pending === "saving" ? <LoaderCircleIcon className="animate-spin" /> : null}
             {t.save}
           </Button>
         </>

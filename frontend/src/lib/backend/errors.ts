@@ -8,6 +8,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   review_pending: 409,
   session_archived: 409,
   stage_changed: 409,
+  selection_changed: 409,
   validation_error: 422,
   rate_limited: 429,
   llm_error: 502,
@@ -82,6 +83,7 @@ const CODE_BY_REASON: Partial<Record<string, ErrorCode>> = {
   review_pending: "review_pending",
   session_archived: "session_archived",
   stage_changed: "stage_changed",
+  selection_changed: "selection_changed",
 };
 
 /** Map the reason a backend conflict gives (HTTP 409 body or stream error) to its code. */

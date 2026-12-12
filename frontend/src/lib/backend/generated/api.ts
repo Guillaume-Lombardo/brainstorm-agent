@@ -1158,7 +1158,12 @@ export interface components {
      * @enum {string}
      */
     ConflictReason:
-      "conflict" | "session_archived" | "review_pending" | "stage_changed" | "questions_closed";
+      | "conflict"
+      | "session_archived"
+      | "review_pending"
+      | "stage_changed"
+      | "questions_closed"
+      | "selection_changed";
     /**
      * ConversationHistoryResponse
      * @description Conversation history response.
@@ -1472,6 +1477,8 @@ export interface components {
      * @description Replacement selection for a specific benchmark version.
      */
     FeatureSelection: {
+      /** Read Ids */
+      read_ids?: string[] | null;
       /** Selected Ids */
       selected_ids: string[];
     };

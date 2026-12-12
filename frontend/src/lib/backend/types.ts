@@ -107,6 +107,7 @@ export type ErrorCode =
   | "review_pending"
   | "session_archived"
   | "stage_changed"
+  | "selection_changed"
   | "rate_limited"
   | "llm_error"
   | "validation_error"

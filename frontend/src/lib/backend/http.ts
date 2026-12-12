@@ -123,6 +123,7 @@ export class HttpBackend {
     sessionId: string,
     benchmarkId: string,
     selectedIds: string[],
+    readIds?: string[],
   ) {
     return this.json(
       { caller },
@@ -130,7 +131,7 @@ export class HttpBackend {
       "/api/v1/sessions/{session_id}/research/{benchmark_id}/selection",
       {
         path: { session_id: sessionId, benchmark_id: benchmarkId },
-        body: { selected_ids: selectedIds },
+        body: { selected_ids: selectedIds, read_ids: readIds ?? null },
       },
     );
   }

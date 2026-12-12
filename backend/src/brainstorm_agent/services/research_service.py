@@ -160,6 +160,7 @@ class ResearchService:
         Raises:
             NotFoundError: Execution is absent or belongs to another session.
             ConflictError: Stale version or unknown candidate ids.
+            selection_changed: A selection other than the one the client read was saved meanwhile.
         """
         self.prepare_research(session_id)
         with self.session.lock_manager.lock(session_id):
@@ -173,6 +174,8 @@ class ResearchService:
             }:
                 raise ConflictError("Select known features from the latest benchmark version.")  # noqa: TRY003 - Sanitized actionable application error
             selected_ids = list(dict.fromkeys(selection.selected_ids))
+            if selection.read_ids is not None and set(selection.read_ids) != set(latest.selected_ids):
+                raise ConflictError.selection_changed()
             if set(selected_ids) == set(latest.selected_ids):
                 # Saving the same selection changes nothing: no framing version, no stale stage.
                 return latest

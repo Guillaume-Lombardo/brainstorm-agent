@@ -223,6 +223,7 @@ export const en = {
     region: "Benchmark",
     run: "Find similar products",
     running: "Searching…",
+    saving: "Saving…",
     unreadable: "The benchmark could not be read.",
     unavailable: "Research is unavailable.",
     failed: "The research failed. Try again.",
@@ -240,6 +241,8 @@ export const en = {
     choose: "Proposed features",
     recommendation: { adopt: "adopt", adapt: "adapt", skip: "skip" },
     save: "Keep selected features",
+    /** Marks a feature the stored selection keeps, so picks not saved yet stand out. */
+    stored: "kept",
   },
   delivery: {
     empty: "Slices appear with the last stage.",
@@ -286,6 +289,7 @@ export const en = {
     reviewPendingHint: "Approve the stage or request changes before sending a new message.",
     session_archived: "Session archived",
     stage_changed: "The stage changed",
+    selection_changed: "The selection changed",
     rate_limited: "Too many requests",
     rateLimitedHint: "Slow down and try again in a moment.",
     retryIn: (seconds: number) => `Try again in ${seconds} s.`,

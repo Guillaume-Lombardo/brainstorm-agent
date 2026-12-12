@@ -485,3 +485,17 @@ ADR impact: ADR 0014 added; ADR 0002 and ADR 0013 updated.
       of its field, and the document lists one clarification per distinct answer.
 - [x] Fact reconciliation moves from `graph/nodes.py` to `core/facts.py`; direct stage edits move
       from `SessionService` to their own service.
+
+### Lot 22: Answered fields close their questions, guarded benchmark selection
+
+Validated scope: steps 1 and 2 of the seventh project-state review. A field a chosen suggestion
+filled counts as answered everywhere, and two tabs cannot silently overwrite each other's
+benchmark selection.
+ADR impact: ADR 0014 updated.
+
+- [x] A field filled by a chosen suggested answer is answered: the analysis' questions and
+      missing-field note on it go, the stored questions on it are resolved, a fact states the new
+      value, and the clarification is recorded under the question as first asked.
+- [x] A benchmark selection sends the selection the tab read (`read_ids`); a different stored one
+      is refused under the lock with 409 `selection_changed`, the tab marks the saved features
+      ("kept") and keeps the user's picks. The tab says "Saving…" for a save, "Searching…" only for a search.
