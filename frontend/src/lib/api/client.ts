@@ -133,17 +133,16 @@ export const api = {
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `export-${format}`;
     return { blob: await response.blob(), filename };
   },
-  /** Send a message and the options chosen for open questions; yield the turn's typed events. */
+  /**
+   * Send a message and the options chosen for open questions, written while `stage` was
+   * shown: the backend refuses it once the session moved on. Yield the turn's typed events.
+   */
   sendMessage(
     sessionId: string,
-    message: string,
-    answers: QuestionAnswer[],
+    turn: { message: string; answers: QuestionAnswer[]; stage: Stage },
     signal?: AbortSignal,
   ): AsyncGenerator<TurnEvent> {
-    return streamEvents(`${sessionPath(sessionId)}/turns`, parseTurnEvents, signal, {
-      message,
-      answers,
-    });
+    return streamEvents(`${sessionPath(sessionId)}/turns`, parseTurnEvents, signal, turn);
   },
   /** Let the assistant start a stage; same events as a message. */
   openStage(sessionId: string, stage: Stage, signal?: AbortSignal): AsyncGenerator<TurnEvent> {

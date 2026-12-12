@@ -25,7 +25,7 @@ it("shows empty research and a provider error without adding decisions", async (
   vi.mocked(api.startResearch).mockImplementation(
     async function* (): AsyncGenerator<ResearchEvent> {
       yield { type: "research.started", data: {} };
-      yield { type: "error", data: { message: "Research failed." } };
+      yield { type: "error", data: { message: "Research failed.", reason: null } };
     },
   );
   const changed = vi.fn();

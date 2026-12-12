@@ -116,7 +116,12 @@ describe("workspaceReducer", () => {
     expect(state.messages).toHaveLength(2);
     expect(apply(state, completed).messages.map(({ id }) => id)).toEqual(["m1", "m2", "t1"]);
 
-    const failed = apply(state, { type: "error", code: "turn_failed", message: "Model failed" });
+    const failed = apply(state, {
+      type: "error",
+      code: "turn_failed",
+      message: "Model failed",
+      reason: null,
+    });
     expect(failed.streaming).toBeNull();
     expect(failed.draft).toBe("Being typed");
     expect(failed.messages).toHaveLength(2);
@@ -170,23 +175,31 @@ describe("workspaceReducer", () => {
     const state = apply(
       submitted(),
       { type: "message.delta", delta: "partial" },
-      { type: "error", code: "turn_failed", message: "Model failed" },
+      { type: "error", code: "turn_failed", message: "Model failed", reason: null },
     );
     expect(state.turnError).toEqual({ code: "llm_error", message: "Model failed" });
     const conflict = apply(submitted(), {
       type: "error",
       code: "conflict",
       message: "These questions are no longer open.",
+      reason: "questions_closed",
     });
     // Nothing to retry: the user reads the current questions.
     expect(conflict.turnError?.code).toBe("conflict");
+    const moved = apply(submitted(), {
+      type: "error",
+      code: "conflict",
+      message: "The session moved to another stage meanwhile. Read it again before sending.",
+      reason: "stage_changed",
+    });
+    expect(moved.turnError?.code).toBe("stage_changed");
     expect(state.draft).toBe("Hello");
     expect(state.streaming).toBeNull();
     expect(state.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
     const announced = apply(
       submitted(),
       { type: "turn.started", turn_id: "t1", stage: STAGE },
-      { type: "error", code: "turn_failed", message: "Model failed" },
+      { type: "error", code: "turn_failed", message: "Model failed", reason: null },
     );
     // The backend may have stored it: the workspace gives it back only once it knows.
     expect(announced.draft).toBe("");
@@ -200,7 +213,12 @@ describe("workspaceReducer", () => {
       message: { id: "local-2", role: "user", content: "Queued answers", stage: STAGE },
     });
     expect(state.draft).toBe("Also this");
-    state = apply(state, { type: "error", code: "turn_failed", message: "Model failed" });
+    state = apply(state, {
+      type: "error",
+      code: "turn_failed",
+      message: "Model failed",
+      reason: null,
+    });
     expect(state.draft).toBe("Queued answers\n\nAlso this");
     state = workspaceReducer(state, { type: "draft.restored", content: "Interrupted" });
     expect(state.draft).toBe("Interrupted\n\nQueued answers\n\nAlso this");

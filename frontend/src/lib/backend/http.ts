@@ -1,6 +1,6 @@
 import type { Locale } from "@/lib/i18n/locale";
 
-import { BackendError, codeForStatus } from "./errors";
+import { BackendError, codeForConflict, codeForStatus } from "./errors";
 import type { paths } from "./generated/api";
 import { signBackendToken, type BackendJwtSettings } from "./jwt";
 import type {
@@ -73,9 +73,6 @@ function pathSegment(value: unknown): string {
   }
   return value;
 }
-
-/** The backend's conflict message for a change to an archived session (`ConflictError`). */
-const ARCHIVED_SESSION = "This session is archived. Unarchive it before changing it.";
 
 const SERVER_ERROR_MESSAGES: Record<number, string> = {
   502: "The language model failed to answer. Try again.",
@@ -197,37 +194,26 @@ export class HttpBackend {
   }
 
   /**
-   * Start a turn. Authorization and pending-review errors arrive before the stream
-   * headers and are raised here; runtime failures are a terminal `error` event.
+   * Start a turn written while `stage` was shown. Authorization and conflicts (a pending
+   * review, an archived session, a stage the session left) arrive before the stream headers
+   * and are raised here; runtime failures are a terminal `error` event.
    */
   async streamTurn(
     caller: Caller,
     sessionId: string,
     content: string,
     answers: QuestionAnswer[],
+    stage?: Stage,
     signal?: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
-    try {
-      return eventStream(
-        await this.call({ caller }, "post", "/api/v1/sessions/{session_id}/turns", {
-          path: { session_id: sessionId },
-          body: { content, answers, modality: "text" },
-          accept: "text/event-stream",
-          signal,
-        }),
-      );
-    } catch (error) {
-      // A conflict raised before the stream starts is a pending human review, unless the
-      // session was archived meanwhile (from another tab): that one stays a plain conflict.
-      if (
-        error instanceof BackendError &&
-        error.code === "conflict" &&
-        error.message !== ARCHIVED_SESSION
-      ) {
-        throw new BackendError("review_pending", error.message);
-      }
-      throw error;
-    }
+    return eventStream(
+      await this.call({ caller }, "post", "/api/v1/sessions/{session_id}/turns", {
+        path: { session_id: sessionId },
+        body: { content, answers, modality: "text", ...(stage ? { stage } : {}) },
+        accept: "text/event-stream",
+        signal,
+      }),
+    );
   }
 
   /** Let the assistant start the current stage; `conflict` when it already started. */
@@ -411,9 +397,12 @@ export class HttpBackend {
   }
 }
 
-/** Convert a backend error response (`{"detail": ...}`) without leaking server internals. */
+/**
+ * Convert a backend error response (`{"detail": ..., "reason": ...}`) without leaking server
+ * internals. A conflict names its reason: what the client must read again.
+ */
 async function toError(response: Response): Promise<BackendError> {
-  const code = codeForStatus(response.status);
+  let code = codeForStatus(response.status);
   let message =
     SERVER_ERROR_MESSAGES[response.status] ??
     (response.status >= 500
@@ -421,7 +410,10 @@ async function toError(response: Response): Promise<BackendError> {
       : `Backend request failed (${response.status}).`);
   if (response.status < 500) {
     try {
-      const payload = (await response.json()) as { detail?: unknown };
+      const payload = (await response.json()) as { detail?: unknown; reason?: unknown };
+      if (code === "conflict") {
+        code = codeForConflict(payload.reason);
+      }
       if (typeof payload.detail === "string" && payload.detail.length > 0) {
         message = payload.detail;
       } else if (Array.isArray(payload.detail)) {

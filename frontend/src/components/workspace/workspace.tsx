@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { isConflict } from "@/lib/backend/errors";
 import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
@@ -270,7 +271,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       const events =
         "opening" in input
           ? api.openStage(sessionId, input.opening, controller.signal)
-          : api.sendMessage(sessionId, input.message, input.answers, controller.signal);
+          : api.sendMessage(
+              sessionId,
+              { message: input.message, answers: input.answers, stage: input.stage },
+              controller.signal,
+            );
       for await (const event of events) {
         dispatch({ type: "turn.event", event });
         if (event.type === "turn.started") {
@@ -291,10 +296,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       dispatch({ type: "turn.failed", error: errorToFailure(error) });
       if (error instanceof ApiError && turnId === null) {
         // Refused before it started: the backend kept nothing. An opening may have been started
-        // from another tab, the clicked questions closed there, the session archived or sent to
-        // review there: show the stored state, and give back only the clicks whose question is
-        // still open.
-        const conflict = error.code === "conflict" || error.code === "review_pending";
+        // from another tab, the clicked questions closed there, the session archived, sent to
+        // review or moved to another stage there: show the stored state, and give back only the
+        // clicks whose question is still open.
+        const conflict = isConflict(error.code);
         const refused =
           "opening" in input || input.answers.length > 0 || conflict ? await refresh() : undefined;
         keepAnswers(refused);

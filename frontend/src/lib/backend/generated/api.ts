@@ -1153,6 +1153,13 @@ export interface components {
       stage: components["schemas"]["Stage"];
     };
     /**
+     * ConflictReason
+     * @description Why a request conflicts with the stored session: what the client must read again.
+     * @enum {string}
+     */
+    ConflictReason:
+      "conflict" | "session_archived" | "review_pending" | "stage_changed" | "questions_closed";
+    /**
      * ConversationHistoryResponse
      * @description Conversation history response.
      */
@@ -2007,6 +2014,8 @@ export interface components {
       content: string;
       /** @default text */
       modality: components["schemas"]["Modality"];
+      /** @description Stage shown when the message was written: a turn is refused once the session moved on. */
+      stage?: components["schemas"]["Stage"] | null;
     };
     /**
      * PostMessageResponse
@@ -2236,6 +2245,8 @@ export interface components {
     ResearchErrorData: {
       /** Message */
       message: string;
+      /** @default null */
+      reason: components["schemas"]["ConflictReason"] | null;
     };
     ResearchEvent:
       | components["schemas"]["ResearchStarted"]
@@ -2770,6 +2781,8 @@ export interface components {
        * @default The turn failed; retry the request.
        */
       message: string;
+      /** @default null */
+      reason: components["schemas"]["ConflictReason"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}

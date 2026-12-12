@@ -23,6 +23,7 @@ import { Markdown } from "@/components/markdown";
 import { useMessages } from "@/components/preferences/provider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { isConflict } from "@/lib/backend/errors";
 import type { Stage } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
@@ -234,8 +235,9 @@ export function ChatPanel({
           <ErrorState
             error={failureToError(error)}
             action={
-              // A failed turn gives its message back to the composer: send it again from here.
-              canSend && !running ? (
+              // A failed turn gives its message back to the composer: send it again from here,
+              // unless the session changed meanwhile: the user reads it before sending again.
+              canSend && !running && !isConflict(failureToError(error).code) ? (
                 <Button type="button" size="sm" variant="outline" onClick={submit}>
                   <RotateCcwIcon />
                   {t.retry}

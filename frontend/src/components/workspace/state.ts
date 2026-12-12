@@ -1,3 +1,4 @@
+import { codeForConflict } from "@/lib/backend/errors";
 import type {
   SessionOverview,
   SessionSnapshot,
@@ -152,8 +153,8 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
       };
     case "error":
       return failTurn(state, {
-        // A conflict needs the user to read the current questions; anything else can be retried.
-        code: event.code === "conflict" ? "conflict" : "llm_error",
+        // A conflict needs the user to read the stored session again; anything else can be retried.
+        code: event.code === "conflict" ? codeForConflict(event.reason) : "llm_error",
         message: event.message,
       });
   }

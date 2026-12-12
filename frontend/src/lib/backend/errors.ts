@@ -6,6 +6,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   review_pending: 409,
+  session_archived: 409,
+  stage_changed: 409,
   validation_error: 422,
   rate_limited: 429,
   llm_error: 502,
@@ -73,4 +75,21 @@ export function codeForStatus(status: number): ErrorCode {
     default:
       return "backend_unavailable";
   }
+}
+
+/** Conflict reasons the backend names, with the code the interface reacts to. */
+const CODE_BY_REASON: Partial<Record<string, ErrorCode>> = {
+  review_pending: "review_pending",
+  session_archived: "session_archived",
+  stage_changed: "stage_changed",
+};
+
+/** Map the reason a backend conflict gives (HTTP 409 body or stream error) to its code. */
+export function codeForConflict(reason: unknown): ErrorCode {
+  return (typeof reason === "string" ? CODE_BY_REASON[reason] : undefined) ?? "conflict";
+}
+
+/** Whether the session changed elsewhere: the stored state must be read again. */
+export function isConflict(code: ErrorCode): boolean {
+  return STATUS_BY_CODE[code] === 409;
 }
