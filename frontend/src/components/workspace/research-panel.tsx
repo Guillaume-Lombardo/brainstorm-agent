@@ -40,8 +40,12 @@ export function ResearchPanel({
   const [enabled, setEnabled] = useState(false);
   const [history, setHistory] = useState<Benchmark[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
-  /** The request running, so its own control tells it: a save is not a search. */
-  const [pending, setPending] = useState<"searching" | "saving" | null>(null);
+  /**
+   * The request running, so its own control tells it: a save is not a search. `reloading` reads
+   * the session again after a refusal: nothing runs that the user should wait for, but nothing
+   * may be sent before the stored state is shown.
+   */
+  const [pending, setPending] = useState<"searching" | "saving" | "reloading" | null>(null);
   const [error, setError] = useState<ResearchError | null>(null);
   /** Read the benchmarks again; `keep` leaves the user's picks while the latest one is the same. */
   async function load(keep = false) {
@@ -103,8 +107,8 @@ export function ResearchPanel({
       await load();
       await onChanged();
     } catch (caught) {
-      // The request is over: reading the session again is not part of it.
-      setPending(null);
+      // The request is over; reading the session again is not part of it, yet locks the panel.
+      setPending("reloading");
       await fail(caught, "unavailable");
     } finally {
       setPending(null);
@@ -123,8 +127,8 @@ export function ResearchPanel({
       await load();
       await onChanged();
     } catch (caught) {
-      // The request is over: reading the session again is not part of it.
-      setPending(null);
+      // The request is over; reading the session again is not part of it, yet locks the panel.
+      setPending("reloading");
       await fail(caught, "saveFailed");
     } finally {
       setPending(null);
@@ -150,7 +154,7 @@ export function ResearchPanel({
           {pending === "searching" ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
           {t.run}
         </Button>
-        {pending ? (
+        {pending === "searching" || pending === "saving" ? (
           <p role="status" className="text-xs text-muted-foreground">
             {pending === "searching" ? t.running : t.saving}
           </p>

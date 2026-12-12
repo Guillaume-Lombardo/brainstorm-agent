@@ -180,8 +180,13 @@ it("says a selection is being saved, not searched", async () => {
 });
 
 it("shows the selection another tab saved and keeps the user's picks to save over it", async () => {
+  let reread: (value: { enabled: boolean; benchmarks: Benchmark[] }) => void = () => undefined;
+  const reloaded = new Promise<{ enabled: boolean; benchmarks: Benchmark[] }>((done) => {
+    reread = done;
+  });
   vi.mocked(api.getResearch)
     .mockResolvedValueOnce({ enabled: true, benchmarks: [twoFeatures([])] })
+    .mockReturnValueOnce(reloaded)
     .mockResolvedValue({ enabled: true, benchmarks: [twoFeatures(["f2"])] });
   vi.mocked(api.selectFeatures)
     .mockRejectedValueOnce(
@@ -198,6 +203,10 @@ it("shows the selection another tab saved and keeps the user's picks to save ove
   await userEvent.click(first);
   await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The selection changed");
+  // While the saved selection is read again, nothing can be sent on the one shown before.
+  expect(screen.getByRole("button", { name: "Keep selected features" })).toBeDisabled();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  reread({ enabled: true, benchmarks: [twoFeatures(["f2"])] });
   // The saved selection is told; the picks of this tab stay, ready to be saved over it.
   expect(await screen.findByText(/1 feature kept/)).toBeVisible();
   expect(first).toBeChecked();

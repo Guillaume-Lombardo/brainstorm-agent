@@ -1620,7 +1620,9 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
                 "Required field `problem_statement` is still missing.",
                 "Required field `business_objectives` is still missing.",
             ],
-            facts=[FactItem(statement="problem_statement: unknown", field="problem_statement")],
+            # A fact naming its field only by its form, and a reason the field is incomplete.
+            facts=[FactItem(statement="problem_statement: unknown")],
+            partial_fields=[PartialField(field="problem_statement", reason="No problem given yet.")],
         ),
         previous=previous,
         answers=[click],
@@ -1630,6 +1632,7 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         ("q-3", "users_actors"),
     ]
     assert analysis.uncertainties == ["Required field `business_objectives` is still missing."]
+    assert analysis.partial_fields == []
     assert {(fact.field, fact.statement) for fact in analysis.facts} == {
         ("users_actors", "users_actors: Ops"),
         ("problem_statement", "problem_statement: Leads wait days."),

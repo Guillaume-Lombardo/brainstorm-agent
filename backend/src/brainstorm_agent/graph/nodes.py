@@ -235,8 +235,8 @@ def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous:
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
     The model analysed the turn before the server filled the field: what it said about the field
-    is about the empty one. Its questions and its missing-field note on it go, the stored questions
-    on it are resolved, and its fact states the new value.
+    is about the empty one. Its questions, partial-coverage reason and missing-field note on it go,
+    the stored questions on it are resolved, and its fact states the new value.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
@@ -252,6 +252,7 @@ def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous:
     if not filled:
         return
     analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled]
+    analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in filled]
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties
@@ -263,7 +264,8 @@ def _settle_filled(analysis: AssistantAnalysis, analysed: StageFields, previous:
         ),
     )
     analysis.facts = [
-        *(fact for fact in analysis.facts if fact.field not in filled),
+        # A fact may name its field only by its `<field>: <value>` form: bind it as the merge will.
+        *(fact for fact in analysis.facts if fact.bound_to(type(analysed).model_fields).field not in filled),
         *(
             FactItem(
                 statement=f"{name}: {format_field_value(getattr(analysis.extracted_fields, name))}",
