@@ -307,6 +307,14 @@ Alors it is saved`);
     );
   });
 
+  it("leaves out the help options older versions listed and recommended", () => {
+    const legacy =
+      "## Open Questions\n\n- Who pays? (blocking) | Options: Ads; Suggest a few answers I can choose from; Ask me a simpler question about it | Recommended: Suggest a few answers I can choose from\n- Which goal? | Options: Propose-moi quelques réponses à choisir";
+    expect(translateDocument(legacy, MESSAGES.en)).toBe(
+      "## Open Questions\n\n- Who pays? (blocking) | Options: Ads\n- Which goal?",
+    );
+  });
+
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",

@@ -53,7 +53,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   panel hides and translates the options of question lines only, and only for the questions the
   conversation shows (matched on the whole question, not a longer one that starts alike), so
   an uncertainty quoting ` | Options: ` is shown whole. A question is written on one line, with its
-  options; the next lines of an uncertainty are indented, so they stay in its bullet. A help-only turn keeps the stage as stored, down to two decisions an
+  options; the next lines of an uncertainty are indented, so they stay in its bullet. The panel also leaves
+  out the help options that older versions listed, or recommended, as answers. A help-only turn keeps the stage as stored, down to two decisions an
   edit saved with one wording.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)

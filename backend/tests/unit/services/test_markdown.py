@@ -134,6 +134,9 @@ def test_stage_fields_are_written_as_text_not_python_values() -> None:
 
 def test_field_values_are_flattened_to_readable_text() -> None:
     assert format_field_value(["a", "b"]) == "a; b"
+    # A blank item says nothing: a list of them is empty.
+    assert not format_field_value(["", " "])
+    assert format_field_value(["a", " ", "b"]) == "a; b"
     assert format_field_value(value=True) == "yes"
     assert format_field_value([{"title": "Login", "risky": False}]) == "title: Login, risky: no"
 

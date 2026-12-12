@@ -107,6 +107,36 @@ function withoutOptions(rest: string): string {
   return end >= 0 ? rest.slice(0, end) : rest;
 }
 
+/** Options asking for help that versions older than the questions panel listed as answers. */
+const LEGACY_HELP = new Set([
+  "Suggest a few answers I can choose from",
+  "Ask me a simpler question about it",
+  "Propose-moi quelques réponses à choisir",
+  "Pose-moi une question plus simple à ce sujet",
+]);
+
+/** A question line without the help options older versions listed and recommended. */
+function withoutLegacyHelp(text: string): string {
+  let line = text;
+  const recommended = line.lastIndexOf(" | Recommended: ");
+  if (recommended >= 0 && LEGACY_HELP.has(line.slice(recommended + 16).trim())) {
+    line = line.slice(0, recommended);
+  }
+  const start = line.lastIndexOf(" | Options: ");
+  if (start < 0) {
+    return line;
+  }
+  const after = line.indexOf(" | Recommended: ", start);
+  const end = after >= 0 ? after : line.length;
+  const kept = line
+    .slice(start + 12, end)
+    .split("; ")
+    .filter((option) => !LEGACY_HELP.has(option.trim()));
+  return (
+    line.slice(0, start) + (kept.length ? ` | Options: ${kept.join("; ")}` : "") + line.slice(end)
+  );
+}
+
 /** Parts whose only content says they are empty. */
 const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
 
@@ -239,9 +269,12 @@ export function translateDocument(
             .map(oneLine)
             .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
+      const answers = questionLine ? withoutLegacyHelp(text) : text;
       const shown = assessmentText(
         section,
-        question === undefined ? text : question + withoutOptions(text.slice(question.length)),
+        question === undefined
+          ? answers
+          : question + withoutOptions(answers.slice(question.length)),
         messages,
       );
       const translated = rules.reduce(

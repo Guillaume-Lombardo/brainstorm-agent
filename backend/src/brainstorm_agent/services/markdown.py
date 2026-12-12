@@ -35,7 +35,9 @@ def format_field_value(value: object) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, list):
-        return "; ".join(format_field_value(item) for item in cast("list[object]", value))
+        # A blank item says nothing: a list of them is empty.
+        texts = (format_field_value(item) for item in cast("list[object]", value))
+        return "; ".join(text for text in texts if text.strip())
     if isinstance(value, dict):
         return ", ".join(
             f"{key}: {format_field_value(item)}" for key, item in cast("dict[str, object]", value).items()
