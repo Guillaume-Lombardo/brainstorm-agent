@@ -242,6 +242,9 @@ class QuestionHelp(BaseModel):
     question: str
     options: list[str]
     recommended_option: str | None = None
+    # Answers suggested for the question: unlike its other options, a click on one is a value of
+    # its field.
+    suggested: list[str] = Field(default_factory=list)
     # Stage field of the question, which follows it when the model words it differently.
     field: str | None = None
     # Question the help was last given to: it carries the gate check that raised it.
@@ -256,6 +259,7 @@ class QuestionHelp(BaseModel):
         """
         self.question = clipped(self.question)
         self.options = [clipped(option) for option in self.options]
+        self.suggested = [clipped(option) for option in self.suggested]
         if self.recommended_option:
             self.recommended_option = clipped(self.recommended_option)
         return self

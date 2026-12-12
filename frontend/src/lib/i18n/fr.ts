@@ -366,6 +366,8 @@ export const fr: Messages = {
     conflict: "Impossible pour le moment",
     review_pending: "Validation en attente",
     reviewPendingHint: "Validez l'étape ou faites-la corriger avant d'écrire.",
+    session_archived: "Session archivée",
+    stage_changed: "L'étape a changé",
     rate_limited: "Trop de requêtes",
     rateLimitedHint: "Réessayez dans un instant.",
     retryIn: (seconds) => `Réessayez dans ${seconds} s.`,
@@ -391,6 +393,8 @@ export const fr: Messages = {
     "Only an earlier visited stage can be reopened.":
       "Seule une étape précédente déjà visitée peut être rouverte.",
     "Reopen the stage before editing it.": "Rouvrez l'étape avant de la modifier.",
+    "The session moved to another stage meanwhile. Read it again before sending.":
+      "La session est passée à une autre étape entre-temps. Relisez-la avant d'envoyer.",
     "This session is archived. Unarchive it before changing it.":
       "Cette session est archivée. Désarchivez-la avant de la modifier.",
     "Edit does not match the stage contract.": "Cette valeur ne convient pas à ce champ.",

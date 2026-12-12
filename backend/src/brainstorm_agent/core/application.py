@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.delivery import DeliverySlice
-from brainstorm_agent.core.enums import Language, Stage  # noqa: TC001
+from brainstorm_agent.core.enums import ConflictReason, Language, Stage  # noqa: TC001
 from brainstorm_agent.core.models import (  # noqa: TC001
     AssistantTurnOutput,
     PendingHumanReview,
@@ -185,6 +185,8 @@ class TurnError(BaseModel):
     type: Literal["error"] = "error"
     # `conflict`: the request cannot succeed as sent; read the current state before another one.
     code: Literal["turn_failed", "conflict"] = "turn_failed"
+    # Set for a conflict: what changed, as in the `reason` of an HTTP 409.
+    reason: ConflictReason | None = None
     message: str = "The turn failed; retry the request."
 
 

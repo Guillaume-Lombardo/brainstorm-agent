@@ -9,6 +9,8 @@ const KNOWN_CODES: readonly ErrorCode[] = [
   "not_found",
   "conflict",
   "review_pending",
+  "session_archived",
+  "stage_changed",
   "rate_limited",
   "llm_error",
   "validation_error",

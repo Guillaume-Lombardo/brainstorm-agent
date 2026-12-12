@@ -284,6 +284,8 @@ export const en = {
     conflict: "Not possible right now",
     review_pending: "Review pending",
     reviewPendingHint: "Approve the stage or request changes before sending a new message.",
+    session_archived: "Session archived",
+    stage_changed: "The stage changed",
     rate_limited: "Too many requests",
     rateLimitedHint: "Slow down and try again in a moment.",
     retryIn: (seconds: number) => `Try again in ${seconds} s.`,

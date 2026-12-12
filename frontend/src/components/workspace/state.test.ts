@@ -116,7 +116,12 @@ describe("workspaceReducer", () => {
     expect(state.messages).toHaveLength(2);
     expect(apply(state, completed).messages.map(({ id }) => id)).toEqual(["m1", "m2", "t1"]);
 
-    const failed = apply(state, { type: "error", code: "turn_failed", message: "Model failed" });
+    const failed = apply(state, {
+      type: "error",
+      code: "turn_failed",
+      message: "Model failed",
+      reason: null,
+    });
     expect(failed.streaming).toBeNull();
     expect(failed.draft).toBe("Being typed");
     expect(failed.messages).toHaveLength(2);
@@ -170,23 +175,31 @@ describe("workspaceReducer", () => {
     const state = apply(
       submitted(),
       { type: "message.delta", delta: "partial" },
-      { type: "error", code: "turn_failed", message: "Model failed" },
+      { type: "error", code: "turn_failed", message: "Model failed", reason: null },
     );
     expect(state.turnError).toEqual({ code: "llm_error", message: "Model failed" });
     const conflict = apply(submitted(), {
       type: "error",
       code: "conflict",
       message: "These questions are no longer open.",
+      reason: "questions_closed",
     });
     // Nothing to retry: the user reads the current questions.
     expect(conflict.turnError?.code).toBe("conflict");
+    const moved = apply(submitted(), {
+      type: "error",
+      code: "conflict",
+      message: "The session moved to another stage meanwhile. Read it again before sending.",
+      reason: "stage_changed",
+    });
+    expect(moved.turnError?.code).toBe("stage_changed");
     expect(state.draft).toBe("Hello");
     expect(state.streaming).toBeNull();
     expect(state.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
     const announced = apply(
       submitted(),
       { type: "turn.started", turn_id: "t1", stage: STAGE },
-      { type: "error", code: "turn_failed", message: "Model failed" },
+      { type: "error", code: "turn_failed", message: "Model failed", reason: null },
     );
     // The backend may have stored it: the workspace gives it back only once it knows.
     expect(announced.draft).toBe("");
@@ -200,7 +213,12 @@ describe("workspaceReducer", () => {
       message: { id: "local-2", role: "user", content: "Queued answers", stage: STAGE },
     });
     expect(state.draft).toBe("Also this");
-    state = apply(state, { type: "error", code: "turn_failed", message: "Model failed" });
+    state = apply(state, {
+      type: "error",
+      code: "turn_failed",
+      message: "Model failed",
+      reason: null,
+    });
     expect(state.draft).toBe("Queued answers\n\nAlso this");
     state = workspaceReducer(state, { type: "draft.restored", content: "Interrupted" });
     expect(state.draft).toBe("Interrupted\n\nQueued answers\n\nAlso this");
@@ -258,5 +276,33 @@ describe("workspaceReducer", () => {
     expect([unknown.documentRevision, unknown.documentFetch]).toEqual([2, 1]);
     // Pushed versions are stored ones: they stay on screen even if the next read fails.
     expect(unknown.pushedDocuments).toHaveLength(1);
+  });
+
+  it("keeps the stage a draft was started on until it is sent or given back", () => {
+    let state = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "A" });
+    state = workspaceReducer(state, {
+      type: "session.updated",
+      session: sessionFixture({ current_stage: "stage_1_problem_framing" }),
+    });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "About" });
+    expect(state.draftStage).toBe("stage_0_pitch");
+    // A draft given back by a refused turn is about the stage on screen when it is sent again.
+    state = workspaceReducer(state, { type: "draft.restored", content: "Refused" });
+    expect(state.draftStage).toBeNull();
+    state = workspaceReducer(state, { type: "draft.changed", draft: "" });
+    expect(state.draftStage).toBeNull();
+  });
+
+  it("keeps the stage of a draft when an opening fails before it starts", () => {
+    let state = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    state = workspaceReducer(state, { type: "draft.changed", draft: "About the pitch" });
+    state = workspaceReducer(state, { type: "opening.started" });
+    state = workspaceReducer(state, {
+      type: "turn.failed",
+      error: { code: "backend_unavailable", message: "Down" },
+    });
+    expect(state.draft).toBe("About the pitch");
+    expect(state.draftStage).toBe("stage_0_pitch");
   });
 });

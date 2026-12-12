@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BackendError, codeForStatus } from "./errors";
+import { BackendError, codeForConflict, codeForStatus, isConflict } from "./errors";
 
 describe("BackendError", () => {
   it("is recognised across bundled copies of the class", () => {
@@ -31,5 +31,28 @@ describe("BackendError", () => {
     [500, "backend_unavailable"],
   ] as const)("maps backend status %i to %s", (status, code) => {
     expect(codeForStatus(status)).toBe(code);
+  });
+});
+
+describe("conflicts", () => {
+  it.each([
+    ["session_archived", "session_archived"],
+    ["stage_changed", "stage_changed"],
+    ["review_pending", "review_pending"],
+    ["questions_closed", "conflict"],
+    [null, "conflict"],
+    ["something_new", "conflict"],
+  ])("maps the conflict reason %s to %s", (reason, code) => {
+    expect(codeForConflict(reason)).toBe(code);
+  });
+
+  it("tells every refusal on a changed session from the other errors", () => {
+    expect(
+      (["conflict", "review_pending", "session_archived", "stage_changed"] as const).every(
+        isConflict,
+      ),
+    ).toBe(true);
+    expect(isConflict("llm_error")).toBe(false);
+    expect(isConflict("validation_error")).toBe(false);
   });
 });

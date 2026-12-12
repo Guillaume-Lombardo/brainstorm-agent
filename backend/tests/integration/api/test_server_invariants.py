@@ -149,10 +149,42 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
 
     assert client.get(base).json()["pending_human_review"] is None
     approval = {"stage": STORIES.value, "action": "approve"}
-    assert client.post(base + "/review", json=approval).status_code == 409
+    refused = client.post(base + "/review", json=approval)
+    assert refused.status_code == 409
+    assert refused.json()["reason"] == "stage_changed"
     assert client.post(base + "/reviews", json={"decision": "approved"}).status_code == 409
     assert client.get(base).json()["current_stage"] == STORIES.value
     assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/messages", "/messages/stream", "/turns"])
+def test_a_message_written_for_a_stage_the_session_left_is_refused(tmp_path: Path, path: str) -> None:
+    """A tab still showing an earlier stage cannot send its draft to the stage the session moved to."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    _at_stage_two_under_review(client, base)
+    stored = client.get(base).json()
+
+    response = client.post(base + path, json={"content": "problem: Teams lose time.", "stage": FRAMING.value})
+
+    assert response.status_code == 409
+    assert response.json()["reason"] == "stage_changed"
+    after = client.get(base).json()
+    assert after["current_stage"] == STORIES.value
+    assert after["updated_at"] == stored["updated_at"]
+
+
+def test_a_message_written_for_the_current_stage_goes_through(tmp_path: Path) -> None:
+    """Naming the stage shown changes nothing while the session is still on it."""
+    client = _client(tmp_path)
+    base = _framed(client)
+
+    response = client.post(
+        base + "/messages",
+        json={"content": "problem: Teams lose time.", "stage": FRAMING.value},
+    )
+
+    assert response.status_code == 200
 
 
 def test_a_review_sent_again_after_archiving_tells_the_session_is_archived(tmp_path: Path) -> None:
@@ -228,6 +260,8 @@ def test_an_archived_session_is_read_only(
 
     assert response.status_code == 409
     assert "Unarchive" in response.text
+    if not path.endswith("/stream"):
+        assert response.json()["reason"] == "session_archived"
     after = client.get(base).json()
     assert after["stage_states"] == before["stage_states"]
     assert after["comments"] == before["comments"]
@@ -281,4 +315,5 @@ def test_research_tells_why_it_stopped_when_the_session_is_archived_meanwhile(
 
     assert "event: error" in stream
     assert "Unarchive it before changing it." in stream
+    assert '"reason":"session_archived"' in stream.replace(" ", "")
     assert "Check the search provider" not in stream

@@ -124,4 +124,16 @@ describe("turn queue", () => {
     });
     expect(contents()).toEqual([]);
   });
+
+  it("sends by itself only the texts written for the stage of the turn that ends", () => {
+    const { result } = renderHook(() => useTurnQueue());
+    act(() => {
+      result.current.add({ content: "About the pitch", stage: "stage_0_pitch" });
+      result.current.add({ content: "About the problem", stage: "stage_1_problem_framing" });
+      result.current.add({ content: "Clicked" });
+      const taken = result.current.take({ held: false, stage: "stage_1_problem_framing" });
+      expect(taken.map((item) => item.content)).toEqual(["About the problem", "Clicked"]);
+    });
+    expect(result.current.queue.map((item) => item.content)).toEqual(["About the pitch"]);
+  });
 });

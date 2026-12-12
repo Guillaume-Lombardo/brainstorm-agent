@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - Pydantic resolves it at runtime
-from brainstorm_agent.core.enums import HumanReviewDecision, Modality, Stage
+from brainstorm_agent.core.enums import ConflictReason, HumanReviewDecision, Modality, Stage
 from brainstorm_agent.core.models import (
     AssumptionItem,
     ConversationTurn,
@@ -56,6 +56,8 @@ class ResearchErrorData(BaseModel):
     """Public research failure message."""
 
     message: str
+    # Set for a conflict, such as a session archived meanwhile: what changed.
+    reason: ConflictReason | None = None
 
 
 class ResearchError(BaseModel):
@@ -85,6 +87,10 @@ class PostMessageRequest(BaseModel):
         default_factory=list,
         max_length=20,
         description="Options chosen for open questions, each matched with its question by the server.",
+    )
+    stage: Stage | None = Field(
+        default=None,
+        description="Stage shown when the message was written: a turn is refused once the session moved on.",
     )
 
     @model_validator(mode="after")

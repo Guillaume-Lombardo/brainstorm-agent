@@ -494,6 +494,18 @@
         "title": "CommentInput",
         "type": "object"
       },
+      "ConflictReason": {
+        "description": "Why a request conflicts with the stored session: what the client must read again.",
+        "enum": [
+          "conflict",
+          "session_archived",
+          "review_pending",
+          "stage_changed",
+          "questions_closed"
+        ],
+        "title": "ConflictReason",
+        "type": "string"
+      },
       "ConversationHistoryResponse": {
         "description": "Conversation history response.",
         "properties": {
@@ -2284,6 +2296,17 @@
           "modality": {
             "$ref": "#/components/schemas/Modality",
             "default": "text"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stage shown when the message was written: a turn is refused once the session moved on."
           }
         },
         "title": "PostMessageRequest",
@@ -2726,6 +2749,13 @@
             ],
             "default": null,
             "title": "Recommended Option"
+          },
+          "suggested": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggested",
+            "type": "array"
           }
         },
         "required": [
@@ -2825,6 +2855,17 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConflictReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -3932,6 +3973,17 @@
             "default": "The turn failed; retry the request.",
             "title": "Message",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConflictReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "type": {
             "const": "error",

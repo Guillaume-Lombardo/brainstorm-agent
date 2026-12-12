@@ -193,7 +193,10 @@ describe("Workspace stage opening", () => {
     gates[1]();
 
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
-    expect(sendMessage.mock.calls[1][1]).toBe("About the problem");
+    expect(sendMessage.mock.calls[1][1]).toMatchObject({
+      message: "About the problem",
+      stage: PROBLEM,
+    });
     const waiting = await screen.findByRole("region", { name: "Waiting answers" });
     expect(within(waiting).getByText("About the pitch")).toBeVisible();
   });
@@ -340,7 +343,7 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: /Questions/ })).not.toBeInTheDocument();
 
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
-    expect(sendMessage.mock.calls[0].slice(1, 3)).toEqual([
+    expect([sendMessage.mock.calls[0][1].message, sendMessage.mock.calls[0][1].answers]).toEqual([
       "",
       [
         {
@@ -373,7 +376,7 @@ describe("Workspace layout", () => {
 
     await userEvent.click(within(options).getByRole("button", { name: "Later" }));
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(sendMessage.mock.calls[0][2]).toEqual([
+    expect(sendMessage.mock.calls[0][1].answers).toEqual([
       { question_id: "q-1", question: "Who uses it?", option: "Later", stage: PITCH },
       { question_id: "q-2", question: "Which goal?", option: "Later", stage: PITCH },
     ]);
@@ -388,7 +391,12 @@ describe("Workspace layout", () => {
     };
     stored({ session: asking, messages: pitchTurns }, { session: asking, messages: pitchTurns });
     const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
-      yield { type: "error", code: "turn_failed", message: "The model failed." } as const;
+      yield {
+        type: "error",
+        code: "turn_failed",
+        message: "The model failed.",
+        reason: null,
+      } as const;
     });
     render(<Workspace sessionId={pitching.session_id} />);
     const options = await screen.findByRole("region", { name: "Questions to answer" });
@@ -400,7 +408,7 @@ describe("Workspace layout", () => {
     // Sent again from the queue, the click is still an answer with its stage.
     await userEvent.click(within(queue).getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
-    expect(sendMessage.mock.calls[1].slice(1, 3)).toEqual([
+    expect([sendMessage.mock.calls[1][1].message, sendMessage.mock.calls[1][1].answers]).toEqual([
       "",
       [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
     ]);
@@ -417,6 +425,7 @@ describe("Workspace layout", () => {
         type: "error",
         code: "conflict",
         message: "These questions are no longer open.",
+        reason: "questions_closed",
       } as const;
     },
   };
@@ -466,7 +475,7 @@ describe("Workspace layout", () => {
     vi.spyOn(api, "sendMessage").mockImplementation(() => {
       throw new ApiError(
         409,
-        "conflict",
+        "session_archived",
         "This session is archived. Unarchive it before changing it.",
       );
     });
@@ -476,6 +485,80 @@ describe("Workspace layout", () => {
     expect(await screen.findByText("Archived session, read-only.")).toBeVisible();
     expect(screen.getByText(/This session is archived/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(api.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a draft written for a stage another tab left, and shows the stage it moved to", async () => {
+    stored({ session: pitching, messages: pitchTurns }, { session: framing, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(
+        409,
+        "stage_changed",
+        "The session moved to another stage meanwhile. Read it again before sending.",
+      );
+    });
+    const openStage = vi.spyOn(api, "openStage");
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("A detail about the pitch");
+
+    expect(await screen.findByText("The stage changed")).toBeVisible();
+    expect(sendMessage).toHaveBeenCalledWith(
+      pitching.session_id,
+      { message: "A detail about the pitch", answers: [], stage: PITCH },
+      expect.any(AbortSignal),
+    );
+    expect(api.getSession).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText("Message")).toHaveValue("A detail about the pitch");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    // The user reads the new stage before sending the draft again: nothing starts by itself.
+    expect(openStage).not.toHaveBeenCalled();
+  });
+
+  it("sends a draft for the stage it was started on, even when a read meanwhile moved on", async () => {
+    stored({ session: pitching, messages: pitchTurns }, { session: framing, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(
+        409,
+        "stage_changed",
+        "The session moved to another stage meanwhile. Read it again before sending.",
+      );
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.type(await screen.findByLabelText("Message"), "About the pitch");
+    // Another tab approved the pitch: a read started by the document panel finds the next stage.
+    act(() => documentBehind.aheadNow?.());
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(sendMessage.mock.calls[0][1]).toMatchObject({
+      message: "About the pitch",
+      stage: PITCH,
+    });
+    expect(await screen.findByText("The stage changed")).toBeVisible();
+    expect(screen.getByLabelText("Message")).toHaveValue("About the pitch");
+  });
+
+  it("shows the stored session when a change is refused because the session changed elsewhere", async () => {
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: { ...pitching, archived: true }, messages: pitchTurns },
+    );
+    vi.spyOn(api, "addComment").mockRejectedValue(
+      new ApiError(
+        409,
+        "session_archived",
+        "This session is archived. Unarchive it before changing it.",
+      ),
+    );
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.comment).toBeDefined());
+    let saved = true;
+    await act(async () => {
+      saved = await documentBehind.comment!("Facts", "Name the teams.");
+    });
+
+    expect(saved).toBe(false);
+    expect(await screen.findByText("Archived session, read-only.")).toBeVisible();
     expect(api.getSession).toHaveBeenCalledTimes(2);
   });
 
@@ -526,6 +609,7 @@ describe("Workspace layout", () => {
         type: "error",
         code: "turn_failed",
         message: "The turn stopped responding.",
+        reason: null,
       } as const;
     });
     render(<Workspace sessionId={pitching.session_id} />);

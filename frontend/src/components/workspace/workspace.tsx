@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { isConflict } from "@/lib/backend/errors";
 import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
@@ -270,7 +271,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       const events =
         "opening" in input
           ? api.openStage(sessionId, input.opening, controller.signal)
-          : api.sendMessage(sessionId, input.message, input.answers, controller.signal);
+          : api.sendMessage(
+              sessionId,
+              { message: input.message, answers: input.answers, stage: input.stage },
+              controller.signal,
+            );
       for await (const event of events) {
         dispatch({ type: "turn.event", event });
         if (event.type === "turn.started") {
@@ -291,10 +296,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       dispatch({ type: "turn.failed", error: errorToFailure(error) });
       if (error instanceof ApiError && turnId === null) {
         // Refused before it started: the backend kept nothing. An opening may have been started
-        // from another tab, the clicked questions closed there, the session archived or sent to
-        // review there: show the stored state, and give back only the clicks whose question is
-        // still open.
-        const conflict = error.code === "conflict" || error.code === "review_pending";
+        // from another tab, the clicked questions closed there, the session archived, sent to
+        // review or moved to another stage there: show the stored state, and give back only the
+        // clicks whose question is still open.
+        const conflict = isConflict(error.code);
         const refused =
           "opening" in input || input.answers.length > 0 || conflict ? await refresh() : undefined;
         keepAnswers(refused);
@@ -337,7 +342,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         hold();
         next = { opening: stored.current_stage };
       } else if (stored && acceptsNext(stored, turnStage)) {
-        const taken = take({ held: false });
+        // A text started on another stage waits for the user (`hold` below).
+        const taken = take({ held: false, stage: turnStage });
         if (taken.length > 0) {
           next = { ...mergeQueue(taken), stage: turnStage };
         }
@@ -350,14 +356,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string) {
+  /** Send a message written while `stage` was shown; the backend refuses it once the session left it. */
+  function sendMessage(message: string, stage: Stage) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message });
+      add({ content: message, stage });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, answers: [], stage: session.current_stage });
+    void runTurns({ message, answers: [], stage });
   }
 
   function sendQueue() {
@@ -385,6 +392,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return true;
     } catch (error) {
       setActionError(error);
+      if (error instanceof ApiError && isConflict(error.code)) {
+        // Changed elsewhere (archived, moved to another stage): show what is stored now, and
+        // still say why the change was refused if that read fails.
+        await refresh();
+        setActionError(error);
+      }
       return false;
     } finally {
       setActing(false);
@@ -453,8 +466,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return reviewed;
     }, true);
     if (!done) {
-      // Another tab may have replaced the review: show the current one under the error.
-      await refresh();
+      // Another tab may have replaced the review: `act` showed the current one under the error.
       return false;
     }
     openStage(reviewed);
@@ -575,8 +587,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             draft={state.draft}
             onDraftChange={(draft) => dispatch({ type: "draft.changed", draft })}
             onSend={(message) => {
+              const written = state.draftStage ?? session.current_stage;
               dispatch({ type: "draft.changed", draft: "" });
-              sendMessage(message);
+              sendMessage(message, written);
             }}
             onSendQueue={sendQueue}
             onStart={canOpen(session) ? () => openStage(session) : null}

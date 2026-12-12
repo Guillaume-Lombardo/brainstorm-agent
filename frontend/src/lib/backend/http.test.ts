@@ -189,11 +189,22 @@ describe("HttpBackend", () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(body, { status: 200 }));
     const answers = [{ question_id: "q-1", question: "Who?", option: "Sales" }];
     await expect(
-      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", answers),
+      client(fetchImpl).streamTurn(
+        { userId: "u" },
+        SESSION,
+        "hi",
+        answers,
+        "stage_1_problem_framing",
+      ),
     ).resolves.toBe(body);
     const [url, init] = fetchImpl.mock.calls[0];
     expect(String(url)).toBe(`http://backend:8000/api/v1/sessions/${SESSION}/turns`);
-    expect(JSON.parse(String(init?.body))).toEqual({ content: "hi", answers, modality: "text" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      content: "hi",
+      answers,
+      modality: "text",
+      stage: "stage_1_problem_framing",
+    });
     expect(headersOf(fetchImpl).accept).toBe("text/event-stream");
   });
 
@@ -212,22 +223,20 @@ describe("HttpBackend", () => {
     await expect(open()).rejects.toMatchObject({ code: "conflict", status: 409 });
   });
 
-  it("raises a pending review before the stream as review_pending", async () => {
+  it.each([
+    ["review_pending", "review_pending"],
+    ["session_archived", "session_archived"],
+    ["stage_changed", "stage_changed"],
+    ["questions_closed", "conflict"],
+    [undefined, "conflict"],
+  ])("maps a conflict whose reason is %s to %s", async (reason, code) => {
+    const detail = "This session is archived. Unarchive it before changing it.";
     const fetchImpl = vi.fn<typeof fetch>(async () =>
-      Response.json({ detail: "Human review pending" }, { status: 409 }),
+      Response.json({ detail, reason }, { status: 409 }),
     );
+    // The reason decides, not the wording: the same text maps by its reason only.
     await expect(
       client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", []),
-    ).rejects.toMatchObject({ code: "review_pending", status: 409 });
-  });
-
-  it("keeps a turn refused on an archived session a plain conflict", async () => {
-    const message = "This session is archived. Unarchive it before changing it.";
-    const fetchImpl = vi.fn<typeof fetch>(async () =>
-      Response.json({ detail: message }, { status: 409 }),
-    );
-    await expect(
-      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", []),
-    ).rejects.toMatchObject({ code: "conflict", status: 409, message });
+    ).rejects.toMatchObject({ code, status: 409, message: detail });
   });
 });
