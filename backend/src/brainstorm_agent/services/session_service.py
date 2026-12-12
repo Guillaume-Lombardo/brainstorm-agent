@@ -49,6 +49,14 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.facts import (
+    changed_fields,
+    current_facts,
+    distinct_facts,
+    retouched_fields,
+    statement_key,
+    without_outdated,
+)
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -78,15 +86,7 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import (
-    apply_stage_rules,
-    changed_fields,
-    current_facts,
-    distinct_facts,
-    retouched_fields,
-    statement_key,
-    without_outdated,
-)
+from brainstorm_agent.graph.nodes import apply_stage_rules
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
