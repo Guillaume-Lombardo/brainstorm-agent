@@ -150,9 +150,24 @@ describe("workspaceReducer", () => {
       { type: "error", code: "turn_failed", message: "Model failed" },
     );
     expect(state.turnError).toEqual({ code: "llm_error", message: "Model failed" });
+    const conflict = apply(submitted(), {
+      type: "error",
+      code: "conflict",
+      message: "These questions are no longer open.",
+    });
+    // Nothing to retry: the user reads the current questions.
+    expect(conflict.turnError?.code).toBe("conflict");
     expect(state.draft).toBe("Hello");
     expect(state.streaming).toBeNull();
     expect(state.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
+    const announced = apply(
+      submitted(),
+      { type: "turn.started", turn_id: "t1", stage: STAGE },
+      { type: "error", code: "turn_failed", message: "Model failed" },
+    );
+    // The backend may have stored it: the workspace gives it back only once it knows.
+    expect(announced.draft).toBe("");
+    expect(announced.messages.map((message) => message.id)).toEqual(["m1", "m2"]);
   });
 
   it("keeps the text typed during a turn, even when that turn fails", () => {

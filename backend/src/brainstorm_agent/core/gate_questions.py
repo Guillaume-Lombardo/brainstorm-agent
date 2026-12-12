@@ -6,7 +6,9 @@ requirement as a question a user can answer, in the session language (decision D
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -15,14 +17,24 @@ from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import StageValidationResult
 
 type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
 
 GATE_ID_PREFIX = "gate:"
-# `gate:` + 31 hex characters fits the 36-character `open_questions.id` column.
-GATE_ID_HEX_LENGTH = 31
+# `gate:` + 31 characters fits the 36-character `open_questions.id` column: 16 hex characters name
+# the check that raised the question, so it is found again under the next turn's id, then `-`
+# (older ids were 31 random hex characters) and 14 random ones, which keep ids unique. The check
+# key is 4 characters for the rule and 12 for what the rule was checked on: two different failures
+# of one rule practically never share a key.
+GATE_CHECK_LENGTH = 16
+GATE_RULE_LENGTH = 4
+GATE_CHECK_END = "-"
+GATE_RANDOM_LENGTH = 14
 
 
 def _text(en: str, fr: str) -> Localized:
@@ -33,19 +45,14 @@ def _options(en: tuple[str, ...], fr: tuple[str, ...]) -> LocalizedOptions:
     return {Language.EN: en, Language.FR: fr}
 
 
-# Answers that move any requirement forward without inventing business facts; the first is
-# recommended because the user picks from concrete proposals instead of starting from scratch.
+# Options that ask for help instead of answering: the server handles them, never as an answer.
+SUGGEST_OPTION = _text("Suggest a few answers I can choose from", "Propose-moi quelques réponses à choisir")
+SIMPLER_OPTION = _text("Ask me a simpler question about it", "Pose-moi une question plus simple à ce sujet")
+# The first is recommended because the user picks from concrete proposals instead of starting
+# from scratch. There is no "not decided yet": a default never satisfies a gate (decision D5).
 DEFAULT_OPTIONS = _options(
-    (
-        "Suggest a few answers I can choose from",
-        "Ask me a simpler question about it",
-        "Not decided yet: note it as an assumption to confirm",
-    ),
-    (
-        "Propose-moi quelques réponses à choisir",
-        "Pose-moi une question plus simple à ce sujet",
-        "Pas encore décidé : note-le comme hypothèse à confirmer",
-    ),
+    (SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]),
+    (SUGGEST_OPTION[Language.FR], SIMPLER_OPTION[Language.FR]),
 )
 MISSING_WHY = _text(
     "Needed before this stage can be validated.",
@@ -540,25 +547,104 @@ def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
     return {name for name, reason in partial_fields.items() if reason in PROPOSED_REASON.values()}
 
 
-def confirms_proposals(text: str) -> bool:
-    """Tell whether the user picked the answer that confirms every proposal.
+def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
+    """Tell whether the user picked, or typed alone, the answer confirming every proposal.
+
+    Clients without structured answers send the question followed by the option, as text.
 
     Args:
-        text (str): What the user typed or selected.
+        typed (str): What the user typed.
+        answers (list[ChosenAnswer]): Options chosen in the interface.
 
     Returns:
-        bool: True when the confirming option is the whole message or directly answers its question.
+        bool: True when the confirming option was chosen for its open question, is the whole
+            text, or directly follows its question in the text.
     """
-    lines = [line.strip() for line in text.strip().splitlines()]
-    return any(
+    lines = [line.strip() for line in typed.strip().splitlines()]
+    typed_confirmation = any(
         lines == [options[0]]
         or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
         for language, options in PROPOSAL_QUESTION.options.items()
     )
+    confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
+    asked = set(PROPOSAL_QUESTION.question.values())
+    return typed_confirmation or any(
+        answer.option in confirming and answer.asked in asked for answer in answers
+    )
 
 
-def _gate_id() -> str:
-    return f"{GATE_ID_PREFIX}{uuid4().hex[:GATE_ID_HEX_LENGTH]}"
+def _digest(text: str, length: int) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:length]
+
+
+def _check_key(check: str, checked_on: str = "") -> str:
+    rule = _digest(check, GATE_RULE_LENGTH)
+    return rule + _digest(checked_on, GATE_CHECK_LENGTH - GATE_RULE_LENGTH)
+
+
+def gate_id(check: str, checked_on: str = "") -> str:
+    """Give a question raised by a gate check a new id that names the check.
+
+    Args:
+        check (str): Readiness check id, such as `field:slices` or `acyclic_dependencies`.
+        checked_on (str): What the check failed on, for a rule question: its help leaves once
+            that changes.
+
+    Returns:
+        str: Question id.
+    """
+    key = _check_key(check, checked_on)
+    return f"{GATE_ID_PREFIX}{key}{GATE_CHECK_END}{uuid4().hex[:GATE_RANDOM_LENGTH]}"
+
+
+def gate_check(question_id: str | None) -> str | None:
+    """Read the key of the gate check that raised a question, from its id.
+
+    Args:
+        question_id (str | None): Question id.
+
+    Returns:
+        str | None: Check key, or None for a question the model asked or a gate question saved
+            by an older version, whose id names no check.
+    """
+    if not question_id or not question_id.startswith(GATE_ID_PREFIX):
+        return None
+    key, end, rest = question_id[len(GATE_ID_PREFIX) :].partition(GATE_CHECK_END)
+    if not end or len(key) != GATE_CHECK_LENGTH or len(rest) != GATE_RANDOM_LENGTH:
+        return None
+    return key
+
+
+def gate_rule(question_id: str | None) -> str | None:
+    """Read the key of the rule that raised a question, whatever it was checked on.
+
+    Args:
+        question_id (str | None): Question id.
+
+    Returns:
+        str | None: Rule key, or None for a question whose id names no check.
+    """
+    check = gate_check(question_id)
+    return check[:GATE_RULE_LENGTH] if check else None
+
+
+def rule_check(question_id: str | None, field: str | None) -> str | None:
+    """Read the gate rule a question belongs to, unless that rule only asks for its field.
+
+    A question asking for a field may be asked again by the model or the gate in other words;
+    a rule question, such as a dependency cycle, is about that rule alone.
+
+    Args:
+        question_id (str | None): Question id.
+        field (str | None): Stage field of the question.
+
+    Returns:
+        str | None: Rule check key, or None for a question about its field.
+    """
+    check = gate_check(question_id)
+    if check is None or (field is not None and check == _check_key(f"field:{field}")):
+        return None
+    return check
 
 
 def field_question(name: str, *, language: Language, partial_reason: str | None = None) -> OpenQuestionItem:
@@ -581,13 +667,14 @@ def field_question(name: str, *, language: Language, partial_reason: str | None 
     return _question(wording, language=language, why=why, target=name)
 
 
-def gate_questions(
+def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
     language: Language,
     partial_fields: dict[str, str],
     contradictions: list[str],
     model_questions: list[OpenQuestionItem],
+    checked_on: Mapping[str, object] | None = None,
 ) -> list[OpenQuestionItem]:
     """Phrase each failed readiness check as one answerable question.
 
@@ -600,6 +687,8 @@ def gate_questions(
         partial_fields (dict[str, str]): Partial coverage reasons by field.
         contradictions (list[str]): Unresolved contradictions.
         model_questions (list[OpenQuestionItem]): Questions already asked by the model.
+        checked_on (Mapping[str, object] | None): Fields of the stage and of the earlier stages
+            the rules were checked on.
 
     Returns:
         list[OpenQuestionItem]: Gate questions with `gate:` identifiers.
@@ -613,6 +702,12 @@ def gate_questions(
         if validation.coverage.get(name) is CoverageStatus.PARTIAL
     }
     failed = [item for item in failed if item.id.removeprefix("field:") not in proposed]
+    # Whole, before any wording cuts it: two different failures never share a key.
+    checked = json.dumps(
+        {**(checked_on or {}), "contradictions": contradictions},
+        sort_keys=True,
+        default=str,
+    )
     questions = []
     if proposed:
         # One question for the whole proposal instead of one per field.
@@ -622,7 +717,7 @@ def gate_questions(
                 language=language,
                 why=PROPOSAL_QUESTION.why[language],
                 target=None,
-            ).model_copy(update={"id": _gate_id()}),
+            ).model_copy(update={"id": gate_id("proposal")}),
         )
     for item in failed:
         if item.id.startswith("field:"):
@@ -646,5 +741,8 @@ def gate_questions(
             )
         if question.field in asked:
             continue
-        questions.append(question.model_copy(update={"id": _gate_id()}))
+        # A rule question is about what makes its rule fail, such as the objectives without a
+        # figure or the conflicting statements: its help must not follow it once those change.
+        on = "" if item.id.startswith("field:") else checked
+        questions.append(question.model_copy(update={"id": gate_id(item.id, on)}))
     return questions

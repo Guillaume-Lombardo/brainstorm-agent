@@ -6,14 +6,26 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from brainstorm_agent.core.answers import (
+    AnswerKind,
+    ChosenAnswer,
+    apply_help,
+    asks_only_help,
+    assign_help,
+    clean_suggestions,
+    helped_question,
+)
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
-from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
     PROPOSAL_QUESTION,
     PROPOSED_REASON,
+    SIMPLER_OPTION,
     confirms_proposals,
+    gate_check,
     gate_questions,
+    gate_rule,
     proposed_fields,
 )
 from brainstorm_agent.core.language import session_language
@@ -25,7 +37,9 @@ from brainstorm_agent.core.models import (
     Clarification,
     DecisionItem,
     FactItem,
+    OpenQuestionItem,
     PartialField,
+    QuestionHelp,
     StageState,
     StageValidationResult,
 )
@@ -39,8 +53,10 @@ if TYPE_CHECKING:
     from brainstorm_agent.services.markdown import MarkdownRenderer
 
 
-def _turn_language(state: TurnGraphState) -> Language:
+def turn_language(state: TurnGraphState) -> Language:
     """Detect the turn language from what the user typed, never from the server context.
+
+    A chosen option is not the user's writing: a turn of clicks keeps the session language.
 
     Args:
         state (TurnGraphState): Current graph state.
@@ -49,7 +65,7 @@ def _turn_language(state: TurnGraphState) -> Language:
         Language: Session language.
     """
     return session_language(
-        state.get("user_text", state["user_message"]),
+        state.get("typed_text", state.get("user_text", state["user_message"])),
         state["session_state"].get("transcript", []),
     )
 
@@ -84,6 +100,43 @@ def _as_proposal(analysis: AssistantAnalysis, language: Language) -> None:
     analysis.partial_fields = [PartialField(field=name, reason=PROPOSED_REASON[language]) for name in fields]
 
 
+def _typed(state: TurnGraphState) -> str:
+    """Read what the user typed this turn.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        str: Stripped typed text.
+    """
+    return state.get("typed_text", state.get("user_text", state["user_message"])).strip()
+
+
+def _only_help(state: TurnGraphState) -> bool:
+    """Tell whether the turn only asks for help on questions, with nothing typed.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        bool: True when the turn brings no information about the project.
+    """
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    return asks_only_help(_typed(state), answers)
+
+
+def _helped(state: TurnGraphState) -> list[str]:
+    """Ids of the open questions that carry help the user asked for, most recent help first.
+
+    Args:
+        state (TurnGraphState): Current graph state, after the help node.
+
+    Returns:
+        list[str]: Question ids to show first, in that order.
+    """
+    return [item["question_id"] for item in state.get("question_help", []) if item.get("question_id")]
+
+
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -98,29 +151,53 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         session_state = BrainstormSessionState.model_validate(state["session_state"])
         stage = Stage(state["current_stage"])
         current_stage_state = session_state.stage_states.get(stage.value)
-        analysis = await llm.analyze(
-            stage=stage,
-            user_message=state["user_message"],
-            session_state=session_state,
-            language=_turn_language(state),
-            current_stage_state=StageState.model_validate(current_stage_state)
-            if current_stage_state
-            else None,
-        )
+        answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+        typed = _typed(state)
+        values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
+        if current_stage_state and _only_help(state):
+            # Only help was asked for: nothing the user said can change the stage, so the patch
+            # carries over what a merge would otherwise replace.
+            analysis = AssistantAnalysis(
+                stage=stage,
+                summary=current_stage_state.summary,
+                assistant_message="",
+                contradictions=list(current_stage_state.contradictions),
+                uncertainties=list(current_stage_state.uncertainties),
+            )
+        else:
+            analysis = await llm.analyze(
+                stage=stage,
+                user_message=state["user_message"],
+                session_state=session_state,
+                language=turn_language(state),
+                current_stage_state=StageState.model_validate(current_stage_state)
+                if current_stage_state
+                else None,
+            )
+        helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
+        # A chosen option answers its question; asking for help on one never does, whatever
+        # the model says: the stored question stays as it was.
+        analysis.resolved_question_ids = [
+            question_id
+            for question_id in dict.fromkeys([*analysis.resolved_question_ids, *values])
+            if question_id not in helped
+        ]
+        analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
+        analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         if current_stage_state:
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
                     question=q.question,
-                    answer=answer_to(q.question, state.get("user_text", state["user_message"])),
+                    answer=values[q.id].option if q.id in values else typed,
                 )
                 for q in current_stage_state.open_questions
-                if q.id in analysis.resolved_question_ids
+                if q.id in analysis.resolved_question_ids and (q.id in values or typed)
             ]
         filter_defaults(analysis)
         if state.get("opening"):
-            _as_proposal(analysis, _turn_language(state))
-        elif current_stage_state and confirms_proposals(state.get("user_text", state["user_message"])):
+            _as_proposal(analysis, turn_language(state))
+        elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         analysis = merge_analysis(previous=current_stage_state, patch=analysis)
         return {"analysis": analysis.model_dump(mode="json")}
@@ -139,6 +216,9 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
     """
 
     async def challenge_contradictions(state: TurnGraphState) -> dict[str, object]:
+        if _only_help(state):
+            # Nothing new to challenge: the stage is as the last analysed turn left it.
+            return {}
         stage = Stage(state["current_stage"])
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
@@ -161,35 +241,236 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     analysis.open_questions = [q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX)]
     partial_fields = {item.field: item.reason for item in analysis.partial_fields}
     session_state = state["session_state"]
+    previous_fields = {
+        key: item["extracted_fields"]
+        for key, item in session_state.get("stage_states", {}).items()
+        if key != stage.value
+    }
     validation = validate_stage(
         stage=stage,
         extracted_fields=analysis.extracted_fields.model_dump(exclude_none=True),
         open_questions=analysis.open_questions,
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
-        previous_fields={
-            key: item["extracted_fields"]
-            for key, item in session_state.get("stage_states", {}).items()
-            if key != stage.value
-        },
+        previous_fields=previous_fields,
     )
     questions = gate_questions(
         validation,
-        language=_turn_language(state),
+        language=turn_language(state),
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
         model_questions=analysis.open_questions,
+        # Some rules read earlier stages too, such as the slices against the domain model.
+        checked_on={
+            "fields": analysis.extracted_fields.model_dump(mode="json", exclude_none=True),
+            "previous_fields": previous_fields,
+        },
     )
     # The question budget never hides the confirmation: nothing else settles the whole proposal.
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
+    if _only_help(state):
+        # Help on a question says nothing about the project: the stage keeps the verdict of its
+        # last analysed turn, in the document as in the transition.
+        stored = session_state.get("stage_states", {}).get(stage.value, {})
+        validation.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
+        validation.transition_decision_reason = str(
+            stored.get("transition_decision_reason", validation.transition_decision_reason),
+        )
     analysis.stage_is_clear_enough = validation.stage_is_clear_enough
     analysis.transition_decision_reason = validation.transition_decision_reason
     return {
         "analysis": analysis.model_dump(mode="json"),
         "validation": validation.model_dump(mode="json"),
     }
+
+
+def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
+    """Find the open question a help request is about, as for any help kept (`helped_question`).
+
+    Args:
+        request (ChosenAnswer): Help request.
+        questions (list[OpenQuestionItem]): Open questions after the stage rules.
+
+    Returns:
+        OpenQuestionItem | None: Question to help, if it is still open.
+    """
+    asked = QuestionHelp(
+        asked=request.asked,
+        question=request.question,
+        options=[],
+        field=request.field,
+        question_id=request.question_id,
+    )
+    if (found := helped_question(asked, questions)) is not None:
+        return found
+    # The rule clicked may have been checked again on other data in this turn: its help is then
+    # prepared for the question as it is now.
+    rule = gate_rule(request.question_id)
+    same = [
+        q
+        for q in questions
+        if rule is not None and q.status is OpenQuestionStatus.OPEN and gate_rule(q.id) == rule
+    ]
+    return same[0] if len(same) == 1 else None
+
+
+def _rebased(request: ChosenAnswer, question: OpenQuestionItem) -> ChosenAnswer:
+    """Point a help request at the rule question raised again on other data in its turn.
+
+    Such a question, such as other conflicting statements, is not the one clicked: the help is
+    prepared for its new wording, and kept under it.
+
+    Args:
+        request (ChosenAnswer): Help request.
+        question (OpenQuestionItem): Open question it is about.
+
+    Returns:
+        ChosenAnswer: The request, with the wording of the rule question when it was checked again.
+    """
+    rule = gate_rule(request.question_id)
+    if (
+        rule is None
+        or gate_rule(question.id) != rule
+        or gate_check(request.question_id) == gate_check(question.id)
+    ):
+        return request
+    return request.model_copy(update={"question": question.question, "asked": question.question})
+
+
+def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, object]]:
+    """Give the summary and fields of the stages before the current one, to ground help.
+
+    A later stage, even kept from before a reopening, rests on answers that may change, and a
+    stale one is no longer true.
+
+    Args:
+        state (TurnGraphState): Graph state.
+        stage (Stage): Current stage.
+
+    Returns:
+        dict[str, dict[str, object]]: Summary and fields by stage key.
+    """
+    earlier = {item.value for item in Stage.ordered()[: Stage.ordered().index(stage)]}
+    return {
+        key: {"summary": item.get("summary", ""), "fields": item.get("extracted_fields", {})}
+        for key, item in state["session_state"].get("stage_states", {}).items()
+        if key in earlier and not item.get("stale", False)
+    }
+
+
+def _kept_help(
+    state: TurnGraphState,
+    analysis: AssistantAnalysis,
+    answers: list[ChosenAnswer],
+) -> list[QuestionHelp]:
+    """Read the help kept for the stage, without the help of the questions answered this turn.
+
+    The help of an answered question leaves with it: it must not move to another question about
+    the same field.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        analysis (AssistantAnalysis): Analysis after the stage rules.
+        answers (list[ChosenAnswer]): Answers of the turn.
+
+    Returns:
+        list[QuestionHelp]: Help kept, most recent first.
+    """
+    previous = state["session_state"].get("stage_states", {}).get(state["current_stage"], {})
+    resolved = {
+        *(item.question_id for item in answers if item.kind is AnswerKind.VALUE),
+        *analysis.resolved_question_ids,
+        *(q.id for q in analysis.open_questions if q.status is not OpenQuestionStatus.OPEN),
+    }
+    return [
+        item
+        for item in (QuestionHelp.model_validate(raw) for raw in previous.get("question_help", []))
+        if item.question_id not in resolved
+    ]
+
+
+def make_help_node(llm: BrainstormLLM) -> TurnNode:
+    """Create the node giving the open questions the help the user asked for.
+
+    Args:
+        llm (BrainstormLLM): Adapter preparing candidate answers and simpler wordings.
+
+    Returns:
+        TurnNode: Graph node applying the help kept for the stage to its open questions.
+    """
+
+    async def help_questions(state: TurnGraphState) -> dict[str, object]:
+        analysis = AssistantAnalysis.model_validate(state["analysis"])
+        stage = Stage(state["current_stage"])
+        language = turn_language(state)
+        answers = [ChosenAnswer.model_validate(raw) for raw in state.get("answers", [])]
+        given = _kept_help(state, analysis, answers)
+        carried = {question.id: item for item, question in assign_help(analysis.open_questions, given)}
+        targets = {
+            item.question_id: question
+            for item in answers
+            if item.kind is not AnswerKind.VALUE
+            and (question := _help_target(item, analysis.open_questions)) is not None
+        }
+        requests = [
+            _rebased(item, targets[item.question_id]) for item in answers if item.question_id in targets
+        ]
+        prepared = (
+            {
+                item.question_id: item
+                for item in await llm.help_questions(
+                    stage=stage,
+                    requests=requests,
+                    analysis=analysis,
+                    language=language,
+                    previous_stages=_earlier_stages(state, stage),
+                )
+            }
+            if requests
+            else {}
+        )
+        for request in requests:
+            item = prepared.get(request.question_id)
+            question = targets[request.question_id]
+            known = carried.get(question.id)
+            new = None
+            if item is None:
+                continue
+            if request.kind is AnswerKind.SUGGEST:
+                options = clean_suggestions(item.options)
+                if options:
+                    # Candidates are the user's to choose: none is recommended.
+                    new = QuestionHelp(
+                        asked=request.asked,
+                        question=known.question if known else question.question,
+                        options=[*options, SIMPLER_OPTION[language]],
+                        field=question.field,
+                        question_id=question.id,
+                    )
+            elif wording := " ".join(item.question.split()):
+                new = QuestionHelp(
+                    asked=request.asked,
+                    question=wording,
+                    options=known.options if known else question.options,
+                    recommended_option=known.recommended_option if known else question.recommended_option,
+                    field=question.field,
+                    question_id=question.id,
+                )
+            if new is not None:
+                # The help given now replaces the question's earlier help, and is shown first.
+                given = [new, *(g for g in given if g is not known)]
+            # The question may carry an earlier rewrite: give it the original wording again, so
+            # the help found next matches it whatever it became.
+            question.question = request.asked
+        kept = apply_help(analysis.open_questions, given)
+        return {
+            "analysis": analysis.model_dump(mode="json"),
+            "question_help": [item.model_dump(mode="json") for item in kept],
+        }
+
+    return help_questions
 
 
 def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode:
@@ -208,7 +489,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
         validation = StageValidationResult.model_validate(state["validation"])
         stage = Stage(state["current_stage"])
         reply_analysis = analysis.model_copy(
-            update={"open_questions": selected_questions(analysis.open_questions)},
+            update={"open_questions": selected_questions(analysis.open_questions, _helped(state))},
         )
         callback = state.get("on_delta")
         if callback is not None and isinstance(llm, StreamingReply):
@@ -217,7 +498,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
                 stage=stage,
                 analysis=reply_analysis,
                 user_message=state["user_message"],
-                language=_turn_language(state),
+                language=turn_language(state),
             ):
                 parts.append(part)
                 await callback(part)
@@ -227,7 +508,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
                 stage=stage,
                 analysis=reply_analysis,
                 user_message=state["user_message"],
-                language=_turn_language(state),
+                language=turn_language(state),
             )
             if callback is not None:
                 for part in analysis.assistant_message.splitlines(keepends=True):
@@ -254,7 +535,8 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     """
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
-    next_stage = stage.next_stage() if analysis.stage_is_clear_enough else None
+    # A turn that only asks for help never moves the session on, even on a stage already clear.
+    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _only_help(state) else None
     current_stage = next_stage or stage
     output = AssistantTurnOutput(
         prompt_tokens=analysis.prompt_tokens,
@@ -269,7 +551,7 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
         assumptions=analysis.assumptions,
         decisions=analysis.decisions,
         uncertainties=analysis.uncertainties,
-        open_questions=selected_questions(analysis.open_questions),
+        open_questions=selected_questions(analysis.open_questions, _helped(state)),
         coverage=state["validation"]["coverage"],
         readiness=state["validation"]["readiness"],
         risks=analysis.risks,
@@ -278,34 +560,6 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
         next_stage=next_stage,
     )
     return {"assistant_output": output.model_dump(mode="json")}
-
-
-def answer_to(question: str, text: str) -> str:
-    """Find what the user answered to one question.
-
-    An answer picked in the questions panel repeats its question on the line above it, and
-    several picked answers are sent together, one paragraph each.
-
-    Args:
-        question (str): Question that the turn resolved.
-        text (str): What the user sent.
-
-    Returns:
-        str: The answer under that question, or the whole text when it does not repeat it.
-    """
-
-    def lines(value: str) -> str:
-        return "\n".join(line.rstrip() for line in value.strip().splitlines())
-
-    sent = lines(text)
-    asked = lines(question)
-    if sent.startswith(asked + "\n"):
-        rest = sent[len(asked) + 1 :]
-    elif f"\n\n{asked}\n" in sent:
-        rest = sent.split(f"\n\n{asked}\n", 1)[1]
-    else:
-        return text
-    return rest.split("\n\n", 1)[0].strip() or text
 
 
 def _statement_key(statement: str) -> str:

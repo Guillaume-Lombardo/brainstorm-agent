@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from brainstorm_agent.core.enums import LLMMode, Stage
+from brainstorm_agent.core.enums import Language, LLMMode, Stage
+from brainstorm_agent.core.language import BENCHMARK_RATIONALE
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.research import FeatureSelection
 from brainstorm_agent.persistence.base import Base
@@ -38,17 +39,17 @@ def test_selected_candidates_reach_stage_two(tmp_path: Path) -> None:
         })
         service.sessions.save_state(sid, state)
         db.commit()
-        benchmark = asyncio.run(service.research(sid))
-        assert not service.benchmark_context(sid)
+        benchmark = asyncio.run(service.research.run(sid))
+        assert not service.research.benchmark_context(sid)
 
-        service.select_features(
+        service.research.select_features(
             sid,
             benchmark.id,
             FeatureSelection(selected_ids=[item.id for item in benchmark.synthesis.features]),
         )
-        assert service.benchmark_context(sid) == "Shared framing\nMarkdown export"
-        assert "## Benchmark" in service.export_markdown(sid)
-        assert service.export_json(sid)["benchmarks"]
+        assert service.research.benchmark_context(sid) == "Shared framing\nMarkdown export"
+        assert "## Benchmark" in service.exports.export_markdown(sid)
+        assert service.exports.export_json(sid)["benchmarks"]
         record = service.sessions.get(sid)
         assert record is not None
         state = service.sessions.to_state(record)
@@ -85,22 +86,22 @@ def test_deselection_regenerates_main_decisions(tmp_path: Path) -> None:
         })
         service.sessions.save_state(sid, state)
         db.commit()
-        result = asyncio.run(service.research(sid))
-        service.select_features(
+        result = asyncio.run(service.research.run(sid))
+        service.research.select_features(
             sid,
             result.id,
             FeatureSelection(selected_ids=[result.synthesis.features[0].id]),
         )
         service.process_user_message(session_id=sid, content="constraints: Browser only")
         assert any(
-            item.rationale == "Owner-selected benchmark candidate"
+            item.id.startswith("benchmark:") and item.rationale == BENCHMARK_RATIONALE[Language.EN]
             for item in service.get_session(sid).stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value].decisions
         )
-        service.select_features(sid, result.id, FeatureSelection(selected_ids=[]))
-        markdown = service.export_markdown(sid)
+        service.research.select_features(sid, result.id, FeatureSelection(selected_ids=[]))
+        markdown = service.exports.export_markdown(sid)
         decisions = markdown.split("## Decisions", 1)[-1].split("##", 1)[0]
         assert "Shared framing" not in decisions
-        assert not service.benchmark_context(sid)
+        assert not service.research.benchmark_context(sid)
 
         service.settings.redis_lock_timeout_seconds = 0.05
 
@@ -109,8 +110,8 @@ def test_deselection_regenerates_main_decisions(tmp_path: Path) -> None:
             return result
 
         with (
-            patch("brainstorm_agent.services.session_service.execute_research", new=delayed),
+            patch("brainstorm_agent.services.research_service.execute_research", new=delayed),
             pytest.raises(TimeoutError),
         ):
-            asyncio.run(service.research(sid))
-        assert len(service.list_benchmarks(sid)) == 1
+            asyncio.run(service.research.run(sid))
+        assert len(service.research.list_benchmarks(sid)) == 1

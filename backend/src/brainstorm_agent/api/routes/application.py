@@ -9,7 +9,17 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from brainstorm_agent.api.dependencies import get_session_service
-from brainstorm_agent.api.schemas import PostMessageRequest  # noqa: TC001
+from brainstorm_agent.api.schemas import (
+    PostMessageRequest,
+    ResearchCompleted,
+    ResearchError,
+    ResearchErrorData,
+    ResearchEvent,
+    ResearchHistory,
+    ResearchStarted,
+    ResearchStartedData,
+)
+from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001
 from brainstorm_agent.core.application import (
     BacklogExport,
     CommentInput,
@@ -25,7 +35,6 @@ from brainstorm_agent.core.enums import Stage  # noqa: TC001
 from brainstorm_agent.core.models import SessionOverview, StepDocument  # noqa: TC001
 from brainstorm_agent.core.research import Benchmark, FeatureSelection  # noqa: TC001
 from brainstorm_agent.logging import get_logger
-from brainstorm_agent.services.search import SearchProviderName
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.streaming import Keepalive, stream_in_worker, stream_research_in_worker
 
@@ -44,13 +53,13 @@ def list_sessions(
     """List owner sessions with bounded pagination.
 
     Args:
-        service (Service): Request parameter or session service.
-        offset (Annotated[int, Query(ge=0)]): Request parameter or session service.
-        limit (Annotated[int, Query(ge=1, le=100)]): Request parameter or session service.
-        include_archived (bool): Request parameter or session service.
+        service (SessionService): Owner-scoped application service for this request.
+        offset (int): Number of matching sessions to skip.
+        limit (int): Maximum number of sessions to return.
+        include_archived (bool): Whether to include archived sessions.
 
     Returns:
-        SessionPage: Application service result.
+        SessionPage: Matching sessions and the total before pagination.
     """
     return service.list_sessions(offset=offset, limit=limit, include_archived=include_archived)
 
@@ -60,12 +69,12 @@ def update_session(session_id: str, payload: SessionPatch, service: Service) -> 
     """Rename or archive an owned session.
 
     Args:
-        session_id (str): Request parameter or session service.
-        payload (SessionPatch): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        payload (SessionPatch): Changes to the session title or archived status.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Updated session metadata.
     """
     return service.update_session(session_id, payload)
 
@@ -75,8 +84,8 @@ def delete_session(session_id: str, service: Service) -> None:
     """Soft-delete an owned session.
 
     Args:
-        session_id (str): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        service (SessionService): Owner-scoped application service for this request.
     """
     service.update_session(session_id, SessionPatch(), delete=True)
 
@@ -86,12 +95,12 @@ def reopen_stage(session_id: str, stage: Stage, service: Service) -> SessionOver
     """Reopen a previously visited stage, marking downstream stages stale.
 
     Args:
-        session_id (str): Request parameter or session service.
-        stage (Stage): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        stage (Stage): Workflow stage in the session.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Session with the selected stage reopened.
     """
     return service.reopen_stage(session_id, stage)
 
@@ -101,13 +110,13 @@ def edit_stage(session_id: str, stage: Stage, payload: StagePatch, service: Serv
     """Replace supplied fields/item collections and revalidate without advancing.
 
     Args:
-        session_id (str): Request parameter or session service.
-        stage (Stage): Request parameter or session service.
-        payload (StagePatch): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        stage (Stage): Workflow stage in the session.
+        payload (StagePatch): Replacement values for stage fields and item collections.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Session with the edited and revalidated stage.
     """
     return service.edit_stage(session_id, stage, payload)
 
@@ -123,14 +132,14 @@ def edit_field(
     """Edit one stage field using its typed JSON value.
 
     Args:
-        session_id (str): Request parameter or session service.
-        stage (Stage): Request parameter or session service.
-        field (str): Request parameter or session service.
-        payload (FieldPatch): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        stage (Stage): Workflow stage in the session.
+        field (str): Name of the stage field to update.
+        payload (FieldPatch): Replacement JSON value for the field.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Session with the edited field and recalculated coverage.
     """
     return service.edit_stage(session_id, stage, StagePatch(fields={field: payload.value}))
 
@@ -140,12 +149,12 @@ def add_comment(session_id: str, payload: CommentInput, service: Service) -> Ses
     """Save section feedback for the next successful turn.
 
     Args:
-        session_id (str): Request parameter or session service.
-        payload (CommentInput): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        payload (CommentInput): Stage, section and comment text.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Session including the saved section comment.
     """
     return service.add_comment(session_id, payload)
 
@@ -155,12 +164,12 @@ def submit_review(session_id: str, payload: ReviewInput, service: Service) -> Se
     """Approve, reject, or request changes on the pending stage.
 
     Args:
-        session_id (str): Request parameter or session service.
-        payload (ReviewInput): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        payload (ReviewInput): Pending stage, review action and optional note.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SessionOverview: Application service result.
+        SessionOverview: Session after applying the review decision.
     """
     return service.submit_review(session_id, payload)
 
@@ -170,12 +179,12 @@ def stage_documents(session_id: str, stage: Stage, service: Service) -> list[Ste
     """List immutable versions for one owned stage.
 
     Args:
-        session_id (str): Request parameter or session service.
-        stage (Stage): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        stage (Stage): Workflow stage in the session.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        list[StepDocument]: Application service result.
+        list[StepDocument]: Saved document versions for the requested stage.
     """
     return [item for item in service.list_documents(session_id) if item.stage == stage]
 
@@ -191,16 +200,16 @@ def document_diff(
     """Compare two versions of the same stage document.
 
     Args:
-        session_id (str): Request parameter or session service.
-        stage (Stage): Request parameter or session service.
-        service (Service): Request parameter or session service.
-        from_version (Annotated[int, Query(ge=1)]): Request parameter or session service.
-        to_version (Annotated[int, Query(ge=1)]): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        stage (Stage): Workflow stage in the session.
+        service (SessionService): Owner-scoped application service for this request.
+        from_version (int): Source document version for the comparison.
+        to_version (int): Target document version for the comparison.
 
     Returns:
-        DocumentDiff: Application service result.
+        DocumentDiff: Unified Markdown diff between the requested versions.
     """
-    return service.document_diff(session_id, stage, from_version, to_version)
+    return service.exports.document_diff(session_id, stage, from_version, to_version)
 
 
 @router.get("/{session_id}/export/backlog_json")
@@ -208,13 +217,13 @@ def export_backlog(session_id: str, service: Service) -> BacklogExport:
     """Export validated backlog assignments, dependencies and delivery waves.
 
     Args:
-        session_id (str): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        BacklogExport: Application service result.
+        BacklogExport: Validated slice assignments, dependencies and waves.
     """
-    return service.export_backlog(session_id)
+    return service.exports.export_backlog(session_id)
 
 
 @router.get("/{session_id}/export/slice_specs")
@@ -222,13 +231,13 @@ def export_specs(session_id: str, service: Service) -> SliceSpecsExport:
     """Export validated standalone Markdown slice specifications.
 
     Args:
-        session_id (str): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        SliceSpecsExport: Application service result.
+        SliceSpecsExport: Markdown specifications keyed by slice filename.
     """
-    return service.export_slice_specs(session_id)
+    return service.exports.export_slice_specs(session_id)
 
 
 @router.get(
@@ -240,14 +249,14 @@ def export_archive(session_id: str, service: Service) -> Response:
     """Download every session document as one ZIP archive.
 
     Args:
-        session_id (str): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Identifier of the owned session.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
         Response: ZIP attachment.
     """
     return Response(
-        service.export_archive(session_id),
+        service.exports.export_archive(session_id),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="brainstorm-documents.zip"'},
     )
@@ -263,20 +272,26 @@ TURN_STREAM_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _turn_response(service: SessionService, session_id: str, content: str | None) -> StreamingResponse:
+def _turn_response(
+    service: SessionService,
+    session_id: str,
+    content: str | None,
+    answers: list[QuestionAnswer] | None = None,
+) -> StreamingResponse:
     """Relay one worker turn as Server-Sent Events.
 
     Args:
         service (SessionService): Authorized request-scoped service.
         session_id (str): Owned session.
         content (str | None): User message, or None when the assistant opens the stage.
+        answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
     Returns:
         StreamingResponse: Typed event stream.
     """
 
     async def events() -> AsyncIterator[str]:
-        async with aclosing(stream_in_worker(service, session_id, content)) as stream:
+        async with aclosing(stream_in_worker(service, session_id, content, answers=answers)) as stream:
             async for event in stream:
                 if isinstance(event, Keepalive):
                     yield ": keepalive\n\n"
@@ -296,8 +311,8 @@ async def open_stage(session_id: str, stage: Stage, service: Service) -> Streami
 
     Args:
         session_id (str): Owned session.
-        stage (Stage): Current stage, not worked on yet.
-        service (Service): Application service.
+        stage (Stage): Current stage to open before its first turn.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
         StreamingResponse: Same events as a user turn.
@@ -311,61 +326,89 @@ async def stream_turn(session_id: str, payload: PostMessageRequest, service: Ser
     """Stream analysis status, live reply deltas, committed state, and terminal result.
 
     Args:
-        session_id (str): Request parameter or session service.
-        payload (PostMessageRequest): Request parameter or session service.
-        service (Service): Request parameter or session service.
+        session_id (str): Owned session.
+        payload (PostMessageRequest): Typed text and the options chosen for open questions.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        StreamingResponse: Application service result.
+        StreamingResponse: Typed turn events.
     """
     await run_in_threadpool(service.prepare_turn, session_id)
-    return _turn_response(service, session_id, payload.content)
+    return _turn_response(service, session_id, payload.content, payload.answers)
 
 
 @router.get("/{session_id}/research")
-def research_history(session_id: str, service: Service) -> dict:
+def research_history(session_id: str, service: Service) -> ResearchHistory:
     """Read owned benchmark history and configured availability.
 
     Args:
         session_id (str): Owned session.
-        service (Service): Application service.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
-        dict: Availability and versioned results.
+        ResearchHistory: Search availability and versioned results.
     """
-    return {
-        "enabled": service.settings.search_provider is not SearchProviderName.NONE,
-        "benchmarks": service.list_benchmarks(session_id),
-    }
+    return ResearchHistory(
+        enabled=service.research.enabled,
+        benchmarks=service.research.list_benchmarks(session_id),
+    )
 
 
-@router.post("/{session_id}/research")
+RESEARCH_STREAM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "SSE: the event field carries type and the data field carries the JSON payload. "
+        "Exactly one terminal event: research.completed or error. "
+        "While the worker is silent, a `: keepalive` SSE comment is sent every 15 s.",
+        "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/ResearchEvent"}}},
+    },
+}
+
+
+def _research_sse(event: ResearchEvent) -> str:
+    """Encode the event name and JSON payload as separate SSE fields.
+
+    Args:
+        event (ResearchEvent): Typed research event.
+
+    Returns:
+        str: SSE frame.
+    """
+    return f"event: {event.type}\ndata: {event.data.model_dump_json()}\n\n"
+
+
+@router.post("/{session_id}/research", response_class=StreamingResponse, responses=RESEARCH_STREAM_RESPONSES)
 async def research_products(session_id: str, service: Service) -> StreamingResponse:
     """Stream research completion while its async network calls execute.
 
     Args:
         session_id (str): Owned session.
-        service (Service): Application service.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
         StreamingResponse: Start and terminal SSE events.
     """
-    await run_in_threadpool(service.prepare_research, session_id)
+    await run_in_threadpool(service.research.prepare_research, session_id)
 
     async def events() -> AsyncIterator[str]:
-        yield "event: research.started\ndata: {}\n\n"
+        yield _research_sse(ResearchStarted(data=ResearchStartedData()))
         try:
-            async with aclosing(stream_research_in_worker(service, session_id)) as stream:
+            async with aclosing(stream_research_in_worker(service.research, session_id)) as stream:
                 async for result in stream:
                     if isinstance(result, Keepalive):
                         yield ": keepalive\n\n"
                     else:
-                        yield f"event: research.completed\ndata: {result.model_dump_json()}\n\n"
+                        yield _research_sse(ResearchCompleted(data=result))
         except Exception:
             # The client only gets a generic error: keep the cause in the server logs.
             get_logger(__name__).exception("research_failed", session_id=session_id)
             await run_in_threadpool(service.db_session.rollback)
-            yield 'event: error\ndata: {"message":"Research failed. Check the search provider or try again."}\n\n'
+            yield _research_sse(
+                ResearchError(
+                    data=ResearchErrorData(
+                        message="Research failed. Check the search provider or try again.",
+                    ),
+                ),
+            )
 
     return StreamingResponse(
         events(),
@@ -385,11 +428,11 @@ def select_research_features(
 
     Args:
         session_id (str): Owned session.
-        benchmark_id (str): Execution id.
+        benchmark_id (str): Identifier of the latest benchmark execution.
         payload (FeatureSelection): Selected candidate ids.
-        service (Service): Application service.
+        service (SessionService): Owner-scoped application service for this request.
 
     Returns:
         Benchmark: Updated execution.
     """
-    return service.select_features(session_id, benchmark_id, payload)
+    return service.research.select_features(session_id, benchmark_id, payload)

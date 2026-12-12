@@ -167,7 +167,7 @@ describe("Workspace layout", () => {
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {
-    const question = questionFixture();
+    const question = questionFixture({ field: "target_users" });
     const asking: SessionOverview = {
       ...pitching,
       stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
@@ -182,7 +182,19 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: /Questions/ })).not.toBeInTheDocument();
 
     await userEvent.click(within(options).getByRole("button", { name: "No" }));
-    expect(sendMessage.mock.calls[0][1]).toBe(`${question.question}\nNo`);
+    expect(sendMessage.mock.calls[0].slice(1, 3)).toEqual([
+      "",
+      [
+        {
+          question_id: question.id,
+          question: question.question,
+          option: "No",
+          stage: PITCH,
+          // The field lets the backend find the question again under a new id, never another.
+          field: "target_users",
+        },
+      ],
+    ]);
   });
 
   it("answers every question sharing an option with one click, in one turn", async () => {
@@ -194,15 +206,149 @@ describe("Workspace layout", () => {
       stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [first, second] }) },
     };
     stored({ session: asking, messages: pitchTurns }, { session: pitching, messages: pitchTurns });
-    const sendMessage = vi
-      .spyOn(api, "sendMessage")
-      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    // The turn keeps running, so the message sent stays on screen.
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      await new Promise(() => {});
+    });
     render(<Workspace sessionId={pitching.session_id} />);
     const options = await screen.findByRole("region", { name: "Questions to answer" });
 
     await userEvent.click(within(options).getByRole("button", { name: "Later" }));
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(sendMessage.mock.calls[0][1]).toBe("Who uses it?\nLater\n\nWhich goal?\nLater");
+    expect(sendMessage.mock.calls[0][2]).toEqual([
+      { question_id: "q-1", question: "Who uses it?", option: "Later", stage: PITCH },
+      { question_id: "q-2", question: "Which goal?", option: "Later", stage: PITCH },
+    ]);
+    expect(await screen.findByText("Later (2 questions)")).toBeInTheDocument();
+  });
+
+  it("gives failed clicks back to the queue, not to the composer", async () => {
+    const question = questionFixture();
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: pitchTurns }, { session: asking, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "error", code: "turn_failed", message: "The model failed." } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "No" }));
+
+    const queue = await screen.findByRole("region", { name: "Waiting answers" });
+    expect(queue).toHaveTextContent(`${question.question} No`);
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    // Sent again from the queue, the click is still an answer with its stage.
+    await userEvent.click(within(queue).getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+    expect(sendMessage.mock.calls[1].slice(1, 3)).toEqual([
+      "",
+      [{ question_id: question.id, question: question.question, option: "No", stage: PITCH }],
+    ]);
+  });
+
+  it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
+    const shared = { options: ["Yes", "Later"] };
+    const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });
+    const second = questionFixture({ id: "q-2", question: "Which goal?", ...shared });
+    const asking = (...questions: (typeof first)[]): SessionOverview => ({
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: questions }) },
+    });
+    const otherTab = [
+      turnFixture({ id: "u2", content: "Sent from another tab" }),
+      turnFixture({ id: "a2", role: "assistant", content: "Goal noted" }),
+    ];
+    stored(
+      { session: asking(first, second), messages: pitchTurns },
+      // The other tab's turn answered the goal; this turn was not kept.
+      { session: asking(first), messages: [...pitchTurns, ...otherTab] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-cut", stage: PITCH } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+
+    const queue = await screen.findByRole("region", { name: "Waiting answers" });
+    expect(queue).toHaveTextContent("Who uses it? Later");
+    expect(queue).not.toHaveTextContent("Which goal?");
+  });
+
+  it("does not give back the clicks of a turn stored before its stream failed", async () => {
+    const question = questionFixture({ options: ["Yes", "Later"] });
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    const kept = turnFixture({ id: "t-kept", content: "Later" });
+    // Still open: the stored turn asked again, and only its id tells it was kept.
+    stored(
+      { session: asking, messages: pitchTurns },
+      { session: asking, messages: [...pitchTurns, kept] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PITCH } as const;
+      yield {
+        type: "error",
+        code: "turn_failed",
+        message: "The turn stopped responding.",
+      } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const options = await screen.findByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "Later" }));
+
+    expect(await screen.findByText("The turn stopped responding.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Waiting answers" })).not.toBeInTheDocument();
+  });
+
+  it("does not give back the text of a turn stored before its stream broke", async () => {
+    const kept = turnFixture({ id: "t-kept", content: "Sales teams" });
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: pitching, messages: [...pitchTurns, kept] },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PITCH } as const;
+      throw new Error("network error");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("Sales teams");
+
+    expect(await screen.findByText("Sales teams")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+  });
+
+  it("gives back the text of a turn not stored before its stream broke", async () => {
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: pitching, messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-lost", stage: PITCH } as const;
+      throw new Error("network error");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("Sales teams");
+
+    await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Sales teams"));
+  });
+
+  it("offers to read the reviewed document only while it is not on screen", async () => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+    } as const;
+    stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read the document" }));
+    expect(screen.queryByRole("button", { name: "Read the document" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
   it("approves the review that was on screen", async () => {

@@ -48,12 +48,15 @@ def test_benchmark_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, post
         await asyncio.sleep(0.06)
         return await execute_research(service, stages, version)
 
-    monkeypatch.setattr("brainstorm_agent.services.session_service.execute_research", delayed_research)
+    monkeypatch.setattr("brainstorm_agent.services.research_service.execute_research", delayed_research)
     monkeypatch.setattr("brainstorm_agent.services.streaming.TURN_KEEPALIVE_SECONDS", 0.01)
     stream = client.post(base + "/research")
+    assert stream.headers["content-type"].startswith("text/event-stream")
+    assert stream.text.startswith("event: research.started\ndata: {}\n\n")
     assert ": keepalive\n\n" in stream.text
-    assert "event: research.completed" in stream.text, stream.text
-    benchmark = client.get(base + "/research").json()["benchmarks"][-1]
+    completed = stream.text.split("event: research.completed\ndata: ", 1)[1].split("\n", 1)[0]
+    benchmark = json.loads(completed)
+    assert client.get(base + "/research").json() == {"enabled": True, "benchmarks": [benchmark]}
     selected = [item["id"] for item in benchmark["synthesis"]["features"]]
     assert len(selected) == 2
     selection_url = base + f"/research/{benchmark['id']}/selection"
@@ -120,7 +123,7 @@ def test_failed_research_reports_an_english_error(tmp_path: Path, monkeypatch: p
         message = "provider down"
         raise RuntimeError(message)
 
-    monkeypatch.setattr("brainstorm_agent.services.session_service.execute_research", failing_research)
+    monkeypatch.setattr("brainstorm_agent.services.research_service.execute_research", failing_research)
     stream = client.post(base + "/research")
 
     error = stream.text.split("event: error\ndata: ", 1)[1].split("\n", 1)[0]

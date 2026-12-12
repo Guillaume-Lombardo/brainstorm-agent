@@ -59,7 +59,7 @@ def test_application_migrations_ids_and_reviews_on_postgres() -> None:
     questions = client.get(base).json()["open_questions"]
     gate_ids = [question["id"] for question in questions if question["id"].startswith("gate:")]
     assert gate_ids
-    assert all(re.fullmatch(r"gate:[0-9a-f]{31}", value) for value in gate_ids)
+    assert all(re.fullmatch(r"gate:[0-9a-f]{16}-[0-9a-f]{14}", value) for value in gate_ids)
     assert all(len(question["id"]) <= id_length for question in questions)
 
     complete = client.post(

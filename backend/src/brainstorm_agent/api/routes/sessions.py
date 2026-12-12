@@ -77,6 +77,7 @@ def post_message(
         session_id=session_id,
         content=payload.content,
         modality=payload.modality,
+        answers=payload.answers,
     )
     return PostMessageResponse.model_validate(output.model_dump(mode="json"))
 
@@ -101,6 +102,7 @@ def post_message_stream(
         session_id=session_id,
         content=payload.content,
         modality=payload.modality,
+        answers=payload.answers,
     )
     event_payload = PostMessageResponse.model_validate(output.model_dump(mode="json")).model_dump(mode="json")
 
@@ -197,7 +199,7 @@ def export_markdown(
     """
     return ExportMarkdownResponse(
         session_id=session_id,
-        markdown=session_service.export_markdown(session_id),
+        markdown=session_service.exports.export_markdown(session_id),
     )
 
 
@@ -217,7 +219,7 @@ def export_json(
     """
     return ExportJsonResponse(
         session_id=session_id,
-        payload=session_service.export_json(session_id),
+        payload=session_service.exports.export_json(session_id),
     )
 
 

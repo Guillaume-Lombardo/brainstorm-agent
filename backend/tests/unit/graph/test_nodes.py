@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator  # noqa: TC003
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 from sqlalchemy import String
 
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION, PROPOSED_REASON
+from brainstorm_agent.core.gate_questions import (
+    PROPOSAL_QUESTION,
+    PROPOSED_REASON,
+    SIMPLER_OPTION,
+    SUGGEST_OPTION,
+    gate_id,
+)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
@@ -19,7 +27,9 @@ from brainstorm_agent.core.models import (
     FactItem,
     OpenQuestionItem,
     PartialField,
+    QuestionHelp,
     StageState,
+    StageValidationResult,
 )
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
@@ -29,13 +39,16 @@ from brainstorm_agent.core.stage_contracts import (
     RiskFields,
 )
 from brainstorm_agent.graph.nodes import (
-    answer_to,
     apply_stage_rules,
     decide_transition,
+    make_challenge_node,
     make_extract_node,
+    make_help_node,
     make_render_node,
     merge_analysis,
+    turn_language,
 )
+from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -189,6 +202,76 @@ def test_transition_table_respects_order_and_terminal_stage(stage, ready):
     assert result.current_stage == ((stage.next_stage() or stage) if ready else stage)
 
 
+def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
+    question = OpenQuestionItem(id="q-1", question="Optional detail?")
+    analysis = AssistantAnalysis(
+        stage=Stage.STAGE_0_PITCH,
+        summary="",
+        assistant_message="",
+        stage_is_clear_enough=True,
+    )
+    result = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        # Reopened: the stage waits for an analysed turn to be found ready again.
+        "session_state": {"stage_states": {"stage_0_pitch": {"stage_is_clear_enough": False}}},
+        "analysis": analysis.model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    output = AssistantTurnOutput.model_validate(result)
+    assert (output.next_stage, output.current_stage) == (None, Stage.STAGE_0_PITCH)
+
+
+def test_a_turn_that_only_asks_for_help_keeps_the_stage_verdict_in_its_document():
+    question = OpenQuestionItem(id="q-1", question="Optional detail?")
+    analysis = AssistantAnalysis(stage=Stage.STAGE_1_PROBLEM_FRAMING, summary="", assistant_message="")
+    update = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        "session_state": {
+            "stage_states": {
+                "stage_1_problem_framing": {
+                    "stage_is_clear_enough": True,
+                    "transition_decision_reason": "Ready.",
+                },
+            },
+        },
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    # The document is rendered from this verdict: it must be the one the stage keeps.
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (True, "Ready.")
+    assert AssistantAnalysis.model_validate(update["analysis"]).stage_is_clear_enough
+
+
+def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    question = OpenQuestionItem(id="q-1", question="Who uses it?")
+    node = make_challenge_node(llm)
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": Stage.STAGE_0_PITCH.value,
+            "user_message": "",
+            "typed_text": "",
+            "answers": [_chosen(question, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")],
+            "session_state": {},
+            "analysis": AssistantAnalysis(summary="", assistant_message="").model_dump(mode="json"),
+        })
+
+    update = asyncio.run(run())
+    assert update == {}
+    llm.challenge.assert_not_called()
+
+
 def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) -> None:
 
     delivered = []
@@ -236,6 +319,7 @@ def _extract(
     previous: StageState | None = None,
     user_text: str = "",
     opening: bool = False,
+    answers: list[ChosenAnswer] | None = None,
 ) -> AssistantAnalysis:
     """Run the extract node on a scripted provider answer.
 
@@ -244,6 +328,7 @@ def _extract(
         previous (StageState | None): Accumulated state of the stage.
         user_text (str): What the user typed.
         opening (bool): Whether the assistant opens the stage.
+        answers (list[ChosenAnswer] | None): Options the user chose.
 
     Returns:
         AssistantAnalysis: Merged analysis.
@@ -266,6 +351,8 @@ def _extract(
             "current_stage": patch.stage.value,
             "user_message": user_text or "opening instructions",
             "user_text": user_text,
+            "typed_text": user_text,
+            "answers": [item.model_dump(mode="json") for item in answers or []],
             "opening": opening,
         })
 
@@ -305,12 +392,6 @@ def test_opening_keeps_only_proposals_to_confirm():
         "users_actors": PROPOSED,
         "measurable_objectives": PROPOSED,
     }
-
-
-CONFIRMATION = "\n".join((
-    PROPOSAL_QUESTION.question[Language.FR],
-    PROPOSAL_QUESTION.options[Language.FR][0],
-))
 
 
 def _proposed_state(**fields: object) -> StageState:
@@ -355,7 +436,15 @@ def _user_patch(**values: object) -> AssistantAnalysis:
         ),
         # The user picks the confirming answer: no provider judgement is needed.
         ({}, PROPOSAL_QUESTION.options[Language.FR][0], set()),
-        ({}, f"Le budget ?\nAucun\n\n{CONFIRMATION}", set()),
+        # Clients without structured answers send the question, then the option.
+        (
+            {},
+            (
+                f"Le budget ?\nAucun\n\n{PROPOSAL_QUESTION.question[Language.FR]}\n"
+                f"{PROPOSAL_QUESTION.options[Language.FR][0]}"
+            ),
+            set(),
+        ),
         # Quoting that answer confirms nothing.
         (
             {},
@@ -371,6 +460,26 @@ def test_proposals_wait_for_the_user(patch: dict[str, object], user_text: str, r
         user_text=user_text,
     )
     assert {item.field for item in analysis.partial_fields} == remaining
+
+
+def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
+    budget = OpenQuestionItem(id="q-1", question="Le budget ?")
+    confirm = OpenQuestionItem(
+        id="q-2",
+        question=PROPOSAL_QUESTION.question[Language.FR],
+        options=list(PROPOSAL_QUESTION.options[Language.FR]),
+    )
+    previous = _proposed_state(problem_statement="Slow", users_actors=["Sales"])
+    previous.open_questions = [budget, confirm]
+    analysis = _extract(
+        _user_patch(),
+        previous=previous,
+        answers=[
+            _chosen(budget, "Aucun"),
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.FR][0]),
+        ],
+    )
+    assert analysis.partial_fields == []
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -509,28 +618,356 @@ def test_merge_keeps_one_fact_per_statement():
     assert [item.id for item in first.facts] == ["fact-2", "fact-3"]
 
 
-def test_a_clicked_answer_records_only_the_answer_to_each_question():
-    previous = StageState(
-        stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[
-            OpenQuestionItem(id="q-1", question="Who uses it?"),
-            OpenQuestionItem(id="q-2", question="Which goal?"),
-        ],
+def _chosen(question: OpenQuestionItem, option: str) -> ChosenAnswer:
+    """Build the answer a click on an option sends for a question.
+
+    Args:
+        question (OpenQuestionItem): Question answered.
+        option (str): Option chosen.
+
+    Returns:
+        ChosenAnswer: Matched answer.
+    """
+    return ChosenAnswer(
+        question_id=question.id,
+        question=question.question,
+        asked=question.question,
+        option=option,
+        kind=AnswerKind.of(option),
+        field=question.field,
     )
+
+
+def test_a_clicked_answer_records_only_the_answer_to_each_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    goal = OpenQuestionItem(id="q-2", question="Which goal?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
     analysis = _extract(
-        AssistantAnalysis(
-            stage=previous.stage,
-            summary="",
-            assistant_message="",
-            resolved_question_ids=["q-1", "q-2"],
-        ),
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        user_text="Who uses it?\nSales teams\n\nWhich goal?\nMore leads",
+        answers=[_chosen(who, "Sales teams"), _chosen(goal, "More leads")],
     )
     assert [(item.question, item.answer) for item in analysis.clarifications] == [
         ("Who uses it?", "Sales teams"),
         ("Which goal?", "More leads"),
     ]
+    assert analysis.open_questions == []
+
+
+def test_asking_for_help_never_answers_the_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    goal = OpenQuestionItem(id="q-2", question="Which goal?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            # A model may read the help request as an answer: the click says otherwise.
+            resolved_question_ids=["q-1", "q-2"],
+        ),
+        previous=previous,
+        answers=[
+            _chosen(who, SUGGEST_OPTION[Language.FR]),
+            _chosen(goal, SIMPLER_OPTION[Language.EN]),
+        ],
+    )
+    assert analysis.clarifications == []
+    assert [item.id for item in analysis.open_questions] == ["q-1", "q-2"]
+
+
+def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        summary="Before",
+        open_questions=[who],
+        contradictions=["Sales or support?"],
+        uncertainties=["Budget"],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="Guessed",
+            assistant_message="",
+            # Read as information, the help request would let the model fill the field.
+            extracted_fields=ProblemFields(users_actors=["Who uses it?"]),
+        ),
+        previous=previous,
+        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_defaults=True) == {}
+    assert (analysis.summary, [item.id for item in analysis.open_questions]) == ("Before", ["q-1"])
+    # A contradiction still blocks the gate: help cannot clear it.
+    assert (analysis.contradictions, analysis.uncertainties) == (["Sales or support?"], ["Budget"])
+
+
+def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[who.model_copy(update={"status": "resolved"})],
+            resolved_item_ids=["q-1"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+    )
+    assert [(item.id, item.status) for item in analysis.open_questions] == [("q-1", "open")]
+
+
+def test_a_click_alone_keeps_the_session_language():
+    session = BrainstormSessionState(
+        session_id="s",
+        current_stage=Stage.STAGE_0_PITCH,
+        transcript=[{"role": "user", "content": "Je veux cadrer un outil pour les équipes de vente."}],
+    )
+    state: TurnGraphState = {
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "session_state": session.model_dump(mode="json"),
+        "user_message": "Suggest a few answers I can choose from",
+        "user_text": "Suggest a few answers I can choose from",
+        "typed_text": "",
+    }
+    assert turn_language(state) is Language.FR
+
+
+def test_typed_text_answers_what_the_model_resolved_next_to_a_click():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    goal = OpenQuestionItem(id="q-2", question="Which goal?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="More qualified leads",
+        answers=[_chosen(who, "Sales teams")],
+    )
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
+        ("q-1", "Sales teams"),
+        ("q-2", "More qualified leads"),
+    ]
+
+
+def test_an_answer_to_a_closed_question_resolves_nothing():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
+    gone = OpenQuestionItem(id="q-9", question="Which goal?")
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(gone, "More leads")],
+    )
+    assert analysis.clarifications == []
+    assert [item.id for item in analysis.open_questions] == ["q-1"]
+
+
+def _help(
+    open_questions: list[OpenQuestionItem],
+    answers: list[ChosenAnswer],
+    *,
+    kept: list[QuestionHelp] | None = None,
+    language: str = "Je réponds en français.",
+    others: list[StageState] | None = None,
+) -> dict[str, Any]:
+    """Run the help node on the open questions a turn left.
+
+    Args:
+        open_questions (list[OpenQuestionItem]): Open questions after the stage rules.
+        answers (list[ChosenAnswer]): Options the user chose.
+        kept (list[QuestionHelp] | None): Help kept from earlier turns.
+        language (str): Text deciding the session language.
+        others (list[StageState] | None): States of the other stages.
+
+    Returns:
+        dict[str, Any]: Node update.
+    """
+    stage = Stage.STAGE_1_PROBLEM_FRAMING
+    session = BrainstormSessionState(
+        session_id="s",
+        current_stage=stage,
+        stage_states={
+            **{item.stage.value: item for item in others or []},
+            stage.value: StageState(stage=stage, question_help=kept or []),
+        },
+        transcript=[{"role": "user", "content": language}],
+    )
+    analysis = AssistantAnalysis(
+        stage=stage,
+        summary="",
+        assistant_message="",
+        open_questions=open_questions,
+    )
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+
+    async def run() -> dict[str, Any]:
+        return await make_help_node(llm)({
+            "session_id": "s",
+            "session_state": session.model_dump(mode="json"),
+            "current_stage": stage.value,
+            "user_message": language,
+            "user_text": language,
+            "answers": [item.model_dump(mode="json") for item in answers],
+            "analysis": analysis.model_dump(mode="json"),
+        })
+
+    return asyncio.run(run())
+
+
+def _questions(update: dict[str, Any]) -> list[OpenQuestionItem]:
+    """Read the open questions of a help node update.
+
+    Args:
+        update (dict[str, Any]): Node update.
+
+    Returns:
+        list[OpenQuestionItem]: Open questions.
+    """
+    return AssistantAnalysis.model_validate(update["analysis"]).open_questions
+
+
+def test_suggesting_answers_offers_candidates_instead_of_the_help_options():
+    question = OpenQuestionItem(
+        id="gate:1",
+        question="Qui utilise le produit ?",
+        options=[SUGGEST_OPTION[Language.FR], SIMPLER_OPTION[Language.FR]],
+    )
+    update = _help([question], [_chosen(question, SUGGEST_OPTION[Language.FR])])
+    [helped] = _questions(update)
+    assert helped.question == "Qui utilise le produit ?"
+    assert helped.options == [
+        "Réponse proposée 1",
+        "Réponse proposée 2",
+        "Réponse proposée 3",
+        SIMPLER_OPTION[Language.FR],
+    ]
+    assert helped.recommended_option is None
+    assert [item["asked"] for item in update["question_help"]] == ["Qui utilise le produit ?"]
+
+
+def test_a_simpler_question_rewrites_the_wording_and_keeps_the_options():
+    question = OpenQuestionItem(
+        id="gate:1",
+        question="Who uses it?",
+        options=["Sales", "Support"],
+        recommended_option="Sales",
+    )
+    update = _help(
+        [question],
+        [_chosen(question, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
+    [helped] = _questions(update)
+    assert helped.question == "Simply put: Who uses it?"
+    assert (helped.options, helped.recommended_option) == (["Sales", "Support"], "Sales")
+
+
+def test_help_follows_a_gate_question_rebuilt_with_a_new_id_and_is_dropped_once_answered():
+    kept = [
+        QuestionHelp(
+            asked="Who uses it?",
+            question="Simply put: Who uses it?",
+            options=["Sales", "Support"],
+        ),
+    ]
+    rebuilt = OpenQuestionItem(id="gate:2", question="Who uses it?", options=["A", "B"])
+    update = _help([rebuilt], [], kept=kept)
+    [helped] = _questions(update)
+    assert (helped.id, helped.question, helped.options) == (
+        "gate:2",
+        "Simply put: Who uses it?",
+        ["Sales", "Support"],
+    )
+    assert _help([], [], kept=kept)["question_help"] == []
+
+
+def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
+    kept = [QuestionHelp(asked="Who uses it?", question="Simply put: Who uses it?", options=["A", "B"])]
+    # A model question keeps its id and carries the first rewrite.
+    shown = OpenQuestionItem(id="q-1", question="Simply put: Who uses it?", options=["A", "B"])
+    again = ChosenAnswer(
+        question_id="q-1",
+        question=shown.question,
+        asked="Who uses it?",
+        option=SIMPLER_OPTION[Language.EN],
+        kind=AnswerKind.SIMPLER,
+    )
+    update = _help([shown], [again], kept=kept, language="I answer in English.")
+    [helped] = _questions(update)
+    second = "Simply put: Simply put: Who uses it?"
+    assert (helped.question, helped.options) == (second, ["A", "B"])
+    assert [(item["asked"], item["question"]) for item in update["question_help"]] == [
+        ("Who uses it?", second),
+    ]
+
+
+def test_help_follows_a_question_the_model_reworded_for_the_same_field():
+    asked = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    reworded = OpenQuestionItem(
+        id="gate:3",
+        question="Who are the users?",
+        options=["A", "B"],
+        field="users_actors",
+    )
+    update = _help([reworded], [_chosen(asked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    [helped] = _questions(update)
+    assert (helped.id, helped.question, helped.options) == ("gate:3", "Simply put: Who uses it?", ["A", "B"])
+    assert [item["asked"] for item in update["question_help"]] == ["Who uses it?"]
+
+
+def test_help_after_a_reopening_sees_only_the_stages_before(mocker: MockerFixture) -> None:
+    # Stage 1 was reopened: the user stories of stage 2 rest on answers that may change.
+    question = OpenQuestionItem(id="gate:1", question="Who uses it?")
+    spy = mocker.spy(FakeBrainstormLLM, "help_questions")
+    _help(
+        [question],
+        [_chosen(question, SUGGEST_OPTION[Language.EN])],
+        others=[
+            StageState(stage=Stage.STAGE_0_PITCH, summary="A CRM for field sales teams"),
+            StageState(stage=Stage.STAGE_2_USER_STORY_MAPPING, summary="Old users", stale=True),
+            StageState(stage=Stage.STAGE_3_EVENT_STORMING, summary="Old events"),
+        ],
+    )
+    assert set(spy.call_args.kwargs["previous_stages"]) == {Stage.STAGE_0_PITCH.value}
+
+
+def test_help_asked_in_a_turn_that_changes_what_its_rule_was_checked_on_is_given():
+    # The user fills in the users while asking for suggestions on the objectives rule.
+    clicked = OpenQuestionItem(id=gate_id("measurable_objectives", "before"), question="Which figure?")
+    now = OpenQuestionItem(id=gate_id("measurable_objectives", "after"), question="Which figure?")
+    update = _help([now], [_chosen(clicked, SUGGEST_OPTION[Language.FR])])
+    [helped] = _questions(update)
+    assert helped.options[0] == "Réponse proposée 1"
+    assert [item["question_id"] for item in update["question_help"]] == [now.id]
+
+
+def test_help_on_a_conflict_replaced_in_its_turn_is_prepared_for_the_new_one():
+    # The user's text settles one conflict and raises another while asking for a simpler question.
+    clicked = OpenQuestionItem(
+        id=gate_id("contradictions", "couriers"),
+        question="Couriers: staff or freelance?",
+    )
+    now = OpenQuestionItem(id=gate_id("contradictions", "delay"), question="Delivery: 24 h or 48 h?")
+    update = _help([now], [_chosen(clicked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    [helped] = _questions(update)
+    assert helped.question == "Simply put: Delivery: 24 h or 48 h?"
+    assert [item["asked"] for item in update["question_help"]] == ["Delivery: 24 h or 48 h?"]
+
+
+def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:
+    gone = OpenQuestionItem(id="gate:1", question="Who uses it?")
+    spy = mocker.spy(FakeBrainstormLLM, "help_questions")
+    update = _help([], [_chosen(gone, SUGGEST_OPTION[Language.EN])])
+    assert update["question_help"] == []
+    spy.assert_not_called()
 
 
 def test_an_item_updated_into_a_duplicate_keeps_its_update():
@@ -549,13 +986,6 @@ def test_an_item_updated_into_a_duplicate_keeps_its_update():
     )
     merged = merge_analysis(previous=previous, patch=patch)
     assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
-
-
-def test_an_answer_is_found_under_a_question_written_on_two_lines():
-    question = "Who uses it?\nThink of daily users."
-    text = f"Which goal?\nMore leads\n\n{question}\nSales teams"
-    assert answer_to(question, text) == "Sales teams"
-    assert answer_to("Unknown?", text) == text
 
 
 def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
@@ -579,5 +1009,122 @@ def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
     assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
 
 
-def test_an_answer_is_found_under_a_question_ending_with_spaces():
-    assert answer_to("Who? ", "Who? \r\nSales\r\n\r\nWhy?\nSpeed") == "Sales"
+def test_help_goes_to_the_question_clicked_when_two_share_a_wording():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"], field="stakeholders")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
+    update = _help(
+        [first, second],
+        [_chosen(second, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
+    assert [(item.id, item.question) for item in _questions(update)] == [
+        ("q-1", "Who decides?"),
+        ("q-2", "Simply put: Who decides?"),
+    ]
+    assert [item["field"] for item in update["question_help"]] == ["constraints"]
+
+
+def test_help_given_last_is_shown_first_even_after_three_others():
+    questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", options=["A", "B"]) for n in range(4)]
+    kept = [QuestionHelp(asked=f"Q{n}?", question=f"Simply put: Q{n}?", options=["A", "B"]) for n in range(3)]
+    update = _help(
+        questions,
+        [_chosen(questions[3], SIMPLER_OPTION[Language.EN])],
+        kept=kept,
+        language="In English.",
+    )
+    assert [item["asked"] for item in update["question_help"]] == ["Q3?", "Q0?", "Q1?", "Q2?"]
+    analysis = AssistantAnalysis.model_validate(update["analysis"])
+    output = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
+        "user_message": "",
+        "typed_text": "",
+        "answers": [],
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+        "question_help": update["question_help"],
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    shown = AssistantTurnOutput.model_validate(output).open_questions
+    assert [item.id for item in shown] == ["q-3", "q-0", "q-1"]
+
+
+def test_help_goes_to_the_question_clicked_and_not_to_an_earlier_one_worded_alike():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"])
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
+    update = _help([first, second], [_chosen(second, SIMPLER_OPTION[Language.EN])], language="In English.")
+    assert [(item.id, item.question, item.options) for item in _questions(update)] == [
+        ("q-1", "Who decides?", ["A", "B"]),
+        ("q-2", "Simply put: Who decides?", ["C", "D"]),
+    ]
+    assert [item["question_id"] for item in update["question_help"]] == ["q-2"]
+
+
+def test_a_rewrite_keeps_the_options_of_its_own_question_beside_a_twin():
+    first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"], field="budget")
+    second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="budget")
+    kept = [
+        QuestionHelp(
+            asked="Who decides?",
+            question="Who decides?",
+            options=["C", "D"],
+            field="budget",
+            question_id="q-2",
+        ),
+        QuestionHelp(
+            asked="Who decides?",
+            question="Who decides?",
+            options=["A", "B"],
+            field="budget",
+            question_id="q-1",
+        ),
+    ]
+    update = _help(
+        [first, second],
+        [_chosen(first, SIMPLER_OPTION[Language.EN])],
+        kept=kept,
+        language="In English.",
+    )
+    assert [(item.id, item.question, item.options) for item in _questions(update)] == [
+        ("q-1", "Simply put: Who decides?", ["A", "B"]),
+        ("q-2", "Who decides?", ["C", "D"]),
+    ]
+    assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
+
+
+def test_the_help_of_an_answered_question_does_not_move_to_another_of_its_field():
+    support = OpenQuestionItem(
+        id="q-1",
+        question="Who runs support?",
+        options=["Operations"],
+        field="constraints",
+    )
+    budget = OpenQuestionItem(
+        id="q-2",
+        question="Which hosting budget?",
+        options=["Low", "High"],
+        field="constraints",
+    )
+    kept = [
+        QuestionHelp(
+            asked="Who runs support?",
+            question="Who runs support?",
+            options=["Operations", "Vendor"],
+            field="constraints",
+            question_id="q-1",
+        ),
+    ]
+    update = _help([budget], [_chosen(support, "Operations")], kept=kept, language="In English.")
+    assert [(item.question, item.options) for item in _questions(update)] == [
+        ("Which hosting budget?", ["Low", "High"]),
+    ]
+    assert update["question_help"] == []
+
+
+def test_help_on_a_gate_question_saved_by_an_older_version_is_given():
+    legacy = OpenQuestionItem(id="gate:" + "b" * 31, question="Who uses it?", field="users_actors")
+    rebuilt = legacy.model_copy(update={"id": gate_id("field:users_actors")})
+    update = _help([rebuilt], [_chosen(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
+    assert [item.question for item in _questions(update)] == ["Simply put: Who uses it?"]

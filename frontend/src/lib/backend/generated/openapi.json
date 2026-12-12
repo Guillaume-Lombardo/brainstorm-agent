@@ -2218,7 +2218,18 @@
       "PostMessageRequest": {
         "description": "Request payload for a user message.",
         "properties": {
+          "answers": {
+            "description": "Options chosen for open questions, each matched with its question by the server.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAnswer"
+            },
+            "maxItems": 20,
+            "title": "Answers",
+            "type": "array"
+          },
           "content": {
+            "default": "",
+            "description": "What the user typed; may be empty when answers are given.",
             "title": "Content",
             "type": "string"
           },
@@ -2227,9 +2238,6 @@
             "default": "text"
           }
         },
-        "required": [
-          "content"
-        ],
         "title": "PostMessageRequest",
         "type": "object"
       },
@@ -2561,6 +2569,125 @@
         "title": "Product",
         "type": "object"
       },
+      "QuestionAnswer": {
+        "additionalProperties": false,
+        "description": "Option the user chose for one open question, as sent by a client.",
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stage field of the question: the wording finds it again only for the same field.",
+            "title": "Field"
+          },
+          "option": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Option",
+            "type": "string"
+          },
+          "question": {
+            "description": "Wording shown with the option: it finds the question again once its id changed.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "question_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Question Id",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stage the question was asked for: an answer kept from another stage answers nothing."
+          }
+        },
+        "required": [
+          "question_id",
+          "question",
+          "option"
+        ],
+        "title": "QuestionAnswer",
+        "type": "object"
+      },
+      "QuestionHelp": {
+        "description": "Wording and options the server gave an open question at the user's request.",
+        "properties": {
+          "asked": {
+            "title": "Asked",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Question Id"
+          },
+          "recommended_option": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recommended Option"
+          }
+        },
+        "required": [
+          "asked",
+          "question",
+          "options"
+        ],
+        "title": "QuestionHelp",
+        "type": "object"
+      },
       "QuestionPriority": {
         "description": "Ordered elicitation topics.",
         "enum": [
@@ -2605,6 +2732,127 @@
         ],
         "title": "Recommendation",
         "type": "string"
+      },
+      "ResearchCompleted": {
+        "description": "Research committed a new benchmark version.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Benchmark"
+          },
+          "type": {
+            "const": "research.completed",
+            "default": "research.completed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ResearchCompleted",
+        "type": "object"
+      },
+      "ResearchError": {
+        "description": "Research ended without committing a benchmark.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResearchErrorData"
+          },
+          "type": {
+            "const": "error",
+            "default": "error",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ResearchError",
+        "type": "object"
+      },
+      "ResearchErrorData": {
+        "description": "Public research failure message.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ResearchErrorData",
+        "type": "object"
+      },
+      "ResearchEvent": {
+        "discriminator": {
+          "mapping": {
+            "error": "#/components/schemas/ResearchError",
+            "research.completed": "#/components/schemas/ResearchCompleted",
+            "research.started": "#/components/schemas/ResearchStarted"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ResearchStarted"
+          },
+          {
+            "$ref": "#/components/schemas/ResearchCompleted"
+          },
+          {
+            "$ref": "#/components/schemas/ResearchError"
+          }
+        ]
+      },
+      "ResearchHistory": {
+        "description": "Search availability and the session's ordered benchmarks.",
+        "properties": {
+          "benchmarks": {
+            "items": {
+              "$ref": "#/components/schemas/Benchmark"
+            },
+            "title": "Benchmarks",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "benchmarks"
+        ],
+        "title": "ResearchHistory",
+        "type": "object"
+      },
+      "ResearchStarted": {
+        "description": "Research has begun.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResearchStartedData"
+          },
+          "type": {
+            "const": "research.started",
+            "default": "research.started",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ResearchStarted",
+        "type": "object"
+      },
+      "ResearchStartedData": {
+        "additionalProperties": false,
+        "description": "Empty payload sent when research begins.",
+        "properties": {},
+        "title": "ResearchStartedData",
+        "type": "object"
       },
       "ResearchSynthesis": {
         "additionalProperties": false,
@@ -3308,6 +3556,13 @@
             "title": "Partial Fields",
             "type": "object"
           },
+          "question_help": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionHelp"
+            },
+            "title": "Question Help",
+            "type": "array"
+          },
           "readiness": {
             "items": {
               "$ref": "#/components/schemas/ReadinessItem"
@@ -3603,8 +3858,11 @@
         "description": "Terminal failure; tentative deltas must be discarded.",
         "properties": {
           "code": {
-            "const": "turn_failed",
             "default": "turn_failed",
+            "enum": [
+              "turn_failed",
+              "conflict"
+            ],
             "title": "Code",
             "type": "string"
           },
@@ -3851,7 +4109,7 @@
     },
     "/api/v1/sessions": {
       "get": {
-        "description": "List owner sessions with bounded pagination.\n\nArgs:\n    service (Service): Request parameter or session service.\n    offset (Annotated[int, Query(ge=0)]): Request parameter or session service.\n    limit (Annotated[int, Query(ge=1, le=100)]): Request parameter or session service.\n    include_archived (bool): Request parameter or session service.\n\nReturns:\n    SessionPage: Application service result.",
+        "description": "List owner sessions with bounded pagination.\n\nArgs:\n    service (SessionService): Owner-scoped application service for this request.\n    offset (int): Number of matching sessions to skip.\n    limit (int): Maximum number of sessions to return.\n    include_archived (bool): Whether to include archived sessions.\n\nReturns:\n    SessionPage: Matching sessions and the total before pagination.",
         "operationId": "list_sessions_api_v1_sessions_get",
         "parameters": [
           {
@@ -4031,7 +4289,7 @@
     },
     "/api/v1/sessions/{session_id}": {
       "delete": {
-        "description": "Soft-delete an owned session.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    service (Service): Request parameter or session service.",
+        "description": "Soft-delete an owned session.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    service (SessionService): Owner-scoped application service for this request.",
         "operationId": "delete_session_api_v1_sessions__session_id__delete",
         "parameters": [
           {
@@ -4170,7 +4428,7 @@
         ]
       },
       "patch": {
-        "description": "Rename or archive an owned session.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    payload (SessionPatch): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Rename or archive an owned session.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    payload (SessionPatch): Changes to the session title or archived status.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Updated session metadata.",
         "operationId": "update_session_api_v1_sessions__session_id__patch",
         "parameters": [
           {
@@ -4255,7 +4513,7 @@
     },
     "/api/v1/sessions/{session_id}/comments": {
       "post": {
-        "description": "Save section feedback for the next successful turn.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    payload (CommentInput): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Save section feedback for the next successful turn.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    payload (CommentInput): Stage, section and comment text.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Session including the saved section comment.",
         "operationId": "add_comment_api_v1_sessions__session_id__comments_post",
         "parameters": [
           {
@@ -4490,7 +4748,7 @@
     },
     "/api/v1/sessions/{session_id}/export/archive": {
       "get": {
-        "description": "Download every session document as one ZIP archive.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    Response: ZIP attachment.",
+        "description": "Download every session document as one ZIP archive.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    Response: ZIP attachment.",
         "operationId": "export_archive_api_v1_sessions__session_id__export_archive_get",
         "parameters": [
           {
@@ -4566,7 +4824,7 @@
     },
     "/api/v1/sessions/{session_id}/export/backlog_json": {
       "get": {
-        "description": "Export validated backlog assignments, dependencies and delivery waves.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    BacklogExport: Application service result.",
+        "description": "Export validated backlog assignments, dependencies and delivery waves.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    BacklogExport: Validated slice assignments, dependencies and waves.",
         "operationId": "export_backlog_api_v1_sessions__session_id__export_backlog_json_get",
         "parameters": [
           {
@@ -4791,7 +5049,7 @@
     },
     "/api/v1/sessions/{session_id}/export/slice_specs": {
       "get": {
-        "description": "Export validated standalone Markdown slice specifications.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SliceSpecsExport: Application service result.",
+        "description": "Export validated standalone Markdown slice specifications.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SliceSpecsExport: Markdown specifications keyed by slice filename.",
         "operationId": "export_specs_api_v1_sessions__session_id__export_slice_specs_get",
         "parameters": [
           {
@@ -5107,7 +5365,7 @@
     },
     "/api/v1/sessions/{session_id}/research": {
       "get": {
-        "description": "Read owned benchmark history and configured availability.\n\nArgs:\n    session_id (str): Owned session.\n    service (Service): Application service.\n\nReturns:\n    dict: Availability and versioned results.",
+        "description": "Read owned benchmark history and configured availability.\n\nArgs:\n    session_id (str): Owned session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    ResearchHistory: Search availability and versioned results.",
         "operationId": "research_history_api_v1_sessions__session_id__research_get",
         "parameters": [
           {
@@ -5157,9 +5415,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Research History Api V1 Sessions  Session Id  Research Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ResearchHistory"
                 }
               }
             },
@@ -5182,7 +5438,7 @@
         ]
       },
       "post": {
-        "description": "Stream research completion while its async network calls execute.\n\nArgs:\n    session_id (str): Owned session.\n    service (Service): Application service.\n\nReturns:\n    StreamingResponse: Start and terminal SSE events.",
+        "description": "Stream research completion while its async network calls execute.\n\nArgs:\n    session_id (str): Owned session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    StreamingResponse: Start and terminal SSE events.",
         "operationId": "research_products_api_v1_sessions__session_id__research_post",
         "parameters": [
           {
@@ -5230,11 +5486,13 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchEvent"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "SSE: the event field carries type and the data field carries the JSON payload. Exactly one terminal event: research.completed or error. While the worker is silent, a `: keepalive` SSE comment is sent every 15 s."
           },
           "422": {
             "content": {
@@ -5255,7 +5513,7 @@
     },
     "/api/v1/sessions/{session_id}/research/{benchmark_id}/selection": {
       "patch": {
-        "description": "Persist explicit owner selection.\n\nArgs:\n    session_id (str): Owned session.\n    benchmark_id (str): Execution id.\n    payload (FeatureSelection): Selected candidate ids.\n    service (Service): Application service.\n\nReturns:\n    Benchmark: Updated execution.",
+        "description": "Persist explicit owner selection.\n\nArgs:\n    session_id (str): Owned session.\n    benchmark_id (str): Identifier of the latest benchmark execution.\n    payload (FeatureSelection): Selected candidate ids.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    Benchmark: Updated execution.",
         "operationId": "select_research_features_api_v1_sessions__session_id__research__benchmark_id__selection_patch",
         "parameters": [
           {
@@ -5349,7 +5607,7 @@
     },
     "/api/v1/sessions/{session_id}/review": {
       "post": {
-        "description": "Approve, reject, or request changes on the pending stage.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    payload (ReviewInput): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Approve, reject, or request changes on the pending stage.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    payload (ReviewInput): Pending stage, review action and optional note.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Session after applying the review decision.",
         "operationId": "submit_review_api_v1_sessions__session_id__review_post",
         "parameters": [
           {
@@ -5592,7 +5850,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}": {
       "patch": {
-        "description": "Replace supplied fields/item collections and revalidate without advancing.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    stage (Stage): Request parameter or session service.\n    payload (StagePatch): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Replace supplied fields/item collections and revalidate without advancing.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    stage (Stage): Workflow stage in the session.\n    payload (StagePatch): Replacement values for stage fields and item collections.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Session with the edited and revalidated stage.",
         "operationId": "edit_stage_api_v1_sessions__session_id__stages__stage__patch",
         "parameters": [
           {
@@ -5685,7 +5943,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}/documents": {
       "get": {
-        "description": "List immutable versions for one owned stage.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    stage (Stage): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    list[StepDocument]: Application service result.",
+        "description": "List immutable versions for one owned stage.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    stage (Stage): Workflow stage in the session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    list[StepDocument]: Saved document versions for the requested stage.",
         "operationId": "stage_documents_api_v1_sessions__session_id__stages__stage__documents_get",
         "parameters": [
           {
@@ -5772,7 +6030,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}/documents/diff": {
       "get": {
-        "description": "Compare two versions of the same stage document.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    stage (Stage): Request parameter or session service.\n    service (Service): Request parameter or session service.\n    from_version (Annotated[int, Query(ge=1)]): Request parameter or session service.\n    to_version (Annotated[int, Query(ge=1)]): Request parameter or session service.\n\nReturns:\n    DocumentDiff: Application service result.",
+        "description": "Compare two versions of the same stage document.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    stage (Stage): Workflow stage in the session.\n    service (SessionService): Owner-scoped application service for this request.\n    from_version (int): Source document version for the comparison.\n    to_version (int): Target document version for the comparison.\n\nReturns:\n    DocumentDiff: Unified Markdown diff between the requested versions.",
         "operationId": "document_diff_api_v1_sessions__session_id__stages__stage__documents_diff_get",
         "parameters": [
           {
@@ -5875,7 +6133,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}/fields/{field}": {
       "patch": {
-        "description": "Edit one stage field using its typed JSON value.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    stage (Stage): Request parameter or session service.\n    field (str): Request parameter or session service.\n    payload (FieldPatch): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Edit one stage field using its typed JSON value.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    stage (Stage): Workflow stage in the session.\n    field (str): Name of the stage field to update.\n    payload (FieldPatch): Replacement JSON value for the field.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Session with the edited field and recalculated coverage.",
         "operationId": "edit_field_api_v1_sessions__session_id__stages__stage__fields__field__patch",
         "parameters": [
           {
@@ -5977,7 +6235,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}/opening": {
       "post": {
-        "description": "Stream the assistant turn that starts a stage, without any user message.\n\nArgs:\n    session_id (str): Owned session.\n    stage (Stage): Current stage, not worked on yet.\n    service (Service): Application service.\n\nReturns:\n    StreamingResponse: Same events as a user turn.",
+        "description": "Stream the assistant turn that starts a stage, without any user message.\n\nArgs:\n    session_id (str): Owned session.\n    stage (Stage): Current stage to open before its first turn.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    StreamingResponse: Same events as a user turn.",
         "operationId": "open_stage_api_v1_sessions__session_id__stages__stage__opening_post",
         "parameters": [
           {
@@ -6063,7 +6321,7 @@
     },
     "/api/v1/sessions/{session_id}/stages/{stage}/reopen": {
       "post": {
-        "description": "Reopen a previously visited stage, marking downstream stages stale.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    stage (Stage): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    SessionOverview: Application service result.",
+        "description": "Reopen a previously visited stage, marking downstream stages stale.\n\nArgs:\n    session_id (str): Identifier of the owned session.\n    stage (Stage): Workflow stage in the session.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    SessionOverview: Session with the selected stage reopened.",
         "operationId": "reopen_stage_api_v1_sessions__session_id__stages__stage__reopen_post",
         "parameters": [
           {
@@ -6146,7 +6404,7 @@
     },
     "/api/v1/sessions/{session_id}/turns": {
       "post": {
-        "description": "Stream analysis status, live reply deltas, committed state, and terminal result.\n\nArgs:\n    session_id (str): Request parameter or session service.\n    payload (PostMessageRequest): Request parameter or session service.\n    service (Service): Request parameter or session service.\n\nReturns:\n    StreamingResponse: Application service result.",
+        "description": "Stream analysis status, live reply deltas, committed state, and terminal result.\n\nArgs:\n    session_id (str): Owned session.\n    payload (PostMessageRequest): Typed text and the options chosen for open questions.\n    service (SessionService): Owner-scoped application service for this request.\n\nReturns:\n    StreamingResponse: Typed turn events.",
         "operationId": "stream_turn_api_v1_sessions__session_id__turns_post",
         "parameters": [
           {

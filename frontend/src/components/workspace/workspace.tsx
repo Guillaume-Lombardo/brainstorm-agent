@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 import {
   type OpenQuestionItem,
@@ -34,11 +35,18 @@ import { StageDetails } from "./stage-details";
 import { StageStepper } from "./stage-stepper";
 import { initialWorkspaceState, workspaceReducer } from "./state";
 import { errorToFailure } from "./turn";
-import { acceptsNext, mergeQueue, queuedQuestionIds, useTurnQueue } from "./turn-queue";
-import { answerMessage, canOpen, currentQuestions, lastUserTurnId } from "./view-model";
+import {
+  acceptsNext,
+  mergeQueue,
+  queuedQuestionIds,
+  shownMessage,
+  useTurnQueue,
+  type TurnMessage,
+} from "./turn-queue";
+import { canOpen, currentQuestions, keptTurn, stillOpen } from "./view-model";
 
 /** What a turn starts from: a message, or the assistant opening a new stage. */
-type TurnInput = { message: string; stage: Stage } | { opening: Stage };
+type TurnInput = (TurnMessage & { stage: Stage }) | { opening: Stage };
 
 /** Tabs of the document column. */
 const TABS = ["document", "delivery"] as const;
@@ -145,7 +153,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /** Questions answered by the running turn; the stored state drops them when it ends. */
   const [answeringIds, setAnsweringIds] = useState<string[]>([]);
   const { queue, add, remove, take, hold } = useTurnQueue();
-  const storedTurnRef = useRef(lastUserTurnId(initialSnapshot.messages));
   const abortRef = useRef<AbortController | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const largeScreen = useLargeScreen();
@@ -156,23 +163,25 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  async function refresh(): Promise<SessionOverview | null> {
+  async function reload(): Promise<SessionSnapshot | null> {
     try {
       const snapshot = await api.getSession(sessionId);
-      storedTurnRef.current = lastUserTurnId(snapshot.messages);
       dispatch({ type: "snapshot.loaded", snapshot });
-      return snapshot.session;
+      return snapshot;
     } catch (error) {
       setActionError(error);
       return null;
     }
   }
 
+  async function refresh(): Promise<SessionOverview | null> {
+    return (await reload())?.session ?? null;
+  }
+
   /** Runs one turn; returns the stored session only after a completed turn. */
   async function runTurn(input: TurnInput): Promise<SessionOverview | null> {
     const controller = new AbortController();
     abortRef.current = controller;
-    const previousTurn = storedTurnRef.current;
     setActionError(null);
     if ("opening" in input) {
       dispatch({ type: "opening.started" });
@@ -182,20 +191,36 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         message: {
           id: `local-${crypto.randomUUID()}`,
           role: "user",
-          content: input.message,
+          content: shownMessage(input),
+          draft: input.message,
           stage: input.stage,
         },
       });
     }
+    /**
+     * The turn kept nothing: its chosen options wait in the queue for the user, those whose
+     * question is still open when the stored session is known.
+     */
+    const keepAnswers = (stored?: SessionOverview | null) => {
+      if ("answers" in input) {
+        for (const answer of stored ? stillOpen(stored, input.answers) : input.answers) {
+          add({ content: `${answer.question}\n${answer.option}`, answer });
+        }
+      }
+    };
     let terminal: "completed" | "failed" | null = null;
+    /** Id the backend stores the user message under, announced when the turn starts. */
+    let turnId: string | null = null;
     try {
       const events =
         "opening" in input
           ? api.openStage(sessionId, input.opening, controller.signal)
-          : api.sendMessage(sessionId, input.message, controller.signal);
+          : api.sendMessage(sessionId, input.message, input.answers, controller.signal);
       for await (const event of events) {
         dispatch({ type: "turn.event", event });
-        if (event.type === "turn.completed") {
+        if (event.type === "turn.started") {
+          turnId = event.turn_id;
+        } else if (event.type === "turn.completed") {
           terminal = "completed";
         } else if (event.type === "error") {
           terminal = "failed";
@@ -204,25 +229,34 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       if (terminal === null) {
         dispatch({ type: "turn.closed" });
       }
-      if (terminal !== "failed") {
-        // Questions, completed stages and message ids are only final in the stored state.
-        const stored = await refresh();
-        if (terminal === "completed") {
-          return controller.signal.aborted ? null : stored;
-        }
-        if ("message" in input && storedTurnRef.current === previousTurn) {
-          // The backend kept nothing, or could not say so: do not lose the text.
-          dispatch({ type: "draft.restored", content: input.message });
-        }
-      }
     } catch (error) {
-      if (!controller.signal.aborted) {
-        dispatch({ type: "turn.failed", error: errorToFailure(error) });
+      if (controller.signal.aborted) {
+        return null;
+      }
+      dispatch({ type: "turn.failed", error: errorToFailure(error) });
+      if (error instanceof ApiError && turnId === null) {
+        // Refused before it started: the backend kept nothing.
         if ("opening" in input) {
-          // Refused when it already started, from another tab for instance: show that state.
+          // Started from another tab for instance: show that state.
           await refresh();
         }
+        keepAnswers();
+        return null;
       }
+      terminal = "failed";
+    }
+    // Questions, completed stages and message ids are only final in the stored state.
+    const stored = await reload();
+    if (terminal === "completed") {
+      return controller.signal.aborted ? null : (stored?.session ?? null);
+    }
+    if ("message" in input && !(stored && keptTurn(stored.messages, turnId))) {
+      // The backend kept nothing, or could not say so: do not lose the text nor the clicks.
+      // A turn that failed before it was announced already gave the text back to the composer.
+      if ((terminal === null || turnId !== null) && input.message) {
+        dispatch({ type: "draft.restored", content: input.message });
+      }
+      keepAnswers(stored?.session);
     }
     return null;
   }
@@ -231,13 +265,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    * Runs a turn, then one more while it is safe to: the opening of the stage the session
    * moved to, or whatever was queued meanwhile.
    */
-  async function runTurns(input: TurnInput, questionIds: string[] = []) {
+  async function runTurns(input: TurnInput) {
     runningRef.current = true;
     setRunning(true);
     let next: TurnInput | null = input;
-    let answering = questionIds;
     while (next !== null) {
-      setAnsweringIds(answering);
+      setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
       const stored = await runTurn(turn);
@@ -246,12 +279,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         // Queued answers were about the previous stage: they wait for the user.
         hold();
         next = { opening: stored.current_stage };
-        answering = [];
       } else if (stored && acceptsNext(stored, turnStage)) {
         const taken = take({ held: false });
         if (taken.length > 0) {
-          next = { message: mergeQueue(taken), stage: turnStage };
-          answering = queuedQuestionIds(taken);
+          next = { ...mergeQueue(taken), stage: turnStage };
         }
       }
     }
@@ -262,14 +293,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     setRunning(false);
   }
 
-  function sendMessage(message: string, questionIds: string[] = []) {
+  function sendMessage(message: string) {
     setView("conversation");
     if (runningRef.current) {
-      add({ content: message, questionId: questionIds[0] });
+      add({ content: message });
       return;
     }
     setSelectedStage(null);
-    void runTurns({ message, stage: session.current_stage }, questionIds);
+    void runTurns({ message, answers: [], stage: session.current_stage });
   }
 
   function sendQueue() {
@@ -278,10 +309,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
     const taken = take();
     setSelectedStage(null);
-    void runTurns(
-      { message: mergeQueue(taken), stage: session.current_stage },
-      queuedQuestionIds(taken),
-    );
+    void runTurns({ ...mergeQueue(taken), stage: session.current_stage });
   }
 
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
@@ -320,18 +348,30 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** One option answers each question it was offered for, in a single turn. */
   function answer(answered: OpenQuestionItem[], option: string) {
+    const stage = session.current_stage;
+    const answers = answered.flatMap((question) =>
+      question.id
+        ? [
+            {
+              question_id: question.id,
+              question: question.question,
+              option,
+              stage,
+              ...(question.field ? { field: question.field } : {}),
+            },
+          ]
+        : [],
+    );
+    setView("conversation");
     if (runningRef.current) {
       // Queued one by one, so each answer can still be removed before it leaves.
-      setView("conversation");
-      for (const question of answered) {
-        add({ content: answerMessage(question, option), questionId: question.id });
+      for (const item of answers) {
+        add({ content: `${item.question}\n${item.option}`, answer: item });
       }
       return;
     }
-    sendMessage(
-      answered.map((question) => answerMessage(question, option)).join("\n\n"),
-      answered.flatMap((question) => question.id ?? []),
-    );
+    setSelectedStage(null);
+    void runTurns({ message: "", answers, stage });
   }
 
   /** Decides on the review that was shown; the backend refuses it once a newer one replaced it. */
@@ -383,11 +423,16 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         disabled={busy || archived}
         reviewBehind={reviewBehind}
         onReview={review}
-        onRead={(target) => {
-          setSelectedStage(target);
-          setTab("document");
-          setView("document");
-        }}
+        onRead={
+          // Nothing to open when the reviewed document is already the one on screen.
+          documentOnScreen && stage === pendingReview?.from_stage
+            ? undefined
+            : (target) => {
+                setSelectedStage(target);
+                setTab("document");
+                setView("document");
+              }
+        }
         onReopen={async (target) => {
           await act(() => api.reopenStage(sessionId, target), true);
         }}
@@ -485,6 +530,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             questions={
               <OpenQuestions
                 questions={questions}
+                reply={
+                  state.messages.at(-1)?.role === "assistant"
+                    ? (state.messages.at(-1)?.content ?? null)
+                    : null
+                }
                 disabled={acting || blockedReason !== null}
                 queueing={running}
                 onAnswer={answer}

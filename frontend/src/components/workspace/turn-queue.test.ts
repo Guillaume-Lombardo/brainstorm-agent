@@ -3,16 +3,46 @@ import { describe, expect, it } from "vitest";
 
 import { stage2Session } from "@/test/fixtures";
 
-import { acceptsNext, mergeQueue, queuedQuestionIds, useTurnQueue } from "./turn-queue";
+import {
+  acceptsNext,
+  mergeQueue,
+  queuedQuestionIds,
+  shownMessage,
+  useTurnQueue,
+} from "./turn-queue";
 
 describe("turn queue", () => {
   it("merges every queued message into one turn", () => {
+    const answer = { question_id: "q1", question: "Who?", option: "Families" };
     const queue = [
-      { id: "a", content: "Who?\nFamilies", questionId: "q1" },
+      { id: "a", content: "Who?\nFamilies", answer },
       { id: "b", content: "And a free note" },
+      { id: "c", content: "Last note" },
     ];
-    expect(mergeQueue(queue)).toBe("Who?\nFamilies\n\nAnd a free note");
+    expect(mergeQueue(queue)).toEqual({
+      message: "And a free note\n\nLast note",
+      answers: [answer],
+    });
     expect(queuedQuestionIds(queue)).toEqual(["q1"]);
+  });
+
+  it("shows one line per chosen option, after the typed text", () => {
+    const answers = [
+      { question_id: "q1", question: "Who?", option: "Not sure" },
+      { question_id: "q2", question: "Why?", option: "Speed" },
+      { question_id: "q3", question: "When?", option: "Not sure " },
+    ];
+    expect(shownMessage({ message: "", answers })).toBe("Not sure (2 questions)\nSpeed");
+    expect(shownMessage({ message: " A note ", answers: answers.slice(1, 2) })).toBe(
+      "A note\n\nSpeed",
+    );
+    const changed = [
+      { question_id: "q1", question: "Who?", option: "Families" },
+      { question_id: "q2", question: "Why?", option: "Speed" },
+      { question_id: "q1", question: "Who?", option: "Teams" },
+    ];
+    // Like the backend: the last answer to a question wins, in the order last chosen.
+    expect(shownMessage({ message: "", answers: changed })).toBe("Speed\nTeams");
   });
 
   it("goes on only when the turn stayed on its stage and input is accepted", () => {

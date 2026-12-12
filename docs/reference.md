@@ -507,15 +507,16 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
 ## Workflow principles
 
 - Facts, assumptions, decisions, risks, and open questions stay separated.
-- A failed coded gate check becomes a question with answer options and a recommended one, worded
+- A failed coded gate check becomes a question with two help options, "Suggest a few answers I
+  can choose from" (recommended) and "Ask me a simpler question about it", worded
   deterministically in the session language (French or English, detected from the user's
   messages; English otherwise). The gate skips a field the model already asks about (`field` on
   the question), and the workspace shows at most three questions.
 - Each turn creates a versioned Markdown document for the processed stage.
 - The current session state is persisted as structured JSON plus normalized history tables.
-- Redis is used only for non-critical session locking. A lock is a 30-second lease renewed while
-  its request runs, so a process killed mid-turn (a redeployment) blocks its session for at most
-  30 seconds; a stream that cannot get the lock says the session is still busy.
+- Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
+  its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
+  for at most 30 seconds; a stream that cannot get the lock says the session is still busy.
 
 ## Validation
 
@@ -595,9 +596,11 @@ what the user typed (then from earlier turns), never from the benchmark candidat
 along, and is stated to the provider. Content follows the user's language, while headings
 and schema keys remain English. Prompt `v1` remains available; `v2` is the default.
 
-`REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 3 (challenge off)
-or 5 (findings). SDK transport retries are disabled. The default 180 seconds covers the 30-second
-per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
+`REDIS_LOCK_TIMEOUT_SECONDS` bounds how long one request may hold its session and must exceed `OPENAI_TIMEOUT_SECONDS` times 5 (challenge off)
+or 7 (findings), plus 10 seconds to save the turn: analysis, question help and the optional
+challenge may each be repaired once, then the reply. The turn's model work is cut 10 seconds
+before that time, and the lock is renewed until the turn is saved. SDK transport retries are disabled. The
+default 240 seconds covers the 30-second per-call timeout in both modes. See [LiteLLM aliases](../examples/litellm-models.yaml).
 
 OpenAI mode requires explicit `OPENAI_BASE_URL` and `OPENAI_API_KEY` before a provider client
 can be created. There is no implicit public endpoint or placeholder credential fallback.
@@ -667,6 +670,23 @@ At most three active questions are presented per turn, ordered scope, security/c
 technical, with `why_it_matters`, optional `options` and `recommended_option`. The full unresolved
 collection stays in session JSON and continues to block gates. Resolved question ids append a
 server-timestamped question/answer entry to the document's `Clarifications` log.
+
+A chosen option is sent as a structured answer (ADR 0013). A business option resolves its
+question and becomes the clarification. The two help options never resolve a question: the
+`help_questions` graph node asks the model for 2 to 4 candidate answers (they replace the help
+options, none recommended) or for a plainer wording (options kept). That help is stored in the
+stage's `question_help` list, most recent first, with the id of the question it was given to. A
+gate question keeps the key of its check at the start of its id, so the help finds it again when
+the gate rebuilds it; help also follows a question the model words differently for the same field,
+except help on a rule question (such as a dependency cycle), which stays with that rule and what
+makes it fail: its help is dropped once the fields of the stage or of the earlier stages, or the
+conflicting statements, change. A click on a rule question still gets its help when the same turn
+changes those, prepared for the question as it is now. Help is dropped
+once its question is no longer open. The model grounds candidates in the pitch and the earlier
+stages, never in a later one, which a reopening may make wrong. Help the model leaves missing or
+unusable (fewer than two candidates, a "simpler" question that repeats the one shown) is repaired
+once, then the turn fails with a retryable error. Options saved
+by older versions ("Not decided yet…") are removed when a session loads and no longer answer.
 
 D5 defaults are proposals in assumptions (`default_field`, `to_confirm`), allowed only for stage 2
 `functional_gaps`/`edge_cases` and stage 3 `complexity_hotspots`. They render as **to confirm**;
@@ -748,10 +768,29 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 user writes in a clear language. Session PATCH accepts
 `title,archived`; DELETE soft-deletes.
 
-`POST /sessions/{id}/turns` (under `/api/v1`) accepts `{"content":"..."}` and returns
+`POST /sessions/{id}/turns` (under `/api/v1`) accepts
+`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
+(either may be empty, not both; at most 20 answers; `stage` and `field` optional; the legacy message endpoints
+accept the same body) and returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated`, `coverage.updated`,
-optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error`.
+optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
+`turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
+that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
+client whose stream broke can tell from the session whether its turn was kept.
+Answers are matched with the open (not resolved) questions of the current stage by id, then, for
+an answer that names its stage, by the wording shown when exactly one open question of the same
+`field` has it and that wording was not cut to the display limit. An answer counts only on the stage it names and with an
+option its question offers (help options always count); any other answer is dropped and never
+reaches the model. When several answers reach the same question, the last one wins. A turn with
+nothing typed and no answer left is refused with a `conflict`. A turn that only asks for help
+leaves the stage as it was: the model does not analyse nor challenge it, and it never moves the
+session to the next stage; the stage keeps its last readiness verdict, in the document as in the transition. Questions given
+help are shown first among the three shown, the help given last first. Shown questions and options are cut to 2,000 characters (the
+full contradictions stay in the document); the wordings sent back are limited to 20,000
+characters each. Text in the form
+`question` then `option` on the next line still confirms proposals for clients that send no answers.
+The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
 are unchanged. OpenAPI documents the full event union.
@@ -767,7 +806,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `items` maps facts/assumptions/decisions/risks to replacement collections.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
-- POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis.
+- POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
+  that only asks for help on questions is not analysed and leaves them pending).
 - POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.
@@ -813,6 +853,8 @@ are blocked and Bing returns off-topic pages. SearXNG reads them at startup, so 
 `searxng` container after changing them (a Dockhand redeploy does not recreate it).
 For dev, set the secret, `SEARCH_PROVIDER=searxng`, and use `docker compose --profile search`.
 
-Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns availability/history; `POST` streams
-`research.started` and `research.completed` or `error`; `PATCH /research/{benchmark_id}/selection`
+Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
+(`{"enabled": bool, "benchmarks": [...]}`); `POST` streams `research.started` and
+`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`), all described
+in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
 replaces `selected_ids`. Empty results are valid. No search result page is downloaded.

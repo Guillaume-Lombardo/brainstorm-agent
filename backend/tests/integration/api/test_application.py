@@ -5,15 +5,24 @@ import json
 import zipfile
 from collections.abc import Iterator  # noqa: TC003
 from pathlib import Path  # noqa: TC003
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response  # noqa: TC002
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
-from brainstorm_agent.core.gate_questions import MISSING_WHY, PROPOSED_REASON
+from brainstorm_agent.core.gate_questions import (
+    DEFAULT_OPTIONS,
+    MISSING_WHY,
+    PROPOSED_REASON,
+    SIMPLER_OPTION,
+    SUGGEST_OPTION,
+)
+from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.session_service import SessionService
@@ -431,3 +440,169 @@ def test_new_session_welcomes_in_the_interface_language(tmp_path: Path) -> None:
     assert MISSING_WHY[Language.FR] in {item["why_it_matters"] for item in questions}
     english = client.post("/api/v1/sessions").json()["message"]
     assert english.startswith("Describe your project")
+
+
+def _open_questions(client: TestClient, sid: str) -> list[dict[str, object]]:
+    session = client.get(f"/api/v1/sessions/{sid}").json()
+    return session["stage_states"][session["current_stage"]]["open_questions"]
+
+
+def _answer(question: dict[str, object], option: str) -> dict[str, object]:
+    return {"question_id": question["id"], "question": question["question"], "option": option}
+
+
+def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    first, second, *_ = _open_questions(client, sid)
+    assert first["options"] == list(DEFAULT_OPTIONS[Language.FR])
+
+    suggest = SUGGEST_OPTION[Language.FR]
+    response = client.post(
+        base + "/messages",
+        json={"answers": [_answer(first, suggest), _answer(second, suggest)]},
+    )
+    assert response.status_code == 200
+    # The conversation shows the click once, not each question again.
+    shown = client.get(base + "/messages").json()["items"][-2]
+    assert shown["content"] == f"{suggest} (2 questions)"
+    helped = {item["question"]: item for item in _open_questions(client, sid)}
+    assert helped[first["question"]]["options"] == [
+        "Réponse proposée 1",
+        "Réponse proposée 2",
+        "Réponse proposée 3",
+        SIMPLER_OPTION[Language.FR],
+    ]
+    assert helped[first["question"]]["recommended_option"] is None
+    session = client.get(base).json()
+    assert len(session["stage_states"]["stage_0_pitch"]["question_help"]) == 2
+
+    candidate = helped[first["question"]]
+    client.post(base + "/messages", json={"answers": [_answer(candidate, "Réponse proposée 2")]})
+    stage = client.get(base).json()["stage_states"]["stage_0_pitch"]
+    # The fake model fills no field: the gate asks again, the answer is still on record.
+    assert [(item["question"], item["answer"]) for item in stage["clarifications"]] == [
+        (first["question"], "Réponse proposée 2"),
+    ]
+
+
+def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    first, *_ = _open_questions(client, sid)
+    changed = [_answer(first, SUGGEST_OPTION[Language.FR]), _answer(first, SIMPLER_OPTION[Language.FR])]
+    assert client.post(base + "/messages", json={"answers": changed}).status_code == 200
+    shown = client.get(base + "/messages").json()["items"][-2]
+    assert shown["content"] == SIMPLER_OPTION[Language.FR]
+
+
+def _events(response: Response) -> list[dict[str, Any]]:
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def test_a_streamed_turn_stores_the_user_message_under_the_announced_turn_id(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    events = _events(client.post(base + "/turns", json={"content": "pitch: SaaS B2B"}))
+    assert events[-1]["type"] == "turn.completed"
+    stored = client.get(base + "/messages").json()["items"]
+    # The client recognises its own turn after a cut stream, even if another tab posted.
+    assert stored[-2]["id"] == events[0]["turn_id"]
+
+
+def test_a_streamed_turn_on_closed_questions_says_to_read_them_again(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    gone = {"question_id": "gone", "question": "Gone?", "option": SUGGEST_OPTION[Language.EN]}
+    events = _events(client.post(f"/api/v1/sessions/{sid}/turns", json={"answers": [gone]}))
+    assert events[-1] == {
+        "type": "error",
+        "code": "conflict",
+        "message": "These questions are no longer open. Read the latest questions before answering.",
+    }
+
+
+def test_a_turn_that_only_asks_for_help_leaves_the_comments_for_the_next_analysis(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Check adoption"})
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
+    assert not client.get(base).json()["comments"][0]["consumed"]
+    client.post(base + "/messages", json={"content": "Les équipes de vente"})
+    assert client.get(base).json()["comments"][0]["consumed"]
+
+
+def test_a_turn_needs_text_or_a_question_still_open(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/turns", json={"content": " "}).status_code == 422
+    gone = {"question_id": "gone", "question": "Gone?", "option": SUGGEST_OPTION[Language.EN]}
+    assert client.post(base + "/messages", json={"answers": [gone]}).status_code == 409
+    assert client.get(base + "/messages").json()["items"][-1]["role"] == "assistant"
+
+
+def test_the_review_notice_speaks_the_session_language(tmp_path: Path) -> None:
+    client = TestClient(
+        create_app(
+            Settings(
+                database_url=f"sqlite+pysqlite:///{tmp_path / 'review.db'}",
+                llm_mode=LLMMode.FAKE,
+                redis_url="redis://localhost:6399/0",
+                require_human_validation_for_transitions=True,
+            ),
+        ),
+    )
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    output = client.post(
+        f"/api/v1/sessions/{sid}/messages",
+        json={
+            "content": "pitch: Un outil pour aider les équipes à cadrer leurs projets.\n"
+            "clear: Un parcours par étapes\nambiguities: Le public visé\n"
+            "missing: L'objectif d'adoption",
+        },
+    ).json()
+    assert output["requires_human_review"]
+    assert output["assistant_message"].endswith(HUMAN_VALIDATION[Language.FR])
+
+
+def test_a_direct_edit_keeps_the_help_given_to_questions_still_open(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    question = next(item for item in _open_questions(client, sid) if item["field"] != "ambiguities")
+    client.post(base + "/messages", json={"answers": [_answer(question, SUGGEST_OPTION[Language.FR])]})
+
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"ambiguities": ["Le public"]}})
+
+    assert edited.status_code == 200
+    stage = edited.json()["stage_states"][STAGE]
+    helped = next(item for item in stage["open_questions"] if item["question"] == question["question"])
+    assert helped["options"][0] == "Réponse proposée 1"
+    assert len(stage["question_help"]) == 1
+
+
+def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": PITCH})
+    client.post(base + "/messages", json={"content": "problem: Teams need framing."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": PITCH})
+    session = client.get(base).json()
+    assert session["current_stage"] == "stage_1_problem_framing"
+    assert session["stage_states"]["stage_1_problem_framing"]["stale"]
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.EN])]})
+    # Help analyses nothing: the stage still rests on the pitch it was framed from.
+    assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]

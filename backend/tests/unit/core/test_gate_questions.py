@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import pytest
 
+from brainstorm_agent.core.answers import apply_help, helped_question
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     FIELD_QUESTIONS,
     RULE_QUESTIONS,
     field_question,
+    gate_check,
+    gate_id,
     gate_questions,
+    gate_rule,
 )
-from brainstorm_agent.core.models import OpenQuestionItem
+from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS
 from brainstorm_agent.core.validation import validate_stage
@@ -94,3 +98,94 @@ def test_rule_question_is_skipped_when_its_field_is_already_missing() -> None:
         model_questions=[],
     )
     assert [q.field for q in questions].count("pitch_summary") == 1
+
+
+def test_help_on_a_contradiction_does_not_follow_a_new_one() -> None:
+    def questions(contradiction: str) -> list[OpenQuestionItem]:
+        contradictions = [contradiction]
+        validation = validate_stage(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            extracted_fields={"problem_statement": "Les tournées sont planifiées à la main."},
+            open_questions=[],
+            partial_fields={},
+            contradictions=contradictions,
+        )
+        return gate_questions(
+            validation,
+            language=Language.FR,
+            partial_fields={},
+            contradictions=contradictions,
+            model_questions=[],
+        )
+
+    def conflict(items: list[OpenQuestionItem]) -> OpenQuestionItem:
+        return next(q for q in items if q.field is None and "contredisent" in q.question)
+
+    access = questions("Accès gratuit ou payant")
+    price = questions("Prix à 10 € ou à 20 €")
+    help_given = QuestionHelp(
+        asked=conflict(access).question,
+        question="Lequel est vrai ?",
+        options=["Gratuit", "Payant"],
+        question_id=conflict(access).id,
+    )
+    # The same contradiction raised again is the same question.
+    assert gate_check(conflict(access).id) == gate_check(conflict(questions("Accès gratuit ou payant")).id)
+    assert helped_question(help_given, price) is None
+    assert apply_help(price, [help_given]) == []
+    assert "Prix" in conflict(price).question
+    # A field question is the same question whatever the turn: its key does not change.
+    field_keys = {gate_check(q.id) for q in access if q.field == "users_actors"}
+    assert len(field_keys) == 1
+    assert field_keys == {gate_check(q.id) for q in price if q.field == "users_actors"}
+
+
+def test_help_on_a_rule_does_not_follow_it_once_what_fails_it_changes() -> None:
+    def rule_key(
+        objective: str,
+        contradictions: list[str] | None = None,
+        previous: dict[str, object] | None = None,
+    ) -> str | None:
+        fields = {
+            "problem_statement": "Les tournées sont planifiées à la main.",
+            "measurable_objectives": [objective],
+        }
+        validation = validate_stage(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            extracted_fields=fields,
+            open_questions=[],
+            partial_fields={},
+            contradictions=contradictions or [],
+        )
+        questions = gate_questions(
+            validation,
+            language=Language.FR,
+            partial_fields={},
+            contradictions=contradictions or [],
+            model_questions=[],
+            checked_on={"fields": fields, "previous_fields": previous or {}},
+        )
+        rule = "contradictions" if contradictions else "measurable_objectives"
+        wording = RULE_QUESTIONS[rule].question[Language.FR].split("{")[0]
+        return gate_check(next(q.id for q in questions if q.question.startswith(wording)))
+
+    tours = "Réduire le temps de préparation des tournées"
+    assert rule_key(tours) == rule_key(tours)
+    assert rule_key(tours) != rule_key("Améliorer le renouvellement des abonnements")
+    # Statements differing only past the wording's cut still make another question.
+    long = "x" * 2500
+    assert rule_key(tours, [long + "a"]) != rule_key(tours, [long + "b"])
+    # Some rules read earlier stages, such as the slices against the domain model.
+    pitch: dict[str, object] = {"stage_0_pitch": {"pitch_summary": "Tours"}}
+    assert rule_key(tours, previous=pitch) != rule_key(tours, previous={"stage_0_pitch": {}})
+
+
+def test_every_check_has_its_own_rule_key() -> None:
+    checks = {f"field:{name}" for name in FIELD_QUESTIONS} | RULE_QUESTIONS.keys() | {"proposal"}
+    assert len({gate_rule(gate_id(check, "data")) for check in checks}) == len(checks)
+    assert gate_rule(gate_id("contradictions", "a")) == gate_rule(gate_id("contradictions", "b"))
+    assert gate_check(gate_id("contradictions", "a")) != gate_check(gate_id("contradictions", "b"))
+    # Close failures of one rule never share a key: 16 bits of data did.
+    keys = {gate_check(gate_id("contradictions", f"{n} or {n + 1} hours")) for n in range(2000)}
+    assert len(keys) == 2000
+    assert all(len(gate_id(check, "data")) == 36 for check in checks)

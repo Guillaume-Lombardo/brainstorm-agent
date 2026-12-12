@@ -36,6 +36,31 @@ class CoverageStatus(StrEnum):
     MISSING = "missing"
 
 
+# Answer options offered before lot 18 and still stored in older sessions: never offered again.
+RETIRED_OPTIONS = frozenset({
+    "Not decided yet: note it as an assumption to confirm",
+    "Pas encore décidé : note-le comme hypothèse à confirmer",
+})
+
+
+# Longest question or option shown: a click sends it back, within what a turn accepts.
+QUESTION_TEXT_LIMIT = 2000
+
+
+def clipped(text: str, limit: int = QUESTION_TEXT_LIMIT) -> str:
+    """Shorten a text to a limit, marking the cut.
+
+    Args:
+        text (str): Text to bound.
+        limit (int): Maximum length.
+
+    Returns:
+        str: The text, or its start followed by an ellipsis.
+    """
+    # Always exactly the limit when cut: a text that long may have lost its end.
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 class QuestionPriority(StrEnum):
     """Ordered elicitation topics."""
 
@@ -117,6 +142,48 @@ class OpenQuestionItem(BaseModel):
     field: str | None = None
     blocking: bool = True
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
+
+    @model_validator(mode="after")
+    def drop_retired_options(self) -> OpenQuestionItem:
+        """Remove options no longer offered, and bound the texts a click sends back.
+
+        Returns:
+            OpenQuestionItem: Question without the retired options, with bounded texts.
+        """
+        self.question = clipped(self.question)
+        self.options = [clipped(option) for option in self.options if option.strip() not in RETIRED_OPTIONS]
+        if self.recommended_option:
+            self.recommended_option = clipped(self.recommended_option)
+        if self.recommended_option and self.recommended_option.strip() in RETIRED_OPTIONS:
+            self.recommended_option = None
+        return self
+
+
+class QuestionHelp(BaseModel):
+    """Wording and options the server gave an open question at the user's request."""
+
+    # Wording before any rewrite: gate questions are built again on every turn under it.
+    asked: str
+    question: str
+    options: list[str]
+    recommended_option: str | None = None
+    # Stage field of the question, which follows it when the model words it differently.
+    field: str | None = None
+    # Question the help was last given to: it carries the gate check that raised it.
+    question_id: str | None = None
+
+    @model_validator(mode="after")
+    def bound_texts(self) -> QuestionHelp:
+        """Bound what the question shows, as for any open question.
+
+        Returns:
+            QuestionHelp: Help with bounded texts.
+        """
+        self.question = clipped(self.question)
+        self.options = [clipped(option) for option in self.options]
+        if self.recommended_option:
+            self.recommended_option = clipped(self.recommended_option)
+        return self
 
 
 class RiskItem(BaseModel):
@@ -225,6 +292,8 @@ class StageState(BaseModel):
     decisions: list[DecisionItem] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
     open_questions: list[OpenQuestionItem] = Field(default_factory=list)
+    # Candidate answers and simpler wordings given to its open questions.
+    question_help: list[QuestionHelp] = Field(default_factory=list)
     risks: list[RiskItem] = Field(default_factory=list)
     latest_markdown: str = ""
     stage_is_clear_enough: bool = False

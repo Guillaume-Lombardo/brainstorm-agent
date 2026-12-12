@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -88,6 +89,22 @@ class SessionRepository:
         """
         return self.db_session.get(SessionRecord, session_id)
 
+    def list_for_owner(self, owner_id: str) -> list[SessionRecord]:
+        """Load the owner's rows in pagination order.
+
+        Args:
+            owner_id (str): Owning user identifier.
+
+        Returns:
+            list[SessionRecord]: Sessions ordered by newest creation first, then by id.
+        """
+        query = (
+            select(SessionRecord)
+            .where(SessionRecord.owner_id == owner_id)
+            .order_by(SessionRecord.created_at.desc(), SessionRecord.id)
+        )
+        return list(self.db_session.scalars(query))
+
     def require(self, session_id: str) -> SessionRecord:
         """Require that a session exists.
 
@@ -137,17 +154,22 @@ class SessionRepository:
         """
         return BrainstormSessionState.model_validate(record.state_payload)
 
-    def overview(self, record: SessionRecord, open_questions: list[OpenQuestionItem]) -> SessionOverview:
+    @staticmethod
+    def overview(
+        record: SessionRecord,
+        state: BrainstormSessionState,
+        open_questions: list[OpenQuestionItem],
+    ) -> SessionOverview:
         """Build a session overview model.
 
         Args:
-            record: Session ORM row.
-            open_questions: Active open questions.
+            record (SessionRecord): Session ORM row.
+            state (BrainstormSessionState): Parsed state of that row.
+            open_questions (list[OpenQuestionItem]): Active open questions.
 
         Returns:
             SessionOverview: Session snapshot.
         """
-        state = self.to_state(record)
         completed_stages = [
             Stage(stage_name)
             for stage_name, stage_state in state.stage_states.items()
@@ -485,30 +507,44 @@ class OpenQuestionRepository:
         """List currently open questions for a session.
 
         Args:
-            session_id: Session identifier.
+            session_id (str): Session identifier.
 
         Returns:
             list[OpenQuestionItem]: Open questions sorted by update time.
         """
+        return self.list_open_for_sessions([session_id]).get(session_id, [])
+
+    def list_open_for_sessions(self, session_ids: list[str]) -> dict[str, list[OpenQuestionItem]]:
+        """Load currently open questions for a page of sessions.
+
+        Args:
+            session_ids (list[str]): Session identifiers in the requested page.
+
+        Returns:
+            dict[str, list[OpenQuestionItem]]: Questions by session, ordered by update time.
+        """
+        if not session_ids:
+            return {}
         query = (
             select(OpenQuestionRecord)
             .where(
-                OpenQuestionRecord.session_id == session_id,
+                OpenQuestionRecord.session_id.in_(session_ids),
                 OpenQuestionRecord.status == OpenQuestionStatus.OPEN.value,
             )
             .order_by(OpenQuestionRecord.updated_at.asc())
         )
-        rows = self.db_session.execute(query).scalars().all()
-        return [
-            OpenQuestionItem(
-                id=row.id,
-                question=row.question,
-                why_it_matters=row.why_it_matters,
-                blocking=row.blocking,
-                status=OpenQuestionStatus(row.status),
+        questions: dict[str, list[OpenQuestionItem]] = defaultdict(list)
+        for row in self.db_session.scalars(query):
+            questions[row.session_id].append(
+                OpenQuestionItem(
+                    id=row.id,
+                    question=row.question,
+                    why_it_matters=row.why_it_matters,
+                    blocking=row.blocking,
+                    status=OpenQuestionStatus(row.status),
+                ),
             )
-            for row in rows
-        ]
+        return questions
 
 
 class HumanReviewRepository:

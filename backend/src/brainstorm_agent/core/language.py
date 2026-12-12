@@ -159,8 +159,9 @@ def session_language(user_message: str, transcript: Iterable[dict[str, str]]) ->
         Language: Session language for deterministic wording.
     """
     turns = list(transcript)[::-1]
+    # A user turn keeps the text typed apart from the answers chosen, which may be in any language.
     earlier = [
-        turn.get("content", "")
+        turn.get("typed", turn.get("content", "")) if role == "user" else turn.get("content", "")
         for role in ("user", "assistant")
         for turn in turns
         if turn.get("role") == role
@@ -178,4 +179,14 @@ WELCOME = {
         "Présentez votre projet en quelques phrases : ce que c'est, pour qui et pourquoi maintenant. "
         "Des notes en vrac conviennent."
     ),
+}
+# Added to the reply when the stage is ready and only a person can open the next one.
+HUMAN_VALIDATION = {
+    Language.EN: "Human validation is required before advancing to the next stage.",
+    Language.FR: "Une validation humaine est nécessaire avant de passer à l'étape suivante.",
+}
+# Reason shown next to a decision the owner kept from the product benchmark.
+BENCHMARK_RATIONALE = {
+    Language.EN: "kept from the product benchmark",
+    Language.FR: "retenu du benchmark produits",
 }

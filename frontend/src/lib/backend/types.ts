@@ -19,6 +19,7 @@ export type CreateSessionResponse = Schemas["CreateSessionResponse"];
 export type StageState = Schemas["StageState"];
 export type ReadinessItem = Schemas["ReadinessItem"];
 export type OpenQuestionItem = Schemas["OpenQuestionItem"];
+export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type PendingHumanReview = Schemas["PendingHumanReview"];
 export type SectionComment = Schemas["SectionComment"];
 export type StepDocument = Schemas["StepDocument"];
@@ -36,6 +37,10 @@ export type BacklogExport = Schemas["BacklogExport"];
 export type SliceSpecsExport = Schemas["SliceSpecsExport"];
 export type ExportMarkdownResponse = Schemas["ExportMarkdownResponse"];
 export type ExportJsonResponse = Schemas["ExportJsonResponse"];
+export type Benchmark = Schemas["Benchmark"];
+export type ResearchHistory = Schemas["ResearchHistory"];
+export type ResearchEvent = Schemas["ResearchEvent"];
+export type FeatureSelection = Schemas["FeatureSelection"];
 export type TurnEvent = Schemas["TurnEvent"];
 type TurnEventType = TurnEvent["type"];
 
@@ -85,6 +90,12 @@ export const TURN_EVENT_TYPES = [
   "turn.completed",
   "error",
 ] as const satisfies readonly TurnEventType[];
+
+export const RESEARCH_EVENT_TYPES = [
+  "research.started",
+  "research.completed",
+  "error",
+] as const satisfies readonly ResearchEvent["type"][];
 
 /** Error codes of the Next.js proxy, shared with the browser client. */
 export type ErrorCode =

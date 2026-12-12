@@ -15,6 +15,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from brainstorm_agent.async_runner import run_async
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -26,6 +27,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.services.llm_client import (
     SERVER_OWNED_FIELDS,
+    HelpItem,
     OpenAICompatibleBrainstormLLM,
     build_llm,
 )
@@ -320,3 +322,74 @@ def test_analysis_provider_schema_has_no_open_objects():
                 check(child)
 
     check(schema)
+
+
+def _help(
+    llm: OpenAICompatibleBrainstormLLM,
+    previous_stages: dict[str, object] | None = None,
+) -> list[HelpItem]:
+    request = ChosenAnswer(
+        question_id="q-1",
+        question="Who uses it?",
+        asked="Who uses it?",
+        option="Suggest a few answers",
+        kind=AnswerKind.SUGGEST,
+    )
+    return run_async(
+        llm.help_questions(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            requests=[request],
+            analysis=AssistantAnalysis(summary="", assistant_message=""),
+            language=Language.EN,
+            previous_stages=previous_stages,
+        ),
+    )
+
+
+def test_help_with_too_few_candidates_is_repaired():
+    one = json.dumps({"items": [{"question_id": "q-1", "question": "", "options": ["Sales", " Sales "]}]})
+    two = json.dumps({"items": [{"question_id": "q-1", "question": "", "options": ["Sales", "Support"]}]})
+    llm = make_llm([one, two])
+    [item] = _help(llm)
+    assert item.options == ["Sales", "Support"]
+    create = cast("AsyncMock", llm.client.chat.completions.create)
+    assert create.await_count == 2
+    assert "missing or unusable" in create.call_args.kwargs["messages"][-1]["content"]
+
+
+def test_a_simpler_question_that_repeats_the_question_is_repaired():
+    request = ChosenAnswer(
+        question_id="q-1",
+        question="Who uses it?",
+        asked="Who uses it?",
+        option="Ask me a simpler question about it",
+        kind=AnswerKind.SIMPLER,
+    )
+    same = json.dumps({"items": [{"question_id": "q-1", "question": " Who uses  it? ", "options": []}]})
+    new = json.dumps({"items": [{"question_id": "q-1", "question": "Who is it for?", "options": []}]})
+    llm = make_llm([same, new])
+    [item] = run_async(
+        llm.help_questions(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            requests=[request],
+            analysis=AssistantAnalysis(summary="", assistant_message=""),
+            language=Language.EN,
+        ),
+    )
+    assert item.question == "Who is it for?"
+    assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 2
+
+
+def test_help_still_missing_after_the_repair_fails_the_turn():
+    empty = json.dumps({"items": []})
+    llm = make_llm([empty, empty])
+    with pytest.raises(LLMResponseError):
+        _help(llm)
+
+
+def test_help_is_grounded_in_the_pitch():
+    two = json.dumps({"items": [{"question_id": "q-1", "question": "", "options": ["Sales", "Support"]}]})
+    llm = make_llm([two])
+    _help(llm, {"stage_0_pitch": {"summary": "A CRM for field sales teams", "fields": {}}})
+    prompt = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"][-1]["content"]
+    assert "A CRM for field sales teams" in prompt

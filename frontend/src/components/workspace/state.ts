@@ -59,14 +59,21 @@ function restoredDraft(content: string | undefined, draft: string): string {
   return [content, draft].filter(Boolean).join("\n\n");
 }
 
+/**
+ * Ends a failed turn. Its message goes back to the composer at once only when the backend never
+ * announced the turn; otherwise it may be stored, and the caller restores it after a reload.
+ */
 function failTurn(state: WorkspaceState, error: TurnFailure): WorkspaceState {
   const local = state.messages.filter((message) => message.local);
+  const announced = Boolean(state.streaming?.turnId);
   return {
     ...state,
     messages: state.messages.filter((message) => !message.local),
     streaming: null,
     turnError: error,
-    draft: restoredDraft(local.at(-1)?.content, state.draft),
+    draft: announced
+      ? state.draft
+      : restoredDraft(local.at(-1)?.draft ?? local.at(-1)?.content, state.draft),
   };
 }
 
@@ -117,7 +124,11 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         streaming: null,
       };
     case "error":
-      return failTurn(state, { code: "llm_error", message: event.message });
+      return failTurn(state, {
+        // A conflict needs the user to read the current questions; anything else can be retried.
+        code: event.code === "conflict" ? "conflict" : "llm_error",
+        message: event.message,
+      });
   }
 }
 

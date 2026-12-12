@@ -32,4 +32,5 @@ are derived from the Pydantic contracts, never duplicated in prompt assets. Prev
 context is summarized; current state and recent transcript are bounded separately. The rendering
 asset is a template consumed by the deterministic Markdown renderer. v1 remains unchanged, apart
 from `stages/opening.md`, which both versions need: it drives the turn where the assistant starts a
-stage.
+stage. `evaluation/question-help.md` is shared the same way: it suggests answers to an open question
+or rewrites it in simpler words, at the user's request.

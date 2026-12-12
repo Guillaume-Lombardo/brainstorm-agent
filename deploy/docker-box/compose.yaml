@@ -41,8 +41,9 @@ x-backend-env: &backend-env
   # A detailed analysis can take several minutes, Opus 5.5 above all. Turn streams send a keepalive
   # every 15 s meanwhile, so the frontend proxy and the reverse proxies keep them open.
   OPENAI_TIMEOUT_SECONDS: ${BRAINSTORM_LLM_TIMEOUT_SECONDS:-300}
-  # Must exceed five LLM timeouts (1500 s with the 300 s default), or the backend refuses to start.
-  REDIS_LOCK_TIMEOUT_SECONDS: ${BRAINSTORM_REDIS_LOCK_TIMEOUT_SECONDS:-1800}
+  # Must exceed seven LLM timeouts with the findings challenge, five without, plus 10 s to save the
+  # turn (2110 s with the 300 s default), or the backend refuses to start.
+  REDIS_LOCK_TIMEOUT_SECONDS: ${BRAINSTORM_REDIS_LOCK_TIMEOUT_SECONDS:-2400}
 
 services:
   searxng:

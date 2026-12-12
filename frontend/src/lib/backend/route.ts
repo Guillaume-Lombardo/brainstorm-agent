@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { BackendError } from "./errors";
 import type { Caller, HttpBackend } from "./http";
 import { getBackend } from "./index";
-import { isStage, type Stage } from "./types";
+import { isStage, type QuestionAnswer, type Stage } from "./types";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -122,6 +122,41 @@ export function optionalString(body: Record<string, unknown>, key: string): stri
     throw new BackendError("validation_error", `"${key}" must be a string.`);
   }
   return value;
+}
+
+/** Read the options chosen for open questions; the backend checks their bounds. */
+export function optionalAnswers(body: Record<string, unknown>, key: string): QuestionAnswer[] {
+  const value = body[key];
+  if (value === undefined || value === null) {
+    return [];
+  }
+  const fields = ["question_id", "question", "option"] as const;
+  const valid = (item: unknown): item is Record<string, string | null | undefined> => {
+    if (typeof item !== "object" || item === null) {
+      return false;
+    }
+    const answer = item as Record<string, unknown>;
+    const stage = answer.stage;
+    const field = answer.field;
+    return (
+      fields.every((key) => typeof answer[key] === "string") &&
+      (stage === undefined || stage === null || (typeof stage === "string" && isStage(stage))) &&
+      (field === undefined || field === null || typeof field === "string")
+    );
+  };
+  if (!Array.isArray(value) || !value.every(valid)) {
+    throw new BackendError(
+      "validation_error",
+      `"${key}" must list answers with a question_id, a question, an option and a known stage.`,
+    );
+  }
+  return value.map((item) => ({
+    question_id: String(item.question_id),
+    question: String(item.question),
+    option: String(item.option),
+    ...(item.stage ? { stage: requireStage(item.stage) } : {}),
+    ...(item.field ? { field: String(item.field) } : {}),
+  }));
 }
 
 export function requireStage(value: string): Stage {

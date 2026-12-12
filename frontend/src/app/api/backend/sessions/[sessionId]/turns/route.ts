@@ -1,4 +1,10 @@
-import { readJsonObject, requireString, sseResponse, withCaller } from "@/lib/backend/route";
+import {
+  optionalAnswers,
+  readJsonObject,
+  requireString,
+  sseResponse,
+  withCaller,
+} from "@/lib/backend/route";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +20,7 @@ export async function POST(
       caller,
       sessionId,
       requireString(body, "message"),
+      optionalAnswers(body, "answers"),
       request.signal,
     );
     return sseResponse(stream);

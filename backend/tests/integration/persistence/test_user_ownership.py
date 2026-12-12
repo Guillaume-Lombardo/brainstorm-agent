@@ -46,11 +46,11 @@ def test_shared_service_requires_owner_on_every_operation(tmp_path: Path, mocker
             other.list_messages,
             other.get_current_document,
             other.list_documents,
-            other.export_markdown,
-            other.export_json,
+            other.exports.export_markdown,
+            other.exports.export_json,
             other.list_human_reviews,
-            other.list_benchmarks,
-            other.prepare_research,
+            other.research.list_benchmarks,
+            other.research.prepare_research,
         ]:
             with pytest.raises(NotFoundError):
                 operation(session_id)

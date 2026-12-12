@@ -409,3 +409,23 @@ ADR impact: ADR 0011 updated.
       document.
 - [x] Session creation takes the interface language for its welcome message; the research error
       is English like the rest of the API.
+
+### Lot 18: Structured answers, localized server text, smaller session service
+
+Validated scope: steps 1 to 3 of the third project-state review.
+ADR impact: ADR 0013 added (structured answers and question help); ADR 0011 and ADR 0012 updated.
+
+- [x] A clicked option travels as a structured answer (`answers: [{question_id, question, option}]`),
+      not as text the server cuts up again: a business option is recorded as the clarification as
+      is; "Suggest a few answers" asks a bounded model task for 2 to 4 candidate answers that become
+      the question's options; "Ask me a simpler question" rewrites the question. Neither help request
+      resolves the question nor is recorded as an answer. The "Not decided yet" option is dropped: a
+      default never satisfies a gate (D5), so it never moved a stage forward. The chat shows one
+      line per chosen option, and the questions panel no longer repeats the questions the reply lists.
+- [x] Server sentences shown to the user follow the session language: the human validation notice
+      and the rationale of decisions kept from the benchmark, now marked by their id instead of an
+      English sentence. The phone "Read the document" button hides once the document is shown, and
+      the research panel uses English punctuation in English.
+- [x] `SessionService` hands research and exports to their own services; the sessions list reads
+      its rows without one query per session; the research API is typed end to end (history
+      response, SSE events in OpenAPI, the research panel on the typed client and SSE parser).

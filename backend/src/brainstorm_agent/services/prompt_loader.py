@@ -115,6 +115,14 @@ class PromptLoader:
         """
         return self._read("evaluation/contradiction-challenge.md")
 
+    def question_help_prompt(self) -> str:
+        """Return the prompt that suggests answers or rewrites a question.
+
+        Returns:
+            str: Question help prompt text.
+        """
+        return self._read("evaluation/question-help.md")
+
     def markdown_prompt(self) -> str:
         """Return the Markdown rendering prompt.
 

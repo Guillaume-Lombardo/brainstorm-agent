@@ -3,25 +3,29 @@
 from __future__ import annotations
 
 import asyncio
-import difflib
-import io
-import zipfile
 from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import select
 
 from brainstorm_agent.async_runner import run_async
+from brainstorm_agent.core.answers import (
+    ChosenAnswer,
+    QuestionAnswer,
+    answers_context,
+    answers_text,
+    apply_help,
+    asks_only_help,
+    match_answers,
+)
 from brainstorm_agent.core.application import (
     TURN_LOCKED_MESSAGE,
     AnalysisStatus,
-    BacklogExport,
     CommentInput,
     CoverageUpdated,
-    DocumentDiff,
     DocumentUpdated,
     MessageDelta,
     ReviewAction,
@@ -29,7 +33,6 @@ from brainstorm_agent.core.application import (
     ReviewRequired,
     SessionPage,
     SessionPatch,
-    SliceSpecsExport,
     StageChanged,
     StagePatch,
     TurnCompleted,
@@ -38,25 +41,26 @@ from brainstorm_agent.core.application import (
     TurnStarted,
 )
 from brainstorm_agent.core.enums import HumanReviewDecision, Language, MessageRole, Modality, Stage
-from brainstorm_agent.core.gate_questions import proposed_fields
-from brainstorm_agent.core.language import LANGUAGE_MEMORY_MESSAGES, WELCOME
+from brainstorm_agent.core.language import (
+    HUMAN_VALIDATION,
+    LANGUAGE_MEMORY_MESSAGES,
+    WELCOME,
+    session_language,
+)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
     ConversationTurn,
-    DecisionItem,
     HumanReviewRecord,
+    OpenQuestionItem,
     PendingHumanReview,
     SectionComment,
     SessionOverview,
     StageState,
     StageValidationResult,
     StepDocument,
-    utc_now,
 )
-from brainstorm_agent.core.research import Benchmark, FeatureSelection, escape_markdown, render_benchmark
-from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -66,7 +70,7 @@ from brainstorm_agent.exceptions import (
 from brainstorm_agent.graph.builder import build_turn_graph
 from brainstorm_agent.graph.nodes import apply_stage_rules
 from brainstorm_agent.logging import get_logger
-from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, BenchmarkRecord, SessionRecord
+from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
     DocumentRepository,
     HumanReviewRepository,
@@ -75,14 +79,14 @@ from brainstorm_agent.persistence.repositories import (
     SessionRepository,
     TransitionRepository,
 )
-from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs
+from brainstorm_agent.services.export_service import ExportService
 from brainstorm_agent.services.llm_client import BrainstormLLM, OpenAICompatibleBrainstormLLM, build_llm
 from brainstorm_agent.services.locks import NoopSessionLockManager, SessionLockManager
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
-from brainstorm_agent.services.research import execute_research, framing_context
-from brainstorm_agent.services.search import SearchProviderName
+from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.users import UserService
+from brainstorm_agent.settings.app import TURN_SAVE_SECONDS
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -90,6 +94,105 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from brainstorm_agent.settings import Settings
+
+
+@dataclass(frozen=True)
+class TurnText:
+    """What a turn shows in the conversation and what the model reads."""
+
+    answers: list[ChosenAnswer]
+    # What the user typed.
+    typed: str
+    # The typed text, then one line per chosen option.
+    shown: str
+    # The typed text and each chosen answer with its question; None when the assistant opens.
+    model_input: str | None
+
+    @classmethod
+    def read(
+        cls,
+        state: BrainstormSessionState,
+        content: str | None,
+        answers: list[QuestionAnswer],
+    ) -> TurnText:
+        """Match the chosen options with the open questions of the current stage.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+            content (str | None): Typed text, or None when the assistant opens the stage.
+            answers (list[QuestionAnswer]): Options chosen for open questions.
+
+        Returns:
+            TurnText: Texts of the turn.
+
+        Raises:
+            ConflictError: The turn only answers questions that are no longer open.
+        """
+        stage_state = state.stage_states.get(state.current_stage.value)
+        chosen = match_answers(
+            answers,
+            stage_state.open_questions if stage_state else [],
+            stage_state.question_help if stage_state else [],
+            state.current_stage,
+        )
+        typed = (content or "").strip()
+        shown = "\n\n".join(part for part in (typed, answers_text(chosen)) if part)
+        if answers and not shown:
+            message = "These questions are no longer open. Read the latest questions before answering."
+            raise ConflictError(message)
+        model_input = (
+            None
+            if content is None
+            else "\n\n".join(part for part in (typed, answers_context(chosen)) if part)
+        )
+        return cls(answers=chosen, typed=typed, shown=shown, model_input=model_input)
+
+    @property
+    def asks_only_help(self) -> bool:
+        """Whether the user typed nothing and only asked for help on questions.
+
+        Returns:
+            bool: True when the turn has nothing for the model to analyse.
+        """
+        return asks_only_help(self.typed, self.answers)
+
+
+def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
+    """Log why a streamed turn failed and build the error the client may see.
+
+    Args:
+        exc (Exception): Failure of the turn.
+        session_id (str): Session identifier.
+        turn_id (str): Turn identifier.
+
+    Returns:
+        TurnError: Terminal event; generic unless the client can act on the cause.
+    """
+    # The client only gets a generic error: keep the cause in the server logs.
+    logger = get_logger(__name__)
+    if isinstance(exc, LLMResponseError):
+        # The chained validation error quotes model output, hence user content: log
+        # controlled fields only (the plain ValueError messages are the adapter's own).
+        cause = exc.__cause__
+        # No traceback: it would quote model output.
+        logger.error(
+            "turn_failed",
+            session_id=session_id,
+            turn_id=turn_id,
+            error="LLMResponseError",
+            stage=exc.stage,
+            reason=exc.message,
+            cause=type(cause).__name__ if cause else None,
+            cause_message=str(cause) if type(cause) is ValueError else None,
+        )
+    else:
+        logger.error("turn_failed", session_id=session_id, turn_id=turn_id, exc_info=exc)
+    if isinstance(exc, LockAcquisitionError):
+        return TurnError(message=TURN_LOCKED_MESSAGE)
+    if isinstance(exc, ConflictError):
+        # Retrying the same request cannot help: the user must read the current state.
+        return TurnError(code="conflict", message=str(exc))
+    return TurnError()
 
 
 class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
@@ -149,19 +252,21 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         self.transitions = TransitionRepository(db_session)
         self.open_questions = OpenQuestionRepository(db_session)
         self.human_reviews = HumanReviewRepository(db_session)
+        self.research = ResearchService(self)
+        self.exports = ExportService(self)
         self.graph = build_turn_graph(llm=self.llm, renderer=self.renderer)
 
-    def _require_owned(self, session_id: str) -> SessionRecord:
+    def require_owned(self, session_id: str) -> SessionRecord:
         """Require an active owner and hide sessions belonging to other users.
 
         Args:
-            session_id: str: Requested session identifier.
+            session_id (str): Requested session identifier.
 
         Returns:
             SessionRecord: Authorized row.
 
         Raises:
-            missing_session: The session is absent or belongs to another user.
+            missing_session: The session is missing, deleted, or inaccessible to the owner.
         """
         record = self.sessions.get(session_id)
         user = UserService(self.db_session).get_active(self.owner_id)
@@ -211,16 +316,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         )
         self.messages.add(welcome_turn)
         self.db_session.commit()
-        record = self._require_owned(session_id)
-        return self.sessions.overview(record, [])
+        record = self.require_owned(session_id)
+        return self.sessions.overview(record, self.sessions.to_state(record), [])
 
-    async def aprocess_user_message(
+    async def aprocess_user_message(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
         session_id: str,
         content: str,
         modality: Modality = Modality.TEXT,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
+        answers: list[QuestionAnswer] | None = None,
+        turn_id: str | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -229,6 +336,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content: User message content.
             modality: Input modality.
             on_delta: Optional async reply delta consumer.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
+            turn_id (str | None): Id the stored user message takes, as announced to the client.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -238,6 +347,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content=content,
             modality=modality,
             on_delta=on_delta,
+            answers=answers or [],
+            turn_id=turn_id,
         )
 
     async def aopen_stage(
@@ -260,6 +371,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content=None,
             modality=Modality.TEXT,
             on_delta=on_delta,
+            answers=[],
         )
 
     @staticmethod
@@ -310,7 +422,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         if state.current_stage is Stage.STAGE_2_USER_STORY_MAPPING:
             context += (
                 "\nOwner-selected benchmark candidates (not validated stories):\n"
-                + self.benchmark_context(state.session_id)
+                + self.research.benchmark_context(state.session_id)
             )
         if comments:
             context += "\n\nOwner section comments:\n" + "\n".join(
@@ -318,13 +430,15 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             )
         return context
 
-    async def _process_turn(
+    async def _process_turn(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
         session_id: str,
         content: str | None,
         modality: Modality,
         on_delta: Callable[[str], Awaitable[None]] | None,
+        answers: list[QuestionAnswer],
+        turn_id: str | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -333,6 +447,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             content (str | None): User message, or None when the assistant opens the stage.
             modality (Modality): Input modality.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
+            answers (list[QuestionAnswer]): Options chosen for open questions.
+            turn_id (str | None): Id the stored user message takes, as announced to the client.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -340,30 +456,37 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Raises:
             pending_human_review_in_progress: A human validation decision is still pending.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             if state.pending_human_review is not None:
                 raise ConflictError.pending_human_review_in_progress()
             if content is None:
                 self._require_openable(state)
             current_stage = state.current_stage
+            turn = TurnText.read(state, content, answers)
             self._reopen_llm()
-            comments = [item for item in state.comments if not item.consumed]
+            # A turn that only asks for help is not analysed: the comments wait for one that is.
+            comments = [] if turn.asks_only_help else [item for item in state.comments if not item.consumed]
             graph_output = await self._invoke_graph(
                 {
                     "session_id": session_id,
                     "session_state": state.model_dump(mode="json"),
                     "current_stage": current_stage.value,
-                    "user_message": self._turn_context(state, content, comments),
-                    "user_text": content or "",
+                    "user_message": self._turn_context(state, turn.model_input, comments),
+                    "user_text": turn.shown,
+                    "typed_text": turn.typed,
+                    "answers": [item.model_dump(mode="json") for item in turn.answers],
                     "opening": content is None,
                     "on_delta": on_delta,
                 },
             )
             output = AssistantTurnOutput.model_validate(graph_output["assistant_output"])
+            previous = state.stage_states.get(output.processed_stage.value)
             processed_stage_state = StageState(
+                # Help analyses nothing: a stage left stale by a reopening stays stale.
+                stale=turn.asks_only_help and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
                 partial_fields={
@@ -380,13 +503,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 decisions=output.decisions,
                 uncertainties=output.uncertainties,
                 open_questions=graph_output["analysis"]["open_questions"],
+                question_help=graph_output.get("question_help", []),
                 risks=output.risks,
                 latest_markdown=output.step_markdown,
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
             if output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self._render_benchmark_stage(processed_stage_state, self.list_benchmarks(session_id))
+                self.research.render_benchmark_stage(
+                    processed_stage_state,
+                    self.research.list_benchmarks(session_id),
+                    session_language(turn.typed, state.transcript),
+                )
                 output.decisions, output.step_markdown = (
                     processed_stage_state.decisions,
                     processed_stage_state.latest_markdown,
@@ -409,22 +537,21 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 output.current_stage = output.processed_stage
                 output.requires_human_review = True
                 output.pending_review = pending_review
-                output.assistant_message = (
-                    f"{output.assistant_message.rstrip()}\n\n"
-                    "Human validation is required before advancing to the next stage."
-                )
+                notice = HUMAN_VALIDATION[session_language(turn.typed, state.transcript)]
+                output.assistant_message = f"{output.assistant_message.rstrip()}\n\n{notice}"
             else:
                 state.current_stage = output.current_stage
                 output.pending_review = None
             for comment in comments:
                 comment.consumed = True
             if content is not None:
-                state.transcript.append({"role": "user", "content": content})
+                state.transcript.append({"role": "user", "content": turn.shown, "typed": turn.typed})
                 self.messages.add(
                     ConversationTurn(
+                        id=turn_id or str(uuid4()),
                         session_id=session_id,
                         role=MessageRole.USER,
-                        content=content,
+                        content=turn.shown,
                         modality=modality,
                         stage=current_stage,
                     ),
@@ -500,7 +627,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             dict[str, Any]: Completed graph state.
         """
         try:
-            return await self.graph.ainvoke(payload)
+            # The session lock outlives every model call; this leaves the turn time to be saved.
+            async with asyncio.timeout(self.settings.redis_lock_timeout_seconds - TURN_SAVE_SECONDS):
+                return await self.graph.ainvoke(payload)
         finally:
             if self._owns_llm and isinstance(self.llm, OpenAICompatibleBrainstormLLM):
                 await self.llm.client.close()
@@ -511,6 +640,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         session_id: str,
         content: str,
         modality: Modality = Modality.TEXT,
+        answers: list[QuestionAnswer] | None = None,
     ) -> AssistantTurnOutput:
         """Process a turn for synchronous API callers.
 
@@ -518,12 +648,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Session id.
             content (str): User input.
             modality (Modality): Input modality.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
         Returns:
             AssistantTurnOutput: Committed assistant response.
         """
         return run_async(
-            self.aprocess_user_message(session_id=session_id, content=content, modality=modality),
+            self.aprocess_user_message(
+                session_id=session_id,
+                content=content,
+                modality=modality,
+                answers=answers,
+            ),
         )
 
     def get_session(self, session_id: str) -> SessionOverview:
@@ -536,17 +672,33 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             SessionOverview: Current session overview.
 
         """
-        record = self._require_owned(session_id)
+        record = self.require_owned(session_id)
         state = self.sessions.to_state(record)
+        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
+
+    def _overview_with_question_metadata(
+        self,
+        record: SessionRecord,
+        state: BrainstormSessionState,
+        open_questions: list[OpenQuestionItem],
+    ) -> SessionOverview:
+        """Build an overview with the state metadata for each persisted open question.
+
+        Args:
+            record (SessionRecord): Session row.
+            state (BrainstormSessionState): Parsed state of that row.
+            open_questions (list[OpenQuestionItem]): Currently open question rows as domain items.
+
+        Returns:
+            SessionOverview: Session snapshot with ordered, enriched open questions.
+        """
         metadata = {
             question.id: question
             for stage_state in state.stage_states.values()
             for question in stage_state.open_questions
         }
-        questions = [
-            metadata.get(question.id, question) for question in self.open_questions.list_open(session_id)
-        ]
-        return self.sessions.overview(record, questions)
+        questions = [metadata.get(question.id, question) for question in open_questions]
+        return self.sessions.overview(record, state, questions)
 
     def list_messages(self, session_id: str) -> list[ConversationTurn]:
         """Return ordered message history for a session.
@@ -557,7 +709,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             list[ConversationTurn]: Session message history.
         """
-        usage = self.sessions.to_state(self._require_owned(session_id)).turn_usage
+        usage = self.sessions.to_state(self.require_owned(session_id)).turn_usage
         turns = self.messages.list_for_session(session_id)
         for turn in turns:
             counts = usage.get(turn.id, {})
@@ -577,7 +729,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Raises:
             missing_document: If no document exists yet.
         """
-        state = self.sessions.to_state(self._require_owned(session_id))
+        state = self.sessions.to_state(self.require_owned(session_id))
         document = self.documents.get_current(
             session_id,
             excluded_stages=[item.stage for item in state.stage_states.values() if item.stale],
@@ -595,74 +747,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             list[StepDocument]: Versioned documents.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         return self.documents.list_all(session_id)
-
-    def _latest_documents(self, session_id: str) -> list[StepDocument]:
-        """Return the latest document of each visited stage, in stage order.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            list[StepDocument]: At most one document per stage.
-        """
-        latest = {item.stage: item for item in self.list_documents(session_id)}
-        return [latest[stage] for stage in Stage.ordered() if stage in latest]
-
-    def export_markdown(self, session_id: str) -> str:
-        """Export the latest session documents into one Markdown artifact.
-
-        Args:
-            session_id: Session identifier.
-
-        Returns:
-            str: Consolidated Markdown export.
-        """
-        overview = self.get_session(session_id)
-        messages = self.list_messages(session_id)
-        documents = self._latest_documents(session_id)
-        sections = [
-            "# Brainstorm Session Export",
-            "",
-            f"- Session ID: `{overview.session_id}`",
-            f"- Current stage: `{overview.current_stage.value}`",
-            f"- Pending human review: `{bool(overview.pending_human_review)}`",
-            "",
-            "## Conversation Summary",
-            "",
-            f"- Message count: `{len(messages)}`",
-            f"- Open questions: `{len(overview.open_questions)}`",
-            "",
-        ]
-        for document in documents:
-            sections.extend(
-                [
-                    f"## {document.stage.label}",
-                    "",
-                    document.markdown.strip(),
-                    "",
-                ],
-            )
-        return "\n".join(sections).strip() + "\n"
-
-    def export_json(self, session_id: str) -> dict[str, object]:
-        """Export a full structured session snapshot.
-
-        Args:
-            session_id: Session identifier.
-
-        Returns:
-            dict[str, object]: Structured export payload.
-        """
-        overview = self.get_session(session_id)
-        return {
-            "benchmarks": [item.model_dump(mode="json") for item in self.list_benchmarks(session_id)],
-            "session": overview.model_dump(mode="json"),
-            "messages": [item.model_dump(mode="json") for item in self.list_messages(session_id)],
-            "documents": [item.model_dump(mode="json") for item in self.list_documents(session_id)],
-            "human_reviews": [item.model_dump(mode="json") for item in self.list_human_reviews(session_id)],
-        }
 
     def review_pending_transition(  # noqa: PLR0913 - Legacy and application review routes share it
         self,
@@ -691,9 +777,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             no_pending_human_review: If the session has no pending human review.
             ConflictError: Review stage no longer matches.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             pending = state.pending_human_review
             if pending is None:
@@ -727,15 +813,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
             state = self.sessions.to_state(record)
-        metadata = {
-            question.id: question
-            for stage_state in state.stage_states.values()
-            for question in stage_state.open_questions
-        }
-        questions = [
-            metadata.get(question.id, question) for question in self.open_questions.list_open(session_id)
-        ]
-        return self.sessions.overview(record, questions)
+        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
 
     def list_human_reviews(self, session_id: str) -> list[HumanReviewRecord]:
         """Return all human review decisions for a session.
@@ -746,7 +824,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             list[HumanReviewRecord]: Ordered review decisions.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         return self.human_reviews.list_for_session(session_id)
 
     def list_sessions(self, *, offset: int, limit: int, include_archived: bool) -> SessionPage:
@@ -760,22 +838,26 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             SessionPage: Owner-scoped page and total.
         """
-        rows = self.db_session.scalars(
-            select(SessionRecord)
-            .where(
-                SessionRecord.owner_id == self.owner_id,
-            )
-            .order_by(SessionRecord.created_at.desc(), SessionRecord.id),
-        ).all()
-        items = []
-        if UserService(self.db_session).get_active(self.owner_id):
-            for row in rows:
-                state = self.sessions.to_state(row)
-                if not state.deleted and (include_archived or not state.archived):
-                    items.append(row)
+        if UserService(self.db_session).get_active(self.owner_id) is None:
+            return SessionPage(items=[], total=0, offset=offset, limit=limit)
+
+        page = []
+        total = 0
+        for record in self.sessions.list_for_owner(self.owner_id):
+            state = self.sessions.to_state(record)
+            if state.deleted or (state.archived and not include_archived):
+                continue
+            if offset <= total < offset + limit:
+                page.append((record, state))
+            total += 1
+
+        questions = self.open_questions.list_open_for_sessions([record.id for record, _ in page])
         return SessionPage(
-            items=[self.get_session(row.id) for row in items[offset : offset + limit]],
-            total=len(items),
+            items=[
+                self._overview_with_question_metadata(record, state, questions.get(record.id, []))
+                for record, state in page
+            ],
+            total=total,
             offset=offset,
             limit=limit,
         )
@@ -797,16 +879,17 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             SessionOverview: Committed metadata.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             for key, value in patch.model_dump(exclude_none=True).items():
                 setattr(state, key, value)
             state.deleted = delete
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
-            return self.sessions.overview(record, self.open_questions.list_open(session_id))
+            state = self.sessions.to_state(record)
+            return self.sessions.overview(record, state, self.open_questions.list_open(session_id))
 
     def reopen_stage(self, session_id: str, stage: Stage) -> SessionOverview:
         """Reopen an earlier visited stage and invalidate all downstream state.
@@ -821,9 +904,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Raises:
             ConflictError: Target is not an earlier visited stage.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             ordered = Stage.ordered()
             if stage.value not in state.stage_states or ordered.index(stage) >= ordered.index(
@@ -855,9 +938,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Raises:
             ConflictError: Stage is inactive or an edit violates the typed contract.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             if stage != state.current_stage:
                 message = "Reopen the stage before editing it."
@@ -898,6 +981,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             })
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
+            # Rebuilt gate questions get the help the user already asked for.
+            current.question_help = apply_help(analysis.open_questions, current.question_help)
             current.open_questions = analysis.open_questions
             current.coverage = validation.coverage
             current.readiness = validation.readiness
@@ -910,7 +995,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 validation=validation,
             )
             if stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self._render_benchmark_stage(current, self.list_benchmarks(session_id))
+                self.research.render_benchmark_stage(
+                    current,
+                    self.research.list_benchmarks(session_id),
+                    session_language("", state.transcript),
+                )
             state.stage_states[stage.value] = current
             state.pending_human_review = (
                 PendingHumanReview(
@@ -958,9 +1047,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             SessionOverview: State including the comment.
         """
-        self._require_owned(session_id)
+        self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
-            record = self._require_owned(session_id)
+            record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
             state.comments.append(SectionComment(**comment.model_dump()))
             self.sessions.save_state(session_id, state)
@@ -993,135 +1082,6 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             expected_requested_at=review.requested_at,
         )
 
-    def document_diff(
-        self,
-        session_id: str,
-        stage: Stage,
-        from_version: int,
-        to_version: int,
-    ) -> DocumentDiff:
-        """Compare immutable versions within one owned stage.
-
-        Args:
-            session_id (str): Owned session.
-            stage (Stage): Document stage.
-            from_version (int): Source version.
-            to_version (int): Target version.
-
-        Returns:
-            DocumentDiff: Unified diff.
-
-        Raises:
-            NotFoundError: Either version is missing.
-        """
-        versions = {item.version: item for item in self.list_documents(session_id) if item.stage == stage}
-        if from_version not in versions or to_version not in versions:
-            message = "Document version was not found."
-            raise NotFoundError(message)
-        diff = "".join(
-            difflib.unified_diff(
-                versions[from_version].markdown.splitlines(keepends=True),
-                versions[to_version].markdown.splitlines(keepends=True),
-                fromfile=str(from_version),
-                tofile=str(to_version),
-            ),
-        )
-        return DocumentDiff(stage=stage, from_version=from_version, to_version=to_version, diff=diff)
-
-    def _delivery_context(self, session_id: str) -> tuple[DeliveryFields, dict[str, Any]]:
-        """Load owned delivery data and previous stage fields.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            tuple[DeliveryFields, dict[str, Any]]: Domain export inputs.
-
-        Raises:
-            ConflictError: Delivery state is missing, stale, failing its gate or still a proposal.
-        """
-        state = self.sessions.to_state(self._require_owned(session_id))
-        delivery = state.stage_states.get(Stage.STAGE_7_DELIVERY_SLICING.value)
-        if (
-            delivery is None
-            or delivery.stale
-            or not delivery.stage_is_clear_enough
-            or proposed_fields(delivery.partial_fields)
-        ):
-            message = "Delivery slicing must be completed and revalidated before export."
-            raise ConflictError(message)
-        fields = DeliveryFields.model_validate(delivery.extracted_fields.model_dump())
-        previous = {
-            key: item.extracted_fields.model_dump(exclude_none=True)
-            for key, item in state.stage_states.items()
-            if key != Stage.STAGE_7_DELIVERY_SLICING.value
-        }
-        return fields, previous
-
-    def export_backlog(self, session_id: str) -> BacklogExport:
-        """Export authoritative slice assignments, dependencies and waves.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            BacklogExport: Domain-validated delivery backlog.
-
-        Raises:
-            ConflictError: The delivery plan fails its deterministic checks.
-        """
-        fields, previous = self._delivery_context(session_id)
-        try:
-            return BacklogExport.model_validate_json(export_backlog_json(fields, previous))
-        except ValueError as exc:
-            message = "Delivery plan is not ready for export."
-            raise ConflictError(message) from exc
-
-    def export_slice_specs(self, session_id: str) -> SliceSpecsExport:
-        """Export one Markdown specification per domain-validated slice.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            SliceSpecsExport: Slice filename to specification mapping.
-
-        Raises:
-            ConflictError: The delivery plan fails its deterministic checks.
-        """
-        fields, previous = self._delivery_context(session_id)
-        try:
-            return SliceSpecsExport(specs=export_slice_specs(fields, previous))
-        except ValueError as exc:
-            message = "Delivery plan is not ready for export."
-            raise ConflictError(message) from exc
-
-    def export_archive(self, session_id: str) -> bytes:
-        """Bundle the session documents into one ZIP archive.
-
-        The delivery files are left out while the delivery plan cannot be exported.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            bytes: ZIP with the consolidated document, the latest document of each visited stage,
-                and the slice specifications and backlog of an exportable delivery plan.
-        """
-        files = {"framing.md": self.export_markdown(session_id)}
-        for document in self._latest_documents(session_id):
-            files[f"stages/{document.stage.value}.md"] = document.markdown.strip() + "\n"
-        with suppress(ConflictError):
-            backlog = self.export_backlog(session_id)
-            specs = self.export_slice_specs(session_id).specs
-            files |= {f"delivery/slices/{name}": content for name, content in specs.items()}
-            files["delivery/backlog.json"] = backlog.model_dump_json(indent=2) + "\n"
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, content in files.items():
-                archive.writestr(name, content)
-        return buffer.getvalue()
-
     def prepare_turn(self, session_id: str) -> None:
         """Authorize before sending stream headers.
 
@@ -1145,18 +1105,24 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ConflictError: The stage is not the current one or already started.
         """
         self.prepare_turn(session_id)
-        state = self.sessions.to_state(self._require_owned(session_id))
+        state = self.sessions.to_state(self.require_owned(session_id))
         if state.current_stage is not stage:
             message = "Only the current stage can be opened."
             raise ConflictError(message)
         self._require_openable(state)
 
-    async def stream_turn(self, session_id: str, content: str | None) -> AsyncGenerator[TurnEvent]:
+    async def stream_turn(
+        self,
+        session_id: str,
+        content: str | None,
+        answers: list[QuestionAnswer] | None = None,
+    ) -> AsyncGenerator[TurnEvent]:
         """Stream tentative provider deltas then committed state or terminal error.
 
         Args:
             session_id (str): Authorized session.
             content (str | None): User message, or None when the assistant opens the stage.
+            answers (list[QuestionAnswer] | None): Options chosen for open questions.
 
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
@@ -1173,7 +1139,13 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         task = asyncio.create_task(
             self.aopen_stage(session_id=session_id, on_delta=on_delta)
             if content is None
-            else self.aprocess_user_message(session_id=session_id, content=content, on_delta=on_delta),
+            else self.aprocess_user_message(
+                session_id=session_id,
+                content=content,
+                on_delta=on_delta,
+                answers=answers,
+                turn_id=turn_id,
+            ),
         )
         waiter: asyncio.Task[str] | None = None
         try:
@@ -1202,29 +1174,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             yield TurnCompleted(turn_id=turn_id, output=output)
         except Exception as exc:
             self.db_session.rollback()
-            # The client only gets a generic error: keep the cause in the server logs.
-            logger = get_logger(__name__)
-            if isinstance(exc, LLMResponseError):
-                # The chained validation error quotes model output, hence user content: log
-                # controlled fields only (the plain ValueError messages are the adapter's own).
-                cause = exc.__cause__
-                logger.error(  # noqa: TRY400 - the traceback would quote model output
-                    "turn_failed",
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    error="LLMResponseError",
-                    stage=exc.stage,
-                    reason=exc.message,
-                    cause=type(cause).__name__ if cause else None,
-                    cause_message=str(cause) if type(cause) is ValueError else None,
-                )
-            else:
-                logger.exception("turn_failed", session_id=session_id, turn_id=turn_id)
-            yield (
-                TurnError(message=TURN_LOCKED_MESSAGE)
-                if isinstance(exc, LockAcquisitionError)
-                else TurnError()
-            )
+            yield _turn_error(exc, session_id, turn_id)
         finally:
             if waiter is not None and not waiter.done():
                 waiter.cancel()
@@ -1234,214 +1184,3 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
-
-    def list_benchmarks(self, session_id: str) -> list[Benchmark]:
-        """Read owner-scoped execution history.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            list[Benchmark]: Ordered versions.
-        """
-        self._require_owned(session_id)
-        rows = self.db_session.scalars(
-            select(BenchmarkRecord)
-            .where(BenchmarkRecord.session_id == session_id)
-            .order_by(BenchmarkRecord.version),
-        ).all()
-        return [Benchmark.model_validate(row.payload) for row in rows]
-
-    def benchmark_context(self, session_id: str) -> str:
-        """Return only explicitly selected candidate descriptions.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            str: Candidate context for stage 2.
-        """
-        history = self.list_benchmarks(session_id)
-        if not history:
-            return ""
-        latest = history[-1]
-        return "\n".join(item.feature for item in latest.synthesis.features if item.id in latest.selected_ids)
-
-    def prepare_research(self, session_id: str) -> None:
-        """Require an active owned framing session and configured search.
-
-        Args:
-            session_id (str): Owned session.
-
-        Raises:
-            ConflictError: Search is unavailable or framing has not begun.
-        """
-        state = self.sessions.to_state(self._require_owned(session_id))
-        if (
-            state.archived
-            or state.current_stage is Stage.STAGE_0_PITCH
-            or self.settings.search_provider is SearchProviderName.NONE
-        ):
-            raise ConflictError(  # noqa: TRY003 - Actionable application error
-                "Research requires an active session at stage 1 or later and a search provider.",
-            )
-
-    async def research(self, session_id: str) -> Benchmark:
-        """Run a bounded execution under the existing session lock.
-
-        Args:
-            session_id (str): Owned session.
-
-        Returns:
-            Benchmark: Committed evidence and synthesis.
-
-        Raises:
-            ConflictError: Stage 1 has no framing yet.
-        """
-        self.prepare_research(session_id)
-        with self.lock_manager.lock(session_id):
-            self.prepare_research(session_id)
-            state = self.sessions.to_state(self._require_owned(session_id))
-            # Stage 1 has no snapshot until its first turn: the pitch alone is enough to search.
-            stages = [
-                snapshot
-                for name in (Stage.STAGE_0_PITCH, Stage.STAGE_1_PROBLEM_FRAMING)
-                if (snapshot := state.stage_states.get(name.value)) is not None
-            ]
-            if not framing_context(stages):
-                raise ConflictError("Provide a pitch or stage 1 framing before researching products.")  # noqa: TRY003 - Sanitized actionable application error
-            history = self.list_benchmarks(session_id)
-            # Reserve time for persistence and release before the Redis lease can expire.
-            async with asyncio.timeout(self.settings.redis_lock_timeout_seconds * 0.8):
-                benchmark = await execute_research(self, stages, len(history) + 1)
-            self.db_session.add(
-                BenchmarkRecord(
-                    id=benchmark.id,
-                    session_id=session_id,
-                    version=benchmark.version,
-                    payload=benchmark.model_dump(mode="json"),
-                ),
-            )
-            self._benchmark_document(session_id, state, [*history, benchmark])
-            self.db_session.commit()
-            return benchmark
-
-    def select_features(self, session_id: str, benchmark_id: str, selection: FeatureSelection) -> Benchmark:
-        """Replace the latest execution's owner selection atomically.
-
-        Args:
-            session_id (str): Owned session.
-            benchmark_id (str): Latest execution identifier.
-            selection (FeatureSelection): Explicit candidate ids.
-
-        Returns:
-            Benchmark: Persisted selection.
-
-        Raises:
-            NotFoundError: Execution is absent or belongs to another session.
-            ConflictError: Stale version or unknown candidate ids.
-        """
-        self.prepare_research(session_id)
-        with self.lock_manager.lock(session_id):
-            history = self.list_benchmarks(session_id)
-            if not any(item.id == benchmark_id for item in history):
-                raise NotFoundError("Benchmark not found.")  # noqa: TRY003 - Sanitized actionable application error
-            latest = history[-1]
-            if latest.id != benchmark_id or not set(selection.selected_ids) <= {
-                item.id for item in latest.synthesis.features
-            }:
-                raise ConflictError("Select known features from the latest benchmark version.")  # noqa: TRY003 - Sanitized actionable application error
-            latest.selected_ids = list(dict.fromkeys(selection.selected_ids))
-            row = self.db_session.get(BenchmarkRecord, benchmark_id)
-            if row is None:
-                message = "Benchmark not found."
-                raise NotFoundError(message)
-            row.payload = latest.model_dump(mode="json")
-            state = self.sessions.to_state(self._require_owned(session_id))
-            self._benchmark_document(session_id, state, history)
-            self.db_session.commit()
-            return latest
-
-    def _benchmark_document(
-        self,
-        session_id: str,
-        state: BrainstormSessionState,
-        history: list[Benchmark],
-    ) -> None:
-        """Create an immutable framing document version without changing its gate.
-
-        Args:
-            session_id (str): Owned session.
-            state (BrainstormSessionState): Current state.
-            history (list[Benchmark]): Execution history including new selection.
-        """
-        stage = Stage.STAGE_1_PROBLEM_FRAMING
-        # Research may run before the first stage 1 turn: start that stage's snapshot.
-        current = state.stage_states.setdefault(stage.value, StageState(stage=stage))
-        self._render_benchmark_stage(current, history)
-        for downstream in state.stage_states.values():
-            if Stage.ordered().index(downstream.stage) > Stage.ordered().index(stage):
-                downstream.stale = True
-        versions = [item.version for item in self.documents.list_all(session_id) if item.stage is stage]
-        self.documents.create_version(
-            StepDocument(
-                session_id=session_id,
-                stage=stage,
-                version=max(versions, default=0) + 1,
-                markdown=current.latest_markdown,
-                summary=current.summary,
-                facts=current.facts,
-                assumptions=current.assumptions,
-                decisions=current.decisions,
-                uncertainties=current.uncertainties,
-                open_questions=current.open_questions,
-                risks=current.risks,
-            ),
-        )
-        if state.pending_human_review is not None and state.pending_human_review.from_stage is stage:
-            # The review now covers a new document version: a decision on the older one is refused.
-            state.pending_human_review = state.pending_human_review.model_copy(
-                update={"requested_at": utc_now()},
-            )
-        self.sessions.save_state(session_id, state)
-
-    def _render_benchmark_stage(self, current: StageState, history: list[Benchmark]) -> None:
-        """Reconcile explicit selections and regenerate the complete framing document.
-
-        Args:
-            current (StageState): Mutable framing state.
-            history (list[Benchmark]): Ordered benchmark versions.
-        """
-        if not history:
-            return
-        marker = "Owner-selected benchmark candidate"
-        latest = history[-1]
-        current.decisions = [item for item in current.decisions if item.rationale != marker]
-        current.decisions.extend(
-            DecisionItem(id=item.id, statement=item.feature, rationale=marker)
-            for item in latest.synthesis.features
-            if item.id in latest.selected_ids
-        )
-        analysis = AssistantAnalysis.model_validate({
-            key: value
-            for key, value in current.model_dump().items()
-            if key in AssistantAnalysis.model_fields and key != "partial_fields"
-        })
-        analysis.decisions = [
-            item.model_copy(update={"statement": escape_markdown(item.statement)})
-            if item.rationale == marker
-            else item
-            for item in analysis.decisions
-        ]
-        validation = StageValidationResult(
-            stage=current.stage,
-            coverage=current.coverage,
-            readiness=current.readiness,
-            stage_is_clear_enough=current.stage_is_clear_enough,
-            transition_decision_reason=current.transition_decision_reason,
-        )
-        current.latest_markdown = self.renderer.render(
-            stage=current.stage,
-            analysis=analysis,
-            validation=validation,
-        ) + render_benchmark(history)

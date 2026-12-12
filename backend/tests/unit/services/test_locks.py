@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -98,18 +99,26 @@ def test_redis_lock_is_renewed_while_held_and_not_after(mocker: MockerFixture) -
     assert not [item for item in threading.enumerate() if item.name.startswith("session-lock")]
 
 
-@pytest.mark.parametrize("cause", ["deadline", "lost"])
-def test_redis_lock_renewal_stops(mocker: MockerFixture, cause: str) -> None:
+def test_redis_lock_renewal_stops_when_the_lock_is_lost(mocker: MockerFixture) -> None:
     client, held = _held_lock(mocker)
-    if cause == "lost":
-        held.reacquire.side_effect = LockNotOwnedError("lost")
-    manager = RedisSessionLockManager(
-        client,
-        timeout_seconds=0.06 if cause == "deadline" else 1800,
-        lease_seconds=0.03,
-    )
+    held.reacquire.side_effect = LockNotOwnedError("lost")
+    manager = RedisSessionLockManager(client, timeout_seconds=1800, lease_seconds=0.03)
 
     with manager.lock("session-6"):
         renewal = next(item for item in threading.enumerate() if item.name == "session-lock-session-6")
         renewal.join(5)
         assert not renewal.is_alive()
+
+
+def test_redis_lock_is_held_past_its_timeout_until_the_work_is_saved(mocker: MockerFixture) -> None:
+    # The turn is bounded by the timeout, its save is not: the lock must cover the save too.
+    client, held = _held_lock(mocker)
+    renewals: list[float] = []
+    held.reacquire.side_effect = lambda: renewals.append(time.monotonic())
+    manager = RedisSessionLockManager(client, timeout_seconds=0.1, lease_seconds=0.06)
+    with manager.lock("session-7"):
+        time.sleep(0.1)
+        saving = time.monotonic()
+        time.sleep(0.15)
+    assert renewals
+    assert renewals[-1] + 0.06 >= saving + 0.15

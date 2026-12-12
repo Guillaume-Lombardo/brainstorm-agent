@@ -73,13 +73,13 @@ export interface paths {
      * @description List owner sessions with bounded pagination.
      *
      *     Args:
-     *         service (Service): Request parameter or session service.
-     *         offset (Annotated[int, Query(ge=0)]): Request parameter or session service.
-     *         limit (Annotated[int, Query(ge=1, le=100)]): Request parameter or session service.
-     *         include_archived (bool): Request parameter or session service.
+     *         service (SessionService): Owner-scoped application service for this request.
+     *         offset (int): Number of matching sessions to skip.
+     *         limit (int): Maximum number of sessions to return.
+     *         include_archived (bool): Whether to include archived sessions.
      *
      *     Returns:
-     *         SessionPage: Application service result.
+     *         SessionPage: Matching sessions and the total before pagination.
      */
     get: operations["list_sessions_api_v1_sessions_get"];
     put?: never;
@@ -127,8 +127,8 @@ export interface paths {
      * @description Soft-delete an owned session.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         service (SessionService): Owner-scoped application service for this request.
      */
     delete: operations["delete_session_api_v1_sessions__session_id__delete"];
     options?: never;
@@ -138,12 +138,12 @@ export interface paths {
      * @description Rename or archive an owned session.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         payload (SessionPatch): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         payload (SessionPatch): Changes to the session title or archived status.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Updated session metadata.
      */
     patch: operations["update_session_api_v1_sessions__session_id__patch"];
     trace?: never;
@@ -162,12 +162,12 @@ export interface paths {
      * @description Save section feedback for the next successful turn.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         payload (CommentInput): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         payload (CommentInput): Stage, section and comment text.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Session including the saved section comment.
      */
     post: operations["add_comment_api_v1_sessions__session_id__comments_post"];
     delete?: never;
@@ -242,8 +242,8 @@ export interface paths {
      * @description Download every session document as one ZIP archive.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
      *         Response: ZIP attachment.
@@ -269,11 +269,11 @@ export interface paths {
      * @description Export validated backlog assignments, dependencies and delivery waves.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         BacklogExport: Application service result.
+     *         BacklogExport: Validated slice assignments, dependencies and waves.
      */
     get: operations["export_backlog_api_v1_sessions__session_id__export_backlog_json_get"];
     put?: never;
@@ -350,11 +350,11 @@ export interface paths {
      * @description Export validated standalone Markdown slice specifications.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SliceSpecsExport: Application service result.
+     *         SliceSpecsExport: Markdown specifications keyed by slice filename.
      */
     get: operations["export_specs_api_v1_sessions__session_id__export_slice_specs_get"];
     put?: never;
@@ -445,10 +445,10 @@ export interface paths {
      *
      *     Args:
      *         session_id (str): Owned session.
-     *         service (Service): Application service.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         dict: Availability and versioned results.
+     *         ResearchHistory: Search availability and versioned results.
      */
     get: operations["research_history_api_v1_sessions__session_id__research_get"];
     put?: never;
@@ -458,7 +458,7 @@ export interface paths {
      *
      *     Args:
      *         session_id (str): Owned session.
-     *         service (Service): Application service.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
      *         StreamingResponse: Start and terminal SSE events.
@@ -489,9 +489,9 @@ export interface paths {
      *
      *     Args:
      *         session_id (str): Owned session.
-     *         benchmark_id (str): Execution id.
+     *         benchmark_id (str): Identifier of the latest benchmark execution.
      *         payload (FeatureSelection): Selected candidate ids.
-     *         service (Service): Application service.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
      *         Benchmark: Updated execution.
@@ -513,12 +513,12 @@ export interface paths {
      * @description Approve, reject, or request changes on the pending stage.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         payload (ReviewInput): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         payload (ReviewInput): Pending stage, review action and optional note.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Session after applying the review decision.
      */
     post: operations["submit_review_api_v1_sessions__session_id__review_post"];
     delete?: never;
@@ -584,13 +584,13 @@ export interface paths {
      * @description Replace supplied fields/item collections and revalidate without advancing.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         stage (Stage): Request parameter or session service.
-     *         payload (StagePatch): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         stage (Stage): Workflow stage in the session.
+     *         payload (StagePatch): Replacement values for stage fields and item collections.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Session with the edited and revalidated stage.
      */
     patch: operations["edit_stage_api_v1_sessions__session_id__stages__stage__patch"];
     trace?: never;
@@ -607,12 +607,12 @@ export interface paths {
      * @description List immutable versions for one owned stage.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         stage (Stage): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         stage (Stage): Workflow stage in the session.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         list[StepDocument]: Application service result.
+     *         list[StepDocument]: Saved document versions for the requested stage.
      */
     get: operations["stage_documents_api_v1_sessions__session_id__stages__stage__documents_get"];
     put?: never;
@@ -635,14 +635,14 @@ export interface paths {
      * @description Compare two versions of the same stage document.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         stage (Stage): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
-     *         from_version (Annotated[int, Query(ge=1)]): Request parameter or session service.
-     *         to_version (Annotated[int, Query(ge=1)]): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         stage (Stage): Workflow stage in the session.
+     *         service (SessionService): Owner-scoped application service for this request.
+     *         from_version (int): Source document version for the comparison.
+     *         to_version (int): Target document version for the comparison.
      *
      *     Returns:
-     *         DocumentDiff: Application service result.
+     *         DocumentDiff: Unified Markdown diff between the requested versions.
      */
     get: operations["document_diff_api_v1_sessions__session_id__stages__stage__documents_diff_get"];
     put?: never;
@@ -671,14 +671,14 @@ export interface paths {
      * @description Edit one stage field using its typed JSON value.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         stage (Stage): Request parameter or session service.
-     *         field (str): Request parameter or session service.
-     *         payload (FieldPatch): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         stage (Stage): Workflow stage in the session.
+     *         field (str): Name of the stage field to update.
+     *         payload (FieldPatch): Replacement JSON value for the field.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Session with the edited field and recalculated coverage.
      */
     patch: operations["edit_field_api_v1_sessions__session_id__stages__stage__fields__field__patch"];
     trace?: never;
@@ -698,8 +698,8 @@ export interface paths {
      *
      *     Args:
      *         session_id (str): Owned session.
-     *         stage (Stage): Current stage, not worked on yet.
-     *         service (Service): Application service.
+     *         stage (Stage): Current stage to open before its first turn.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
      *         StreamingResponse: Same events as a user turn.
@@ -725,12 +725,12 @@ export interface paths {
      * @description Reopen a previously visited stage, marking downstream stages stale.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         stage (Stage): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Identifier of the owned session.
+     *         stage (Stage): Workflow stage in the session.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         SessionOverview: Application service result.
+     *         SessionOverview: Session with the selected stage reopened.
      */
     post: operations["reopen_stage_api_v1_sessions__session_id__stages__stage__reopen_post"];
     delete?: never;
@@ -753,12 +753,12 @@ export interface paths {
      * @description Stream analysis status, live reply deltas, committed state, and terminal result.
      *
      *     Args:
-     *         session_id (str): Request parameter or session service.
-     *         payload (PostMessageRequest): Request parameter or session service.
-     *         service (Service): Request parameter or session service.
+     *         session_id (str): Owned session.
+     *         payload (PostMessageRequest): Typed text and the options chosen for open questions.
+     *         service (SessionService): Owner-scoped application service for this request.
      *
      *     Returns:
-     *         StreamingResponse: Application service result.
+     *         StreamingResponse: Typed turn events.
      */
     post: operations["stream_turn_api_v1_sessions__session_id__turns_post"];
     delete?: never;
@@ -1971,7 +1971,16 @@ export interface components {
      * @description Request payload for a user message.
      */
     PostMessageRequest: {
-      /** Content */
+      /**
+       * Answers
+       * @description Options chosen for open questions, each matched with its question by the server.
+       */
+      answers?: components["schemas"]["QuestionAnswer"][];
+      /**
+       * Content
+       * @description What the user typed; may be empty when answers are given.
+       * @default
+       */
       content: string;
       /** @default text */
       modality: components["schemas"]["Modality"];
@@ -2101,6 +2110,55 @@ export interface components {
       url: string;
     };
     /**
+     * QuestionAnswer
+     * @description Option the user chose for one open question, as sent by a client.
+     */
+    QuestionAnswer: {
+      /**
+       * Field
+       * @description Stage field of the question: the wording finds it again only for the same field.
+       */
+      field?: string | null;
+      /** Option */
+      option: string;
+      /**
+       * Question
+       * @description Wording shown with the option: it finds the question again once its id changed.
+       */
+      question: string;
+      /** Question Id */
+      question_id: string;
+      /** @description Stage the question was asked for: an answer kept from another stage answers nothing. */
+      stage?: components["schemas"]["Stage"] | null;
+    };
+    /**
+     * QuestionHelp
+     * @description Wording and options the server gave an open question at the user's request.
+     */
+    QuestionHelp: {
+      /** Asked */
+      asked: string;
+      /**
+       * Field
+       * @default null
+       */
+      field: string | null;
+      /** Options */
+      options: string[];
+      /** Question */
+      question: string;
+      /**
+       * Question Id
+       * @default null
+       */
+      question_id: string | null;
+      /**
+       * Recommended Option
+       * @default null
+       */
+      recommended_option: string | null;
+    };
+    /**
      * QuestionPriority
      * @description Ordered elicitation topics.
      * @enum {string}
@@ -2124,6 +2182,69 @@ export interface components {
      * @enum {string}
      */
     Recommendation: "adopt" | "adapt" | "skip";
+    /**
+     * ResearchCompleted
+     * @description Research committed a new benchmark version.
+     */
+    ResearchCompleted: {
+      data: components["schemas"]["Benchmark"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "research.completed";
+    };
+    /**
+     * ResearchError
+     * @description Research ended without committing a benchmark.
+     */
+    ResearchError: {
+      data: components["schemas"]["ResearchErrorData"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "error";
+    };
+    /**
+     * ResearchErrorData
+     * @description Public research failure message.
+     */
+    ResearchErrorData: {
+      /** Message */
+      message: string;
+    };
+    ResearchEvent:
+      | components["schemas"]["ResearchStarted"]
+      | components["schemas"]["ResearchCompleted"]
+      | components["schemas"]["ResearchError"];
+    /**
+     * ResearchHistory
+     * @description Search availability and the session's ordered benchmarks.
+     */
+    ResearchHistory: {
+      /** Benchmarks */
+      benchmarks: components["schemas"]["Benchmark"][];
+      /** Enabled */
+      enabled: boolean;
+    };
+    /**
+     * ResearchStarted
+     * @description Research has begun.
+     */
+    ResearchStarted: {
+      data: components["schemas"]["ResearchStartedData"];
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "research.started";
+    };
+    /**
+     * ResearchStartedData
+     * @description Empty payload sent when research begins.
+     */
+    ResearchStartedData: Record<string, never>;
     /**
      * ResearchSynthesis
      * @description Untrusted model synthesis, checked against actual search evidence.
@@ -2471,6 +2592,8 @@ export interface components {
       partial_fields?: {
         [key: string]: string;
       };
+      /** Question Help */
+      question_help?: components["schemas"]["QuestionHelp"][];
       /** Readiness */
       readiness?: components["schemas"]["ReadinessItem"][];
       /** Risks */
@@ -2608,9 +2731,9 @@ export interface components {
       /**
        * Code
        * @default turn_failed
-       * @constant
+       * @enum {string}
        */
-      code: "turn_failed";
+      code: "turn_failed" | "conflict";
       /**
        * Message
        * @default The turn failed; retry the request.
@@ -3328,9 +3451,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
+          "application/json": components["schemas"]["ResearchHistory"];
         };
       };
       /** @description Validation Error */
@@ -3358,13 +3479,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Successful Response */
+      /** @description SSE: the event field carries type and the data field carries the JSON payload. Exactly one terminal event: research.completed or error. While the worker is silent, a `: keepalive` SSE comment is sent every 15 s. */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": unknown;
+          "text/event-stream": components["schemas"]["ResearchEvent"];
         };
       };
       /** @description Validation Error */

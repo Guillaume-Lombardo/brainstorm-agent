@@ -27,19 +27,38 @@ export function groupByOptions(questions: OpenQuestionItem[]): OptionGroup[] {
   return [...groups.values()];
 }
 
+/** Text compared without Markdown marks, case or spacing differences. */
+function plain(text: string): string {
+  return text
+    .replace(/[*_`>#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Whether the reply above already words every question of the list. */
+export function askedIn(questions: OpenQuestionItem[], reply: string | null): boolean {
+  const text = plain(reply ?? "");
+  return text !== "" && questions.every((question) => text.includes(plain(question.question)));
+}
+
 /**
  * Answer options of the open questions, under the assistant reply that asks them. The reply
  * already words each question and why it matters: this block only names it and offers its
  * options as buttons; the recommended one stands out. Questions offering the same options
- * share one row of buttons, which answers all of them.
+ * share one row of buttons, which answers all of them. When they all share it and the reply
+ * already words them, the block does not repeat them.
  */
 export function OpenQuestions({
   questions,
+  reply = null,
   disabled,
   queueing = false,
   onAnswer,
 }: {
   questions: OpenQuestionItem[];
+  /** The assistant reply the questions sit under. */
+  reply?: string | null;
   disabled: boolean;
   /** A turn is running: answers wait and go together in the next turn. */
   queueing?: boolean;
@@ -50,6 +69,8 @@ export function OpenQuestions({
   if (groups.length === 0) {
     return null;
   }
+  // With several groups, each wording tells which buttons answer which question.
+  const repeated = groups.length === 1 && askedIn(groups[0].questions, reply);
   return (
     <section aria-label={t.region} className="flex max-w-[75ch] flex-col gap-3 border-l-2 pl-3">
       {queueing ? <p className="text-xs text-muted-foreground">{t.queueing}</p> : null}
@@ -59,7 +80,11 @@ export function OpenQuestions({
             key={group.questions.map((question) => question.id).join(" ") || groupIndex}
             className="flex flex-col gap-1.5"
           >
-            {group.questions.length === 1 ? (
+            {repeated ? (
+              group.questions.length > 1 ? (
+                <p className="text-xs font-medium">{t.together(group.questions.length)}</p>
+              ) : null
+            ) : group.questions.length === 1 ? (
               <p className="text-[13px] text-pretty text-muted-foreground">
                 {group.questions[0].question}
               </p>

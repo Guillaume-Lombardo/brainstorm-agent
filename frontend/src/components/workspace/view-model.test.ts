@@ -13,7 +13,6 @@ import {
 } from "@/test/fixtures";
 
 import {
-  answerMessage,
   canOpen,
   canReopen,
   contractMatrix,
@@ -21,9 +20,10 @@ import {
   deliverySlices,
   draftFromValue,
   fieldLines,
-  lastUserTurnId,
+  keptTurn,
   stageFields,
   stageStatus,
+  stillOpen,
   valueFromDraft,
 } from "./view-model";
 
@@ -138,7 +138,74 @@ describe("currentQuestions", () => {
       { open_questions: [open, questionFixture({ id: "done", status: "resolved" })] },
     );
     expect(currentQuestions(session)).toEqual([open]);
-    expect(answerMessage(open, "Yes")).toBe("Must the plan handle a household budget?\nYes");
+  });
+
+  it("shows first the questions the user asked help for, like the backend", () => {
+    const questions = ["a", "b", "c", "d"].map((id) => questionFixture({ id, question: `${id}?` }));
+    const session = stage2Session();
+    session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
+      "stage_2_user_story_mapping",
+      {
+        open_questions: questions,
+        question_help: [
+          {
+            asked: "d?",
+            question: "d?",
+            options: ["One", "Two"],
+            recommended_option: null,
+            field: null,
+            question_id: null,
+          },
+        ],
+      },
+    );
+    expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
+  });
+
+  it("finds the help of a question by its id, even beside a question worded alike", () => {
+    const questions = [
+      questionFixture({ id: "a", question: "Who decides?" }),
+      questionFixture({ id: "b", question: "Other?" }),
+      questionFixture({ id: "c", question: "Third?" }),
+      questionFixture({ id: "d", question: "Who decides?" }),
+    ];
+    const session = stage2Session();
+    session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
+      "stage_2_user_story_mapping",
+      {
+        open_questions: questions,
+        question_help: [
+          {
+            asked: "Who decides?",
+            question: "Who decides?",
+            options: ["One", "Two"],
+            recommended_option: null,
+            field: null,
+            question_id: "d",
+          },
+        ],
+      },
+    );
+    expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
+  });
+
+  it("shows first the question helped last, even after help on three others", () => {
+    const questions = ["a", "b", "c", "d"].map((id) => questionFixture({ id, question: `${id}?` }));
+    const help = (id: string) => ({
+      asked: `${id}?`,
+      question: `${id}?`,
+      options: ["One", "Two"],
+      recommended_option: null,
+      field: null,
+      question_id: null,
+    });
+    const session = stage2Session();
+    session.stage_states!.stage_2_user_story_mapping = stageStateFixture(
+      "stage_2_user_story_mapping",
+      // The backend keeps the help given last first.
+      { open_questions: questions, question_help: ["d", "a", "b", "c"].map(help) },
+    );
+    expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
   });
 
   it("shows the backend selection: at most three, by scope, security, UX, technical", () => {
@@ -166,20 +233,6 @@ describe("currentQuestions", () => {
   });
 });
 
-describe("lastUserTurnId", () => {
-  it("tells a stored message from an interrupted one with the same text", () => {
-    const turns = [
-      turnFixture({ id: "u1", role: "user", content: "Yes" }),
-      turnFixture({ id: "a1", role: "assistant", content: "reply" }),
-    ];
-    expect(lastUserTurnId(turns)).toBe("u1");
-    expect(
-      lastUserTurnId([...turns, turnFixture({ id: "u2", role: "user", content: "Yes" })]),
-    ).toBe("u2");
-    expect(lastUserTurnId([])).toBeUndefined();
-  });
-});
-
 describe("delivery slicing", () => {
   it("reads the slices of stage 7 and builds the contract matrix", () => {
     const session = sessionFixture({
@@ -195,5 +248,78 @@ describe("delivery slicing", () => {
     expect(contractMatrix(SLICES)).toEqual([
       { id: "C1", specification: "Plan API", owner: "S1", consumers: ["S2"] },
     ]);
+  });
+});
+
+describe("turn recovery", () => {
+  it("finds the user message stored under the id the turn announced", () => {
+    const turns = [
+      turnFixture({ id: "u1", content: "Later" }),
+      turnFixture({ id: "t-2", role: "assistant", content: "Reply" }),
+    ];
+    expect(keptTurn(turns, "u1")).toBe(true);
+    // Same text from another tab, or an assistant message: not this turn.
+    expect(keptTurn(turns, "u9")).toBe(false);
+    expect(keptTurn(turns, "t-2")).toBe(false);
+    expect(keptTurn(turns, null)).toBe(false);
+  });
+
+  it("keeps the answers whose question is still open on their stage", () => {
+    const open = questionFixture({ id: "gate:2", question: "Who uses it?", options: ["Sales"] });
+    const session = sessionFixture({
+      stage_states: {
+        stage_0_pitch: stageStateFixture("stage_0_pitch", { open_questions: [open] }),
+      },
+    });
+    const answer = {
+      question_id: "gate:1",
+      question: "Who uses it? ",
+      option: "Sales",
+      stage: "stage_0_pitch" as const,
+    };
+    expect(stillOpen(session, [answer, { ...answer, question: "Which goal?" }])).toEqual([answer]);
+    // Without its stage, the wording may come from another stage: only the id finds it.
+    expect(stillOpen(session, [{ ...answer, stage: undefined }])).toEqual([]);
+    expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
+    // Options replaced meanwhile, by candidates for instance: the old choice is no answer.
+    expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
+  });
+
+  it("keeps an answer found by wording only where the backend finds it too", () => {
+    const twin = (id: string, field: string) =>
+      questionFixture({ id, question: "Who decides?", options: ["The CEO"], field });
+    const answer = {
+      question_id: "q-1",
+      question: "Who decides?",
+      option: "The CEO",
+      stage: "stage_0_pitch" as const,
+      field: "stakeholders",
+    };
+    const withQuestions = (open_questions: ReturnType<typeof questionFixture>[]) =>
+      sessionFixture({
+        stage_states: { stage_0_pitch: stageStateFixture("stage_0_pitch", { open_questions }) },
+      });
+    expect(stillOpen(withQuestions([twin("q-7", "stakeholders")]), [answer])).toEqual([answer]);
+    // Same wording on another field, or on two questions: the backend drops the click.
+    expect(stillOpen(withQuestions([twin("q-7", "budget")]), [answer])).toEqual([]);
+    expect(
+      stillOpen(withQuestions([twin("q-7", "stakeholders"), twin("q-8", "stakeholders")]), [
+        answer,
+      ]),
+    ).toEqual([]);
+    // A whole wording of emoji is longer in UTF-16 units than in characters: still found.
+    const emoji = "😀".repeat(1500) + "?";
+    expect(
+      stillOpen(withQuestions([{ ...twin("q-7", "stakeholders"), question: emoji }]), [
+        { ...answer, question: emoji },
+      ]),
+    ).toHaveLength(1);
+    // A wording cut to its display limit may hide a change: only the id finds it.
+    const cut = "x".repeat(1999) + "…";
+    expect(
+      stillOpen(withQuestions([{ ...twin("q-7", "stakeholders"), question: cut }]), [
+        { ...answer, question: cut },
+      ]),
+    ).toEqual([]);
   });
 });
