@@ -39,6 +39,7 @@ import {
   acceptsNext,
   mergeQueue,
   queuedQuestionIds,
+  sharedFields,
   shownMessage,
   useTurnQueue,
   type TurnMessage,
@@ -242,7 +243,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         message: {
           id: `local-${crypto.randomUUID()}`,
           role: "user",
-          content: shownMessage(input),
+          content: shownMessage(
+            input,
+            sharedFields(session.stage_states?.[input.stage]?.open_questions ?? []),
+          ),
           draft: input.message,
           stage: input.stage,
         },

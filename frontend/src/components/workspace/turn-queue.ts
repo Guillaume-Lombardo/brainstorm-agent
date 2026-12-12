@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 
-import type { QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
+import type { OpenQuestionItem, QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
 
 import { HELP_OPTIONS, helpLine } from "./help-options";
 
@@ -42,7 +42,10 @@ export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
  * option chosen, with the number of questions it answers, and one per help request with the
  * question it is about. The questions are in the reply above.
  */
-export function shownMessage({ message, answers }: TurnMessage): string {
+export function shownMessage(
+  { message, answers }: TurnMessage,
+  shared: ReadonlySet<string> = new Set(),
+): string {
   // The backend keeps the last answer chosen for each question, in the order last chosen.
   const last = new Map<string, QuestionAnswer>();
   for (const answer of answers) {
@@ -64,15 +67,25 @@ export function shownMessage({ message, answers }: TurnMessage): string {
       counts.set(option, { line: option, count: (seen?.count ?? 0) + 1 });
       return;
     }
-    // A field shared by two help requests names neither question: use their wording.
-    const shared = Boolean(answer.field) && (helped.get(answer.field ?? "") ?? 0) > 1;
-    const line = helpLine(option, shared ? { question: answer.question } : answer);
+    // A field shared by two help requests, or by open questions, names neither: use the wording.
+    const field = answer.field ?? "";
+    const named = Boolean(field) && ((helped.get(field) ?? 0) > 1 || shared.has(field));
+    const line = helpLine(option, named ? { question: answer.question } : answer);
     counts.set(`${index}\u0000${line}`, { line, count: 1 });
   });
   const lines = [...counts.values()].map(({ line, count }) =>
     count === 1 ? line : `${line} (${count} questions)`,
   );
   return [message.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
+}
+
+/** Fields several open questions ask about: a help line names its question by its wording. */
+export function sharedFields(questions: readonly OpenQuestionItem[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const { field, status } of questions) {
+    if (field && status !== "resolved") counts.set(field, (counts.get(field) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count > 1).map(([field]) => field));
 }
 
 /** Whether a turn left the session on its own stage, ready for another message. */

@@ -87,7 +87,7 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - The stored and shown user message is the typed text plus one line per distinct option
   (`option (N questions)`); the model receives each question with its answer instead. A help
   request has its own line naming its question (`<help option>: <field>`, or its wording without a
-  field or when another help request of the turn shares the field): two help clicks on two
+  field or when another help request of the turn or another open question shares the field): two help clicks on two
   questions are told apart, and the interface shows the short help label with the
   field's label. The questions panel names a question by its field label wherever it shows it,
   and the short label opens the full wording (a disclosure, reachable by touch and keyboard).

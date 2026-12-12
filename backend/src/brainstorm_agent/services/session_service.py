@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
 from contextlib import suppress
 from dataclasses import dataclass
@@ -40,7 +41,14 @@ from brainstorm_agent.core.application import (
     TurnEvent,
     TurnStarted,
 )
-from brainstorm_agent.core.enums import HumanReviewDecision, Language, MessageRole, Modality, Stage
+from brainstorm_agent.core.enums import (
+    HumanReviewDecision,
+    Language,
+    MessageRole,
+    Modality,
+    OpenQuestionStatus,
+    Stage,
+)
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -62,6 +70,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
     StepDocument,
 )
+from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -143,7 +152,14 @@ class TurnText:
             state.current_stage,
         )
         typed = (content or "").strip()
-        shown = "\n\n".join(part for part in (typed, answers_text(chosen)) if part)
+        # Fields several open questions ask about: a help line names its question by its wording.
+        fields = Counter(
+            item.field
+            for item in (stage_state.open_questions if stage_state else [])
+            if item.field and item.status is not OpenQuestionStatus.RESOLVED
+        )
+        shared = {field for field, count in fields.items() if count > 1}
+        shown = "\n\n".join(part for part in (typed, answers_text(chosen, shared)) if part)
         if answers and not shown:
             message = "These questions are no longer open. Read the latest questions before answering."
             raise ConflictError(message)
@@ -1056,6 +1072,24 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             return self.get_session(session_id)
 
     @staticmethod
+    def _require_known_fact_fields(stage: Stage, patch: StagePatch) -> None:
+        """Refuse facts that name a field the stage does not have, before the state drops it.
+
+        Args:
+            stage (Stage): Edited stage.
+            patch (StagePatch): The edit.
+
+        Raises:
+            ConflictError: A fact sent names a field the stage does not have.
+        """
+        names = STAGE_MODELS[stage].model_fields
+        for item in patch.items.get("facts", []):
+            field = item.get("field") if isinstance(item, dict) else None
+            if field is not None and (not isinstance(field, str) or field not in names):
+                message = "A fact names a field the stage does not have."
+                raise ConflictError(message)
+
+    @staticmethod
     def _edited_facts(before: StageState, after: StageState, *, sent: bool) -> list[FactItem]:
         """Keep the facts that still state the current value of their field after an edit.
 
@@ -1070,17 +1104,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Returns:
             list[FactItem]: Facts to store.
-
-        Raises:
-            ConflictError: A fact sent names a field the stage does not have.
         """
         names = type(before.extracted_fields).model_fields
         changed = changed_fields(before.extracted_fields, after.extracted_fields)
         if not sent:
             return current_facts(before.facts, names, changed)
-        if any(item.field is not None and item.field not in names for item in after.facts):
-            message = "A fact names a field the stage does not have."
-            raise ConflictError(message)
         return distinct_facts(without_outdated(after.facts, before.facts, names, changed))
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
@@ -1114,6 +1142,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
                 raise ConflictError(message)
+            self._require_known_fact_fields(stage, patch)
             data.update(patch.items)
             before = current
             try:

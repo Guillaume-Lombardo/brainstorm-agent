@@ -22,6 +22,8 @@ from brainstorm_agent.core.gate_questions import gate_check, rule_check
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
 
 # Bounds of the candidate answers a suggestion offers.
@@ -312,16 +314,17 @@ def asks_only_help(typed: str, answers: list[ChosenAnswer]) -> bool:
     return not typed and bool(answers) and all(item.kind is not AnswerKind.VALUE for item in answers)
 
 
-def answers_text(answers: list[ChosenAnswer]) -> str:
+def answers_text(answers: list[ChosenAnswer], shared: Collection[str] = ()) -> str:
     """Write the chosen options as the user message shown in the conversation.
 
     The questions are already in the reply above: one line per option is enough, with the
     number of questions it answers. Each help request has its own line, naming the question it
-    is about: by its field when no other help request of the turn shares it (the interface
-    shows the field's label), else by its wording on one line.
+    is about: by its field when no other help request of the turn nor other open question shares
+    it (the interface shows the field's label), else by its wording on one line.
 
     Args:
         answers (list[ChosenAnswer]): Chosen answers.
+        shared (Collection[str]): Fields asked about by several open questions.
 
     Returns:
         str: One line per distinct option and one per help request.
@@ -336,7 +339,7 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
         else:
             about = (
                 answer.field
-                if answer.field and helped[answer.field] == 1
+                if answer.field and helped[answer.field] == 1 and answer.field not in shared
                 else " ".join(answer.question.split())
             )
             counts[f"{answer.option}: {about}", index] += 1

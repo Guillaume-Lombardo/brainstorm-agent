@@ -190,6 +190,35 @@ def test_the_first_turn_drops_a_fact_field_the_stage_does_not_have():
     assert [item.field for item in merge_analysis(previous=None, patch=patch).facts] == [None]
 
 
+def test_a_fact_whose_field_was_dropped_is_never_bound_again():
+    """A null field once set stays null: only facts saved before fields existed are bound by text."""
+    pitch = Stage.STAGE_0_PITCH
+    first = merge_analysis(
+        previous=None,
+        patch=AssistantAnalysis(
+            stage=pitch,
+            summary="",
+            assistant_message="",
+            facts=[FactItem(id="f", statement="pitch_summary: Ops", field="audience")],
+        ),
+    )
+    stored = StageState.model_validate({
+        "stage": pitch,
+        "facts": [item.model_dump(mode="json") for item in first.facts],
+    })
+    assert [item.field for item in stored.facts] == [None]
+    again = merge_analysis(
+        previous=stored,
+        patch=AssistantAnalysis(stage=pitch, summary="", assistant_message=""),
+    )
+    assert [item.field for item in again.facts] == [None]
+    legacy = StageState.model_validate({
+        "stage": pitch,
+        "facts": [{"id": "l", "statement": "pitch_summary: Ops"}],
+    })
+    assert [item.field for item in legacy.facts] == ["pitch_summary"]
+
+
 def test_a_fact_on_a_field_the_stage_does_not_have_names_no_field():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,

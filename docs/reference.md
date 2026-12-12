@@ -823,7 +823,8 @@ characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
 and one line per help request naming its question: `<help option>: <field>`, or the question's
-wording on one line when it has no field or another help request of the turn shares that field. The interface shows it as the short help label and the
+wording on one line when it has no field, another help request of the turn shares that field, or
+another open question asks about it. The interface shows it as the short help label and the
 field's label ("Simpler question: What is clear").
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
@@ -845,15 +846,17 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - A fact may name the stage `field` whose value it states. It holds the current value of that
   field: a turn or an edit that changes the field (retracting its last item included), or a turn
   that states it in another fact, replaces it. Earlier document versions keep the older fact. A
-  fact saved earlier in the generated form `<field>: <value>` counts as naming that field. Facts
+  fact saved before facts named their field (no `field` key at all) counts as naming the field of
+  its generated form `<field>: <value>`; once saved, every fact names its field, `null` included,
+  and a `null` field is never inferred again. Facts
   sent back in `items` as read, or listed again by the turn, do not bring back the fact of a field
   the same edit or turn changes (the same field and the very same words, whatever the id); a fact
   naming a field the stage does not have is refused by an edit and names no field from a turn
   (from its first turn on, whatever its text says). The facts of unchanged fields stay. The same
   words stating two fields are two facts, and a fact given again with its field replaces the same
-  words saved without one, in turns and edits alike. Stories, risks, spikes and cross-cutting work
-  merge by item id, for turns and edits alike: their facts give way only when a stored item changes
-  or leaves, not when an item is added.
+  words saved without one, in turns and edits alike. A turn merges stories, risks, spikes and
+  cross-cutting work by item id; an edit replaces each list it sends, so send it whole. Either way
+  their facts give way only when a stored item changes or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn

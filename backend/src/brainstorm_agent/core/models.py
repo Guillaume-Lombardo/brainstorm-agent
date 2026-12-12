@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection  # noqa: TC003 - Annotation evaluated by Pydantic
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
@@ -142,6 +143,28 @@ class FactItem(BaseModel):
             "field value. A later value of that field replaces the fact."
         ),
     )
+
+    def bound_to(self, fields: Collection[str]) -> FactItem:
+        """Bind the fact to its field among those of its stage.
+
+        A fact that names its field keeps it when the stage has it, else names none. A fact saved
+        before facts named their field is bound by its generated form `<field>: <value>`. The
+        result always names its field, null included, so it is bound once and for all.
+
+        Args:
+            fields (Collection[str]): Field names of the stage contract.
+
+        Returns:
+            FactItem: The fact, its field explicit.
+        """
+        if "field" in self.model_fields_set:
+            field = self.field if self.field in fields else None
+        else:
+            named, colon, _ = self.statement.partition(": ")
+            field = named if colon and named in fields else None
+        if "field" in self.model_fields_set and field == self.field:
+            return self
+        return self.model_copy(update={"field": field})
 
 
 class AssumptionItem(BaseModel):
@@ -328,6 +351,17 @@ class StageState(BaseModel):
                 fields = fields.model_dump(exclude_none=True)
             value["extracted_fields"] = STAGE_MODELS[stage].model_validate(fields)
         return value
+
+    @model_validator(mode="after")
+    def bind_facts(self) -> StageState:
+        """Bind facts saved before facts named their field, once, with the stage's contract.
+
+        Returns:
+            StageState: State whose facts name their field, null included.
+        """
+        fields = STAGE_MODELS[self.stage].model_fields
+        self.facts = [item.bound_to(fields) for item in self.facts]
+        return self
 
     coverage: dict[str, CoverageStatus] = Field(default_factory=dict)
     readiness: list[ReadinessItem] = Field(default_factory=list)

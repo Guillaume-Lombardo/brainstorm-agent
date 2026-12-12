@@ -661,11 +661,12 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
     assert isinstance(client.app, FastAPI)
     with client.app.state.session_factory() as db:
         repository = SessionRepository(db)
-        state = repository.to_state(repository.require(sid))
-        stage = state.stage_states[STAGE]
-        # As saved before facts named their field.
-        stage.facts = [item.model_copy(update={"field": None}) for item in stage.facts]
-        repository.save_state(sid, state)
+        record = repository.require(sid)
+        payload = repository.to_state(record).model_dump(mode="json")
+        # As saved before facts named their field: no `field` at all.
+        for item in payload["stage_states"][STAGE]["facts"]:
+            del item["field"]
+        record.state_payload = payload
         db.commit()
     facts = client.get(base).json()["stage_states"][STAGE]["facts"]
     others = [item["statement"] for item in facts if not item["statement"].startswith("pitch_summary: ")]

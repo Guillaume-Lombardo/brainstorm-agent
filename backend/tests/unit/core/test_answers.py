@@ -192,6 +192,14 @@ def test_a_help_line_names_the_question_it_helps():
     assert answers_text(answers) == f"{suggest}: clear_points\nSales\n{suggest}: What is missing?"
 
 
+def test_a_help_line_names_the_question_when_open_questions_share_its_field():
+    """Another open question on the field would read the same: the line gives the wording."""
+    simpler = SIMPLER_OPTION[Language.EN]
+    answers = [_chosen("Which slice first?", simpler, "slices")]
+    assert answers_text(answers, shared={"slices"}) == f"{simpler}: Which slice first?"
+    assert answers_text(answers) == f"{simpler}: slices"
+
+
 def test_two_help_requests_on_one_field_keep_a_line_each():
     """Help on two questions of one field names each question, not the shared field twice."""
     suggest = SUGGEST_OPTION[Language.EN]

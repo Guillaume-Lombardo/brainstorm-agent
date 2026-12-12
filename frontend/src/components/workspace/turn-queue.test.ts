@@ -1,12 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { stage2Session } from "@/test/fixtures";
+import { questionFixture, stage2Session } from "@/test/fixtures";
 
 import {
   acceptsNext,
   mergeQueue,
   queuedQuestionIds,
+  sharedFields,
   shownMessage,
   useTurnQueue,
 } from "./turn-queue";
@@ -66,6 +67,24 @@ describe("turn queue", () => {
     ];
     expect(shownMessage({ message: "", answers })).toBe(
       `${suggest}: Which slice first?\n${suggest}: Which slice next?\n${suggest}: users`,
+    );
+  });
+
+  it("names the question by its wording when open questions share its field", () => {
+    const simpler = "Ask me a simpler question about it";
+    const answers = [
+      { question_id: "q1", question: "Which slice first?", option: simpler, field: "slices" },
+    ];
+    const open = [
+      questionFixture({ id: "q1", question: "Which slice first?", field: "slices" }),
+      questionFixture({ id: "q2", question: "Which slice next?", field: "slices" }),
+      questionFixture({ id: "q3", question: "Done?", field: "slices", status: "resolved" }),
+    ];
+    expect(shownMessage({ message: "", answers }, sharedFields(open))).toBe(
+      `${simpler}: Which slice first?`,
+    );
+    expect(shownMessage({ message: "", answers }, sharedFields(open.slice(0, 1)))).toBe(
+      `${simpler}: slices`,
     );
   });
 

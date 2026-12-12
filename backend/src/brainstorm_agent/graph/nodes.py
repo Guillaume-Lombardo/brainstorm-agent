@@ -723,13 +723,9 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     names = set(fields)
     kept = []
     for item in facts:
-        named = item.statement.split(": ", 1)[0]
-        if item.field is not None:
-            field = item.field if item.field in names else None
-        else:
-            field = named if named in names and ": " in item.statement else None
-        if field not in superseded:
-            kept.append(item if field == item.field else item.model_copy(update={"field": field}))
+        bound = item.bound_to(names)
+        if bound.field not in superseded:
+            kept.append(bound)
     return kept
 
 
