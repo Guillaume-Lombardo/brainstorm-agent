@@ -157,8 +157,8 @@ class TurnText:
         return asks_only_help(self.typed, self.answers)
 
 
+# Attempts to read a session state and its document versions with no write in between.
 SNAPSHOT_READS = 3
-"""Attempts to read a session state and its document versions with no write in between."""
 
 
 def _held_comments(state: BrainstormSessionState) -> list[SectionComment]:

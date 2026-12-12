@@ -357,8 +357,8 @@ class SectionComment(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+# Transcript key of an exchange a reopening or a benchmark left out of the model's context.
 INVALIDATED = "invalidated"
-"""Transcript key of an exchange a reopening or a benchmark left out of the model's context."""
 
 
 class BrainstormSessionState(BaseModel):
