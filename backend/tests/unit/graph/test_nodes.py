@@ -1286,3 +1286,35 @@ def test_help_on_a_question_that_is_gone_is_answered_without_a_model_reply(mocke
     )
     llm.reply.assert_not_called()
     llm.stream_reply.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("stage_states", "consistent"),
+    [
+        ({Stage.STAGE_1_PROBLEM_FRAMING.value: {"users_actors": ["Ops"]}}, True),
+        ({Stage.STAGE_1_PROBLEM_FRAMING.value: {"users_actors": ["Ops"], "stale": True}}, False),
+    ],
+)
+def test_stage_rules_read_only_earlier_stages_that_still_hold(stage_states: dict, *, consistent: bool):
+    """A stale stage no longer says who the actors are (regression: nodes.py previous_fields)."""
+    stage = Stage.STAGE_4_IMPACT_MAPPING
+    analysis = AssistantAnalysis.model_validate({
+        "stage": stage,
+        "summary": "",
+        "assistant_message": "",
+        "extracted_fields": {"influential_actors": ["Ops"]},
+    })
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": stage.value,
+        "user_message": "",
+        "session_state": {
+            "stage_states": {
+                key: {"extracted_fields": {"users_actors": value["users_actors"]}, "stale": value.get("stale", False)}
+                for key, value in stage_states.items()
+            },
+        },
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    reasons = StageValidationResult.model_validate(result["validation"]).blocking_reasons
+    assert ("Impact actors must exist in stage 1 users/actors." not in reasons) is consistent

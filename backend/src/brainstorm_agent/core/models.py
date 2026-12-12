@@ -401,7 +401,8 @@ class BrainstormSessionState(BaseModel):
 
         Those exchanges answered the stages as they were: once a stage holds again, they would
         bring answers the session no longer holds back into the model's context. They stay in the
-        transcript, which still tells the language the session is held in.
+        transcript, which still tells the language the session is held in. A review pending on one
+        of those stages is dropped: its stage no longer holds.
 
         Args:
             stage (Stage): Last stage that still holds.
@@ -414,6 +415,10 @@ class BrainstormSessionState(BaseModel):
         for item in self.transcript:
             if item.get("stage") in later:
                 item[INVALIDATED] = "true"
+        pending = self.pending_human_review
+        if pending is not None and pending.from_stage.value in later:
+            # Its stage no longer holds: approving would move the session past it.
+            self.pending_human_review = None
 
 
 class StageValidationResult(BaseModel):

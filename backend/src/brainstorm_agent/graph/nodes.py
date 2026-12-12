@@ -242,10 +242,14 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     analysis.open_questions = [q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX)]
     partial_fields = {item.field: item.reason for item in analysis.partial_fields}
     session_state = state["session_state"]
+    stage_states = session_state.get("stage_states", {})
+    ordered = Stage.ordered()
+    # Only earlier stages that still hold ground the rules, as they ground the analysis
+    # (`earlier_stage_states`): a later or stale stage no longer says what the project is.
     previous_fields = {
-        key: item["extracted_fields"]
-        for key, item in session_state.get("stage_states", {}).items()
-        if key != stage.value
+        item.value: stage_states[item.value]["extracted_fields"]
+        for item in ordered[: ordered.index(stage)]
+        if item.value in stage_states and not stage_states[item.value].get("stale")
     }
     validation = validate_stage(
         stage=stage,

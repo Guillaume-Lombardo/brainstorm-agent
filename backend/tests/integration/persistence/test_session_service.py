@@ -17,6 +17,7 @@ from brainstorm_agent.core.models import (
     INVALIDATED,
     AssistantAnalysis,
     OpenQuestionItem,
+    PendingHumanReview,
     QuestionPriority,
     SectionComment,
     StageState,
@@ -652,3 +653,39 @@ def test_a_session_read_gives_the_versions_of_the_state_it_returns(
         assert written
         assert overview.document_versions == {Stage.STAGE_0_PITCH.value: 2}
         assert overview == other.get_session(session_id)
+
+
+def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
+    """The stage read before the lock may move meanwhile: the events tell the one processed."""
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: A project framing service for teams.")
+        state = service.sessions.to_state(service.require_owned(session_id))
+        state.pending_human_review = PendingHumanReview(
+            from_stage=Stage.STAGE_0_PITCH,
+            to_stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Pitched.",
+            transition_decision_reason="Gate passed.",
+        )
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+
+        async def consume() -> list[object]:
+            events = service.stream_turn(session_id, "problem: Teams need framing.")
+            started = await anext(events)
+            # Another tab approves the review once the stream told the stage it read.
+            service.review_pending_transition(session_id=session_id, approved=True)
+            return [started, *[event async for event in events]]
+
+        events = asyncio.run(consume())
+
+    assert events[0].stage is Stage.STAGE_0_PITCH
+    coverage = next(event for event in events if event.type == "coverage.updated")
+    assert coverage.stage.stage is Stage.STAGE_1_PROBLEM_FRAMING
+    assert not [event for event in events if event.type == "stage.changed"]
+    assert events[-1].type == "turn.completed"
