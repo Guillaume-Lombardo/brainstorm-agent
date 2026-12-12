@@ -36,7 +36,7 @@ async def stream_in_worker(  # noqa: PLR0913 - Keyword-only turn inputs
     *,
     keepalive_seconds: float | None = None,
     answers: list[QuestionAnswer] | None = None,
-    opening: Stage | None = None,
+    stage: Stage | None = None,
 ) -> AsyncGenerator[TurnEvent | Keepalive]:
     """Run a session turn on one dedicated worker, relaying events and cancellation.
 
@@ -52,7 +52,8 @@ async def stream_in_worker(  # noqa: PLR0913 - Keyword-only turn inputs
         keepalive_seconds (float | None): Silence before each keepalive; defaults
             to ``TURN_KEEPALIVE_SECONDS``.
         answers (list[QuestionAnswer] | None): Options chosen for open questions.
-        opening (Stage | None): Stage an opening was asked for.
+        stage (Stage | None): Stage the request was made for: the one to open, or the one shown
+            when the message was written.
 
     Yields:
         TurnEvent | Keepalive: Incremental worker events, or a keepalive marker.
@@ -66,7 +67,7 @@ async def stream_in_worker(  # noqa: PLR0913 - Keyword-only turn inputs
     async def forward() -> None:
         task = cast("asyncio.Task[None]", asyncio.current_task())
         ready.set_result((asyncio.get_running_loop(), task))
-        async with aclosing(service.stream_turn(session_id, content, answers, opening)) as events:
+        async with aclosing(service.stream_turn(session_id, content, answers, stage)) as events:
             async for event in events:
                 main_loop.call_soon_threadsafe(queue.put_nowait, event)
 

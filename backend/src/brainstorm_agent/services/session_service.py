@@ -361,6 +361,7 @@ class SessionService:
         answers: list[QuestionAnswer] | None = None,
         turn_id: str | None = None,
         recorded: list[str] | None = None,
+        stage: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -373,6 +374,7 @@ class SessionService:
             turn_id (str | None): Id the stored user message takes, as announced to the client.
             recorded (list[str] | None): Receives the id of the document version the turn
                 writes, if it writes one.
+            stage (Stage | None): Stage shown when the message was written, checked under the lock.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -385,6 +387,7 @@ class SessionService:
             answers=answers or [],
             turn_id=turn_id,
             recorded=recorded,
+            stage=stage,
         )
 
     async def aopen_stage(
@@ -413,7 +416,7 @@ class SessionService:
             on_delta=on_delta,
             answers=[],
             recorded=recorded,
-            opening=stage,
+            stage=stage,
         )
 
     @staticmethod
@@ -430,16 +433,22 @@ class SessionService:
             raise ConflictError.archived_session()
 
     @staticmethod
-    def _require_turn_allowed(state: BrainstormSessionState) -> None:
-        """Refuse a turn on an archived session or while a review waits for the owner.
+    def _require_turn_allowed(state: BrainstormSessionState, stage: Stage | None = None) -> None:
+        """Refuse a turn on an archived session, while a review waits, or for another stage.
 
         Args:
             state (BrainstormSessionState): Session state.
+            stage (Stage | None): Stage the turn was written for, when the client named it.
 
         Raises:
             pending_human_review_in_progress: A human validation decision is still pending.
+            stage_changed: The session moved to another stage since the client showed it.
         """
         SessionService.require_active(state)
+        # A draft written for a stage the session left says so first: that is what the tab missed.
+        if stage is not None and state.current_stage is not stage:
+            message = "The session moved to another stage meanwhile. Read it again before sending."
+            raise ConflictError.stage_changed(message)
         if state.pending_human_review is not None:
             raise ConflictError.pending_human_review_in_progress()
 
@@ -502,6 +511,27 @@ class SessionService:
             )
         return context
 
+    def _require_turn_for(
+        self,
+        state: BrainstormSessionState,
+        content: str | None,
+        stage: Stage | None,
+    ) -> None:
+        """Refuse a turn the session no longer allows, under the session lock.
+
+        Args:
+            state (BrainstormSessionState): Session state read under the lock.
+            content (str | None): User message, or None when the assistant opens the stage.
+            stage (Stage | None): Stage the turn was asked for: the one to open, or the one shown
+                when the message was written.
+
+        """
+        if content is None:
+            self._require_turn_allowed(state)
+            self._require_openable(state, stage)
+        else:
+            self._require_turn_allowed(state, stage)
+
     async def _process_turn(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
@@ -512,7 +542,7 @@ class SessionService:
         answers: list[QuestionAnswer],
         turn_id: str | None = None,
         recorded: list[str] | None = None,
-        opening: Stage | None = None,
+        stage: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -524,7 +554,8 @@ class SessionService:
             answers (list[QuestionAnswer]): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
             recorded (list[str] | None): Receives the id of the document version the turn writes.
-            opening (Stage | None): Stage an opening was asked for, checked under the lock.
+            stage (Stage | None): Stage the turn was asked for, checked under the lock: the one to
+                open, or the one shown when the message was written.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -534,9 +565,7 @@ class SessionService:
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            self._require_turn_allowed(state)
-            if content is None:
-                self._require_openable(state, opening)
+            self._require_turn_for(state, content, stage)
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
@@ -745,6 +774,7 @@ class SessionService:
         content: str,
         modality: Modality = Modality.TEXT,
         answers: list[QuestionAnswer] | None = None,
+        stage: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Process a turn for synchronous API callers.
 
@@ -753,6 +783,7 @@ class SessionService:
             content (str): User input.
             modality (Modality): Input modality.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
+            stage (Stage | None): Stage shown when the message was written, checked under the lock.
 
         Returns:
             AssistantTurnOutput: Committed assistant response.
@@ -763,6 +794,7 @@ class SessionService:
                 content=content,
                 modality=modality,
                 answers=answers,
+                stage=stage,
             ),
         )
 
@@ -1068,14 +1100,14 @@ class SessionService:
             expected_requested_at=review.requested_at,
         )
 
-    def prepare_turn(self, session_id: str) -> None:
+    def prepare_turn(self, session_id: str, stage: Stage | None = None) -> None:
         """Authorize before sending stream headers.
 
         Args:
             session_id (str): Owned session.
-
+            stage (Stage | None): Stage shown when the message was written, if the client named it.
         """
-        self._require_turn_allowed(self.sessions.to_state(self.require_owned(session_id)))
+        self._require_turn_allowed(self.sessions.to_state(self.require_owned(session_id)), stage)
 
     def prepare_opening(self, session_id: str, stage: Stage) -> None:
         """Authorize a stage opening before sending stream headers.
@@ -1092,7 +1124,7 @@ class SessionService:
         session_id: str,
         content: str | None,
         answers: list[QuestionAnswer] | None = None,
-        opening: Stage | None = None,
+        stage: Stage | None = None,
     ) -> AsyncGenerator[TurnEvent]:
         """Stream tentative provider deltas then committed state or terminal error.
 
@@ -1100,14 +1132,15 @@ class SessionService:
             session_id (str): Authorized session.
             content (str | None): User message, or None when the assistant opens the stage.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
-            opening (Stage | None): Stage an opening was asked for: it must still be the current one.
+            stage (Stage | None): Stage the request was made for: the one to open, or the one shown
+                when the message was written. It must still be the current one.
 
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
         """
-        stage = self.get_session(session_id).current_stage
+        current = self.get_session(session_id).current_stage
         turn_id = str(uuid4())
-        yield TurnStarted(turn_id=turn_id, stage=stage)
+        yield TurnStarted(turn_id=turn_id, stage=current)
         yield AnalysisStatus()
         # Only the version this turn wrote is announced: none for a turn that only asks for help,
         # never one another request wrote meanwhile.
@@ -1118,7 +1151,7 @@ class SessionService:
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded, stage=opening)
+            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded, stage=stage)
             if content is None
             else self.aprocess_user_message(
                 session_id=session_id,
@@ -1127,6 +1160,7 @@ class SessionService:
                 answers=answers,
                 turn_id=turn_id,
                 recorded=recorded,
+                stage=stage,
             ),
         )
         waiter: asyncio.Task[str] | None = None

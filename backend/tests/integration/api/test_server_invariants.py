@@ -157,6 +157,36 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
     assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/messages", "/messages/stream", "/turns"])
+def test_a_message_written_for_a_stage_the_session_left_is_refused(tmp_path: Path, path: str) -> None:
+    """A tab still showing an earlier stage cannot send its draft to the stage the session moved to."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    _at_stage_two_under_review(client, base)
+    stored = client.get(base).json()
+
+    response = client.post(base + path, json={"content": "problem: Teams lose time.", "stage": FRAMING.value})
+
+    assert response.status_code == 409
+    assert response.json()["reason"] == "stage_changed"
+    after = client.get(base).json()
+    assert after["current_stage"] == STORIES.value
+    assert after["updated_at"] == stored["updated_at"]
+
+
+def test_a_message_written_for_the_current_stage_goes_through(tmp_path: Path) -> None:
+    """Naming the stage shown changes nothing while the session is still on it."""
+    client = _client(tmp_path)
+    base = _framed(client)
+
+    response = client.post(
+        base + "/messages",
+        json={"content": "problem: Teams lose time.", "stage": FRAMING.value},
+    )
+
+    assert response.status_code == 200
+
+
 def test_a_review_sent_again_after_archiving_tells_the_session_is_archived(tmp_path: Path) -> None:
     """A second tab that sends a decision already made learns the session is archived."""
     client = _client(tmp_path)

@@ -88,6 +88,10 @@ class PostMessageRequest(BaseModel):
         max_length=20,
         description="Options chosen for open questions, each matched with its question by the server.",
     )
+    stage: Stage | None = Field(
+        default=None,
+        description="Stage shown when the message was written: a turn is refused once the session moved on.",
+    )
 
     @model_validator(mode="after")
     def require_input(self) -> PostMessageRequest:

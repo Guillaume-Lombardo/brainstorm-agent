@@ -278,7 +278,7 @@ def _turn_response(
     session_id: str,
     content: str | None,
     answers: list[QuestionAnswer] | None = None,
-    opening: Stage | None = None,
+    stage: Stage | None = None,
 ) -> StreamingResponse:
     """Relay one worker turn as Server-Sent Events.
 
@@ -287,7 +287,7 @@ def _turn_response(
         session_id (str): Owned session.
         content (str | None): User message, or None when the assistant opens the stage.
         answers (list[QuestionAnswer] | None): Options chosen for open questions.
-        opening (Stage | None): Stage an opening was asked for, checked again under the lock.
+        stage (Stage | None): Stage the request was made for, checked again under the lock.
 
     Returns:
         StreamingResponse: Typed event stream.
@@ -295,7 +295,7 @@ def _turn_response(
 
     async def events() -> AsyncIterator[str]:
         async with aclosing(
-            stream_in_worker(service, session_id, content, answers=answers, opening=opening),
+            stream_in_worker(service, session_id, content, answers=answers, stage=stage),
         ) as stream:
             async for event in stream:
                 if isinstance(event, Keepalive):
@@ -323,7 +323,7 @@ async def open_stage(session_id: str, stage: Stage, service: Service) -> Streami
         StreamingResponse: Same events as a user turn.
     """
     await run_in_threadpool(service.prepare_opening, session_id, stage)
-    return _turn_response(service, session_id, None, opening=stage)
+    return _turn_response(service, session_id, None, stage=stage)
 
 
 @router.post("/{session_id}/turns", responses=TURN_STREAM_RESPONSES)
@@ -338,8 +338,8 @@ async def stream_turn(session_id: str, payload: PostMessageRequest, service: Ser
     Returns:
         StreamingResponse: Typed turn events.
     """
-    await run_in_threadpool(service.prepare_turn, session_id)
-    return _turn_response(service, session_id, payload.content, payload.answers)
+    await run_in_threadpool(service.prepare_turn, session_id, payload.stage)
+    return _turn_response(service, session_id, payload.content, payload.answers, payload.stage)
 
 
 @router.get("/{session_id}/research")

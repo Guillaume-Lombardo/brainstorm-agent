@@ -19,7 +19,7 @@ from brainstorm_agent.core.application import (
     TurnEvent,
     TurnStarted,
 )
-from brainstorm_agent.core.enums import Language, LLMMode, MessageRole, Stage
+from brainstorm_agent.core.enums import ConflictReason, Language, LLMMode, MessageRole, Stage
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     INVALIDATED,
@@ -725,7 +725,7 @@ def test_an_opening_does_not_open_a_stage_it_was_not_asked_for(tmp_path: Path) -
         db_session.commit()
 
         async def consume() -> list[TurnEvent]:
-            opening = service.stream_turn(session_id, None, opening=Stage.STAGE_1_PROBLEM_FRAMING)
+            opening = service.stream_turn(session_id, None, stage=Stage.STAGE_1_PROBLEM_FRAMING)
             return [event async for event in opening]
 
         events = asyncio.run(consume())
@@ -733,4 +733,43 @@ def test_an_opening_does_not_open_a_stage_it_was_not_asked_for(tmp_path: Path) -
 
     assert isinstance(events[-1], TurnError)
     assert events[-1].code == "conflict"
+    assert Stage.STAGE_2_USER_STORY_MAPPING.value not in stored.stage_states
+
+
+def test_a_message_written_for_a_stage_the_session_left_is_refused_under_the_lock(tmp_path: Path) -> None:
+    """A typed turn checked before the stream still refuses once the session moved on meanwhile."""
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(
+            session_id=session_id,
+            content="pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target",
+        )
+        service.prepare_turn(session_id, Stage.STAGE_1_PROBLEM_FRAMING)
+        # Another tab moves the session on before this turn takes the lock.
+        state = service.sessions.to_state(service.require_owned(session_id))
+        state.current_stage = Stage.STAGE_2_USER_STORY_MAPPING
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+        before = len(service.sessions.to_state(service.require_owned(session_id)).transcript)
+
+        async def consume() -> list[TurnEvent]:
+            turn = service.stream_turn(
+                session_id,
+                "problem: Teams lose time.",
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            )
+            return [event async for event in turn]
+
+        events = asyncio.run(consume())
+        stored = service.sessions.to_state(service.require_owned(session_id))
+
+    assert isinstance(events[-1], TurnError)
+    assert events[-1].code == "conflict"
+    assert events[-1].reason is ConflictReason.STAGE_CHANGED
+    assert len(stored.transcript) == before
     assert Stage.STAGE_2_USER_STORY_MAPPING.value not in stored.stage_states
