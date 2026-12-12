@@ -820,6 +820,31 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     return superseded
 
 
+def _stated_fields(facts: list[FactItem], stored: list[FactItem]) -> set[str]:
+    """Name the fields a turn's facts give a new value.
+
+    A new fact on a field replaces the stored one; on a collection merged by id it states an item.
+    A stored fact repeated as it was, or given the field it lacked, states nothing new.
+
+    Args:
+        facts (list[FactItem]): Facts of the turn, bound to their field.
+        stored (list[FactItem]): Stored facts, bound to their field.
+
+    Returns:
+        set[str]: Fields whose stored facts the turn replaces.
+    """
+    known = {(item.field, item.statement) for item in stored}
+    unbound = {item.statement for item in stored if item.field is None}
+    return {
+        item.field
+        for item in facts
+        if item.field
+        and item.field not in MERGED_COLLECTIONS
+        and (item.field, item.statement) not in known
+        and item.statement not in unbound
+    }
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -888,14 +913,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)
     patch.facts = current_facts(_keep_stored_fields(patch.facts, previous.facts, names), names, set())
-    # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
-    # A stored fact repeated as it was states nothing new.
-    stored = {(item.field, item.statement) for item in current_facts(previous.facts, names, set())}
-    stated = {
-        item.field
-        for item in patch.facts
-        if item.field and item.field not in MERGED_COLLECTIONS and (item.field, item.statement) not in stored
-    }
+    stated = _stated_fields(patch.facts, current_facts(previous.facts, names, set()))
     # The old fact of a changed or restated field is no longer current, even when the turn lists it
     # again.
     patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated)
