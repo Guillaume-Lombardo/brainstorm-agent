@@ -74,6 +74,9 @@ function pathSegment(value: unknown): string {
   return value;
 }
 
+/** The backend's conflict message for a change to an archived session (`ConflictError`). */
+const ARCHIVED_SESSION = "This session is archived. Unarchive it before changing it.";
+
 const SERVER_ERROR_MESSAGES: Record<number, string> = {
   502: "The language model failed to answer. Try again.",
   504: "The language model took too long to answer. Try again.",
@@ -214,8 +217,13 @@ export class HttpBackend {
         }),
       );
     } catch (error) {
-      // The only conflict raised before the stream starts is a pending human review.
-      if (error instanceof BackendError && error.code === "conflict") {
+      // A conflict raised before the stream starts is a pending human review, unless the
+      // session was archived meanwhile (from another tab): that one stays a plain conflict.
+      if (
+        error instanceof BackendError &&
+        error.code === "conflict" &&
+        error.message !== ARCHIVED_SESSION
+      ) {
         throw new BackendError("review_pending", error.message);
       }
       throw error;
