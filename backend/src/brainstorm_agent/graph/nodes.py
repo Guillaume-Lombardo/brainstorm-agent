@@ -49,6 +49,7 @@ from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.services.llm_client import StreamingReply
 
 if TYPE_CHECKING:
+    from brainstorm_agent.core.stage_contracts import StageFields
     from brainstorm_agent.graph.state import TurnGraphState
     from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
     from brainstorm_agent.services.markdown import MarkdownRenderer
@@ -652,6 +653,11 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
         )
         if first is None:
             same.append(item)
+        elif _field_of(item) and not _field_of(first):
+            # The same fact given again with its field: keep the bound one, so a later change of
+            # the field replaces it.
+            dropped.add(first.id)
+            same[same.index(first)] = item
         elif first.id in settled and item.id in settled:
             # Two stored items the turn left alone, such as two decisions an edit saved with
             # one wording and their own rationale, are not a repeat of the turn.
@@ -711,22 +717,22 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     return kept
 
 
-def _changed_fields(previous: StageState, merged: AssistantAnalysis) -> set[str]:
-    """Tell the fields whose value the turn changed, so their stored facts no longer hold.
+def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
+    """Tell the fields whose value changed, so their stored facts no longer hold.
 
     Fields are compared once merged and resolved, so retracting the last item of a collection
     changes it too. A collection merged by item id only changes when a stored item changed or left:
-    an added item leaves the facts on the others true.
+    an added item leaves the facts on the others true. Turns and edits share this rule.
 
     Args:
-        previous (StageState): Persisted accumulated state.
-        merged (AssistantAnalysis): Turn update with its fields already merged.
+        previous (StageFields): Fields before the turn or edit.
+        merged (StageFields): Fields after it.
 
     Returns:
         set[str]: Changed fields.
     """
-    before = previous.extracted_fields.model_dump(exclude_none=True)
-    after = merged.extracted_fields.model_dump(exclude_none=True)
+    before = previous.model_dump(exclude_none=True)
+    after = merged.model_dump(exclude_none=True)
     superseded: set[str] = set()
     for name in before.keys() | after.keys():
         if name in MERGED_COLLECTIONS:
@@ -803,17 +809,20 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
     names = type(previous.extracted_fields).model_fields
-    changed = _changed_fields(previous, patch)
-    # The old fact of a changed field is no longer current, even when the turn lists it again.
+    changed = changed_fields(previous.extracted_fields, patch.extracted_fields)
+    # The old fact of a changed field is no longer current, even when the turn lists it again:
+    # the same field and the very same words (or the same words, for a fact without field).
     outdated = {
-        _statement_key(item.statement)
+        (item.field, item.statement)
         for item in current_facts(previous.facts, names, set())
         if item.field in changed
     }
+    words = {statement for _, statement in outdated}
     patch.facts = [
         item
-        for item in patch.facts
-        if not (_statement_key(item.statement) in outdated and (item.field is None or item.field in changed))
+        for item in current_facts(patch.facts, names, set())
+        if (item.field, item.statement) not in outdated
+        and not (item.field is None and item.statement in words)
     ]
     # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
     stated = {item.field for item in patch.facts if item.field and item.field not in MERGED_COLLECTIONS}

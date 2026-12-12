@@ -168,6 +168,7 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
         ("post", "/review", {"stage": FRAMING.value, "action": "approve"}),
         ("post", "/reviews", {"decision": "approved"}),
         ("post", "/research", None),
+        ("patch", "", {"title": "Renamed"}),
     ],
 )
 def test_an_archived_session_is_read_only(
@@ -204,6 +205,7 @@ def test_an_archived_session_is_read_only(
     assert after["stage_states"] == before["stage_states"]
     assert after["comments"] == before["comments"]
     assert after["current_stage"] == before["current_stage"]
+    assert after["title"] == before["title"]
     # Unarchiving gives the session back.
     assert client.patch(base, json={"archived": False}).status_code == 200
 

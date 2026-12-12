@@ -788,9 +788,10 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 `items,total,offset,limit` (limit 1–100). Creation accepts an optional `title` and an optional
 `language` (`en|fr`, default `en`): the welcome message uses it, and so does the session until the
 user writes in a clear language. Session PATCH accepts
-`title,archived`; DELETE soft-deletes. An archived session is read-only: turns, openings, reviews,
-reopenings, edits, comments, research and benchmark selections return 409 ("Unarchive it before
-changing it") until a PATCH sets `archived` back to false. It can still be deleted.
+`title,archived`; DELETE soft-deletes. An archived session is read-only: renaming, turns, openings,
+reviews, reopenings, edits, comments, research and benchmark selections return 409 ("Unarchive it
+before changing it") until a PATCH sets `archived` back to false (a PATCH may rename it while
+unarchiving it). It can still be deleted.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
 `{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
@@ -845,10 +846,11 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   that states it in another fact, replaces it. Earlier document versions keep the older fact. A
   fact saved earlier in the generated form `<field>: <value>` counts as naming that field. Facts
   sent back in `items` as read, or listed again by the turn, do not bring back the fact of a field
-  the same edit or turn changes; the facts of unchanged fields stay. The same words stating two
-  fields are two facts.
-  Stories, risks, spikes and cross-cutting work merge by item id: their facts give way only when a
-  stored item changes or leaves, not when an item is added.
+  the same edit or turn changes (the same field and the very same words); the facts of unchanged
+  fields stay. The same words stating two fields are two facts, and a fact given again with its
+  field replaces the same words saved without one. Stories, risks, spikes and cross-cutting work
+  merge by item id, for turns and edits alike: their facts give way only when a stored item changes
+  or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn

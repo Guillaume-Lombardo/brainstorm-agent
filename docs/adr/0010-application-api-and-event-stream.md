@@ -19,8 +19,9 @@ fields in the existing JSON state. Existing rows acquire defaults when deseriali
 migration is needed. Deleted sessions return 404 on every access path and are excluded from lists.
 Pagination uses offset/limit with a deterministic creation-time/id order.
 An archived session is read-only on the server, not only in the interface: every change to its
-content returns 409, checked under the session lock. The metadata PATCH that unarchives it and the
-deletion stay allowed: archiving keeps the work, it does not forbid discarding it.
+content or title returns 409, checked under the session lock, and the interface offers no rename
+for it. The metadata PATCH that unarchives it (renaming it at once if asked) and the deletion stay
+allowed: archiving keeps the work, it does not forbid discarding it.
 
 Only earlier visited stages may be reopened. This clears pending review and marks every visited
 downstream stage stale. Whatever makes a stage stale (a reopening, a new benchmark selection) drops
@@ -33,8 +34,9 @@ item collections, run the shared deterministic gate and create an immutable docu
 Edits never advance the workflow. A fact may name the field whose value it states; an edit or a
 turn that changes that field (retracting its last item included) replaces the fact, so the document
 shows the current value and earlier versions keep the older one. An edit that sends the facts back
-as read, or a turn that lists it again, does not bring that fact back; one text stating two fields
-stays a fact of each. Collections merged by item id (stories, risks, spikes,
+as read, or a turn that lists it again with the same field and words, does not bring that fact
+back; one text stating two fields stays a fact of each. Turns and edits share the rule that tells a
+field changed. Collections merged by item id (stories, risks, spikes,
 cross-cutting work) replace their facts only when a stored item changes or leaves: an added item
 keeps the facts on the others. Facts saved before that rule are
 bound to their field when they have the generated form `<field>: <value>`. Complete edits rebuild pending human review when configured.

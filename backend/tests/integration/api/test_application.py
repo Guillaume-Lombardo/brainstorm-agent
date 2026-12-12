@@ -680,6 +680,32 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
     assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
 
 
+def test_an_edit_that_adds_a_story_keeps_the_facts_on_the_others(tmp_path: Path) -> None:
+    """An edit adds an item as a turn does: the facts on the stories kept stay."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.current_stage = backlog
+        state.stage_states[backlog.value] = StageState.model_validate({
+            "stage": backlog,
+            "extracted_fields": {"mvp_user_stories": [{"id": "s1", "statement": "Plan"}]},
+            "facts": [{"id": "f1", "statement": "mvp_user_stories: Plan", "field": "mvp_user_stories"}],
+        })
+        repository.save_state(sid, state)
+        db.commit()
+    stories = [{"id": "s1", "statement": "Plan"}, {"id": "s2", "statement": "Launch"}]
+
+    edited = client.patch(base + f"/stages/{backlog.value}", json={"fields": {"mvp_user_stories": stories}})
+
+    assert edited.status_code == 200
+    assert [item["id"] for item in edited.json()["stage_states"][backlog.value]["facts"]] == ["f1"]
+
+
 def test_an_edit_with_a_malformed_fact_is_refused(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
@@ -691,8 +717,16 @@ def test_an_edit_with_a_malformed_fact_is_refused(tmp_path: Path) -> None:
         base + f"/stages/{STAGE}",
         json={"fields": {"pitch_summary": "A coach."}, "items": {"facts": [{"id": "x", "statement": ["a"]}]}},
     )
-
     assert edited.status_code == 409
+    # The stale fact of the edited field, sent back with a wrong field, is refused too.
+    before = client.get(base).json()["stage_states"][STAGE]
+    stale = next(item for item in before["facts"] if item["field"] == "pitch_summary")
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach."}, "items": {"facts": [{**stale, "field": []}]}},
+    )
+    assert edited.status_code == 409
+    assert client.get(base).json()["stage_states"][STAGE] == before
 
 
 def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:

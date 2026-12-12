@@ -148,15 +148,18 @@ export function SessionsList() {
                   {dates.format(new Date(session.updated_at))}
                 </span>
                 <div className="relative col-start-2 row-span-3 row-start-1 flex self-center sm:col-start-4 sm:row-span-1">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t.sessions.renameOne(session.title)}
-                    title={t.sessions.rename}
-                    onClick={() => setDialog({ mode: "rename", session })}
-                  >
-                    <PencilIcon />
-                  </Button>
+                  {/* An archived session is read-only: restore it to rename it. */}
+                  {session.archived ? null : (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t.sessions.renameOne(session.title)}
+                      title={t.sessions.rename}
+                      onClick={() => setDialog({ mode: "rename", session })}
+                    >
+                      <PencilIcon />
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="icon"

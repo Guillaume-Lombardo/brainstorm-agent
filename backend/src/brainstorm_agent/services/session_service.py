@@ -52,6 +52,7 @@ from brainstorm_agent.core.models import (
     AssistantTurnOutput,
     BrainstormSessionState,
     ConversationTurn,
+    FactItem,
     HumanReviewRecord,
     OpenQuestionItem,
     PendingHumanReview,
@@ -68,7 +69,7 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules, current_facts
+from brainstorm_agent.graph.nodes import apply_stage_rules, changed_fields, current_facts
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -989,11 +990,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Returns:
             SessionOverview: Committed metadata.
+
+        Raises:
+            archived_session: Renaming a session that stays archived.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            if not delete and state.archived and patch.title is not None and patch.archived is not False:
+                raise ConflictError.archived_session()
             for key, value in patch.model_dump(exclude_none=True).items():
                 setattr(state, key, value)
             state.deleted = delete
@@ -1036,38 +1042,29 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             return self.get_session(session_id)
 
     @staticmethod
-    def _edited_facts(current: StageState, previous_fields: dict[str, Any], patch: StagePatch) -> list[Any]:
+    def _edited_facts(before: StageState, after: StageState, *, sent: bool) -> list[FactItem]:
         """Keep the facts that still state the current value of their field after an edit.
 
         A fact on a field the edit changes goes, even when the client sends the facts back as it
-        read them.
+        read them. Fields change as for a turn (`changed_fields`): adding an item to a collection
+        merged by id keeps the facts on the others.
 
         Args:
-            current (StageState): Stage before the edit.
-            previous_fields (dict[str, Any]): Field values before the edit.
-            patch (StagePatch): The edit.
+            before (StageState): Stage before the edit.
+            after (StageState): Validated stage after the edit.
+            sent (bool): Whether the edit replaces the facts.
 
         Returns:
-            list[Any]: Facts to store, as sent or as kept, before validation.
+            list[FactItem]: Facts to store.
         """
-        changed = {key for key, value in patch.fields.items() if value != previous_fields.get(key)}
-        kept = current_facts(current.facts, previous_fields, changed)
-        if "facts" not in patch.items:
-            return [item.model_dump() for item in kept]
-        stale = {(item.id, item.statement) for item in current.facts} - {
+        changed = changed_fields(before.extracted_fields, after.extracted_fields)
+        kept = current_facts(before.facts, type(before.extracted_fields).model_fields, changed)
+        if not sent:
+            return kept
+        stale = {(item.id, item.statement) for item in before.facts} - {
             (item.id, item.statement) for item in kept
         }
-        # A malformed fact is kept as sent: validation refuses it next.
-        return [
-            item
-            for item in patch.items["facts"]
-            if not (
-                isinstance(item, dict)
-                and isinstance(item.get("id"), str)
-                and isinstance(item.get("statement"), str)
-                and (item["id"], item["statement"]) in stale
-            )
-        ]
+        return [item for item in after.facts if (item.id, item.statement) not in stale]
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
@@ -1101,12 +1098,13 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 message = "Unknown item collection."
                 raise ConflictError(message)
             data.update(patch.items)
-            data["facts"] = self._edited_facts(current, previous_fields, patch)
+            before = current
             try:
                 current = StageState.model_validate(data)
             except ValidationError as exc:
                 message = "Edit does not match the stage contract."
                 raise ConflictError(message) from exc
+            current.facts = self._edited_facts(before, current, sent="facts" in patch.items)
             current.partial_fields = {
                 key: value
                 for key, value in current.partial_fields.items()

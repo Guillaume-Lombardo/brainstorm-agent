@@ -121,6 +121,65 @@ def test_a_turn_that_lists_the_old_fact_again_does_not_bring_it_back():
     assert [item.id for item in result.facts] == ["said", "new"]
 
 
+def _turn(previous: StageState, fields: ProblemFields, *facts: FactItem) -> AssistantAnalysis:
+    return AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=fields,
+        facts=list(facts),
+    )
+
+
+def test_two_fields_that_swap_values_keep_their_new_facts():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Sales"]),
+        facts=[
+            FactItem(id="u", statement="Ops only", field="users_actors"),
+            FactItem(id="c", statement="Sales only", field="constraints"),
+        ],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Sales"], constraints=["Ops"]),
+        FactItem(id="u2", statement="Sales only", field="users_actors"),
+        FactItem(id="c2", statement="Ops only", field="constraints"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["u2", "c2"]
+
+
+def test_a_value_changed_only_in_case_keeps_its_new_fact():
+    previous = _framing(problem_statement="Code abc")
+    patch = _turn(
+        previous,
+        ProblemFields(problem_statement="Code ABC", five_w_one_h="Who and why"),
+        FactItem(id="new", statement="problem_statement: Code ABC", field="problem_statement"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["said", "new"]
+
+
+def test_a_fact_stated_again_with_its_field_is_bound_to_it():
+    """An unbound fact given again with its field takes it, so a later change of the field drops it."""
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+        facts=[FactItem(id="old", statement="Ops only")],
+    )
+    first = merge_analysis(
+        previous=previous,
+        patch=_turn(
+            previous,
+            ProblemFields(users_actors=["Ops"]),
+            FactItem(id="new", statement="Ops only", field="users_actors"),
+        ),
+    )
+    assert [(item.id, item.field) for item in first.facts] == [("new", "users_actors")]
+    stored = previous.model_copy(update={"facts": first.facts})
+    second = merge_analysis(previous=stored, patch=_turn(stored, ProblemFields(users_actors=["Sales"])))
+    assert second.facts == []
+
+
 def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():
     previous = _framing(five_w_one_h="Who and why")
     patch = AssistantAnalysis(
