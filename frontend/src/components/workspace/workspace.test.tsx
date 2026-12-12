@@ -458,6 +458,27 @@ describe("Workspace layout", () => {
     },
   );
 
+  it("shows a session archived in another tab when a typed message is refused for it", async () => {
+    stored(
+      { session: pitching, messages: pitchTurns },
+      { session: { ...pitching, archived: true }, messages: pitchTurns },
+    );
+    vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(
+        409,
+        "conflict",
+        "This session is archived. Unarchive it before changing it.",
+      );
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("One more detail");
+
+    expect(await screen.findByText("Archived session, read-only.")).toBeVisible();
+    expect(screen.getByText(/This session is archived/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(api.getSession).toHaveBeenCalledTimes(2);
+  });
+
   it("gives back the clicks of a cut turn while another tab posted, for questions still open", async () => {
     const shared = { options: ["Yes", "Later"] };
     const first = questionFixture({ id: "q-1", question: "Who uses it?", ...shared });
