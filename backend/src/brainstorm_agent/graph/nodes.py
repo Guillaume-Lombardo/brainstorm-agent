@@ -291,17 +291,15 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
-            # A text a clicked suggested answer now holds was replaced by it; "No" replaces nothing.
-            options = {
-                statement_key(item.option)
-                for item in values.values()
-                if is_suggested(item, current_stage_state.question_help)
-            }
+            # A text a suggested answer clicked for it now holds was replaced by it; "No" replaces
+            # nothing, nor does an answer clicked for another field.
             texts = {
                 name
-                for name in clicked_fields
+                for item in values.values()
+                if is_suggested(item, current_stage_state.question_help)
+                for name in _clicked_fields([item], current_stage_state)
                 if isinstance(text := getattr(merged.extracted_fields, name, None), str)
-                and statement_key(text) in options
+                and statement_key(text) == statement_key(item.option)
             }
             _keep_proposed(merged, current_stage_state, replaced=texts)
         return {"analysis": merged.model_dump(mode="json")}

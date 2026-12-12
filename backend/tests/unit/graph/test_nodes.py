@@ -1963,6 +1963,41 @@ def test_putting_the_conflict_off_among_suggested_answers_leaves_it_standing():
     assert analysis.contradictions == ["Ops pay vs Sales pay"]
 
 
+def test_putting_the_conflict_off_in_other_words_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "both, depending on the context: I will explain."
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_suggested_answer_for_another_field_never_settles_a_proposed_text():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem manual validation?",
+        field="problem_statement",
+        options=["Yes", "I would rather check"],
+    )
+    who = OpenQuestionItem(id="q-1", question="What stays out of scope?", field="non_goals")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm, who],
+        question_help=[_suggested(who, "Manual validation")],
+        extracted_fields=ProblemFields(problem_statement="Manual validation"),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, "I would rather check"), _chosen(who, "Manual validation")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
 def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
     what = OpenQuestionItem(id="q-p", question="Which problem should we keep?", field="problem_statement")
     previous = StageState(

@@ -71,6 +71,24 @@ def test_a_question_whose_field_only_its_help_knows_is_answered_by_the_edit() ->
     assert _settled(before, after).open_questions == []
 
 
+def test_the_fact_on_a_whole_collection_follows_an_item_added_by_hand() -> None:
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    plan = BacklogItem(id="s1", statement="Plan")
+    first = _settled(
+        StageState(stage=backlog),
+        StageState(stage=backlog, extracted_fields=BacklogFields(mvp_user_stories=[plan])),
+    )
+    launch = BacklogItem(id="s2", statement="Launch")
+    second = first.model_copy(
+        update={"extracted_fields": BacklogFields(mvp_user_stories=[plan, launch])},
+        deep=True,
+    )
+
+    [fact] = _settled(first, second).facts
+    assert "statement: Plan" in fact.statement
+    assert "statement: Launch" in fact.statement
+
+
 def test_a_fact_sent_unbound_with_the_value_written_is_not_repeated() -> None:
     sent = [FactItem(statement="users_actors: Ops", field=None)]
 

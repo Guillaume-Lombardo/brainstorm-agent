@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
@@ -771,7 +772,10 @@ def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> 
             return False
     elif rule != gate_rule(gate_id("contradictions")):
         return False
-    if any(answer.option in options[2:] for options in wording.options.values()):
-        # Putting the choice off is no choice, whichever list offered it.
+    key = statement_key(answer.option)
+    if any(key == statement_key(option) for options in wording.options.values() for option in options[2:]):
+        # Putting the choice off is no choice, whichever list offered it, however it is written.
         return False
-    return suggested or any(answer.option in options[:2] for options in wording.options.values())
+    return suggested or any(
+        key == statement_key(option) for options in wording.options.values() for option in options[:2]
+    )

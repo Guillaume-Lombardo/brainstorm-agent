@@ -139,10 +139,12 @@ class StageEditService:
 
         A field the edit fills with a usable value, where it held none or a placeholder such as
         `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
-        user has now written, and the facts the stage held on it give way. A field the edit changes loses its partial-coverage reason and, when
-        its value is usable, gets a fact stating it: a fact in the `<field>: <value>` form with
-        another value, or on a field left without a usable value, gives way, and one stating it
-        otherwise is kept instead.
+        user has now written, and the facts the stage held on it give way. A field the edit
+        changes loses its partial-coverage reason and, when its value is usable, gets a fact
+        stating it: a fact in the `<field>: <value>` form with another value, or on a field left
+        without a usable value, gives way, and one stating it otherwise is kept instead. A
+        collection the edit only adds to keeps the facts on its items; the fact stating its whole
+        former value follows the new one.
 
         Args:
             before (StageState): Stage before the edit.
@@ -165,21 +167,26 @@ class StageEditService:
             for note in after.uncertainties
             if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
         ]
+        written = changed_fields(before.extracted_fields, after.extracted_fields) | filled
         # The text of each field the edit wrote; None for one left without a usable value.
-        texts = {
-            name: format_field_value(new[name]) if concrete(new.get(name)) else None
-            for name in changed_fields(before.extracted_fields, after.extracted_fields) | filled
-        }
+        texts = {name: format_field_value(new[name]) if concrete(new.get(name)) else None for name in written}
+        # A collection an edit only added to keeps the facts on its items; the one stating its
+        # whole former value is outdated and follows it.
+        added = {name for name in names if old.get(name) != new.get(name)} - written
+        texts |= {name: format_field_value(new[name]) for name in added}
         # What the stage said of a field while it had no value no longer holds once it has one.
         stale = {
             (fact.bound_to(names).field, statement_key(fact.statement))
             for fact in before.facts
             if fact.bound_to(names).field in filled
-        }
+        } | {(name, statement_key(f"{name}: {format_field_value(old[name])}")) for name in added}
         kept = [
             fact
             for fact in after.facts
-            if not _states_another_value(bound := fact.bound_to(names), texts)
+            if not _states_another_value(
+                bound := fact.bound_to(names),
+                {name: texts[name] for name in written},
+            )
             and (bound.field, statement_key(bound.statement)) not in stale
         ]
         stated = {fact.bound_to(names).field for fact in kept}

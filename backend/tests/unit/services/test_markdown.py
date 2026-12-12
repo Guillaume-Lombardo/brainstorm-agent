@@ -292,6 +292,33 @@ def test_only_an_answer_a_fact_states_whole_is_not_listed_again_as_a_clarificati
     ) in markdown
 
 
+def test_the_fact_on_a_one_item_list_never_hides_an_answer_to_another_question_on_it() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Who validates requests?",
+                    answer="Ops",
+                    field="users_actors",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert "- Q: Who validates requests? / A: Ops\n" in markdown
+
+
 def test_a_yes_or_no_field_never_hides_an_answer_that_reads_yes_or_no() -> None:
     events = Stage.STAGE_3_EVENT_STORMING
     markdown = MarkdownRenderer(PromptLoader()).render(

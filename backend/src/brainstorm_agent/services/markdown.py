@@ -90,9 +90,9 @@ def _clarification_lines(
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
     """Tell whether a current fact on a field says an answer given to a question on it.
 
-    A fact says an answer when its text, without the `<field>: ` prefix, is that answer. A fact
-    stating a list says none of its items alone: an item chosen in answer to another question,
-    such as which one comes first, is a distinct answer. A yes or no field states no answer.
+    A fact on a text field says an answer when its text, without the `<field>: ` prefix, is that
+    answer. A list or yes or no field states no answer: an item chosen in answer to another
+    question on the list, such as who validates among its users, is a distinct answer.
 
     Args:
         answer (str): Answer of a clarification.
@@ -104,8 +104,8 @@ def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) ->
         bool: True when a fact on the field states the answer, whatever its case, spacing or final
             punctuation.
     """
-    if isinstance(value, bool):
-        # A yes or no field says nothing of an answer that happens to read "Yes" or "No".
+    if not isinstance(value, str):
+        # A list holds answers to several questions; a yes or no field reads "Yes" or "No" by chance.
         return False
     key = statement_key(_one_line(answer))
     return any(
