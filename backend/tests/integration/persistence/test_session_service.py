@@ -16,6 +16,7 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     OpenQuestionItem,
     QuestionPriority,
+    SectionComment,
 )
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError
 from brainstorm_agent.persistence.models import TransitionDecisionRecord
@@ -540,3 +541,37 @@ def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
         assert [item.get("stage") for item in service.sessions.to_state(record).transcript[1:]] == [
             Stage.STAGE_0_PITCH.value,
         ] * 4
+
+
+def test_a_comment_on_a_stage_no_longer_held_waits_for_that_stage(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        record = service.sessions.get(session_id)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        # The pitch was reopened after a comment on the story map, now stale.
+        state.comments = [
+            SectionComment(stage=Stage.STAGE_2_USER_STORY_MAPPING, section="Facts", body="Later stage note"),
+            SectionComment(stage=Stage.STAGE_0_PITCH, section="Facts", body="Pitch note"),
+        ]
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+        analyze = mocker.spy(FakeBrainstormLLM, "analyze")
+
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+
+        sent = analyze.call_args.kwargs["user_message"]
+        assert "Pitch note" in sent
+        assert "Later stage note" not in sent
+        record = service.sessions.get(session_id)
+        assert record is not None
+        consumed = {item.body: item.consumed for item in service.sessions.to_state(record).comments}
+        assert consumed == {"Later stage note": False, "Pitch note": True}

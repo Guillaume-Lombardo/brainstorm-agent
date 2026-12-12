@@ -145,6 +145,39 @@ describe("DocumentPanel", () => {
     ).toBeVisible();
   });
 
+  it("stays behind when the stored session names a version the panel could not read", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockRejectedValue(new Error("offline"));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 1));
+    await screen.findByText("First take.");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    // Another tab wrote v2 and asks for its review; reading it fails.
+    rerender(panel(0, onBehind, [], 2));
+    await waitFor(() => expect(api.listDocuments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+  });
+
+  it("follows the latest version once the user chose it again", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+    ]);
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    await screen.findByText("Second take.");
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "1");
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "2");
+
+    rerender(panel(0, onBehind, [version(3, "Third take.")]));
+    expect(await screen.findByText("Third take.")).toBeVisible();
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+  });
+
   it("tells while the latest version is not on screen", async () => {
     let resolve: (versions: StepDocument[]) => void = () => {};
     vi.spyOn(api, "listDocuments")

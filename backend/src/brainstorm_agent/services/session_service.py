@@ -157,6 +157,23 @@ class TurnText:
         return asks_only_help(self.typed, self.answers)
 
 
+def _held_comments(state: BrainstormSessionState) -> list[SectionComment]:
+    """Give the section comments an analysed turn reads, and so consumes.
+
+    A turn that only asks for help is not analysed: the comments wait for one that is. A comment on
+    a later or a stale stage waits for that stage to hold again.
+
+    Args:
+        state (BrainstormSessionState): Session state.
+
+    Returns:
+        list[SectionComment]: Comments not consumed yet, on the current stage or an earlier one that
+            still holds.
+    """
+    held = {state.current_stage.value, *state.earlier_stage_states(state.current_stage)}
+    return [item for item in state.comments if not item.consumed and item.stage.value in held]
+
+
 def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
     """Log why a streamed turn failed and build the error the client may see.
 
@@ -478,8 +495,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
-            # A turn that only asks for help is not analysed: the comments wait for one that is.
-            comments = [] if turn.asks_only_help else [item for item in state.comments if not item.consumed]
+            comments = [] if turn.asks_only_help else _held_comments(state)
             graph_output = await self._invoke_graph(
                 {
                     "session_id": session_id,
@@ -718,7 +734,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         record = self.require_owned(session_id)
         state = self.sessions.to_state(record)
         overview = self._overview_with_question_metadata(
-            record, state, self.open_questions.list_open(session_id),
+            record,
+            state,
+            self.open_questions.list_open(session_id),
         )
         overview.document_versions = self.documents.latest_versions(session_id)
         return overview

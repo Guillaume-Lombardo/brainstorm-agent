@@ -822,7 +822,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
-  that only asks for help on questions is not analysed and leaves them pending).
+  that only asks for help on questions is not analysed and leaves them pending). A comment on a
+  later or a stale stage waits until that stage holds again.
 - POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.

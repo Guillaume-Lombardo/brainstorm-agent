@@ -105,12 +105,14 @@ export function DocumentPanel({
     selection.key === shown?.key &&
     selection.version !== shownVersions.at(-1)?.version &&
     shownVersions.some((version) => version.version === selection.version);
-  const behind = shown === null || shown.key !== key || readingOlder;
+  // The stored session names a version not on screen: a read failed or is still to come.
+  const expected = stored !== undefined && shownVersions.at(-1)?.version !== stored;
+  const behind =
+    shown === null || shown.key !== key || "error" in shown || readingOlder || expected;
   const missing =
     shown?.key === key &&
     !(resync?.base === base && resync.stored === stored) &&
-    (shownVersions.some((version, index) => version.version !== index + 1) ||
-      (stored !== undefined && shownVersions.at(-1)?.version !== stored));
+    (shownVersions.some((version, index) => version.version !== index + 1) || expected);
   // Adjusted while rendering, as React advises for state derived from props: once per revision.
   if (missing) {
     setResync({ base, stored, count: resync?.base === base ? resync.count + 1 : 1 });
@@ -164,9 +166,11 @@ export function DocumentPanel({
             aria-label={t.version}
             className="h-7 cursor-pointer appearance-none rounded-md border border-input bg-card pr-7 pl-2.5 text-[13px]"
             value={selectedVersion.version}
-            onChange={(event) =>
-              setSelection({ key: shown.key, version: Number(event.target.value) })
-            }
+            onChange={(event) => {
+              const version = Number(event.target.value);
+              // Choosing the latest version follows the latest one, also when a newer arrives.
+              setSelection(version === latest.version ? null : { key: shown.key, version });
+            }}
           >
             {versions.map((version) => (
               <option key={version.version} value={version.version}>
