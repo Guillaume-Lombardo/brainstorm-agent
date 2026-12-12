@@ -210,6 +210,21 @@ def test_an_archived_session_is_read_only(
     assert client.patch(base, json={"archived": False}).status_code == 200
 
 
+def test_archiving_an_archived_session_again_changes_nothing(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    base = _framed(client)
+    archived = client.patch(base, json={"archived": True}).json()
+
+    again = client.patch(base, json={"archived": True})
+
+    assert again.status_code == 200
+    assert again.json()["updated_at"] == archived["updated_at"]
+    # Unarchiving may rename it in the same request.
+    restored = client.patch(base, json={"archived": False, "title": "Renamed"})
+    assert restored.status_code == 200
+    assert (restored.json()["archived"], restored.json()["title"]) == (False, "Renamed")
+
+
 def test_an_archived_session_keeps_its_benchmark_selection(tmp_path: Path) -> None:
     client = _client(tmp_path)
     base = _framed(client)

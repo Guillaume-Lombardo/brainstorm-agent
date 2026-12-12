@@ -69,7 +69,7 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules, changed_fields, current_facts
+from brainstorm_agent.graph.nodes import apply_stage_rules, changed_fields, current_facts, without_outdated
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -998,7 +998,15 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            if not delete and state.archived and patch.title is not None and patch.archived is not False:
+            changes = {
+                key: value
+                for key, value in patch.model_dump(exclude_none=True).items()
+                if getattr(state, key) != value
+            }
+            if not delete and not changes:
+                # Nothing to change, such as archiving an archived session: keep its date.
+                return self.get_session(session_id)
+            if not delete and state.archived and "title" in changes and patch.archived is not False:
                 raise ConflictError.archived_session()
             for key, value in patch.model_dump(exclude_none=True).items():
                 setattr(state, key, value)
@@ -1056,15 +1064,18 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Returns:
             list[FactItem]: Facts to store.
+
+        Raises:
+            ConflictError: A fact sent names a field the stage does not have.
         """
+        names = type(before.extracted_fields).model_fields
         changed = changed_fields(before.extracted_fields, after.extracted_fields)
-        kept = current_facts(before.facts, type(before.extracted_fields).model_fields, changed)
         if not sent:
-            return kept
-        stale = {(item.id, item.statement) for item in before.facts} - {
-            (item.id, item.statement) for item in kept
-        }
-        return [item for item in after.facts if (item.id, item.statement) not in stale]
+            return current_facts(before.facts, names, changed)
+        if any(item.field is not None and item.field not in names for item in after.facts):
+            message = "A fact names a field the stage does not have."
+            raise ConflictError(message)
+        return without_outdated(after.facts, before.facts, names, changed)
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.

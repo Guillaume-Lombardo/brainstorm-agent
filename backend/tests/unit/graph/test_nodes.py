@@ -180,6 +180,21 @@ def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     assert second.facts == []
 
 
+def test_a_fact_on_a_field_the_stage_does_not_have_names_no_field():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Ops"]),
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Ops"]),
+        FactItem(id="f", statement="Ops only", field="user_actors"),
+    )
+    assert [(item.id, item.field) for item in merge_analysis(previous=previous, patch=patch).facts] == [
+        ("f", None),
+    ]
+
+
 def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():
     previous = _framing(five_w_one_h="Who and why")
     patch = AssistantAnalysis(

@@ -176,9 +176,16 @@ export function OpenQuestions({
                 aria-label={label(question)}
                 className="flex flex-wrap items-center gap-x-2 gap-y-1"
               >
-                <span className="min-w-0 text-[13px] text-pretty" title={question.question}>
-                  {label(question)}
-                </span>
+                {label(question) === question.question ? (
+                  <span className="min-w-0 text-[13px] text-pretty">{question.question}</span>
+                ) : (
+                  // The short label opens the full wording: a tooltip alone is out of reach by
+                  // touch or keyboard.
+                  <details className="min-w-0 text-[13px]">
+                    <summary className="cursor-pointer text-pretty">{label(question)}</summary>
+                    <p className="text-pretty text-muted-foreground">{question.question}</p>
+                  </details>
+                )}
                 <HelpButtons
                   question={question}
                   name={label(question)}

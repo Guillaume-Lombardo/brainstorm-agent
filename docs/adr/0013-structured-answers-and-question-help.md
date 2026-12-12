@@ -90,7 +90,7 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   field or when another help request of the turn shares the field): two help clicks on two
   questions are told apart, and the interface shows the short help label with the
   field's label. The questions panel names a question by its field label wherever it shows it,
-  with the full wording as its tooltip.
+  and the short label opens the full wording (a disclosure, reachable by touch and keyboard).
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
   stored in older sessions are dropped when a question loads, so they no longer answer anything.
 - The user message of a streamed turn is stored under the `turn_id` that `turn.started` announces.

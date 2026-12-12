@@ -680,6 +680,72 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
     assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
 
 
+def _at_framing(client: TestClient, facts: list[dict[str, str]]) -> str:
+    """Seed a session at the stage 1 framing, users Ops and constraint Budget, with these facts.
+
+    Args:
+        client (TestClient): Application client.
+        facts (list[dict[str, str]]): Stored facts.
+
+    Returns:
+        str: Session base URL.
+    """
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    framing = Stage.STAGE_1_PROBLEM_FRAMING
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.current_stage = framing
+        state.stage_states[framing.value] = StageState.model_validate({
+            "stage": framing,
+            "extracted_fields": {"users_actors": ["Ops"], "constraints": ["Budget"]},
+            "facts": facts,
+        })
+        repository.save_state(sid, state)
+        db.commit()
+    return f"/api/v1/sessions/{sid}"
+
+
+def test_an_edit_drops_the_old_fact_of_its_field_by_field_and_words(tmp_path: Path) -> None:
+    """Edits tell an old fact as turns do: by its field and its very words, not by its id."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "f1", "statement": "Ops only", "field": "users_actors"}])
+    sent = [
+        {"id": "again", "statement": "Ops only", "field": "users_actors"},
+        {"id": "new", "statement": "Sales only", "field": "users_actors"},
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Sales"]}, "items": {"facts": sent}},
+    )
+
+    assert edited.status_code == 200
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["new"]
+    # The same words moved to another field, under the same id, state that field now.
+    moved = [{"id": "f1", "statement": "Ops only", "field": "constraints"}]
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Ops"], "constraints": ["Ops"]}, "items": {"facts": moved}},
+    )
+    assert edited.status_code == 200
+    facts = edited.json()["stage_states"][framing]["facts"]
+    assert [(item["id"], item["field"]) for item in facts] == [("f1", "constraints")]
+
+
+def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [])
+    facts = [{"id": "f1", "statement": "Ops only", "field": "user_actors"}]
+
+    edited = client.patch(base + f"/stages/{framing}", json={"items": {"facts": facts}})
+
+    assert edited.status_code == 409
+
+
 def test_an_edit_that_adds_a_story_keeps_the_facts_on_the_others(tmp_path: Path) -> None:
     """An edit adds an item as a turn does: the facts on the stories kept stay."""
     client = client_for(tmp_path)

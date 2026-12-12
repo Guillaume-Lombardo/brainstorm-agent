@@ -697,7 +697,8 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
 
     A fact states the current value of its field: a change of the field, or another fact stating
     it, replaces it. Earlier document versions keep it. A fact saved before facts named their
-    field is bound to it when it has the generated form `<field>: <value>`.
+    field is bound to it when it has the generated form `<field>: <value>`; a field the stage does
+    not have names none.
 
     Args:
         facts (list[FactItem]): Stored facts.
@@ -711,10 +712,49 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     kept = []
     for item in facts:
         named = item.statement.split(": ", 1)[0]
-        field = item.field or (named if named in names and ": " in item.statement else None)
+        field = (
+            item.field
+            if item.field in names
+            else (named if named in names and ": " in item.statement else None)
+        )
         if field not in superseded:
             kept.append(item if field == item.field else item.model_copy(update={"field": field}))
     return kept
+
+
+def without_outdated(
+    facts: list[FactItem],
+    previous: list[FactItem],
+    fields: Iterable[str],
+    changed: set[str],
+) -> list[FactItem]:
+    """Leave out the facts that state again the old value of a changed field.
+
+    An old fact is told by its field and its very words; a fact without field by its words.
+    The same words on another field, or a value changed only in case, still state the new value.
+
+    Args:
+        facts (list[FactItem]): Facts a turn or an edit gives.
+        previous (list[FactItem]): Facts stored before it.
+        fields (Iterable[str]): Field names of the stage contract.
+        changed (set[str]): Fields whose value changed.
+
+    Returns:
+        list[FactItem]: The facts given, bound to their field, without the outdated ones.
+    """
+    names = set(fields)
+    outdated = {
+        (item.field, item.statement)
+        for item in current_facts(previous, names, set())
+        if item.field in changed
+    }
+    words = {statement for _, statement in outdated}
+    return [
+        item
+        for item in current_facts(facts, names, set())
+        if (item.field, item.statement) not in outdated
+        and not (item.field is None and item.statement in words)
+    ]
 
 
 def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
@@ -810,20 +850,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)
-    # The old fact of a changed field is no longer current, even when the turn lists it again:
-    # the same field and the very same words (or the same words, for a fact without field).
-    outdated = {
-        (item.field, item.statement)
-        for item in current_facts(previous.facts, names, set())
-        if item.field in changed
-    }
-    words = {statement for _, statement in outdated}
-    patch.facts = [
-        item
-        for item in current_facts(patch.facts, names, set())
-        if (item.field, item.statement) not in outdated
-        and not (item.field is None and item.statement in words)
-    ]
+    # The old fact of a changed field is no longer current, even when the turn lists it again.
+    patch.facts = without_outdated(patch.facts, previous.facts, names, changed)
     # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
     stated = {item.field for item in patch.facts if item.field and item.field not in MERGED_COLLECTIONS}
     previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
