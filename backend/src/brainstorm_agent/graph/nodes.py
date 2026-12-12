@@ -205,7 +205,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 list(values.values()),
                 current_stage_state.question_help,
             )
-            _settle_filled(analysis, analysed, current_stage_state, set(values))
+            _settle_filled(analysis, analysed, current_stage_state, set(values), typed=bool(typed))
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             # A typed message answers each question with what it set in the question's field:
@@ -213,6 +213,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
+                    field=q.field,
                     question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
                     answer=values[q.id].option
                     if q.id in values
@@ -236,13 +237,17 @@ def _settle_filled(
     analysed: StageFields,
     previous: StageState,
     answered: set[str],
+    *,
+    typed: bool,
 ) -> None:
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
     The model analysed the turn before the server filled the field: what it said about the field
     is about the empty one. Its new questions, partial-coverage reason and missing-field note on it
     go, and its fact states the new value. Another stored question on the same field asks something
-    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered.
+    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered. When the
+    user typed nothing, the click answered its own question only: the model can neither resolve nor
+    restate the others on the field.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
@@ -250,6 +255,7 @@ def _settle_filled(
         analysed (StageFields): Fields as the model set them, before the chosen answers.
         previous (StageState): Stored stage.
         answered (set[str]): Ids of the questions the chosen answers answer.
+        typed (bool): Whether the user typed text with the chosen answers.
     """
     filled = {
         name
@@ -260,21 +266,27 @@ def _settle_filled(
         return
     # Stored questions on a filled field that the user did not answer; the model may restate them.
     pending = {q.id for q in previous.open_questions if q.field in filled and q.id not in answered}
-    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled or q.id in pending]
+    analysis.open_questions = [
+        q
+        for q in analysis.open_questions
+        if (q.field not in filled and q.id not in pending) or (typed and q.id in pending)
+    ]
+    if not typed:
+        analysis.resolved_question_ids = [
+            item for item in analysis.resolved_question_ids if item not in pending
+        ]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in filled]
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties
         if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
     ]
+    values = analysis.extracted_fields.model_dump(mode="json")
     analysis.facts = [
         # A fact may name its field only by its `<field>: <value>` form: bind it as the merge will.
         *(fact for fact in analysis.facts if fact.bound_to(type(analysed).model_fields).field not in filled),
         *(
-            FactItem(
-                statement=f"{name}: {format_field_value(getattr(analysis.extracted_fields, name))}",
-                field=name,
-            )
+            FactItem(statement=f"{name}: {format_field_value(values[name])}", field=name)
             for name in sorted(filled)
         ),
     ]

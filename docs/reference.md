@@ -522,8 +522,10 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Questions and Uncertainties` (the gaps, then the questions with their business options); parts
   with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
   are left out, while the readiness checks and the transition decision are always there.
-  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date; an answer a
-  current fact already states (the value of a field, or one item of it) is not listed again.
+  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date. A clarification
+  names the field of its question (`field`, null for a question on no field or one saved before);
+  when a current fact states that field and the answer is its value, or one item of its list, the
+  answer is not listed again.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -841,7 +843,8 @@ and a list of texts gets it added. The other options of a question, such as acti
 A field filled that way is answered: the questions the turn's analysis asked about it (it saw the
 field empty) and its missing-field note are dropped, and its fact states the new value. Only the
 question the user answered is resolved: another stored question on the same field asks something
-else ("Who validates?" next to "Who uses it?") and stays open until it is answered.
+else ("Who validates?" next to "Who uses it?") and stays open until it is answered; when the user
+typed nothing, the analysis can neither resolve nor restate it.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn
@@ -891,9 +894,11 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   send it whole. Either way their facts give way only when a stored item changes or leaves, not when
   an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
-  A field an edit fills from empty is answered as a turn would answer it: the open questions on it
-  and its missing-field note go. A field an edit changes loses its partial-coverage reason and gets
-  a fact stating its new value, unless a fact the edit sends already states it.
+  A field an edit fills with a usable value, where it held none or a placeholder such as `TBD`, is
+  answered as a turn would answer it: the open questions on it and its missing-field note go. A
+  field an edit changes loses its partial-coverage reason and, when its value is usable, gets a
+  fact `<field>: <value>` stating it; a fact sent in that form with another value gives way, one
+  stating it in other words is kept instead.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
   that only asks for help on questions is not analysed and leaves them pending). A comment on a

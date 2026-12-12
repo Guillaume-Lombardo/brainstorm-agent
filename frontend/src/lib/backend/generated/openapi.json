@@ -450,6 +450,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
           "question": {
             "title": "Question",
             "type": "string"

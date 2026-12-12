@@ -11,7 +11,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import PitchFields
+from brainstorm_agent.core.stage_contracts import PitchFields, ProblemFields
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -219,17 +219,45 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
             summary="Framing.",
             assistant_message="Thanks.",
+            extracted_fields=ProblemFields(
+                problem_statement="Leads wait days; quotes get lost.",
+                users_actors=["Ops", "Sales"],
+            ),
             facts=[
-                FactItem(statement="problem_statement: Leads wait days.", field="problem_statement"),
+                FactItem(
+                    statement="problem_statement: Leads wait days; quotes get lost.",
+                    field="problem_statement",
+                ),
                 FactItem(statement="users_actors: Ops; Sales", field="users_actors"),
+                FactItem(statement="event_storming_relevant: yes", field="event_storming_relevant"),
             ],
             clarifications=[
-                Clarification(question_id="q", question="What is the problem?", answer="Leads wait days"),
+                Clarification(
+                    question_id="q",
+                    question="What is the problem?",
+                    answer="Leads wait days; quotes get lost",
+                    field="problem_statement",
+                ),
                 # One item of a list field is stated by the fact on the whole list.
-                Clarification(question_id="r", question="Who else uses it?", answer="Sales"),
-                Clarification(question_id="s", question="Which price?", answer="Low"),
+                Clarification(
+                    question_id="r",
+                    question="Who else uses it?",
+                    answer="Sales",
+                    field="users_actors",
+                ),
+                # A fragment of a text field is not its value.
+                Clarification(
+                    question_id="t",
+                    question="Since when?",
+                    answer="Quotes get lost",
+                    field="problem_statement",
+                ),
+                # The same words as a fact on another field, or on no field, say something else.
+                Clarification(question_id="s", question="Keep a history?", answer="Yes", field="constraints"),
+                Clarification(question_id="u", question="Who pays?", answer="Ops"),
             ],
         ),
         validation=StageValidationResult(
@@ -238,8 +266,12 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
         ),
     )
 
-    assert "### Clarifications\n\n- Q: Which price? / A: Low\n\n" in markdown
-    assert markdown.count("Leads wait days") == 1
+    assert (
+        "### Clarifications\n\n"
+        "- Q: Since when? / A: Quotes get lost\n"
+        "- Q: Keep a history? / A: Yes\n"
+        "- Q: Who pays? / A: Ops\n\n"
+    ) in markdown
 
 
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:

@@ -58,31 +58,53 @@ def _indented(text: str) -> str:
     return "\n  ".join(text.splitlines())
 
 
-def _clarification_lines(clarifications: list[Clarification], facts: list[FactItem]) -> list[str]:
+def _clarification_lines(
+    clarifications: list[Clarification],
+    facts: list[FactItem],
+    fields: dict[str, object],
+) -> list[str]:
     """List each answer once, after the questions it answered, unless a fact already states it.
 
     When a question was answered tells the reader nothing, and a message that answered several
-    questions is read once. An answer that is now the value of a field, or one item of it, is read
-    in the fact on that field: listing it again would say it twice.
+    questions is read once. An answer to a question on a field that is now that field's value, or
+    one item of its list, is read in the fact on that field: listing it again would say it twice.
+    A clarification that names no field is always listed.
 
     Args:
         clarifications (list[Clarification]): Clarifications of the stage, oldest first.
         facts (list[FactItem]): Current facts of the stage.
+        fields (dict[str, object]): Current field values, as JSON.
 
     Returns:
         list[str]: One line per distinct answer no fact states, in the order answers were first
             given.
     """
-    stated = {statement_key(fact.statement) for fact in facts}
-    for fact in facts:
-        if fact.field and fact.statement.startswith(f"{fact.field}: "):
-            value = fact.statement.removeprefix(f"{fact.field}: ")
-            stated |= {statement_key(part) for part in [value, *value.split("; ")]}
+    stated = {fact.field for fact in facts if fact.field}
     questions: dict[str, dict[str, None]] = {}
     for item in clarifications:
-        if statement_key(_one_line(item.answer)) not in stated:
-            questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
+        if item.field in stated and _is_value_of(item.answer, fields.get(item.field)):
+            continue
+        questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
     return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
+
+
+def _is_value_of(answer: str, value: object) -> bool:
+    """Tell whether an answer is a field's value or one item of its list.
+
+    Args:
+        answer (str): Answer of a clarification.
+        value (object): Current field value, as JSON.
+
+    Returns:
+        bool: True when the answer says what the field holds, whatever its case, spacing or final
+            punctuation.
+    """
+    if value is None:
+        return False
+    items = cast("list[object]", value) if isinstance(value, list) else []
+    return statement_key(_one_line(answer)) in {
+        statement_key(format_field_value(part)) for part in [value, *items]
+    }
 
 
 def _one_line(text: str) -> str:
@@ -239,7 +261,14 @@ class MarkdownRenderer:
             ],
             *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
-            *self._part("### Clarifications", _clarification_lines(analysis.clarifications, analysis.facts)),
+            *self._part(
+                "### Clarifications",
+                _clarification_lines(
+                    analysis.clarifications,
+                    analysis.facts,
+                    analysis.extracted_fields.model_dump(mode="json"),
+                ),
+            ),
             "### Transition Decision",
             "",
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",

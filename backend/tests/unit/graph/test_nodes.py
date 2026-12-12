@@ -1616,7 +1616,11 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
             open_questions=[
                 OpenQuestionItem(question="What is the problem?", field="problem_statement"),
                 OpenQuestionItem(question="Which goals?", field="business_objectives"),
+                # The model restates the other question on the field, no longer blocking...
+                since.model_copy(update={"blocking": False}),
             ],
+            # ...and settles it, though the user only clicked an answer to the first one.
+            resolved_question_ids=["q-2"],
             uncertainties=[
                 "Required field `problem_statement` is still missing.",
                 "Required field `business_objectives` is still missing.",
@@ -1629,11 +1633,13 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         answers=[click],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait days."
-    # The model's question on the field it saw empty goes; the stored question not answered stays.
+    # The model's question on the field it saw empty goes; the stored question not answered stays
+    # as it was stored.
     assert [(q.id, q.field) for q in analysis.open_questions if q.field != "business_objectives"] == [
         ("q-2", "problem_statement"),
         ("q-3", "users_actors"),
     ]
+    assert next(q for q in analysis.open_questions if q.id == "q-2").blocking
     assert analysis.uncertainties == ["Required field `business_objectives` is still missing."]
     assert analysis.partial_fields == []
     assert {(fact.field, fact.statement) for fact in analysis.facts} == {

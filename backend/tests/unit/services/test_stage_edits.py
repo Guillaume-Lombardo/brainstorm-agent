@@ -1,0 +1,69 @@
+"""Fields an edit writes by hand are answered as a turn would answer them."""
+
+from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.models import FactItem, OpenQuestionItem, StageState
+from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, ProblemFields
+from brainstorm_agent.services.stage_edits import StageEditService
+
+FRAMING = Stage.STAGE_1_PROBLEM_FRAMING
+MISSING = "Required field `users_actors` is still missing."
+
+
+def _stage(users: list[str] | None, facts: list[FactItem] | None = None) -> StageState:
+    return StageState(
+        stage=FRAMING,
+        extracted_fields=ProblemFields(users_actors=users),
+        open_questions=[OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")],
+        uncertainties=[MISSING],
+        facts=facts or [],
+    )
+
+
+def _settled(before: StageState, after: StageState) -> StageState:
+    StageEditService.settle_edited_fields(before, after)
+    return after
+
+
+def test_a_placeholder_written_by_hand_answers_nothing_and_the_real_value_then_does() -> None:
+    placeholder = _settled(_stage(None), _stage(["TBD"]))
+
+    assert [q.id for q in placeholder.open_questions] == ["q-1"]
+    assert placeholder.uncertainties == [MISSING]
+    assert placeholder.facts == []
+
+    real = _settled(placeholder, _stage(["Ops"]))
+
+    assert real.open_questions == []
+    assert real.uncertainties == []
+    assert [(fact.field, fact.statement) for fact in real.facts] == [("users_actors", "users_actors: Ops")]
+
+
+def test_a_fact_sent_with_another_value_than_the_one_written_gives_way() -> None:
+    sent = [FactItem(statement="users_actors: Sales", field="users_actors")]
+
+    after = _settled(_stage(None), _stage(["Ops"], sent))
+
+    assert [(fact.field, fact.statement) for fact in after.facts] == [("users_actors", "users_actors: Ops")]
+
+
+def test_a_fact_sent_unbound_with_the_value_written_is_not_repeated() -> None:
+    sent = [FactItem(statement="users_actors: Ops", field=None)]
+
+    after = _settled(_stage(None), _stage(["Ops"], sent))
+
+    assert [(fact.field, fact.statement) for fact in after.facts] == [("users_actors", "users_actors: Ops")]
+
+
+def test_the_fact_of_a_typed_collection_reads_as_text() -> None:
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    after = StageState(
+        stage=backlog,
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(id="s1", statement="Plan")]),
+    )
+
+    _settled(StageState(stage=backlog), after)
+
+    [fact] = after.facts
+    assert fact.field == "mvp_user_stories"
+    assert "statement: Plan" in fact.statement
+    assert "id='s1'" not in fact.statement

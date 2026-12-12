@@ -25,6 +25,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
     StepDocument,
 )
+from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules
@@ -136,29 +137,22 @@ class StageEditService:
     def settle_edited_fields(before: StageState, after: StageState) -> None:
         """Treat the fields an edit set as stated by the user, as a turn would.
 
-        A field the edit fills from empty no longer needs its questions or its missing-field note:
-        they asked for a value the user has now written. A field the edit changes loses its
-        partial-coverage reason and gets a fact stating its new value, unless a fact the edit sent
-        already states it.
+        A field the edit fills with a usable value, where it held none or a placeholder such as
+        `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
+        user has now written. A field the edit changes loses its partial-coverage reason and, when
+        its value is usable, gets a fact stating it: a fact the edit sent in the `<field>: <value>`
+        form with another value gives way, and one stating it otherwise is kept instead.
 
         Args:
             before (StageState): Stage before the edit.
             after (StageState): Validated stage after the edit; updated in place.
         """
         names = type(before.extracted_fields).model_fields
-        filled = {
-            name
-            for name in names
-            if _blank(getattr(before.extracted_fields, name))
-            and not _blank(getattr(after.extracted_fields, name))
-        }
-        changed = {
-            name
-            for name in names
-            if getattr(before.extracted_fields, name) != getattr(after.extracted_fields, name)
-        }
+        old = before.extracted_fields.model_dump(mode="json")
+        new = after.extracted_fields.model_dump(mode="json")
+        filled = {name for name in names if not concrete(old.get(name)) and concrete(new.get(name))}
         after.partial_fields = {
-            key: value for key, value in after.partial_fields.items() if key not in changed
+            key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }
         after.open_questions = [q for q in after.open_questions if q.field not in filled]
         after.uncertainties = [
@@ -166,15 +160,21 @@ class StageEditService:
             for note in after.uncertainties
             if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
         ]
-        stated = {fact.bound_to(names).field for fact in after.facts}
-        after.facts = [
-            *after.facts,
+        texts = {
+            name: format_field_value(new[name])
+            for name in changed_fields(before.extracted_fields, after.extracted_fields) | filled
+            if concrete(new.get(name))
+        }
+        kept = [fact for fact in after.facts if not _states_another_value(fact.bound_to(names), texts)]
+        stated = {fact.bound_to(names).field for fact in kept}
+        after.facts = distinct_facts([
+            *kept,
             *(
-                FactItem(statement=f"{name}: {format_field_value(value)}", field=name)
-                for name in sorted(changed_fields(before.extracted_fields, after.extracted_fields) | filled)
-                if name not in stated and not _blank(value := getattr(after.extracted_fields, name))
+                FactItem(statement=f"{name}: {text}", field=name)
+                for name, text in sorted(texts.items())
+                if name not in stated
             ),
-        ]
+        ])
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
@@ -293,13 +293,16 @@ class StageEditService:
             return self.session.get_session(session_id)
 
 
-def _blank(value: object) -> bool:
-    """Tell whether a field value states nothing, as a missing field.
+def _states_another_value(fact: FactItem, texts: dict[str, str]) -> bool:
+    """Tell whether a fact in the `<field>: <value>` form states another value than the one written.
 
     Args:
-        value (object): Field value as stored in the stage contract.
+        fact (FactItem): Fact, bound to its field.
+        texts (dict[str, str]): New value text of each field the edit wrote.
 
     Returns:
-        bool: True for no value, an empty text or a list of blank items.
+        bool: True when the fact names a written field in its generated form with other words.
     """
-    return value is None or not format_field_value(value).strip()
+    if fact.field not in texts or not fact.statement.startswith(f"{fact.field}: "):
+        return False
+    return statement_key(fact.statement.removeprefix(f"{fact.field}: ")) != statement_key(texts[fact.field])
