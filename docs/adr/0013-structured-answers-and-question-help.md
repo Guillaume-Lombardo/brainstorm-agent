@@ -85,7 +85,11 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   is cut 10 seconds before it, and the lock is renewed until the turn is saved, however long the
   save takes: a killed process still frees its session after one 30-second lease.
 - The stored and shown user message is the typed text plus one line per distinct option
-  (`option (N questions)`); the model receives each question with its answer instead.
+  (`option (N questions)`); the model receives each question with its answer instead. A help
+  request names its question (`<help option>: <field>`, or its wording without a field): two help
+  clicks on two questions are told apart, and the interface shows the short help label with the
+  field's label. The questions panel names a question by its field label wherever it shows it,
+  with the full wording as its tooltip.
 - Default options are now only the two help options: "Not decided yet" is removed, and the copies
   stored in older sessions are dropped when a question loads, so they no longer answer anything.
 - The user message of a streamed turn is stored under the `turn_id` that `turn.started` announces.

@@ -135,6 +135,13 @@ class FactItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     statement: str
     source: str = "user"
+    field: str | None = Field(
+        default=None,
+        description=(
+            "Name of the stage field whose value this fact states, or null for a fact that is not a "
+            "field value. A later value of that field replaces the fact."
+        ),
+    )
 
 
 class AssumptionItem(BaseModel):

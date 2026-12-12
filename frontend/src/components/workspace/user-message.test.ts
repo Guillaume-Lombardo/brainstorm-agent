@@ -15,9 +15,9 @@ describe("user message", () => {
   });
 
   it("keeps the wording of a question without a field, and older help lines", () => {
-    expect(
-      shownUserText("Propose-moi quelques réponses à choisir: Qui paie ?", fr),
-    ).toBe("Proposer des réponses : Qui paie ?");
+    expect(shownUserText("Propose-moi quelques réponses à choisir: Qui paie ?", fr)).toBe(
+      "Proposer des réponses : Qui paie ?",
+    );
     expect(shownUserText("Ask me a simpler question about it", en)).toBe("Simpler question");
     expect(shownUserText("A typed note: with a colon", en)).toBe("A typed note: with a colon");
   });

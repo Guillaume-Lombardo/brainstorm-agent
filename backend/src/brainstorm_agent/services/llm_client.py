@@ -363,7 +363,7 @@ class FakeBrainstormLLM:
         extracted_fields = {**previous, **extracted_fields}
         extracted_fields = self._backlog_fields(stage, extracted_fields)
         facts = [
-            FactItem(statement=f"{field_name}: {format_field_value(value)}")
+            FactItem(statement=f"{field_name}: {format_field_value(value)}", field=field_name)
             for field_name, value in extracted_fields.items()
             if field_name not in {"hypotheses", "risks_by_category"}
         ]

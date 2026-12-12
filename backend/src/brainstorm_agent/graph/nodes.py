@@ -678,6 +678,30 @@ def _drop_repeated_statements(
     return analysis
 
 
+def _without_superseded_facts(
+    previous: StageState,
+    patch: AssistantAnalysis,
+    changed: set[str],
+) -> StageState:
+    """Leave out the stored facts stating an earlier value of their field.
+
+    A fact states the current value of its field: a turn that changes the field, or states it in
+    another fact, replaces the fact of the earlier value. Earlier document versions keep it.
+
+    Args:
+        previous (StageState): Persisted accumulated state.
+        patch (AssistantAnalysis): Typed provider update.
+        changed (set[str]): Fields the turn gave another value.
+
+    Returns:
+        StageState: Copy of the state without the superseded facts.
+    """
+    superseded = changed | {item.field for item in patch.facts if item.field}
+    return previous.model_copy(
+        update={"facts": [item for item in previous.facts if item.field not in superseded]},
+    )
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -742,6 +766,13 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         if name in fields:
             fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
+    previous = _without_superseded_facts(
+        previous,
+        patch,
+        changed={
+            name for name in updates if fields.get(name) != previous.extracted_fields.model_dump().get(name)
+        },
+    )
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
         items = {item.id: item for item in getattr(previous, collection)}
         for item in getattr(patch, collection):

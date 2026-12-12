@@ -522,6 +522,7 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Questions and Uncertainties` (the gaps, then the questions with their business options); parts
   with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
   are left out, while the readiness checks and the transition decision are always there.
+  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -605,7 +606,8 @@ those stages hold again, and still tell the language of the session. Older messa
 the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.
-Previous stages contribute their fields and summaries only. The session language is detected from
+Previous stages contribute their fields and summaries only, and so do they to the stage rules:
+only earlier stages that are not stale ground both. The session language is detected from
 what the user typed (then from earlier turns), never from the benchmark candidates or comments sent
 along, and is stated to the provider. Content follows the user's language, while headings
 and schema keys remain English. Prompt `v1` remains available; `v2` is the default.
@@ -786,7 +788,9 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 `items,total,offset,limit` (limit 1–100). Creation accepts an optional `title` and an optional
 `language` (`en|fr`, default `en`): the welcome message uses it, and so does the session until the
 user writes in a clear language. Session PATCH accepts
-`title,archived`; DELETE soft-deletes.
+`title,archived`; DELETE soft-deletes. An archived session is read-only: turns, openings, reviews,
+reopenings, edits, comments, research and benchmark selections return 409 ("Unarchive it before
+changing it") until a PATCH sets `archived` back to false.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
 `{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
@@ -797,7 +801,8 @@ accept the same body) and returns
 absent on a turn that only asks for help, which writes none), `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
-that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
+that are no longer open). `coverage.updated` and `stage.changed` name the stage the turn processed,
+even if another request moved the session between `turn.started` and the turn taking the lock. The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
 an answer that names its stage, by the wording shown when exactly one open question of the same
@@ -814,7 +819,10 @@ in the order it was asked. Shown questions and options are cut to 2,000 characte
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
-The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
+The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
+and one line per help request naming its question: `<help option>: <field>`, or the question's
+wording on one line when it has no field. The interface shows it as the short help label and the
+field's label ("Simpler question: What is clear").
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
 are unchanged. OpenAPI documents the full event union.
@@ -825,9 +833,14 @@ after the pitch that nobody worked on yet; otherwise, or while a review is pendi
 The workspace calls it after each move to a new stage. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
-- POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale.
+- POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,
+  and a review pending on a stage that became stale is dropped. A review whose stage is stale
+  cannot be approved (409): the stage must be worked on again first.
 - PATCH `/sessions/{id}/stages/{stage}`: `fields` maps field names to typed JSON values;
   `items` maps facts/assumptions/decisions/risks to replacement collections.
+- A fact may name the stage `field` whose value it states. It holds the current value of that
+  field: a turn or an edit that changes the field, or a turn that states it in another fact,
+  replaces it. Earlier document versions keep the older fact.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
@@ -882,4 +895,6 @@ Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
 (`{"enabled": bool, "benchmarks": [...]}`); `POST` streams `research.started` and
 `research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`), all described
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
-replaces `selected_ids`. Empty results are valid. No search result page is downloaded.
+replaces `selected_ids`. Saving the same set again changes nothing: no framing version, no stale
+stage. A new selection versions the framing and makes later stages stale, dropping a review pending
+on one of them. Empty results are valid. No search result page is downloaded.

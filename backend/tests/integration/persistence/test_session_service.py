@@ -10,7 +10,15 @@ from pydantic import ValidationError
 from sqlalchemy import event, select
 
 from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
-from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnError
+from brainstorm_agent.core.application import (
+    TURN_LOCKED_MESSAGE,
+    CoverageUpdated,
+    StageChanged,
+    TurnCompleted,
+    TurnError,
+    TurnEvent,
+    TurnStarted,
+)
 from brainstorm_agent.core.enums import Language, LLMMode, MessageRole, Stage
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
@@ -664,7 +672,10 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
     with create_session_factory(engine)() as db_session:
         service = SessionService(db_session=db_session, settings=settings)
         session_id = service.create_session().session_id
-        service.process_user_message(session_id=session_id, content="pitch: A project framing service for teams.")
+        service.process_user_message(
+            session_id=session_id,
+            content="pitch: A project framing service for teams.",
+        )
         state = service.sessions.to_state(service.require_owned(session_id))
         state.pending_human_review = PendingHumanReview(
             from_stage=Stage.STAGE_0_PITCH,
@@ -675,7 +686,7 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
         service.sessions.save_state(session_id, state)
         db_session.commit()
 
-        async def consume() -> list[object]:
+        async def consume() -> list[TurnEvent]:
             events = service.stream_turn(session_id, "problem: Teams need framing.")
             started = await anext(events)
             # Another tab approves the review once the stream told the stage it read.
@@ -684,8 +695,9 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
 
         events = asyncio.run(consume())
 
+    assert isinstance(events[0], TurnStarted)
     assert events[0].stage is Stage.STAGE_0_PITCH
-    coverage = next(event for event in events if event.type == "coverage.updated")
+    coverage = next(event for event in events if isinstance(event, CoverageUpdated))
     assert coverage.stage.stage is Stage.STAGE_1_PROBLEM_FRAMING
-    assert not [event for event in events if event.type == "stage.changed"]
-    assert events[-1].type == "turn.completed"
+    assert not [event for event in events if isinstance(event, StageChanged)]
+    assert isinstance(events[-1], TurnCompleted)

@@ -624,3 +624,28 @@ def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_pa
     client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.EN])]})
     # Help analyses nothing: the stage still rests on the pitch it was framed from.
     assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
+
+
+def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
+    """A changed field leaves one fact, with its new value; the older version keeps the old one."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": "pitch: A coach for teams to frame their projects."})
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    assert [item["statement"] for item in facts if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A coach for teams to frame their projects.",
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}/fields/pitch_summary",
+        json={"value": "A framing coach for teams."},
+    )
+    assert edited.status_code == 200
+    facts = edited.json()["stage_states"][STAGE]["facts"]
+    assert not [item for item in facts if item["field"] == "pitch_summary"]
+    versions = client.get(base + f"/stages/{STAGE}/documents").json()
+    assert "pitch_summary: A tool for teams to frame projects." in versions[0]["markdown"]
+    assert "pitch_summary: A tool for teams" not in versions[-1]["markdown"]

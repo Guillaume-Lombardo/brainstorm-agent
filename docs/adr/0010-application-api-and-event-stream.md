@@ -18,11 +18,17 @@ Session title, archive, soft deletion, section comments and downstream stale mar
 fields in the existing JSON state. Existing rows acquire defaults when deserialized; no relational
 migration is needed. Deleted sessions return 404 on every access path and are excluded from lists.
 Pagination uses offset/limit with a deterministic creation-time/id order.
+An archived session is read-only on the server, not only in the interface: every change but the
+metadata PATCH that unarchives it returns 409, checked under the session lock.
 
 Only earlier visited stages may be reopened. This clears pending review and marks every visited
-downstream stage stale. Direct edits require the active stage, replace supplied field values or
+downstream stage stale. Whatever makes a stage stale (a reopening, a new benchmark selection) drops
+a review pending on it, and a review of a stale stage is refused: it would move the session past a
+stage that no longer holds. Direct edits require the active stage, replace supplied field values or
 item collections, run the shared deterministic gate and create an immutable document version.
-Edits never advance the workflow. Complete edits rebuild pending human review when configured.
+Edits never advance the workflow. A fact may name the field whose value it states; an edit or a
+turn that changes that field replaces the fact, so the document shows the current value and earlier
+versions keep the older one. Complete edits rebuild pending human review when configured.
 Blocking questions cannot be removed through direct edits; they require a conversational answer.
 Unchanged values retain partial-coverage findings. Section comments enter the next analysis context and are marked
 consumed only when that turn commits.

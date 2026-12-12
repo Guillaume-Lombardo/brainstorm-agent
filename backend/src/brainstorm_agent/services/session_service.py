@@ -412,10 +412,24 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state (BrainstormSessionState): Session state.
 
         Raises:
-            ConflictError: The session is archived.
+            archived_session: The session is archived.
         """
         if state.archived:
             raise ConflictError.archived_session()
+
+    @staticmethod
+    def _require_turn_allowed(state: BrainstormSessionState) -> None:
+        """Refuse a turn on an archived session or while a review waits for the owner.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+
+        Raises:
+            pending_human_review_in_progress: A human validation decision is still pending.
+        """
+        SessionService._require_active(state)
+        if state.pending_human_review is not None:
+            raise ConflictError.pending_human_review_in_progress()
 
     @staticmethod
     def _require_openable(state: BrainstormSessionState) -> None:
@@ -495,17 +509,12 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Returns:
             AssistantTurnOutput: Structured assistant response.
 
-        Raises:
-            archived_session: The session is archived.
-            pending_human_review_in_progress: A human validation decision is still pending.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            self._require_active(state)
-            if state.pending_human_review is not None:
-                raise ConflictError.pending_human_review_in_progress()
+            self._require_turn_allowed(state)
             if content is None:
                 self._require_openable(state)
             current_stage = state.current_stage
@@ -867,8 +876,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Raises:
             no_pending_human_review: If the session has no pending human review.
-            ConflictError: The session is archived, the reviewed stage became stale, or the review
-                no longer matches.
+            stale_review: The reviewed stage became stale.
+            ConflictError: The session is archived or the review no longer matches.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
@@ -1052,6 +1061,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
                 raise ConflictError(message)
+            if "facts" not in patch.items:
+                # A fact states the current value of its field: the edit replaces it.
+                changed = {key for key, value in patch.fields.items() if value != previous_fields.get(key)}
+                data["facts"] = [item for item in data["facts"] if item.get("field") not in changed]
             data.update(patch.items)
             try:
                 current = StageState.model_validate(data)
@@ -1145,9 +1158,6 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Returns:
             SessionOverview: State including the comment.
-
-        Raises:
-            archived_session: The session is archived.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
@@ -1191,14 +1201,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Args:
             session_id (str): Owned session.
 
-        Raises:
-            archived_session: The session is archived.
-            pending_human_review_in_progress: Human review is pending.
         """
-        state = self.sessions.to_state(self.require_owned(session_id))
-        self._require_active(state)
-        if state.pending_human_review is not None:
-            raise ConflictError.pending_human_review_in_progress()
+        self._require_turn_allowed(self.sessions.to_state(self.require_owned(session_id)))
 
     def prepare_opening(self, session_id: str, stage: Stage) -> None:
         """Authorize a stage opening before sending stream headers.

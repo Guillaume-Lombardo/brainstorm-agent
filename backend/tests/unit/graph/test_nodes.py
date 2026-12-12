@@ -76,6 +76,47 @@ def test_patch_preserves_fields_ids_and_resolves_questions():
     assert result.open_questions == []
 
 
+def _framing(**facts: str) -> StageState:
+    return StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(problem_statement="Slow discovery", five_w_one_h="Who and why"),
+        facts=[
+            FactItem(id="said", statement="Budget is 15k"),
+            *[
+                FactItem(id=f"fact-{name}", statement=f"{name}: {value}", field=name)
+                for name, value in facts.items()
+            ],
+        ],
+    )
+
+
+def test_a_fact_holds_the_current_value_of_its_field():
+    """A new value of a field replaces the fact that stated the old one (regression: two pitch facts)."""
+    previous = _framing(problem_statement="Slow discovery", five_w_one_h="Who and why")
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(problem_statement="Lost leads", five_w_one_h="Who and why"),
+        facts=[FactItem(id="new", statement="problem_statement: Lost leads", field="problem_statement")],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in result.facts] == ["said", "fact-five_w_one_h", "new"]
+
+
+def test_a_changed_field_drops_its_fact_even_when_the_turn_states_none():
+    previous = _framing(problem_statement="Slow discovery", five_w_one_h="Who and why")
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # The goal comes again unchanged: its fact still holds.
+        extracted_fields=ProblemFields(problem_statement="Lost leads", five_w_one_h="Who and why"),
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in result.facts] == ["said", "fact-five_w_one_h"]
+
+
 def test_identified_backlog_patch_preserves_empty_lists_and_retracts_by_id():
     previous = StageState(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
@@ -1310,7 +1351,10 @@ def test_stage_rules_read_only_earlier_stages_that_still_hold(stage_states: dict
         "user_message": "",
         "session_state": {
             "stage_states": {
-                key: {"extracted_fields": {"users_actors": value["users_actors"]}, "stale": value.get("stale", False)}
+                key: {
+                    "extracted_fields": {"users_actors": value["users_actors"]},
+                    "stale": value.get("stale", False),
+                }
                 for key, value in stage_states.items()
             },
         },

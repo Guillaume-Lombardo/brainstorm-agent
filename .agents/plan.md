@@ -446,3 +446,20 @@ ADR impact: ADR 0013 and ADR 0011 updated.
 - [x] The benchmark moves to a tab of the document column; a turn's document is shown from its
       `document.updated` event without a second fetch; the analysis only reads earlier stages that
       are not stale.
+
+### Lot 20: Server invariants, readable history, current facts
+
+Validated scope: steps 1 to 3 of the fifth project-state review. The server holds the invariants
+the interface assumed, the conversation and the document read without noise, and a fact shows the
+current value of its field.
+ADR impact: ADR 0010 and ADR 0013 updated.
+
+- [x] An unchanged benchmark selection writes nothing; whatever makes a stage stale drops its
+      pending review, and a review of a stale stage cannot advance; an archived session is
+      read-only on the server; the stage rules read only earlier stages that are not stale; the
+      turn stream reports the stage it processed.
+- [x] A help request in the conversation names its question by its field label; the questions
+      panel always uses the short field label; clarifications read `Q: … / A: …` once each,
+      without a date; the "Analysis running" notice ends with the turn, not with the reload after it.
+- [x] A fact names the field it states (`FactItem.field`); a turn or an edit that changes the field
+      replaces the fact, earlier document versions keep the older one.

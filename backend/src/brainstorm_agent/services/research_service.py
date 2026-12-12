@@ -95,7 +95,8 @@ class ResearchService:
             session_id (str): Owned session.
 
         Raises:
-            ConflictError: The session is archived, search is unavailable or framing has not begun.
+            archived_session: The session is archived.
+            ConflictError: Search is unavailable or framing has not begun.
         """
         state = self.session.sessions.to_state(self.session.require_owned(session_id))
         if state.archived:
