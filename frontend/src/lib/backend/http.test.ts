@@ -220,4 +220,14 @@ describe("HttpBackend", () => {
       client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", []),
     ).rejects.toMatchObject({ code: "review_pending", status: 409 });
   });
+
+  it("keeps a turn refused on an archived session a plain conflict", async () => {
+    const message = "This session is archived. Unarchive it before changing it.";
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ detail: message }, { status: 409 }),
+    );
+    await expect(
+      client(fetchImpl).streamTurn({ userId: "u" }, SESSION, "hi", []),
+    ).rejects.toMatchObject({ code: "conflict", status: 409, message });
+  });
 });
