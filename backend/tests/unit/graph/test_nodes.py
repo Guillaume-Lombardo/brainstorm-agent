@@ -34,6 +34,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,
+    DeliveryFields,
     EventFields,
     PitchFields,
     ProblemFields,
@@ -206,6 +207,33 @@ def test_a_value_corrected_in_case_and_full_stop_keeps_its_new_fact():
         ),
     )
     assert [item.id for item in merged.facts] == ["p2"]
+
+
+def test_a_slice_goal_corrected_in_case_keeps_the_fact_written_from_the_raw_value():
+    """A provider writes the fact from the value it read, before defaults fill the slice."""
+    stage = Stage.STAGE_7_DELIVERY_SLICING
+    previous = StageState(
+        stage=stage,
+        extracted_fields=DeliveryFields.model_validate({
+            "slices": [{"id": "slice-0", "goal": "Export Pdf files"}],
+        }),
+        facts=[FactItem(id="old", statement="slices: id: slice-0, goal: Export Pdf files", field="slices")],
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=DeliveryFields.model_validate({
+                "slices": [{"id": "slice-0", "goal": "Export PDF files"}],
+            }),
+            facts=[
+                FactItem(id="new", statement="slices: id: slice-0, goal: Export PDF files", field="slices"),
+            ],
+        ),
+    )
+    assert [item.id for item in merged.facts] == ["new"]
 
 
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():

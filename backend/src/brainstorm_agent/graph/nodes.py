@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
-from typing import TYPE_CHECKING, NamedTuple
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from brainstorm_agent.core.answers import (
@@ -47,7 +47,6 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.services.llm_client import StreamingReply
-from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.stage_contracts import StageFields
@@ -743,23 +742,22 @@ def without_outdated(
     previous: list[FactItem],
     fields: Iterable[str],
     changed: set[str],
-    retouched: Mapping[str, Retouch] | None = None,
+    retouched: Mapping[str, Collection[str]] | None = None,
 ) -> list[FactItem]:
     """Leave out the facts that state again the old value of a changed field.
 
     An old fact is told by its field and its words; a fact without field by its words. Case,
     spacing and final punctuation do not tell them apart. On a field retouched only in that way,
-    a fact that spells the new value states it and stays: in the generated form `<field>: <value>`
-    its value is the whole new value, otherwise it contains a retouched text as written. An old
-    fact sent back as it was stays old. The same words on another field still state the new value.
+    a fact that contains a retouched text as written states the new value and stays; an old fact
+    sent back as it was stays old. The same words on another field still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
         previous (list[FactItem]): Facts stored before it.
         fields (Iterable[str]): Field names of the stage contract.
         changed (set[str]): Fields whose value changed.
-        retouched (Mapping[str, Retouch] | None): Changed fields whose value changed only in case,
-            spacing or final punctuation.
+        retouched (Mapping[str, Collection[str]] | None): Retouched texts of the changed fields
+            whose value changed only in case, spacing or final punctuation.
 
     Returns:
         list[FactItem]: The facts given, bound to their field, without the outdated ones.
@@ -772,13 +770,9 @@ def without_outdated(
     old_fields = {item.field for item in stored}
 
     def states_new_value(field: str | None, statement: str) -> bool:
-        retouch = spelled.get(field or "")
-        if retouch is None or (field, statement) in verbatim:
+        if (field, statement) in verbatim:
             return False
-        prefix = f"{field}: "
-        if statement.startswith(prefix):
-            return statement.removeprefix(prefix) == retouch.value
-        return any(text in statement for text in retouch.texts)
+        return any(text in statement for text in spelled.get(field or "", ()))
 
     def states_old_value(item: FactItem) -> bool:
         candidates = old_fields if item.field is None else {item.field}
@@ -862,35 +856,20 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     return superseded
 
 
-class Retouch(NamedTuple):
-    """New value of a field changed only in case, spacing or final punctuation.
-
-    Attributes:
-        value (str): The whole new value as a document line writes it.
-        texts (list[str]): The new texts that differ from the old ones.
-    """
-
-    value: str
-    texts: list[str]
-
-
-def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Retouch]:
-    """Tell the fields changed only in case, spacing or final punctuation, with their new value.
+def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, list[str]]:
+    """Give the retouched texts of the fields changed only in case, spacing or final punctuation.
 
     Args:
         previous (StageFields): Fields before the turn or edit.
         merged (StageFields): Fields after it.
 
     Returns:
-        dict[str, Retouch]: New value by retouched field.
+        dict[str, list[str]]: New texts that differ from the old ones, by retouched field.
     """
     before = previous.model_dump(mode="json", exclude_none=True)
     after = merged.model_dump(mode="json", exclude_none=True)
     return {
-        name: Retouch(
-            value=format_field_value(after[name]),
-            texts=[text for text in _texts(after[name]) if text not in _texts(before[name])],
-        )
+        name: [text for text in _texts(after[name]) if text not in _texts(before[name])]
         for name in before.keys() & after.keys()
         if before[name] != after[name] and _keyed(before[name]) == _keyed(after[name])
     }

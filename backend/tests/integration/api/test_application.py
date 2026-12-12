@@ -722,7 +722,9 @@ def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_p
 
 
 def _at_framing(
-    client: TestClient, facts: list[dict[str, str]], fields: dict[str, object] | None = None,
+    client: TestClient,
+    facts: list[dict[str, str]],
+    fields: dict[str, object] | None = None,
 ) -> str:
     """Seed a session at the stage 1 framing, users Ops and constraint Budget, with these facts.
 
@@ -920,7 +922,8 @@ def test_an_edit_that_retouches_a_value_drops_the_old_fact_sent_back_before_the_
     sent = [*read, {"id": "new", "statement": corrected, "field": field}]
 
     edited = client.patch(
-        base + f"/stages/{framing}", json={"fields": {field: after}, "items": {"facts": sent}},
+        base + f"/stages/{framing}",
+        json={"fields": {field: after}, "items": {"facts": sent}},
     )
 
     assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["new"]
