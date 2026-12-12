@@ -1444,6 +1444,12 @@ export interface components {
      * @description Structured fact captured during a turn.
      */
     FactItem: {
+      /**
+       * Field
+       * @description Name of the stage field whose value this fact states, or null for a fact that is not a field value. A later value of that field replaces the fact.
+       * @default null
+       */
+      field: string | null;
       /** Id */
       id?: string;
       /**

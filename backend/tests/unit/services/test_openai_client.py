@@ -141,6 +141,25 @@ def test_provider_schema_leaves_out_server_owned_fields(mode):
         assert not {"HelpOption", "HelpKind"} & set(schema["$defs"])
 
 
+def test_a_fact_whose_field_the_provider_left_out_is_still_bound_by_its_text():
+    """A missing `field` is not an explicit null: the merge can still bind the fact by its text."""
+    data = json.loads(payload())
+    data["facts"] = [
+        {"id": "left-out", "statement": "problem_statement: Teams lose time"},
+        {"id": "none", "statement": "problem_statement: Teams lose time", "field": None},
+    ]
+    analysis = analyze(make_llm([json.dumps(data)]))
+    assert [("field" in item.model_fields_set, item.field) for item in analysis.facts] == [
+        (False, None),
+        (True, None),
+    ]
+    fields = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING).extracted_fields
+    assert [item.bound_to(type(fields).model_fields).field for item in analysis.facts] == [
+        "problem_statement",
+        None,
+    ]
+
+
 def test_analysis_without_server_owned_fields_is_accepted():
     slim = {key: value for key, value in json.loads(payload()).items() if key not in SERVER_OWNED_FIELDS}
     llm = make_llm([json.dumps(slim)])

@@ -262,6 +262,10 @@ export const fr: Messages = {
         [/ \| action: /, " | action\u00a0: "],
       ],
       Readiness: [[/ passed\/total$/, " contrôles validés"]],
+      Clarifications: [
+        [/^Q: /, "Q\u00a0: "],
+        [/ \/ A: /, " / R\u00a0: "],
+      ],
       "Transition Decision": [
         [/^Stage clear enough: yes$/, "Étape assez claire\u00a0: oui"],
         [/^Stage clear enough: no$/, "Étape assez claire\u00a0: non"],
@@ -291,6 +295,7 @@ export const fr: Messages = {
       suggest: "Proposer des réponses",
       simpler: "Question plus simple",
     },
+    helpAbout: (help, name) => `${help}\u00a0: ${name}`,
   },
   research: {
     region: "Benchmark",
@@ -386,6 +391,8 @@ export const fr: Messages = {
     "Only an earlier visited stage can be reopened.":
       "Seule une étape précédente déjà visitée peut être rouverte.",
     "Reopen the stage before editing it.": "Rouvrez l'étape avant de la modifier.",
+    "This session is archived. Unarchive it before changing it.":
+      "Cette session est archivée. Désarchivez-la avant de la modifier.",
     "Edit does not match the stage contract.": "Cette valeur ne convient pas à ce champ.",
     "Document version was not found.": "Version du document introuvable.",
     "Delivery slicing must be completed and revalidated before export.":

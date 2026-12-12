@@ -216,6 +216,8 @@ export const en = {
       suggest: "Suggest answers",
       simpler: "Simpler question",
     },
+    /** A help request in the conversation: which help, about which question. */
+    helpAbout: (help: string, name: string) => `${help}: ${name}`,
   },
   research: {
     region: "Benchmark",

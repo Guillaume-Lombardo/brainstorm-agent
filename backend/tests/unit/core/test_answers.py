@@ -165,20 +165,52 @@ def test_a_retired_option_saved_in_an_older_session_is_no_answer(retired: str):
     assert match_answers([_answer("gate:1", "Who uses it?", retired, PITCH)], [question], [], PITCH) == []
 
 
-def _chosen(question: str, option: str) -> ChosenAnswer:
+def _chosen(question: str, option: str, field: str | None = None) -> ChosenAnswer:
     return ChosenAnswer(
         question_id=question,
         question=question,
         asked=question,
         option=option,
         kind=AnswerKind.of(option),
+        field=field,
     )
 
 
 def test_the_shown_message_has_one_line_per_option():
+    answers = [_chosen("A?", "Sales"), _chosen("B?", "Ops"), _chosen("C?", "Sales")]
+    assert answers_text(answers) == "Sales (2 questions)\nOps"
+
+
+def test_a_help_line_names_the_question_it_helps():
+    """Two help clicks are two questions: each line tells which one (field, else its wording)."""
     suggest = SUGGEST_OPTION[Language.FR]
-    answers = [_chosen("A?", suggest), _chosen("B?", "Sales"), _chosen("C?", suggest)]
-    assert answers_text(answers) == f"{suggest} (2 questions)\nSales"
+    answers = [
+        _chosen("A?", suggest, "clear_points"),
+        _chosen("B?", "Sales"),
+        _chosen("What  is\nmissing?", suggest),
+    ]
+    assert answers_text(answers) == f"{suggest}: clear_points\nSales\n{suggest}: What is missing?"
+
+
+def test_a_help_line_names_the_question_when_open_questions_share_its_field():
+    """Another open question on the field would read the same: the line gives the wording."""
+    simpler = SIMPLER_OPTION[Language.EN]
+    answers = [_chosen("Which slice first?", simpler, "slices")]
+    assert answers_text(answers, shared={"slices"}) == f"{simpler}: Which slice first?"
+    assert answers_text(answers) == f"{simpler}: slices"
+
+
+def test_two_help_requests_on_one_field_keep_a_line_each():
+    """Help on two questions of one field names each question, not the shared field twice."""
+    suggest = SUGGEST_OPTION[Language.EN]
+    answers = [
+        _chosen("Which slice first?", suggest, "slices"),
+        _chosen("Which slice next?", suggest, "slices"),
+        _chosen("Who?", SIMPLER_OPTION[Language.EN], "users"),
+    ]
+    assert answers_text(answers) == (
+        f"{suggest}: Which slice first?\n{suggest}: Which slice next?\n{SIMPLER_OPTION[Language.EN]}: users"
+    )
 
 
 def test_the_model_reads_each_answer_with_its_question():

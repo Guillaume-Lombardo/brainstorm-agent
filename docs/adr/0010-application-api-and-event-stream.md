@@ -18,11 +18,30 @@ Session title, archive, soft deletion, section comments and downstream stale mar
 fields in the existing JSON state. Existing rows acquire defaults when deserialized; no relational
 migration is needed. Deleted sessions return 404 on every access path and are excluded from lists.
 Pagination uses offset/limit with a deterministic creation-time/id order.
+An archived session is read-only on the server, not only in the interface: every change to its
+content or title returns 409, checked under the session lock, and the interface offers no rename
+for it. The metadata PATCH that unarchives it (renaming it at once if asked) and the deletion stay
+allowed: archiving keeps the work, it does not forbid discarding it.
 
 Only earlier visited stages may be reopened. This clears pending review and marks every visited
-downstream stage stale. Direct edits require the active stage, replace supplied field values or
+downstream stage stale. Whatever makes a stage stale (a reopening, a new benchmark selection) drops
+a review pending on it: approving it would move the session past a stage that no longer holds. A
+session saved with such a review by an older version loads without it, so the chat goes on.
+Research that meets such a conflict while it runs (the session archived meanwhile) ends its stream
+with that conflict's message, not the generic provider error. A completed turn carries the stage it
+left the session on, which the interface applies even when its reload fails. Direct edits require the active stage, replace supplied field values or
 item collections, run the shared deterministic gate and create an immutable document version.
-Edits never advance the workflow. Complete edits rebuild pending human review when configured.
+Edits never advance the workflow. A fact may name the field whose value it states; an edit or a
+turn that changes that field (retracting its last item included) replaces the fact, so the document
+shows the current value and earlier versions keep the older one. An edit that sends the facts back
+as read, or a turn that lists it again with the same field and words, does not bring that fact
+back; one text stating two fields stays a fact of each. Turns and edits share the rule that tells a
+field changed. Collections merged by item id (stories, risks, spikes,
+cross-cutting work) replace their facts only when a stored item changes or leaves: an added item
+keeps the facts on the others. Facts saved before that rule are
+bound to their field when they have the generated form `<field>: <value>`, once, when the stage
+state or a stage document loads; from then on every stored fact names its field, `null` included, and a `null` is
+never inferred again. An edit replaces each list it sends; a turn merges collections by id. Complete edits rebuild pending human review when configured.
 Blocking questions cannot be removed through direct edits; they require a conversational answer.
 Unchanged values retain partial-coverage findings. Section comments enter the next analysis context and are marked
 consumed only when that turn commits.
@@ -38,7 +57,8 @@ best effort; a turn already entering persistence can commit in full after a disc
 Last-Event-ID recovery or automatic retry contract. HTTP authorization and pending-review errors
 occur before stream headers; runtime failures use the terminal error event.
 `POST /sessions/{id}/stages/{stage}/opening` streams the same events for a turn the assistant
-starts: no user message is stored. The client requests it instead of the server chaining it to the
+starts: no user message is stored. The stage in the path travels with the turn and is checked
+again under the lock, so a session moved on meanwhile is never opened on another stage. The client requests it instead of the server chaining it to the
 transition, so that a transition commits on its own, a failed opening can be retried, and a review
 decision stays a short request. The stage in the path must be the current one, unopened; the check
 runs before the headers and again under the session lock, so two tabs cannot open it twice.

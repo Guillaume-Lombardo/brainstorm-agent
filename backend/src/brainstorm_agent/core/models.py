@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection  # noqa: TC003 - Annotation evaluated by Pydantic
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
@@ -135,6 +136,35 @@ class FactItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     statement: str
     source: str = "user"
+    field: str | None = Field(
+        default=None,
+        description=(
+            "Name of the stage field whose value this fact states, or null for a fact that is not a "
+            "field value. A later value of that field replaces the fact."
+        ),
+    )
+
+    def bound_to(self, fields: Collection[str]) -> FactItem:
+        """Bind the fact to its field among those of its stage.
+
+        A fact that names its field keeps it when the stage has it, else names none. A fact saved
+        before facts named their field is bound by its generated form `<field>: <value>`. The
+        result always names its field, null included, so it is bound once and for all.
+
+        Args:
+            fields (Collection[str]): Field names of the stage contract.
+
+        Returns:
+            FactItem: The fact, its field explicit.
+        """
+        if "field" in self.model_fields_set:
+            field = self.field if self.field in fields else None
+        else:
+            named, colon, _ = self.statement.partition(": ")
+            field = named if colon and named in fields else None
+        if "field" in self.model_fields_set and field == self.field:
+            return self
+        return self.model_copy(update={"field": field})
 
 
 class AssumptionItem(BaseModel):
@@ -276,6 +306,17 @@ class StepDocument(BaseModel):
     risks: list[RiskItem] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
+    @model_validator(mode="after")
+    def bind_facts(self) -> StepDocument:
+        """Bind facts saved before facts named their field, as the stage state does.
+
+        Returns:
+            StepDocument: Document whose facts name their field, null included.
+        """
+        fields = STAGE_MODELS[self.stage].model_fields
+        self.facts = [item.bound_to(fields) for item in self.facts]
+        return self
+
 
 class PendingHumanReview(BaseModel):
     """Pending transition awaiting explicit human review."""
@@ -321,6 +362,17 @@ class StageState(BaseModel):
                 fields = fields.model_dump(exclude_none=True)
             value["extracted_fields"] = STAGE_MODELS[stage].model_validate(fields)
         return value
+
+    @model_validator(mode="after")
+    def bind_facts(self) -> StageState:
+        """Bind facts saved before facts named their field, once, with the stage's contract.
+
+        Returns:
+            StageState: State whose facts name their field, null included.
+        """
+        fields = STAGE_MODELS[self.stage].model_fields
+        self.facts = [item.bound_to(fields) for item in self.facts]
+        return self
 
     coverage: dict[str, CoverageStatus] = Field(default_factory=dict)
     readiness: list[ReadinessItem] = Field(default_factory=list)
@@ -377,6 +429,22 @@ class BrainstormSessionState(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
+    @model_validator(mode="after")
+    def drop_stale_review(self) -> BrainstormSessionState:
+        """Drop a pending review whose stage became stale, as a session saved before that rule may hold.
+
+        Approving it would move the session past a stage that no longer holds; keeping it would
+        block the chat until a decision nobody can take.
+
+        Returns:
+            BrainstormSessionState: State without a review on a stale stage.
+        """
+        pending = self.pending_human_review
+        reviewed = self.stage_states.get(pending.from_stage.value) if pending is not None else None
+        if reviewed is not None and reviewed.stale:
+            self.pending_human_review = None
+        return self
+
     def earlier_stage_states(self, stage: Stage) -> dict[str, StageState]:
         """Give the states of the stages before one, without the stale ones.
 
@@ -401,7 +469,8 @@ class BrainstormSessionState(BaseModel):
 
         Those exchanges answered the stages as they were: once a stage holds again, they would
         bring answers the session no longer holds back into the model's context. They stay in the
-        transcript, which still tells the language the session is held in.
+        transcript, which still tells the language the session is held in. A review pending on one
+        of those stages is dropped: its stage no longer holds.
 
         Args:
             stage (Stage): Last stage that still holds.
@@ -414,6 +483,10 @@ class BrainstormSessionState(BaseModel):
         for item in self.transcript:
             if item.get("stage") in later:
                 item[INVALIDATED] = "true"
+        pending = self.pending_human_review
+        if pending is not None and pending.from_stage.value in later:
+            # Its stage no longer holds: approving would move the session past it.
+            self.pending_human_review = None
 
 
 class StageValidationResult(BaseModel):

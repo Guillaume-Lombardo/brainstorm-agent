@@ -1,12 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { stage2Session } from "@/test/fixtures";
+import { questionFixture, stage2Session } from "@/test/fixtures";
 
 import {
   acceptsNext,
   mergeQueue,
   queuedQuestionIds,
+  sharedFields,
   shownMessage,
   useTurnQueue,
 } from "./turn-queue";
@@ -43,6 +44,48 @@ describe("turn queue", () => {
     ];
     // Like the backend: the last answer to a question wins, in the order last chosen.
     expect(shownMessage({ message: "", answers: changed })).toBe("Speed\nTeams");
+  });
+
+  it("names the question of each help request, as the backend does", () => {
+    const simpler = "Pose-moi une question plus simple à ce sujet";
+    const answers = [
+      { question_id: "q1", question: "Who?", option: simpler, field: "clear_points" },
+      { question_id: "q2", question: "Why\n it  matters?", option: simpler },
+      { question_id: "q3", question: "When?", option: "Soon" },
+    ];
+    expect(shownMessage({ message: "", answers })).toBe(
+      `${simpler}: clear_points\n${simpler}: Why it matters?\nSoon`,
+    );
+  });
+
+  it("keeps a line per help request when two share a field, as the backend does", () => {
+    const suggest = "Suggest a few answers I can choose from";
+    const answers = [
+      { question_id: "q1", question: "Which slice first?", option: suggest, field: "slices" },
+      { question_id: "q2", question: "Which slice next?", option: suggest, field: "slices" },
+      { question_id: "q3", question: "Who?", option: suggest, field: "users" },
+    ];
+    expect(shownMessage({ message: "", answers })).toBe(
+      `${suggest}: Which slice first?\n${suggest}: Which slice next?\n${suggest}: users`,
+    );
+  });
+
+  it("names the question by its wording when open questions share its field", () => {
+    const simpler = "Ask me a simpler question about it";
+    const answers = [
+      { question_id: "q1", question: "Which slice first?", option: simpler, field: "slices" },
+    ];
+    const open = [
+      questionFixture({ id: "q1", question: "Which slice first?", field: "slices" }),
+      questionFixture({ id: "q2", question: "Which slice next?", field: "slices" }),
+      questionFixture({ id: "q3", question: "Done?", field: "slices", status: "resolved" }),
+    ];
+    expect(shownMessage({ message: "", answers }, sharedFields(open))).toBe(
+      `${simpler}: Which slice first?`,
+    );
+    expect(shownMessage({ message: "", answers }, sharedFields(open.slice(0, 1)))).toBe(
+      `${simpler}: slices`,
+    );
   });
 
   it("goes on only when the turn stayed on its stage and input is accepted", () => {

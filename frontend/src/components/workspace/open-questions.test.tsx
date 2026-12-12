@@ -69,7 +69,7 @@ describe("OpenQuestions", () => {
     render(
       <OpenQuestions
         questions={questions}
-        reply="First: **Who uses it?**"
+        reply="First: **Which goal?**"
         disabled={false}
         onAnswer={onAnswer}
       />,
@@ -82,9 +82,17 @@ describe("OpenQuestions", () => {
     expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
     expect(screen.queryByText("★")).not.toBeInTheDocument();
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
-    // A question the reply words is named by its field; the others keep their wording.
+    // A question is named by its field, worded in the reply or not; one with no field, by its
+    // wording. The full wording stays at hand.
     const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
+    // The full wording opens from the short label, by touch or keyboard too.
+    const problem = screen.getByRole("button", { name: "Problem" });
+    expect(problem).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
+    await userEvent.click(problem);
+    expect(problem).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Who uses it?")).toBeInTheDocument();
     const goal = within(screen.getByRole("group", { name: "Which goal?" }));
     expect(goal.getByRole("button", { name: "Suggest answers: Which goal?" })).not.toHaveAttribute(
       "data-recommended",
@@ -115,7 +123,7 @@ describe("OpenQuestions", () => {
         onAnswer={vi.fn()}
       />,
     );
-    const rows = screen.getAllByRole("group");
+    const rows = screen.getAllByRole("group", { name: /./ });
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
       "Who buys it?",
       "Who uses it daily?",

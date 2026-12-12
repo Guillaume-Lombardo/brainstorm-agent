@@ -363,7 +363,7 @@ class FakeBrainstormLLM:
         extracted_fields = {**previous, **extracted_fields}
         extracted_fields = self._backlog_fields(stage, extracted_fields)
         facts = [
-            FactItem(statement=f"{field_name}: {format_field_value(value)}")
+            FactItem(statement=f"{field_name}: {format_field_value(value)}", field=field_name)
             for field_name, value in extracted_fields.items()
             if field_name not in {"hypotheses", "risks_by_category"}
         ]
@@ -797,7 +797,13 @@ class OpenAICompatibleBrainstormLLM:
         usage = AssistantAnalysis(stage=stage, summary="", assistant_message="")
         # The selected stage is supplied by the server, never inferred from model text.
         result = await self._structured(stage=stage, model=model, prompt=prompt, usage=usage)
-        analysis = AssistantAnalysis.model_validate({**result.model_dump(), "stage": stage})
+        data = result.model_dump()
+        # A fact whose field the provider left out is bound later by its text; an explicit null
+        # is not: keep the key out of the dump when the provider did.
+        for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):
+            if "field" not in item.model_fields_set:
+                dumped.pop("field", None)
+        analysis = AssistantAnalysis.model_validate({**data, "stage": stage})
         analysis.prompt_tokens = usage.prompt_tokens
         analysis.completion_tokens = usage.completion_tokens
         return analysis

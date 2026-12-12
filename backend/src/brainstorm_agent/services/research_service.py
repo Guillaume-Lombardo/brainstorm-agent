@@ -95,12 +95,15 @@ class ResearchService:
             session_id (str): Owned session.
 
         Raises:
+            archived_session: The session is archived.
             ConflictError: Search is unavailable or framing has not begun.
         """
         state = self.session.sessions.to_state(self.session.require_owned(session_id))
-        if state.archived or state.current_stage is Stage.STAGE_0_PITCH or not self.enabled:
+        if state.archived:
+            raise ConflictError.archived_session()
+        if state.current_stage is Stage.STAGE_0_PITCH or not self.enabled:
             raise ConflictError(  # noqa: TRY003 - Actionable application error
-                "Research requires an active session at stage 1 or later and a search provider.",
+                "Research requires a session at stage 1 or later and a search provider.",
             )
 
     async def run(self, session_id: str) -> Benchmark:
@@ -160,6 +163,7 @@ class ResearchService:
         """
         self.prepare_research(session_id)
         with self.session.lock_manager.lock(session_id):
+            self.prepare_research(session_id)
             history = self.list_benchmarks(session_id)
             if not any(item.id == benchmark_id for item in history):
                 raise NotFoundError("Benchmark not found.")  # noqa: TRY003 - Sanitized actionable application error
@@ -168,7 +172,11 @@ class ResearchService:
                 item.id for item in latest.synthesis.features
             }:
                 raise ConflictError("Select known features from the latest benchmark version.")  # noqa: TRY003 - Sanitized actionable application error
-            latest.selected_ids = list(dict.fromkeys(selection.selected_ids))
+            selected_ids = list(dict.fromkeys(selection.selected_ids))
+            if set(selected_ids) == set(latest.selected_ids):
+                # Saving the same selection changes nothing: no framing version, no stale stage.
+                return latest
+            latest.selected_ids = selected_ids
             row = self.session.db_session.get(BenchmarkRecord, benchmark_id)
             if row is None:
                 message = "Benchmark not found."

@@ -70,6 +70,15 @@ class ConflictError(PackageError):
         """
         return cls(message="Cannot process a new user message while a human review is pending.")
 
+    @classmethod
+    def archived_session(cls) -> ConflictError:
+        """Build a conflict error for a change to an archived session.
+
+        Returns:
+            ConflictError: Conflict for a read-only archived session.
+        """
+        return cls(message="This session is archived. Unarchive it before changing it.")
+
     def __str__(self) -> str:
         """Return error message payload."""
         return self.message

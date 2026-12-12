@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 
-import type { QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
+import type { OpenQuestionItem, QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
+
+import { HELP_OPTIONS, helpLine } from "./help-options";
 
 /** A message written while a turn runs, sent with the others once that turn ends. */
 export interface QueuedMessage {
@@ -37,23 +39,53 @@ export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
 
 /**
  * The user message a turn shows, as the backend stores it: the typed text, then one line per
- * option chosen, with the number of questions it answers. The questions are in the reply above.
+ * option chosen, with the number of questions it answers, and one per help request with the
+ * question it is about. The questions are in the reply above.
  */
-export function shownMessage({ message, answers }: TurnMessage): string {
+export function shownMessage(
+  { message, answers }: TurnMessage,
+  shared: ReadonlySet<string> = new Set(),
+): string {
   // The backend keeps the last answer chosen for each question, in the order last chosen.
   const last = new Map<string, QuestionAnswer>();
   for (const answer of answers) {
     last.delete(answer.question_id);
     last.set(answer.question_id, answer);
   }
-  const counts = new Map<string, number>();
-  for (const answer of last.values()) {
-    counts.set(answer.option.trim(), (counts.get(answer.option.trim()) ?? 0) + 1);
+  const chosen = [...last.values()];
+  const isHelp = (answer: QuestionAnswer) => HELP_OPTIONS.has(answer.option.trim());
+  const helped = new Map<string, number>();
+  for (const { field } of chosen.filter(isHelp)) {
+    if (field) helped.set(field, (helped.get(field) ?? 0) + 1);
   }
-  const lines = [...counts].map(([option, count]) =>
-    count === 1 ? option : `${option} (${count} questions)`,
+  // Each help request has its own line; options are counted.
+  const counts = new Map<string, { line: string; count: number }>();
+  chosen.forEach((answer, index) => {
+    const option = answer.option.trim();
+    if (!isHelp(answer)) {
+      const seen = counts.get(option);
+      counts.set(option, { line: option, count: (seen?.count ?? 0) + 1 });
+      return;
+    }
+    // A field shared by two help requests, or by open questions, names neither: use the wording.
+    const field = answer.field ?? "";
+    const named = Boolean(field) && ((helped.get(field) ?? 0) > 1 || shared.has(field));
+    const line = helpLine(option, named ? { question: answer.question } : answer);
+    counts.set(`${index}\u0000${line}`, { line, count: 1 });
+  });
+  const lines = [...counts.values()].map(({ line, count }) =>
+    count === 1 ? line : `${line} (${count} questions)`,
   );
   return [message.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
+}
+
+/** Fields several open questions ask about: a help line names its question by its wording. */
+export function sharedFields(questions: readonly OpenQuestionItem[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const { field, status } of questions) {
+    if (field && status !== "resolved") counts.set(field, (counts.get(field) ?? 0) + 1);
+  }
+  return new Set([...counts].filter(([, count]) => count > 1).map(([field]) => field));
 }
 
 /** Whether a turn left the session on its own stage, ready for another message. */

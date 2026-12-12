@@ -28,7 +28,8 @@ A dedicated worker keeps synchronous SQL and Redis acquisition off the HTTP even
 A global research deadline uses 80% of the configured lock lease, reserving time for persistence.
 SSE communicates execution and terminal outcomes; disconnects do not automatically apply choices.
 Selection targets the latest execution; stale or unknown feature ids are rejected. Each execution
-and selection creates a stage 1 document version. Benchmark selections are explicit decisions and
+and each selection that changes the chosen features creates a stage 1 document version; sending the
+selection already made is a no-op. Benchmark selections are explicit decisions and
 candidate context for stage 2; they never populate stage fields or change the completeness gate.
 Their decision ids start with `benchmark:` and their rationale is written in the session language.
 The history response and the research events are typed in OpenAPI (`ResearchHistory`,

@@ -522,6 +522,7 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Questions and Uncertainties` (the gaps, then the questions with their business options); parts
   with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
   are left out, while the readiness checks and the transition decision are always there.
+  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -605,7 +606,8 @@ those stages hold again, and still tell the language of the session. Older messa
 the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.
-Previous stages contribute their fields and summaries only. The session language is detected from
+Previous stages contribute their fields and summaries only, and so do they to the stage rules:
+only earlier stages that are not stale ground both. The session language is detected from
 what the user typed (then from earlier turns), never from the benchmark candidates or comments sent
 along, and is stated to the provider. Content follows the user's language, while headings
 and schema keys remain English. Prompt `v1` remains available; `v2` is the default.
@@ -685,7 +687,8 @@ technical, with `why_it_matters`, optional `options` and `recommended_option`, a
 (`[{"kind": "suggest" | "simpler", "option": "..."}]`): the options that ask for help, derived by
 the server, never written by the model nor recommended. The full unresolved
 collection stays in session JSON and continues to block gates. Resolved question ids append a
-server-timestamped question/answer entry to the document's `Clarifications` log.
+question/answer entry (`Q: … / A: …`) to the document's `Clarifications` log; its server timestamp
+is in `stage_states[stage].clarifications[].created_at`, not in the Markdown.
 
 A chosen option is sent as a structured answer (ADR 0013). A business option resolves its
 question and becomes the clarification. The two help options never resolve a question: the
@@ -786,7 +789,11 @@ sessions return 404. `GET /api/v1/sessions?offset=0&limit=20&include_archived=fa
 `items,total,offset,limit` (limit 1–100). Creation accepts an optional `title` and an optional
 `language` (`en|fr`, default `en`): the welcome message uses it, and so does the session until the
 user writes in a clear language. Session PATCH accepts
-`title,archived`; DELETE soft-deletes.
+`title,archived`; DELETE soft-deletes. An archived session is read-only: renaming, turns, openings,
+reviews, reopenings, edits, comments, research and benchmark selections return 409 ("Unarchive it
+before changing it") until a PATCH sets `archived` back to false (a PATCH may rename it while
+unarchiving it). A PATCH that changes nothing, such as archiving it again, keeps its date. It can
+still be deleted.
 
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
 `{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
@@ -797,7 +804,8 @@ accept the same body) and returns
 absent on a turn that only asks for help, which writes none), `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
-that are no longer open). The user message is stored under the `turn_id` of `turn.started`, so a
+that are no longer open). `coverage.updated` and `stage.changed` name the stage the turn processed,
+even if another request moved the session between `turn.started` and the turn taking the lock. The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
 an answer that names its stage, by the wording shown when exactly one open question of the same
@@ -814,7 +822,11 @@ in the order it was asked. Shown questions and options are cut to 2,000 characte
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
-The stored user message is the typed text plus one line per chosen option (`option (N questions)`).
+The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
+and one line per help request naming its question: `<help option>: <field>`, or the question's
+wording on one line when it has no field, another help request of the turn shares that field, or
+another open question asks about it. The interface shows it as the short help label and the
+field's label ("Simpler question: What is clear").
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
 are unchanged. OpenAPI documents the full event union.
@@ -822,12 +834,38 @@ are unchanged. OpenAPI documents the full event union.
 `POST /sessions/{id}/stages/{stage}/opening` takes no body and streams the same events: the
 assistant starts the current stage without any user message. It works once per stage, on a stage
 after the pitch that nobody worked on yet; otherwise, or while a review is pending, it returns 409.
+If the session moved to another stage after the request was accepted, the stream ends with an
+`error` of code `conflict` instead of opening that other stage.
 The workspace calls it after each move to a new stage. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
-- POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale.
+- POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,
+  and a review pending on a stage that became stale is dropped (a session saved with one by an
+  older version loads without it).
 - PATCH `/sessions/{id}/stages/{stage}`: `fields` maps field names to typed JSON values;
   `items` maps facts/assumptions/decisions/risks to replacement collections.
+- A fact may name the stage `field` whose value it states. It holds the current value of that field:
+  a turn or an edit that changes the field (retracting its last item included), or a turn that
+  states it in another fact (not one repeated as stored, whatever its case, spacing or final
+  punctuation, nor one given the field it lacked), replaces it, even when the turn lists the old
+  fact again. Earlier document versions keep the older fact. A fact saved before facts named their
+  field, or given by a provider without a `field` key, counts as naming the field of its generated
+  form `<field>: <value>` (a stored fact sent back or repeated by id and words, whatever its case,
+  spacing or final punctuation, its field left out, keeps the field it was stored with, null
+  included); once saved, every fact names its field, in the stage state and in stage documents
+  alike, `null` included, and a `null` field is never inferred again. Facts sent back in `items` as
+  read, or listed again by the turn, do not bring back the fact of a field the same edit or turn
+  changes (the same field and the same words, whatever the id, case, spacing or final punctuation;
+  on a field the change only retouched (same words, even next to added items), a fact other than the
+  old one sent back as it was states the new value when it carries a word whose case changed, as
+  written, or when the field changed only spacing, apostrophes or punctuation; the old fact sent
+  back as it was stays old); a fact naming a field the stage does not have is refused by an edit and
+  names no field from a turn (from its first turn on, whatever its text says). The facts of
+  unchanged fields stay. The same words stating two fields are two facts, and a fact given again
+  with its field replaces the same words saved without one, in turns and edits alike. A turn merges
+  stories, risks, spikes and cross-cutting work by item id; an edit replaces each list it sends, so
+  send it whole. Either way their facts give way only when a stored item changes or leaves, not when
+  an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
@@ -880,6 +918,9 @@ For dev, set the secret, `SEARCH_PROVIDER=searxng`, and use `docker compose --pr
 
 Owner-scoped API: `GET /api/v1/sessions/{id}/research` returns `ResearchHistory`
 (`{"enabled": bool, "benchmarks": [...]}`); `POST` streams `research.started` and
-`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`), all described
+`research.completed` (its data is the new benchmark) or `error` (`{"message": ...}`; a conflict met
+while running, such as the session archived meanwhile, gives its own message), all described
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
-replaces `selected_ids`. Empty results are valid. No search result page is downloaded.
+replaces `selected_ids`. Saving the same set again changes nothing: no framing version, no stale
+stage. A new selection versions the framing and makes later stages stale, dropping a review pending
+on one of them. Empty results are valid. No search result page is downloaded.

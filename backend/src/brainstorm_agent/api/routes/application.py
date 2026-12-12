@@ -34,6 +34,7 @@ from brainstorm_agent.core.application import (
 from brainstorm_agent.core.enums import Stage  # noqa: TC001
 from brainstorm_agent.core.models import SessionOverview, StepDocument  # noqa: TC001
 from brainstorm_agent.core.research import Benchmark, FeatureSelection  # noqa: TC001
+from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.streaming import Keepalive, stream_in_worker, stream_research_in_worker
@@ -277,6 +278,7 @@ def _turn_response(
     session_id: str,
     content: str | None,
     answers: list[QuestionAnswer] | None = None,
+    opening: Stage | None = None,
 ) -> StreamingResponse:
     """Relay one worker turn as Server-Sent Events.
 
@@ -285,13 +287,16 @@ def _turn_response(
         session_id (str): Owned session.
         content (str | None): User message, or None when the assistant opens the stage.
         answers (list[QuestionAnswer] | None): Options chosen for open questions.
+        opening (Stage | None): Stage an opening was asked for, checked again under the lock.
 
     Returns:
         StreamingResponse: Typed event stream.
     """
 
     async def events() -> AsyncIterator[str]:
-        async with aclosing(stream_in_worker(service, session_id, content, answers=answers)) as stream:
+        async with aclosing(
+            stream_in_worker(service, session_id, content, answers=answers, opening=opening),
+        ) as stream:
             async for event in stream:
                 if isinstance(event, Keepalive):
                     yield ": keepalive\n\n"
@@ -318,7 +323,7 @@ async def open_stage(session_id: str, stage: Stage, service: Service) -> Streami
         StreamingResponse: Same events as a user turn.
     """
     await run_in_threadpool(service.prepare_opening, session_id, stage)
-    return _turn_response(service, session_id, None)
+    return _turn_response(service, session_id, None, opening=stage)
 
 
 @router.post("/{session_id}/turns", responses=TURN_STREAM_RESPONSES)
@@ -398,6 +403,10 @@ async def research_products(session_id: str, service: Service) -> StreamingRespo
                         yield ": keepalive\n\n"
                     else:
                         yield _research_sse(ResearchCompleted(data=result))
+        except ConflictError as exc:
+            # The session changed meanwhile, e.g. archived: say why instead of blaming the provider.
+            await run_in_threadpool(service.db_session.rollback)
+            yield _research_sse(ResearchError(data=ResearchErrorData(message=str(exc))))
         except Exception:
             # The client only gets a generic error: keep the cause in the server logs.
             get_logger(__name__).exception("research_failed", session_id=session_id)

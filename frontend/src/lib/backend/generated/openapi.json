@@ -1133,6 +1133,19 @@
         "additionalProperties": false,
         "description": "Structured fact captured during a turn.",
         "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Name of the stage field whose value this fact states, or null for a fact that is not a field value. A later value of that field replaces the fact.",
+            "title": "Field"
+          },
           "id": {
             "title": "Id",
             "type": "string"

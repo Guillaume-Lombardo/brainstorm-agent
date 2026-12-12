@@ -27,7 +27,9 @@ Prompts are externalized so they remain reviewable, testable, and easy to evolve
 
 ## v2
 
-v2 injects typed stage field descriptions and strict patch schemas at runtime. Field lists
+v2 injects typed stage field descriptions and strict patch schemas at runtime. Additive optional
+item fields, such as the `field` a fact states, reach the provider through that schema and its
+descriptions, without a new prompt version. Field lists
 are derived from the Pydantic contracts, never duplicated in prompt assets. Previous stage
 context is summarized; current state and recent transcript are bounded separately. The rendering
 asset is a template consumed by the deterministic Markdown renderer. v1 remains unchanged, apart

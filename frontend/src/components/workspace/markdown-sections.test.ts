@@ -207,6 +207,14 @@ describe("translateDocument", () => {
     expect(translateDocument(missing, MESSAGES.fr)).toContain("Keep `toString` and `not_a_field`.");
   });
 
+  it("reads each clarification as a question and its answer", () => {
+    const said = "### Clarifications\n\n- Q: Who pays? / A: Teams";
+    expect(translateDocument(said, MESSAGES.fr)).toBe(
+      "### Précisions\n\n- Q\u00a0: Who pays? / R\u00a0: Teams",
+    );
+    expect(translateDocument(said, MESSAGES.en)).toBe(said);
+  });
+
   it("names the field a generated fact starts with, and leaves other facts alone", () => {
     const facts = "### Facts\n\n- clear_points: weekly plan\n- toString: kept\n- Budget: 15k";
     expect(translateDocument(facts, MESSAGES.en)).toBe(

@@ -24,6 +24,7 @@ from brainstorm_agent.core.gate_questions import (
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
+from brainstorm_agent.persistence.models import DocumentRecord
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
@@ -483,9 +484,9 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
         json={"answers": [_answer(first, suggest), _answer(second, suggest)]},
     )
     assert response.status_code == 200
-    # The conversation shows the click once, not each question again.
+    # Each help request names the question it is about, by its field.
     shown = client.get(base + "/messages").json()["items"][-2]
-    assert shown["content"] == f"{suggest} (2 questions)"
+    assert shown["content"] == f"{suggest}: {first['field']}\n{suggest}: {second['field']}"
     helped = {item["question"]: item for item in _open_questions(client, sid)}
     assert helped[first["question"]]["options"] == [
         "Réponse proposée 1",
@@ -515,7 +516,7 @@ def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -
     changed = [_answer(first, SUGGEST_OPTION[Language.FR]), _answer(first, SIMPLER_OPTION[Language.FR])]
     assert client.post(base + "/messages", json={"answers": changed}).status_code == 200
     shown = client.get(base + "/messages").json()["items"][-2]
-    assert shown["content"] == SIMPLER_OPTION[Language.FR]
+    assert shown["content"] == f"{SIMPLER_OPTION[Language.FR]}: {first['field']}"
 
 
 def _events(response: Response) -> list[dict[str, Any]]:
@@ -624,3 +625,390 @@ def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_pa
     client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.EN])]})
     # Help analyses nothing: the stage still rests on the pitch it was framed from.
     assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
+
+
+def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(tmp_path: Path) -> None:
+    """Facts sent back as read do not bring back the fact of the field the same edit changes."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    assert [item for item in facts if item["field"] == "pitch_summary"]
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}, "items": {"facts": facts}},
+    )
+    assert edited.status_code == 200
+    kept = edited.json()["stage_states"][STAGE]["facts"]
+    assert not [item for item in kept if item["field"] == "pitch_summary"]
+    assert len(kept) == len(facts) - 1
+
+
+def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_path: Path) -> None:
+    """Facts saved before they named their field stay when the edit leaves their field alone."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(
+        base + "/messages",
+        json={
+            "content": "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nmissing: Adoption target",
+        },
+    )
+    client.post(base + f"/stages/{STAGE}/reopen")
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        record = repository.require(sid)
+        payload = repository.to_state(record).model_dump(mode="json")
+        # As saved before facts named their field: no `field` at all.
+        for item in payload["stage_states"][STAGE]["facts"]:
+            del item["field"]
+        record.state_payload = payload
+        db.commit()
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    others = [item["statement"] for item in facts if not item["statement"].startswith("pitch_summary: ")]
+    assert others
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}, "items": {"facts": facts}},
+    )
+
+    assert edited.status_code == 200
+    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
+
+
+def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_path: Path) -> None:
+    """Facts read back from an older document and sent in an edit keep their field."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(
+        base + "/messages",
+        json={
+            "content": "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nmissing: Adoption target",
+        },
+    )
+    client.post(base + f"/stages/{STAGE}/reopen")
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        for record in db.query(DocumentRecord).filter(DocumentRecord.session_id == sid):
+            # As saved before facts named their field: no `field` at all.
+            record.facts_payload = [
+                {k: v for k, v in item.items() if k != "field"} for item in record.facts_payload
+            ]
+        db.commit()
+    documents = client.get(base + f"/stages/{STAGE}/documents").json()
+    facts = documents[-1]["facts"]
+    assert [item["field"] for item in facts if item["statement"].startswith("pitch_summary: ")] == [
+        "pitch_summary",
+    ]
+
+    client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"missing_information": ["Budget"]}, "items": {"facts": facts}},
+    )
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}},
+    )
+
+    statements = [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]]
+    assert not [item for item in statements if item.startswith("pitch_summary: A tool")]
+
+
+def _at_framing(
+    client: TestClient,
+    facts: list[dict[str, str]],
+    fields: dict[str, object] | None = None,
+) -> str:
+    """Seed a session at the stage 1 framing, users Ops and constraint Budget, with these facts.
+
+    Args:
+        client (TestClient): Application client.
+        facts (list[dict[str, str]]): Stored facts.
+        fields (dict[str, object] | None): Stored fields, users Ops and constraint Budget by default.
+
+    Returns:
+        str: Session base URL.
+    """
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    framing = Stage.STAGE_1_PROBLEM_FRAMING
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.current_stage = framing
+        state.stage_states[framing.value] = StageState.model_validate({
+            "stage": framing,
+            "extracted_fields": fields or {"users_actors": ["Ops"], "constraints": ["Budget"]},
+            "facts": facts,
+        })
+        repository.save_state(sid, state)
+        db.commit()
+    return f"/api/v1/sessions/{sid}"
+
+
+def test_an_edit_drops_the_old_fact_of_its_field_by_field_and_words(tmp_path: Path) -> None:
+    """Edits tell an old fact as turns do: by its field and its very words, not by its id."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "f1", "statement": "Ops only", "field": "users_actors"}])
+    sent = [
+        {"id": "again", "statement": "Ops only", "field": "users_actors"},
+        {"id": "new", "statement": "Sales only", "field": "users_actors"},
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Sales"]}, "items": {"facts": sent}},
+    )
+
+    assert edited.status_code == 200
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["new"]
+    # The same words moved to another field, under the same id, state that field now.
+    moved = [{"id": "f1", "statement": "Ops only", "field": "constraints"}]
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Ops"], "constraints": ["Ops"]}, "items": {"facts": moved}},
+    )
+    assert edited.status_code == 200
+    facts = edited.json()["stage_states"][framing]["facts"]
+    assert [(item["id"], item["field"]) for item in facts] == [("f1", "constraints")]
+
+
+def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(tmp_path: Path) -> None:
+    """Edits bind facts as turns do, so a later change of the field drops the fact for good."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "a", "statement": "Ops is the audience"}])
+    url = base + f"/stages/{framing}"
+    facts = [
+        {"id": "a", "statement": "Ops is the audience"},
+        {"id": "b", "statement": "Ops is the audience", "field": "users_actors"},
+    ]
+
+    bound = client.patch(url, json={"items": {"facts": facts}})
+
+    assert [item["id"] for item in bound.json()["stage_states"][framing]["facts"]] == ["b"]
+    changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
+    assert changed.json()["stage_states"][framing]["facts"] == []
+
+
+@pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool."])
+def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(
+    tmp_path: Path,
+    sent_statement: str,
+) -> None:
+    """A fact sent back by id and text, field left out, keeps its field: a later change drops it.
+
+    Case, spacing and final punctuation do not make it another fact.
+    """
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(
+        client,
+        [{"id": "ops", "statement": "Operations use the tool", "field": "users_actors"}],
+    )
+    url = base + f"/stages/{framing}"
+    sent = [{"id": "ops", "statement": sent_statement}]
+
+    edited = client.patch(url, json={"fields": {"constraints": ["Time"]}, "items": {"facts": sent}})
+
+    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == ["users_actors"]
+    changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
+    assert changed.json()["stage_states"][framing]["facts"] == []
+
+
+@pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool"])
+def test_an_edit_drops_the_old_fact_sent_back_without_its_full_stop(
+    tmp_path: Path,
+    sent_statement: str,
+) -> None:
+    """The old value sent back in other case, spacing or final punctuation goes with its field."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(
+        client,
+        [{"id": "ops", "statement": "Operations use the tool.", "field": "users_actors"}],
+    )
+    sent = [
+        {"id": "ops", "statement": sent_statement},
+        {"id": "sales", "statement": "Sales uses the tool.", "field": "users_actors"},
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["Sales"]}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["sales"]
+
+
+@pytest.mark.parametrize(("old", "new"), [("Ops", "OPS"), ("Équipe Ops", "équipe Ops")])
+def test_an_edit_that_corrects_a_value_only_in_case_keeps_the_corrected_fact(
+    tmp_path: Path,
+    old: str,
+    new: str,
+) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "ops", "statement": f"users_actors: {old}", "field": "users_actors"}])
+    sent = [{"id": "ops2", "statement": f"users_actors: {new}", "field": "users_actors"}]
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        record = repository.require(base.rsplit("/", 1)[-1])
+        payload = repository.to_state(record).model_dump(mode="json")
+        payload["stage_states"][framing]["extracted_fields"]["users_actors"] = [old]
+        record.state_payload = payload
+        db.commit()
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": [new]}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
+
+
+def test_an_edit_that_corrects_a_value_in_case_keeps_the_fact_stating_it_over_an_old_variant(
+    tmp_path: Path,
+) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "ops", "statement": "Ops run the pilot.", "field": "users_actors"}])
+    sent = [
+        {"id": "ops", "statement": "ops run the pilot.", "field": "users_actors"},
+        {"id": "ops2", "statement": "OPS run the pilot.", "field": "users_actors"},
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["OPS"]}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "stored", "corrected"),
+    [
+        (["Ops", "Sales"], ["OPS", "Sales"], "Ops and Sales run the pilot.", "OPS and Sales run the pilot."),
+        (
+            "Slow discovery.",
+            "Slow discovery",
+            "problem_statement: Slow discovery.",
+            "problem_statement: Slow discovery",
+        ),
+    ],
+)
+def test_an_edit_that_retouches_a_value_drops_the_old_fact_sent_back_before_the_corrected_one(
+    tmp_path: Path,
+    before: object,
+    after: object,
+    stored: str,
+    corrected: str,
+) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    field = "users_actors" if isinstance(before, list) else "problem_statement"
+    base = _at_framing(client, [{"id": "old", "statement": stored, "field": field}], {field: before})
+    read = client.get(base).json()["stage_states"][framing]["facts"]
+    sent = [*read, {"id": "new", "statement": corrected, "field": field}]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {field: after}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["new"]
+
+
+def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [])
+    facts = [{"id": "f1", "statement": "Ops only", "field": "user_actors"}]
+
+    edited = client.patch(base + f"/stages/{framing}", json={"items": {"facts": facts}})
+
+    assert edited.status_code == 409
+
+
+def test_an_edit_that_adds_a_story_keeps_the_facts_on_the_others(tmp_path: Path) -> None:
+    """An edit adds an item as a turn does: the facts on the stories kept stay."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    backlog = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.current_stage = backlog
+        state.stage_states[backlog.value] = StageState.model_validate({
+            "stage": backlog,
+            "extracted_fields": {"mvp_user_stories": [{"id": "s1", "statement": "Plan"}]},
+            "facts": [{"id": "f1", "statement": "mvp_user_stories: Plan", "field": "mvp_user_stories"}],
+        })
+        repository.save_state(sid, state)
+        db.commit()
+    stories = [{"id": "s1", "statement": "Plan"}, {"id": "s2", "statement": "Launch"}]
+
+    edited = client.patch(base + f"/stages/{backlog.value}", json={"fields": {"mvp_user_stories": stories}})
+
+    assert edited.status_code == 200
+    assert [item["id"] for item in edited.json()["stage_states"][backlog.value]["facts"]] == ["f1"]
+
+
+def test_an_edit_with_a_malformed_fact_is_refused(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach."}, "items": {"facts": [{"id": "x", "statement": ["a"]}]}},
+    )
+    assert edited.status_code == 409
+    # The stale fact of the edited field, sent back with a wrong field, is refused too.
+    before = client.get(base).json()["stage_states"][STAGE]
+    stale = next(item for item in before["facts"] if item["field"] == "pitch_summary")
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach."}, "items": {"facts": [{**stale, "field": []}]}},
+    )
+    assert edited.status_code == 409
+    assert client.get(base).json()["stage_states"][STAGE] == before
+
+
+def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
+    """A changed field leaves one fact, with its new value; the older version keeps the old one."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": "pitch: A coach for teams to frame their projects."})
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    assert [item["statement"] for item in facts if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A coach for teams to frame their projects.",
+    ]
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}/fields/pitch_summary",
+        json={"value": "A framing coach for teams."},
+    )
+    assert edited.status_code == 200
+    facts = edited.json()["stage_states"][STAGE]["facts"]
+    assert not [item for item in facts if item["field"] == "pitch_summary"]
+    versions = client.get(base + f"/stages/{STAGE}/documents").json()
+    assert "pitch_summary: A tool for teams to frame projects." in versions[0]["markdown"]
+    assert "pitch_summary: A tool for teams" not in versions[-1]["markdown"]

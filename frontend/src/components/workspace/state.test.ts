@@ -83,6 +83,26 @@ describe("workspaceReducer", () => {
     expect(state.messages.some((message) => message.local)).toBe(false);
   });
 
+  it("follows the stage the turn left, even without a stage event or a reload", () => {
+    // Another tab advanced the session: the turn processed stage 3 and left it at stage 4.
+    const state = apply(submitted(), {
+      ...completed,
+      output: {
+        ...completed.output,
+        processed_stage: "stage_3_event_storming",
+        current_stage: "stage_4_impact_mapping",
+      },
+    });
+    expect(state.session.current_stage).toBe("stage_4_impact_mapping");
+    expect(state.messages.find((message) => message.id === "local-1")).toEqual({
+      id: "local-1",
+      role: "user",
+      content: "Hello",
+      stage: "stage_3_event_storming",
+    });
+    expect(state.messages.at(-1)?.stage).toBe("stage_3_event_storming");
+  });
+
   it("streams a stage opening without a user message, and keeps the draft if it fails", () => {
     let state = initialWorkspaceState({ session, messages: history });
     state = workspaceReducer(state, { type: "draft.changed", draft: "Being typed" });

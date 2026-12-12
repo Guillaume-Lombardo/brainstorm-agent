@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
 from contextlib import suppress
 from dataclasses import dataclass
@@ -40,7 +41,14 @@ from brainstorm_agent.core.application import (
     TurnEvent,
     TurnStarted,
 )
-from brainstorm_agent.core.enums import HumanReviewDecision, Language, MessageRole, Modality, Stage
+from brainstorm_agent.core.enums import (
+    HumanReviewDecision,
+    Language,
+    MessageRole,
+    Modality,
+    OpenQuestionStatus,
+    Stage,
+)
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -52,6 +60,7 @@ from brainstorm_agent.core.models import (
     AssistantTurnOutput,
     BrainstormSessionState,
     ConversationTurn,
+    FactItem,
     HumanReviewRecord,
     OpenQuestionItem,
     PendingHumanReview,
@@ -61,6 +70,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
     StepDocument,
 )
+from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -68,7 +78,15 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules
+from brainstorm_agent.graph.nodes import (
+    apply_stage_rules,
+    changed_fields,
+    current_facts,
+    distinct_facts,
+    retouched_fields,
+    statement_key,
+    without_outdated,
+)
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -136,7 +154,14 @@ class TurnText:
             state.current_stage,
         )
         typed = (content or "").strip()
-        shown = "\n\n".join(part for part in (typed, answers_text(chosen)) if part)
+        # Fields several open questions ask about: a help line names its question by its wording.
+        fields = Counter(
+            item.field
+            for item in (stage_state.open_questions if stage_state else [])
+            if item.field and item.status is not OpenQuestionStatus.RESOLVED
+        )
+        shared = {field for field, count in fields.items() if count > 1}
+        shown = "\n\n".join(part for part in (typed, answers_text(chosen, shared)) if part)
         if answers and not shown:
             message = "These questions are no longer open. Read the latest questions before answering."
             raise ConflictError(message)
@@ -384,6 +409,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         session_id: str,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         recorded: list[str] | None = None,
+        stage: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Let the assistant start the current stage from what earlier stages established.
 
@@ -391,6 +417,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Session identifier.
             on_delta (Callable[[str], Awaitable[None]] | None): Async reply delta consumer.
             recorded (list[str] | None): Receives the id of the document version written.
+            stage (Stage | None): Stage the caller asked to open; it must still be the current one.
 
         Returns:
             AssistantTurnOutput: Prepared proposals and first questions; never a transition.
@@ -402,23 +429,53 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             on_delta=on_delta,
             answers=[],
             recorded=recorded,
+            opening=stage,
         )
 
     @staticmethod
-    def _require_openable(state: BrainstormSessionState) -> None:
-        """Allow an opening only on a started, untouched stage after the pitch.
+    def _require_active(state: BrainstormSessionState) -> None:
+        """Refuse any change to an archived session: it is read-only until unarchived.
 
         Args:
             state (BrainstormSessionState): Session state.
 
         Raises:
-            ConflictError: The stage is the pitch or was already worked on.
+            archived_session: The session is archived.
         """
-        if (
-            state.archived
-            or state.current_stage is Stage.STAGE_0_PITCH
-            or state.current_stage.value in state.stage_states
-        ):
+        if state.archived:
+            raise ConflictError.archived_session()
+
+    @staticmethod
+    def _require_turn_allowed(state: BrainstormSessionState) -> None:
+        """Refuse a turn on an archived session or while a review waits for the owner.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+
+        Raises:
+            pending_human_review_in_progress: A human validation decision is still pending.
+        """
+        SessionService._require_active(state)
+        if state.pending_human_review is not None:
+            raise ConflictError.pending_human_review_in_progress()
+
+    @staticmethod
+    def _require_openable(state: BrainstormSessionState, stage: Stage | None = None) -> None:
+        """Allow an opening only on a started, untouched stage after the pitch.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+            stage (Stage | None): Stage the caller asked to open, if it named one.
+
+        Raises:
+            ConflictError: The session is archived, the stage asked for is no longer the current
+                one, or the stage is the pitch or was already worked on.
+        """
+        SessionService._require_active(state)
+        if stage is not None and state.current_stage is not stage:
+            message = "Only the current stage can be opened."
+            raise ConflictError(message)
+        if state.current_stage is Stage.STAGE_0_PITCH or state.current_stage.value in state.stage_states:
             message = "This stage cannot be opened: it already started."
             raise ConflictError(message)
 
@@ -470,6 +527,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         answers: list[QuestionAnswer],
         turn_id: str | None = None,
         recorded: list[str] | None = None,
+        opening: Stage | None = None,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -481,21 +539,19 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             answers (list[QuestionAnswer]): Options chosen for open questions.
             turn_id (str | None): Id the stored user message takes, as announced to the client.
             recorded (list[str] | None): Receives the id of the document version the turn writes.
+            opening (Stage | None): Stage an opening was asked for, checked under the lock.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
 
-        Raises:
-            pending_human_review_in_progress: A human validation decision is still pending.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            if state.pending_human_review is not None:
-                raise ConflictError.pending_human_review_in_progress()
+            self._require_turn_allowed(state)
             if content is None:
-                self._require_openable(state)
+                self._require_openable(state, opening)
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
@@ -855,12 +911,13 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Raises:
             no_pending_human_review: If the session has no pending human review.
-            ConflictError: Review stage no longer matches.
+            ConflictError: The session is archived or the review no longer matches.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            self._require_active(state)
             pending = state.pending_human_review
             if pending is None:
                 raise ConflictError.no_pending_human_review()
@@ -957,11 +1014,24 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         Returns:
             SessionOverview: Committed metadata.
+
+        Raises:
+            archived_session: Renaming a session that stays archived.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            changes = {
+                key: value
+                for key, value in patch.model_dump(exclude_none=True).items()
+                if getattr(state, key) != value
+            }
+            if not delete and not changes:
+                # Nothing to change, such as archiving an archived session: keep its date.
+                return self.get_session(session_id)
+            if not delete and state.archived and "title" in changes and patch.archived is not False:
+                raise ConflictError.archived_session()
             for key, value in patch.model_dump(exclude_none=True).items():
                 setattr(state, key, value)
             state.deleted = delete
@@ -982,12 +1052,13 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             SessionOverview: Reopened state.
 
         Raises:
-            ConflictError: Target is not an earlier visited stage.
+            ConflictError: The session is archived or the target is not an earlier visited stage.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            self._require_active(state)
             ordered = Stage.ordered()
             if stage.value not in state.stage_states or ordered.index(stage) >= ordered.index(
                 state.current_stage,
@@ -1002,6 +1073,60 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             self.db_session.commit()
             return self.get_session(session_id)
 
+    @staticmethod
+    def _check_sent_facts(current: StageState, patch: StagePatch) -> None:
+        """Check the facts an edit sends, before the state reads them.
+
+        A fact naming a field the stage does not have is refused. A fact sent back by id and text,
+        its field left out, gets the field it was stored with.
+
+        Args:
+            current (StageState): Stage before the edit.
+            patch (StagePatch): The edit, its facts updated in place.
+
+        Raises:
+            ConflictError: A fact sent names a field the stage does not have.
+        """
+        names = STAGE_MODELS[current.stage].model_fields
+        stored = {(item.id, statement_key(item.statement)): item.field for item in current.facts}
+        for item in patch.items.get("facts", []):
+            if not isinstance(item, dict):
+                continue
+            if "field" not in item:
+                fact_id, statement = item.get("id"), item.get("statement")
+                if isinstance(fact_id, str) and isinstance(statement, str):
+                    key = (fact_id, statement_key(statement))
+                    if key in stored:
+                        item["field"] = stored[key]
+                continue
+            field = item["field"]
+            if field is not None and (not isinstance(field, str) or field not in names):
+                message = "A fact names a field the stage does not have."
+                raise ConflictError(message)
+
+    @staticmethod
+    def _edited_facts(before: StageState, after: StageState, *, sent: bool) -> list[FactItem]:
+        """Keep the facts that still state the current value of their field after an edit.
+
+        A fact on a field the edit changes goes, even when the client sends the facts back as it
+        read them. Fields change as for a turn (`changed_fields`): adding an item to a collection
+        merged by id keeps the facts on the others.
+
+        Args:
+            before (StageState): Stage before the edit.
+            after (StageState): Validated stage after the edit.
+            sent (bool): Whether the edit replaces the facts.
+
+        Returns:
+            list[FactItem]: Facts to store.
+        """
+        names = type(before.extracted_fields).model_fields
+        changed = changed_fields(before.extracted_fields, after.extracted_fields)
+        if not sent:
+            return current_facts(before.facts, names, changed)
+        retouched = retouched_fields(before.extracted_fields, after.extracted_fields)
+        return distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
+
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.
 
@@ -1014,12 +1139,14 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             SessionOverview: Revalidated state.
 
         Raises:
-            ConflictError: Stage is inactive or an edit violates the typed contract.
+            ConflictError: The session is archived, the stage is inactive or an edit violates the
+                typed contract.
         """
         self.require_owned(session_id)
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            self._require_active(state)
             if stage != state.current_stage:
                 message = "Reopen the stage before editing it."
                 raise ConflictError(message)
@@ -1031,12 +1158,15 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
                 raise ConflictError(message)
+            self._check_sent_facts(current, patch)
             data.update(patch.items)
+            before = current
             try:
                 current = StageState.model_validate(data)
             except ValidationError as exc:
                 message = "Edit does not match the stage contract."
                 raise ConflictError(message) from exc
+            current.facts = self._edited_facts(before, current, sent="facts" in patch.items)
             current.partial_fields = {
                 key: value
                 for key, value in current.partial_fields.items()
@@ -1129,6 +1259,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
+            self._require_active(state)
             state.comments.append(SectionComment(**comment.model_dump()))
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
@@ -1137,20 +1268,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
     def submit_review(self, session_id: str, review: ReviewInput) -> SessionOverview:
         """Apply an explicit review action to the pending stage.
 
+        Checks run under the session lock, the archive first, so a decision sent again from another
+        tab learns why it is refused.
+
         Args:
             session_id (str): Owned session.
             review (ReviewInput): Action and note.
 
         Returns:
             SessionOverview: Updated session.
-
-        Raises:
-            ConflictError: Review stage does not match pending review.
         """
-        overview = self.get_session(session_id)
-        if overview.pending_human_review is None or overview.pending_human_review.from_stage != review.stage:
-            message = "Review does not match the pending stage."
-            raise ConflictError(message)
         return self.review_pending_transition(
             session_id=session_id,
             approved=review.action == ReviewAction.APPROVE,
@@ -1166,34 +1293,25 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Args:
             session_id (str): Owned session.
 
-        Raises:
-            pending_human_review_in_progress: Human review is pending.
         """
-        if self.get_session(session_id).pending_human_review is not None:
-            raise ConflictError.pending_human_review_in_progress()
+        self._require_turn_allowed(self.sessions.to_state(self.require_owned(session_id)))
 
     def prepare_opening(self, session_id: str, stage: Stage) -> None:
         """Authorize a stage opening before sending stream headers.
 
         Args:
             session_id (str): Owned session.
-            stage (Stage): Stage the caller expects to open.
-
-        Raises:
-            ConflictError: The stage is not the current one or already started.
+            stage (Stage): Stage the caller expects to open; `_require_openable` refuses another one.
         """
         self.prepare_turn(session_id)
-        state = self.sessions.to_state(self.require_owned(session_id))
-        if state.current_stage is not stage:
-            message = "Only the current stage can be opened."
-            raise ConflictError(message)
-        self._require_openable(state)
+        self._require_openable(self.sessions.to_state(self.require_owned(session_id)), stage)
 
     async def stream_turn(
         self,
         session_id: str,
         content: str | None,
         answers: list[QuestionAnswer] | None = None,
+        opening: Stage | None = None,
     ) -> AsyncGenerator[TurnEvent]:
         """Stream tentative provider deltas then committed state or terminal error.
 
@@ -1201,6 +1319,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             session_id (str): Authorized session.
             content (str | None): User message, or None when the assistant opens the stage.
             answers (list[QuestionAnswer] | None): Options chosen for open questions.
+            opening (Stage | None): Stage an opening was asked for: it must still be the current one.
 
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
@@ -1218,7 +1337,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded)
+            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded, stage=opening)
             if content is None
             else self.aprocess_user_message(
                 session_id=session_id,
@@ -1248,9 +1367,11 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             overview = self.get_session(session_id)
             if document is not None:
                 yield DocumentUpdated(document=document)
-            yield CoverageUpdated(stage=overview.stage_states[stage.value])
-            if output.current_stage != stage:
-                yield StageChanged(from_stage=stage, to_stage=output.current_stage)
+            # The stage read before the lock may have moved meanwhile: report the one processed.
+            processed = output.processed_stage
+            yield CoverageUpdated(stage=overview.stage_states[processed.value])
+            if output.current_stage != processed:
+                yield StageChanged(from_stage=processed, to_stage=output.current_stage)
             if output.pending_review:
                 yield ReviewRequired(review=output.pending_review)
             yield TurnCompleted(turn_id=turn_id, output=output)

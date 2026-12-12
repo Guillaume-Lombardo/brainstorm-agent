@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import type { StreamingTurn, TurnFailure } from "./state";
 import { continueList, detectList, indentItem, type TextEdit } from "./list-input";
 import { StageDivider } from "./stage-divider";
+import { shownUserText } from "./user-message";
 import { failureToError } from "./turn";
 import type { QueuedMessage } from "./turn-queue";
 import type { ChatMessage } from "./view-model";
@@ -337,6 +338,7 @@ const MessageBubble = memo(function MessageBubble({
   role: ChatMessage["role"];
   content: string;
 }) {
+  const messages = useMessages();
   return (
     <div
       data-role={role}
@@ -346,11 +348,11 @@ const MessageBubble = memo(function MessageBubble({
           : "max-w-[75ch] py-1",
       )}
     >
-      {/* Assistant replies are Markdown; user input stays the literal text that was typed. */}
+      {/* Assistant replies are Markdown; user input stays literal, help requests named. */}
       {role === "assistant" ? (
         <Markdown className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">{content}</Markdown>
       ) : (
-        content
+        shownUserText(content, messages)
       )}
     </div>
   );

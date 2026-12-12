@@ -127,10 +127,20 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
     case "review.required":
       return { ...state, session: { ...session, pending_human_review: event.review } };
     case "turn.completed":
+      // The output tells where the session stands, even when no stage event came (another tab
+      // moved it) and the reload that follows fails. The message sent belongs to the stage the
+      // turn processed.
       return {
         ...state,
+        session: {
+          ...session,
+          current_stage: event.output.current_stage,
+          pending_human_review: event.output.pending_review,
+        },
         messages: [
-          ...state.messages.map((message) => ({ ...message, local: undefined })),
+          ...state.messages.map(({ local, ...message }) =>
+            local ? { ...message, stage: event.output.processed_stage } : message,
+          ),
           {
             id: event.turn_id,
             role: "assistant",
