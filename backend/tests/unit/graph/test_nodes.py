@@ -2075,6 +2075,49 @@ def test_confirming_every_proposal_fills_no_field_the_user_left_unanswered():
     assert "hypotheses" not in analysis.extracted_fields.model_dump(exclude_none=True)
 
 
+def test_confirming_every_proposal_from_an_older_question_fills_no_unanswered_field():
+    confirm = OpenQuestionItem(
+        id="gate:" + "a" * 31,
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "hypotheses" not in analysis.extracted_fields.model_dump(exclude_none=True)
+
+
+def test_a_suggested_answer_that_leaves_the_proposed_text_as_it_was_keeps_it_to_confirm():
+    scope = OpenQuestionItem(id="q-s", question="Does it cover renewals too?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Only new quotes")],
+        extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Only new quotes")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
 def test_an_answer_to_a_question_on_several_fields_fills_them():
     pilot = OpenQuestionItem(id="q-x", question="Who runs the pilot, and where is its data hosted?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])

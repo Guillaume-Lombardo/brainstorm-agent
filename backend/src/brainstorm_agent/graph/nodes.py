@@ -304,14 +304,19 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
-            # A text field a suggested answer was clicked for was replaced by that choice, however
-            # the model worded it; "No" replaces nothing, nor does an answer for another field.
+            # A text field a suggested answer was clicked for was replaced by that choice: it now
+            # holds another text, however the model worded it, or the text chosen. "No" replaces
+            # nothing, nor does an answer for another field or one that left the text as it was.
             texts = {
                 name
                 for item in values.values()
                 if is_suggested(item, current_stage_state.question_help)
                 for name in _clicked_fields([item], current_stage_state)
-                if isinstance(getattr(merged.extracted_fields, name, None), str)
+                if isinstance(text := getattr(merged.extracted_fields, name, None), str)
+                and (
+                    text != getattr(current_stage_state.extracted_fields, name, None)
+                    or statement_key(text) == statement_key(item.option)
+                )
             }
             _keep_proposed(merged, current_stage_state, replaced=texts)
         return {"analysis": merged.model_dump(mode="json")}
@@ -378,8 +383,11 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
     # proposal writes nothing.
     names = type(analysis.extracted_fields).model_fields
     proposal = gate_rule(gate_id("proposal"))
+    # Known by its wording too: an older id names no rule.
+    confirming = set(PROPOSAL_QUESTION.question.values())
     unbounded = any(
         gate_rule(item.question_id) != proposal
+        and item.asked not in confirming
         and (rule_check(item.question_id, item.field) is not None or not _clicked_fields([item], previous))
         for item in clicked
     )
