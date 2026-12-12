@@ -35,6 +35,7 @@ from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,
     EventFields,
+    PitchFields,
     ProblemFields,
     RiskFields,
 )
@@ -318,6 +319,27 @@ def test_a_stored_fact_repeated_without_its_field_keeps_it():
         patch=_turn(stored, ProblemFields(problem_statement="Lost leads")),
     )
     assert [item.id for item in changed.facts] == ["said"]
+
+
+def test_a_stored_fact_repeated_without_its_field_or_full_stop_keeps_it():
+    """A repeat that only drops a full stop, field left out, stays bound: a later change drops it."""
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields=PitchFields(clear_points=["Weekly follow-up"]),
+        facts=[FactItem(id="pace", statement="Follow-up is weekly.", field="clear_points")],
+    )
+    repeated = FactItem.model_validate({"id": "pace", "statement": "Follow-up is weekly"})
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(clear_points=["Weekly follow-up"], ambiguities=["Pricing"]),
+            facts=[repeated],
+        ),
+    )
+    assert [(item.id, item.field) for item in merged.facts] == [("pace", "clear_points")]
 
 
 def test_a_stored_fact_without_field_repeated_keeps_no_field_whatever_its_text():

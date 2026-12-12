@@ -627,7 +627,15 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     return {"assistant_output": output.model_dump(mode="json")}
 
 
-def _statement_key(statement: str) -> str:
+def statement_key(statement: str) -> str:
+    """Key a statement so case, spacing and final punctuation do not make it another one.
+
+    Args:
+        statement (str): Statement of a fact, an assumption or a decision.
+
+    Returns:
+        str: Key shared by the statements that say the same.
+    """
     return " ".join(statement.casefold().split()).rstrip(" .!;")
 
 
@@ -657,7 +665,7 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
     # One item per id first: an item listed twice is not a repeat of another one.
     items = list({item.id: item for item in items}.values())
     for item in items:
-        same = kept.setdefault(_statement_key(item.statement), [])
+        same = kept.setdefault(statement_key(item.statement), [])
         # The same words stating two different fields are two facts.
         first = next(
             (other for other in same if _field_of(other) in {None, _field_of(item)} or not _field_of(item)),
@@ -769,10 +777,10 @@ def _keep_stored_fields(
     previous: list[FactItem],
     fields: Iterable[str],
 ) -> list[FactItem]:
-    """Give a stored fact repeated by id and text, its field left out, the field it was stored with.
+    """Give a stored fact repeated by id and words, its field left out, the field it was stored with.
 
-    The stored field, null included, wins over what the text would name. A field given, null
-    included, stays as given.
+    Case, spacing and final punctuation do not tell a repeat apart. The stored field, null
+    included, wins over what the text would name. A field given, null included, stays as given.
 
     Args:
         facts (list[FactItem]): Facts a turn gives.
@@ -787,7 +795,11 @@ def _keep_stored_fields(
     kept = []
     for item in facts:
         known = stored.get(item.id)
-        if known is not None and known.statement == item.statement and "field" not in item.model_fields_set:
+        if (
+            known is not None
+            and statement_key(known.statement) == statement_key(item.statement)
+            and "field" not in item.model_fields_set
+        ):
             item = item.model_copy(update={"field": known.field})  # noqa: PLW2901 - Repeat bound as stored
         kept.append(item)
     return kept
@@ -834,15 +846,15 @@ def _stated_fields(facts: list[FactItem], stored: list[FactItem]) -> set[str]:
     Returns:
         set[str]: Fields whose stored facts the turn replaces.
     """
-    known = {(item.field, _statement_key(item.statement)) for item in stored}
-    unbound = {_statement_key(item.statement) for item in stored if item.field is None}
+    known = {(item.field, statement_key(item.statement)) for item in stored}
+    unbound = {statement_key(item.statement) for item in stored if item.field is None}
     return {
         item.field
         for item in facts
         if item.field
         and item.field not in MERGED_COLLECTIONS
-        and (item.field, _statement_key(item.statement)) not in known
-        and _statement_key(item.statement) not in unbound
+        and (item.field, statement_key(item.statement)) not in known
+        and statement_key(item.statement) not in unbound
     }
 
 

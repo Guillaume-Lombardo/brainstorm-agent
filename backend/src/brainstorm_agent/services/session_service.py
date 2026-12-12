@@ -83,6 +83,7 @@ from brainstorm_agent.graph.nodes import (
     changed_fields,
     current_facts,
     distinct_facts,
+    statement_key,
     without_outdated,
 )
 from brainstorm_agent.logging import get_logger
@@ -1086,14 +1087,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ConflictError: A fact sent names a field the stage does not have.
         """
         names = STAGE_MODELS[current.stage].model_fields
-        stored = {(item.id, item.statement): item.field for item in current.facts}
+        stored = {(item.id, statement_key(item.statement)): item.field for item in current.facts}
         for item in patch.items.get("facts", []):
             if not isinstance(item, dict):
                 continue
             if "field" not in item:
                 fact_id, statement = item.get("id"), item.get("statement")
-                if isinstance(fact_id, str) and isinstance(statement, str) and (fact_id, statement) in stored:
-                    item["field"] = stored[fact_id, statement]
+                if isinstance(fact_id, str) and isinstance(statement, str):
+                    key = (fact_id, statement_key(statement))
+                    if key in stored:
+                        item["field"] = stored[key]
                 continue
             field = item["field"]
             if field is not None and (not isinstance(field, str) or field not in names):
