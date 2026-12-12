@@ -186,6 +186,8 @@ export const en = {
     loading: "Loading document",
     updating: "Updating the document…",
     empty: "No document yet for this stage.",
+    historyFailed:
+      "The version history could not be read: the versions already received are shown.",
     version: "Version",
     latest: "latest",
     compare: (version: number) => `Compare with v${version}`,

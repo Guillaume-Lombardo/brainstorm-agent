@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/app-header";
 import { BrandMark } from "@/components/brand";
@@ -197,6 +197,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       return null;
     }
   }
+
+  /** Reads the stored session again when the document panel shows a version it does not know. */
+  const reloadSession = useCallback(() => {
+    void api
+      .getSession(sessionId)
+      .then((snapshot) => dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true }))
+      .catch(setActionError);
+  }, [sessionId]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;
@@ -588,6 +596,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                   act(() => api.addComment(sessionId, { stage, section, body }))
                 }
                 onBehind={setDocumentBehind}
+                onAhead={reloadSession}
               />
             </TabsContent>
             {researchShown ? (

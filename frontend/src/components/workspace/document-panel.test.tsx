@@ -24,6 +24,7 @@ function panel(
   onBehind?: (updating: boolean) => void,
   pushed: StepDocument[] = [],
   stored?: number,
+  onAhead?: () => void,
 ) {
   return (
     <DocumentPanel
@@ -37,6 +38,7 @@ function panel(
       readOnly={false}
       onComment={vi.fn(async () => true)}
       onBehind={onBehind}
+      onAhead={onAhead}
     />
   );
 }
@@ -160,6 +162,40 @@ describe("DocumentPanel", () => {
     await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(true));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(onBehind).toHaveBeenLastCalledWith(true);
+  });
+
+  it("keeps a pushed version on screen when the history cannot be read", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([version(1, "First take.")])
+      .mockRejectedValue(new Error("offline"));
+    const { rerender } = render(panel(0));
+    await screen.findByText("First take.");
+
+    // v2 was written in another tab: the gap is read for, and that read fails.
+    rerender(panel(0, undefined, [version(3, "Third take.")]));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The version history could not be read",
+    );
+    expect(screen.getByText("Third take.")).toBeVisible();
+  });
+
+  it("asks for the stored session again when it does not know the version on screen", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      version(1, "First take."),
+      version(2, "Second take."),
+      version(3, "Third take."),
+    ]);
+    const onAhead = vi.fn();
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 2, onAhead));
+    await screen.findByText("Third take.");
+    await waitFor(() => expect(onAhead).toHaveBeenCalledOnce());
+    // Decisions wait until the session and the document agree.
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+
+    rerender(panel(0, onBehind, [], 3, onAhead));
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
+    expect(onAhead).toHaveBeenCalledOnce();
   });
 
   it("follows the latest version once the user chose it again", async () => {

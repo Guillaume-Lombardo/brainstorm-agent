@@ -25,12 +25,21 @@ vi.mock("./research-panel", async () => {
   };
 });
 /** What the document panel reports: the latest version of its stage is not on screen. */
-const documentBehind = vi.hoisted(() => ({ value: false }));
+const documentBehind = vi.hoisted(() => ({ value: false, ahead: false }));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
   return {
-    DocumentPanel: ({ onBehind }: { onBehind?: (behind: boolean) => void }) => {
+    DocumentPanel: ({
+      onBehind,
+      onAhead,
+    }: {
+      onBehind?: (behind: boolean) => void;
+      onAhead?: () => void;
+    }) => {
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
+      useEffect(() => {
+        if (documentBehind.ahead) onAhead?.();
+      }, [onAhead]);
       return null;
     },
   };
@@ -178,6 +187,7 @@ describe("Workspace layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     documentBehind.value = false;
+    documentBehind.ahead = false;
   });
 
   it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
@@ -534,6 +544,38 @@ describe("Workspace layout", () => {
       shown.requested_at,
       current.requested_at,
     ]);
+  });
+
+  it("reads the session again when the document on screen is newer than its review", async () => {
+    documentBehind.ahead = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+    } as const;
+    stored(
+      {
+        session: {
+          ...pitching,
+          pending_human_review: { ...review, requested_at: "2026-12-11T20:05:42Z" },
+        },
+        messages: pitchTurns,
+      },
+      {
+        session: {
+          ...pitching,
+          pending_human_review: { ...review, requested_at: "2026-12-11T20:09:00Z" },
+        },
+        messages: pitchTurns,
+      },
+    );
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(pitching);
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    // The decision is about the review of the version on screen, not the one first read.
+    expect(submitReview.mock.calls[0][1].requested_at).toBe("2026-12-11T20:09:00Z");
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {

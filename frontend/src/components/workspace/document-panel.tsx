@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -25,7 +25,8 @@ import {
   translateDocument,
 } from "./markdown-sections";
 
-type Loaded = ({ versions: StepDocument[] } | { error: unknown }) & { key: string; stage: Stage };
+/** Versions read for a stage; a failed read keeps those read before for it, with its error. */
+type Loaded = { key: string; stage: Stage; versions: StepDocument[]; error?: unknown };
 
 /** The versions read, with those a turn pushed since, in version order and each once. */
 function withPushed(versions: StepDocument[], pushed: StepDocument[]): StepDocument[] {
@@ -48,6 +49,7 @@ export function DocumentPanel({
   readOnly,
   onComment,
   onBehind,
+  onAhead,
 }: {
   sessionId: string;
   stage: Stage;
@@ -68,6 +70,8 @@ export function DocumentPanel({
   onComment: (section: string, body: string) => Promise<boolean>;
   /** Whether the latest version of the stage is not on screen: still loading, or an older one read. */
   onBehind?: (behind: boolean) => void;
+  /** A version newer than the stored session knows is on screen: that session must be read again. */
+  onAhead?: () => void;
 }) {
   const messages = useMessages();
   const t = messages.document;
@@ -86,7 +90,16 @@ export function DocumentPanel({
     api
       .listDocuments(sessionId, stage)
       .then((versions) => active && setLoaded({ key, stage, versions }))
-      .catch((error: unknown) => active && setLoaded({ key, stage, error }));
+      .catch(
+        (error: unknown) =>
+          active &&
+          setLoaded((previous) => ({
+            key,
+            stage,
+            versions: previous?.stage === stage ? previous.versions : [],
+            error,
+          })),
+      );
     return () => {
       active = false;
     };
@@ -99,7 +112,10 @@ export function DocumentPanel({
       : null;
   const updating = shown !== null && shown.key !== key;
   const stagePushed = pushed.filter((version) => version.stage === stage);
-  const shownVersions = shown && !("error" in shown) ? withPushed(shown.versions, stagePushed) : [];
+  const shownVersions = shown ? withPushed(shown.versions, stagePushed) : [];
+  // A failed read still shows the versions read before and those the turns pushed.
+  const failed = shown !== null && "error" in shown;
+  const unreadable = failed && shownVersions.length === 0;
   const readingOlder =
     selection !== null &&
     selection.key === shown?.key &&
@@ -107,8 +123,16 @@ export function DocumentPanel({
     shownVersions.some((version) => version.version === selection.version);
   // The stored session names a version not on screen: a read failed or is still to come.
   const expected = stored !== undefined && shownVersions.at(-1)?.version !== stored;
-  const behind =
-    shown === null || shown.key !== key || "error" in shown || readingOlder || expected;
+  const behind = shown === null || shown.key !== key || unreadable || readingOlder || expected;
+  // The panel shows a version the stored session does not know yet: that session is older.
+  const ahead = stored !== undefined && (shownVersions.at(-1)?.version ?? 0) > stored;
+  const aheadOf = useRef<number | null>(null);
+  useEffect(() => {
+    if (ahead && aheadOf.current !== stored) {
+      aheadOf.current = stored ?? null;
+      onAhead?.();
+    }
+  }, [ahead, stored, onAhead]);
   const missing =
     shown?.key === key &&
     !(resync?.base === base && resync.stored === stored) &&
@@ -130,7 +154,7 @@ export function DocumentPanel({
       </div>
     );
   }
-  if ("error" in shown) {
+  if (unreadable) {
     return <ErrorState error={shown.error} className="m-4" />;
   }
   const versions = shownVersions;
@@ -196,6 +220,11 @@ export function DocumentPanel({
         ) : null}
         {updating ? <Updating /> : null}
       </div>
+      {failed ? (
+        <p role="alert" className="text-xs text-destructive">
+          {t.historyFailed}
+        </p>
+      ) : null}
       {showDiff && previous ? (
         <BackendDiff
           sessionId={sessionId}

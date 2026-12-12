@@ -36,7 +36,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   document and the transition agree. Such a turn writes no document version and no transition
   record, and the stream sends no `document.updated`: the stage document stays the one of the last
   analysed turn. Its reply is worded by the server from the help given (the simpler wordings, a
-  pointer to the candidates, in the order they were asked for), without a model call, and says so when no help could be given
+  pointer to the candidates, each kind told once, in the order it was first asked for: one block
+  per kind reads better than a block per question), without a model call, and says so when no help could be given
   (the question changed since it was shown); a turn that also brings an answer or typed
   text gets a model reply as before. Questions given help are shown first in the reply and the
   panel (within the three shown), the help of the last turn first, in the order it was asked, so

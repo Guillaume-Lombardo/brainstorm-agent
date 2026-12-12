@@ -67,7 +67,9 @@ check: when the latest version known on screen has gaps in its numbers, or is no
 latest version in `document_versions` (another tab wrote one, maybe during a turn that only asked
 for help, even with the same Markdown), the panel reads the documents again, once for each stored
 version it sees. Until the version the stored session names is on screen (or while its read
-fails), the review decision waits. Choosing the latest version in the version list follows the
+fails), the review decision waits. A version newer than the stored session knows (written
+meanwhile) has the session read again, so the review decided is the one of the version on
+screen. A failed read keeps the versions already read and pushed on screen, with a notice. Choosing the latest version in the version list follows the
 latest one: a version pushed next replaces it. A request refused before it starts (the clicked questions closed in another tab, for instance)
 reloads the stored session and gives back only the clicks whose question is still open. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
