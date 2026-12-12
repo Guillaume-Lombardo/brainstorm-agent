@@ -28,8 +28,10 @@ type LocalizedOptions = dict[Language, tuple[str, ...]]
 GATE_ID_PREFIX = "gate:"
 # `gate:` + 31 characters fits the 36-character `open_questions.id` column: 8 hex characters name
 # the check that raised the question, so it is found again under the next turn's id, then `-`
-# (older ids were 31 random hex characters) and 22 random ones.
+# (older ids were 31 random hex characters) and 22 random ones. The check key is 4 characters
+# for the rule and 4 for what the rule was checked on.
 GATE_CHECK_LENGTH = 8
+GATE_RULE_LENGTH = 4
 GATE_CHECK_END = "-"
 GATE_RANDOM_LENGTH = 22
 
@@ -570,20 +572,28 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     )
 
 
-def _check_key(check: str) -> str:
-    return hashlib.sha256(check.encode()).hexdigest()[:GATE_CHECK_LENGTH]
+def _digest(text: str, length: int) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:length]
 
 
-def gate_id(check: str) -> str:
+def _check_key(check: str, checked_on: str = "") -> str:
+    rule = _digest(check, GATE_RULE_LENGTH)
+    return rule + _digest(checked_on, GATE_CHECK_LENGTH - GATE_RULE_LENGTH)
+
+
+def gate_id(check: str, checked_on: str = "") -> str:
     """Give a question raised by a gate check a new id that names the check.
 
     Args:
         check (str): Readiness check id, such as `field:slices` or `acyclic_dependencies`.
+        checked_on (str): What the check failed on, for a rule question: its help leaves once
+            that changes.
 
     Returns:
         str: Question id.
     """
-    return f"{GATE_ID_PREFIX}{_check_key(check)}{GATE_CHECK_END}{uuid4().hex[:GATE_RANDOM_LENGTH]}"
+    key = _check_key(check, checked_on)
+    return f"{GATE_ID_PREFIX}{key}{GATE_CHECK_END}{uuid4().hex[:GATE_RANDOM_LENGTH]}"
 
 
 def gate_check(question_id: str | None) -> str | None:
@@ -602,6 +612,19 @@ def gate_check(question_id: str | None) -> str | None:
     if not end or len(key) != GATE_CHECK_LENGTH or len(rest) != GATE_RANDOM_LENGTH:
         return None
     return key
+
+
+def gate_rule(question_id: str | None) -> str | None:
+    """Read the key of the rule that raised a question, whatever it was checked on.
+
+    Args:
+        question_id (str | None): Question id.
+
+    Returns:
+        str | None: Rule key, or None for a question whose id names no check.
+    """
+    check = gate_check(question_id)
+    return check[:GATE_RULE_LENGTH] if check else None
 
 
 def rule_check(question_id: str | None, field: str | None) -> str | None:
@@ -650,7 +673,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     partial_fields: dict[str, str],
     contradictions: list[str],
     model_questions: list[OpenQuestionItem],
-    fields: Mapping[str, object] | None = None,
+    checked_on: Mapping[str, object] | None = None,
 ) -> list[OpenQuestionItem]:
     """Phrase each failed readiness check as one answerable question.
 
@@ -663,7 +686,8 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
         partial_fields (dict[str, str]): Partial coverage reasons by field.
         contradictions (list[str]): Unresolved contradictions.
         model_questions (list[OpenQuestionItem]): Questions already asked by the model.
-        fields (Mapping[str, object] | None): Stage fields the rules were checked on.
+        checked_on (Mapping[str, object] | None): Fields of the stage and of the earlier stages
+            the rules were checked on.
 
     Returns:
         list[OpenQuestionItem]: Gate questions with `gate:` identifiers.
@@ -679,7 +703,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     failed = [item for item in failed if item.id.removeprefix("field:") not in proposed]
     # Whole, before any wording cuts it: two different failures never share a key.
     checked = json.dumps(
-        {"fields": dict(fields or {}), "contradictions": contradictions},
+        {**(checked_on or {}), "contradictions": contradictions},
         sort_keys=True,
         default=str,
     )
@@ -718,6 +742,6 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
             continue
         # A rule question is about what makes its rule fail, such as the objectives without a
         # figure or the conflicting statements: its help must not follow it once those change.
-        check = item.id if item.id.startswith("field:") else f"{item.id}\n{checked}"
-        questions.append(question.model_copy(update={"id": gate_id(check)}))
+        on = "" if item.id.startswith("field:") else checked
+        questions.append(question.model_copy(update={"id": gate_id(item.id, on)}))
     return questions

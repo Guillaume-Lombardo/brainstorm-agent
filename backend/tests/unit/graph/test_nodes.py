@@ -939,6 +939,16 @@ def test_help_after_a_reopening_sees_only_the_stages_before(mocker: MockerFixtur
     assert set(spy.call_args.kwargs["previous_stages"]) == {Stage.STAGE_0_PITCH.value}
 
 
+def test_help_asked_in_a_turn_that_changes_what_its_rule_was_checked_on_is_given():
+    # The user fills in the users while asking for suggestions on the objectives rule.
+    clicked = OpenQuestionItem(id=gate_id("measurable_objectives", "before"), question="Which figure?")
+    now = OpenQuestionItem(id=gate_id("measurable_objectives", "after"), question="Which figure?")
+    update = _help([now], [_chosen(clicked, SUGGEST_OPTION[Language.FR])])
+    [helped] = _questions(update)
+    assert helped.options[0] == "Réponse proposée 1"
+    assert [item["question_id"] for item in update["question_help"]] == [now.id]
+
+
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:
     gone = OpenQuestionItem(id="gate:1", question="Who uses it?")
     spy = mocker.spy(FakeBrainstormLLM, "help_questions")

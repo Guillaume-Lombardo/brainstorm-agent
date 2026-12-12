@@ -24,6 +24,7 @@ from brainstorm_agent.core.gate_questions import (
     SIMPLER_OPTION,
     confirms_proposals,
     gate_questions,
+    gate_rule,
     proposed_fields,
 )
 from brainstorm_agent.core.language import session_language
@@ -239,17 +240,18 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     analysis.open_questions = [q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX)]
     partial_fields = {item.field: item.reason for item in analysis.partial_fields}
     session_state = state["session_state"]
+    previous_fields = {
+        key: item["extracted_fields"]
+        for key, item in session_state.get("stage_states", {}).items()
+        if key != stage.value
+    }
     validation = validate_stage(
         stage=stage,
         extracted_fields=analysis.extracted_fields.model_dump(exclude_none=True),
         open_questions=analysis.open_questions,
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
-        previous_fields={
-            key: item["extracted_fields"]
-            for key, item in session_state.get("stage_states", {}).items()
-            if key != stage.value
-        },
+        previous_fields=previous_fields,
     )
     questions = gate_questions(
         validation,
@@ -257,7 +259,11 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         partial_fields=partial_fields,
         contradictions=analysis.contradictions,
         model_questions=analysis.open_questions,
-        fields=analysis.extracted_fields.model_dump(mode="json", exclude_none=True),
+        # Some rules read earlier stages too, such as the slices against the domain model.
+        checked_on={
+            "fields": analysis.extracted_fields.model_dump(mode="json", exclude_none=True),
+            "previous_fields": previous_fields,
+        },
     )
     # The question budget never hides the confirmation: nothing else settles the whole proposal.
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
@@ -296,7 +302,17 @@ def _help_target(request: ChosenAnswer, questions: list[OpenQuestionItem]) -> Op
         field=request.field,
         question_id=request.question_id,
     )
-    return helped_question(asked, questions)
+    if (found := helped_question(asked, questions)) is not None:
+        return found
+    # The rule clicked may have been checked again on other data in this turn: its help is then
+    # prepared for the question as it is now.
+    rule = gate_rule(request.question_id)
+    same = [
+        q
+        for q in questions
+        if rule is not None and q.status is OpenQuestionStatus.OPEN and gate_rule(q.id) == rule
+    ]
+    return same[0] if len(same) == 1 else None
 
 
 def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, object]]:

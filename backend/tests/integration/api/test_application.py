@@ -589,3 +589,20 @@ def test_a_direct_edit_keeps_the_help_given_to_questions_still_open(tmp_path: Pa
     helped = next(item for item in stage["open_questions"] if item["question"] == question["question"])
     assert helped["options"][0] == "Réponse proposée 1"
     assert len(stage["question_help"]) == 1
+
+
+def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": PITCH})
+    client.post(base + "/messages", json={"content": "problem: Teams need framing."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": PITCH})
+    session = client.get(base).json()
+    assert session["current_stage"] == "stage_1_problem_framing"
+    assert session["stage_states"]["stage_1_problem_framing"]["stale"]
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.EN])]})
+    # Help analyses nothing: the stage still rests on the pitch it was framed from.
+    assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]

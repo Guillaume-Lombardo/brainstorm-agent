@@ -32,7 +32,7 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   change on it: contradictions and uncertainties are carried over, the contradiction challenge
   does not run, the stage keeps the readiness verdict of its last analysed turn, the turn never
   moves the session to the next stage nor asks for a review, and pending section comments wait
-  for the next analysed turn. The kept verdict is set before the document is rendered, so the
+  for the next analysed turn. A stage left stale by a reopening stays stale on such a turn. The kept verdict is set before the document is rendered, so the
   document and the transition agree. Questions given help are shown first in the reply and the
   panel (within the three shown), the help given last first, so the help just asked for is
   always in sight.
@@ -48,9 +48,11 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   all at once, in three steps: the question it was given to or the same check raised again, then a
   question worded alike for the same field, then a question about the same field. Help on a rule
   question (a dependency cycle, contract ownership, contradictions…) never moves to another
-  question: it is dropped once its rule passes, and the key of a rule question also covers the
-  stage fields and contradictions it was checked on, so its help is dropped once they change
-  (objectives reworded, other statements in conflict). The help of a question answered in the turn is
+  question: it is dropped once its rule passes. The key of a rule question has two parts, the
+  rule and what it was checked on (the fields of the stage and of the earlier stages, the
+  contradictions), so its help is dropped once those change (objectives reworded, an aggregate
+  replaced, other statements in conflict), while a click made in a turn that changes them still
+  finds its rule and gets help prepared on the new data. The help of a question answered in the turn is
   dropped with it. Help kept by an older version, without a check in its id, finds its rule
   question again by exact wording and field when only one has them. Candidates count as shown
   (one line, cut to the display limit, retired options removed, duplicates merged), and the

@@ -483,7 +483,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 },
             )
             output = AssistantTurnOutput.model_validate(graph_output["assistant_output"])
+            previous = state.stage_states.get(output.processed_stage.value)
             processed_stage_state = StageState(
+                # Help analyses nothing: a stage left stale by a reopening stays stale.
+                stale=turn.asks_only_help and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
                 partial_fields={
