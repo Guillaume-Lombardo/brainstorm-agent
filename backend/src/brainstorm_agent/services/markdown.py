@@ -43,6 +43,19 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
+def _indented(text: str) -> str:
+    """Keep the next lines of a list item inside its bullet.
+
+    Args:
+        text (str): Item text, possibly on several lines.
+
+    Returns:
+        str: The text with each next line indented, so no reader takes it for another bullet or
+        a heading.
+    """
+    return "\n  ".join(text.splitlines())
+
+
 class MarkdownRenderer:
     """Render deterministic Markdown artifacts."""
 
@@ -86,18 +99,20 @@ class MarkdownRenderer:
         ]
         # The generic reason says nothing a blocking mark does not say already.
         generic = set(MISSING_WHY.values())
-        lines = [f"- {item}" for item in uncertainties]
+        lines = [f"- {_indented(item)}" for item in uncertainties]
         for item in questions:
             help_options = {help_option.option for help_option in item.help_options}
             answers = [option for option in item.options if option not in help_options]
             why = item.why_it_matters if item.why_it_matters and item.why_it_matters not in generic else ""
             lines.append(
                 # Its own bullet tells a question from an uncertainty that quotes ` | Options: `.
-                f"* {item.question}"
-                f"{' (blocking)' if item.blocking else ''}"
-                f"{f': {why}' if why else ''}"
-                f"{f' | Options: {"; ".join(answers)}' if answers else ''}"
-                f"{f' | Recommended: {item.recommended_option}' if item.recommended_option else ''}",
+                _indented(
+                    f"* {item.question}"
+                    f"{' (blocking)' if item.blocking else ''}"
+                    f"{f': {why}' if why else ''}"
+                    f"{f' | Options: {"; ".join(answers)}' if answers else ''}"
+                    f"{f' | Recommended: {item.recommended_option}' if item.recommended_option else ''}",
+                ),
             )
         return lines
 

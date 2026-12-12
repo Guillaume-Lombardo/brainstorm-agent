@@ -137,6 +137,30 @@ describe("readableDocument", () => {
     expect(body).toContain("### Facts\n\n- None.");
   });
 
+  it("drops a heading whose parts all moved or were empty", () => {
+    const markdown = [
+      "# Structured Summary",
+      "",
+      "A planner.",
+      "",
+      "# Stage Deliverable",
+      "",
+      "## Stage 0 - Initial Pitch",
+      "",
+      "### Readiness",
+      "",
+      "- 1/2 passed/total",
+      "",
+      "### Transition Decision",
+      "",
+      "- Stage clear enough: no",
+    ].join("\n");
+    const { body, record } = readableDocument(markdown);
+    expect(body).not.toContain("Stage Deliverable");
+    expect(body).not.toContain("## Stage 0");
+    expect(record).toContain("### Readiness");
+  });
+
   it("leaves code blocks as they are", () => {
     const code = "# A\n\n```sh\n# Questions to Continue\n## Facts\n- None.\n```";
     expect(readableDocument(code)).toEqual({ body: code, record: "" });
@@ -253,6 +277,14 @@ Alors it is saved`);
     expect(translateDocument(quoted, MESSAGES.en, asked)).toBe(quoted);
     expect(translateDocument(quoted, MESSAGES.fr, asked)).toContain(
       "- Who buys? remains unclear: the CSV holds `sku | Options: raw`.\n- Pricing | Options: none | Recommended: none",
+    );
+  });
+
+  it("keeps the options of a question that only starts like a shown one", () => {
+    const gaps =
+      "## Open Questions and Uncertainties\n\n* Who approves? | Options: Board; CEO\n* Who approves? In which country? | Options: France; Spain";
+    expect(translateDocument(gaps, MESSAGES.en, { hideOptionsOf: ["Who approves?"] })).toBe(
+      "## Open Questions and Uncertainties\n\n* Who approves?\n* Who approves? In which country? | Options: France; Spain",
     );
   });
 

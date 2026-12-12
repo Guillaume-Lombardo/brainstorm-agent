@@ -702,6 +702,22 @@ def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
     assert (analysis.contradictions, analysis.uncertainties) == (["Sales or support?"], ["Budget"])
 
 
+def test_a_turn_that_only_asks_for_help_keeps_decisions_worded_alike():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    # Two decisions an edit saved with one wording and their own rationale.
+    decisions = [
+        DecisionItem(id="d-1", statement="Web first", rationale="Users are on desktop"),
+        DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who], decisions=decisions)
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, SIMPLER_OPTION[Language.EN])],
+    )
+    assert analysis.decisions == decisions
+
+
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])

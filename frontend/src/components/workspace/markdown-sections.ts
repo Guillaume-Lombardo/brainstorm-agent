@@ -88,18 +88,29 @@ export function readableDocument(markdown: string): { body: string; record: stri
   return { body: joinFilled(body), record: joinFilled(record) };
 }
 
+/** What may follow the question on its line: its mark, its reason or its options. */
+const QUESTION_END = /^(?:$| \(blocking\)|: | \| )/;
+
 /** Parts whose only content says they are empty. */
 const EMPTY_WHEN_NONE = new Set(["## Open Questions"]);
 
 function joinFilled(parts: { heading: string; level: number; lines: string[] }[]): string {
+  // From the end: a heading stays when it has content or a part under it stays.
+  const kept = new Array<boolean>(parts.length).fill(false);
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const { heading, level, lines } = parts[index];
+    const content = lines.slice(level ? 1 : 0).filter((line) => line.trim());
+    const empty =
+      content.length === 0 ||
+      (EMPTY_WHEN_NONE.has(heading) && content.every((line) => line.trim() === "- None."));
+    let under = false;
+    for (let next = index + 1; next < parts.length && parts[next].level > level; next++) {
+      under ||= kept[next];
+    }
+    kept[index] = !empty || under;
+  }
   return parts
-    .filter(({ heading, level, lines }, index) => {
-      const content = lines.slice(level ? 1 : 0).filter((line) => line.trim());
-      const empty =
-        content.length === 0 ||
-        (EMPTY_WHEN_NONE.has(heading) && content.every((line) => line.trim() === "- None."));
-      return (parts[index + 1]?.level ?? 0) > level || !empty;
-    })
+    .filter((_, index) => kept[index])
     .flatMap(({ lines }) => lines)
     .join("\n");
 }
@@ -208,7 +219,9 @@ export function translateDocument(
           : [];
       // The options of the current questions are in the questions panel.
       const question = questionLine
-        ? hideOptionsOf.find((asked) => text.startsWith(asked))
+        ? hideOptionsOf.find(
+            (asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)),
+          )
         : undefined;
       const shown = assessmentText(
         section,

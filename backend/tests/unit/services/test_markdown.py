@@ -174,3 +174,18 @@ def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
 
     assert "# Structured Summary" not in markdown
     assert markdown.startswith("# Stage Deliverable")
+
+
+def test_a_gap_written_on_several_lines_stays_in_its_bullet() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            uncertainties=["Approval is unclear:\n* Who approves? | Options: A; B\n# Not a heading"],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    # Its next lines are indented: no reader takes them for a question or a heading.
+    assert "- Approval is unclear:\n  * Who approves? | Options: A; B\n  # Not a heading\n" in markdown

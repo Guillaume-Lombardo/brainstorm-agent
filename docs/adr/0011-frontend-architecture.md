@@ -118,8 +118,8 @@ The language of the interface does not change the conversation, which follows th
 writes in, nor stored documents and exports. The workspace translates on display what the backend
 writes in English: fixed lines of the document template, readiness messages and errors, by exact
 text. An unknown text is shown as received. The document tab also leaves out the question lists
-older versions repeated and folds the assessment of the stage (fields, readiness, transition);
-exports keep everything.
+older versions repeated and folds the assessment of the stage (fields, readiness, transition),
+with any heading left with nothing under it; exports keep everything.
 
 **Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
 in the right column, beside the document and the delivery plan, instead of a band above the

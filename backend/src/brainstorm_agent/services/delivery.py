@@ -27,18 +27,25 @@ def _slice_spec(item: DeliverySlice) -> str:
         f"### Goal\n\n{item.goal}",
         f"### Backlog items\n\n{', '.join(item.backlog_item_ids) or 'None'}",
         f"### Owned domain\n\n{', '.join(item.owned_domain) or 'Cross-cutting foundation'}",
-        "### Provided contracts",
-        "",
-        *[f"- {c.id}: {c.specification}" for c in item.provided_contracts],
+        *_listed("### Provided contracts", [f"- {c.id}: {c.specification}" for c in item.provided_contracts]),
         f"### Consumed contracts\n\n{', '.join(item.consumed_contracts) or 'None'}",
         f"### Declared dependencies\n\n{', '.join(item.dependencies) or 'None'}",
-        "### Integration scenarios",
-        "",
-        *scenarios,
-        "### Required stubs",
-        "",
-        *[f"- {stub}" for stub in item.stubs],
+        *_listed("### Integration scenarios", scenarios),
+        *_listed("### Required stubs", [f"- {stub}" for stub in item.stubs]),
     ])
+
+
+def _listed(heading: str, lines: list[str]) -> list[str]:
+    """Write a listed part of a slice, or nothing when its list is empty.
+
+    Args:
+        heading (str): Markdown heading line.
+        lines (list[str]): Items of the part.
+
+    Returns:
+        list[str]: The heading, a blank line and the items, or no line at all.
+    """
+    return [heading, "", *lines] if lines else []
 
 
 def render_delivery(fields: DeliveryFields) -> str:

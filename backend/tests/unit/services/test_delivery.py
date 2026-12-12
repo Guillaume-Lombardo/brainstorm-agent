@@ -67,3 +67,12 @@ def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
             export(typed, previous)
     # A plan with no slice yet writes no empty heading nor header-only table.
     assert not render_delivery(DeliveryFields())
+
+
+def test_a_slice_with_only_a_goal_writes_no_empty_part():
+    markdown = render_delivery(
+        DeliveryFields.model_validate({"slices": [{"id": "slice-0", "goal": "Foundation"}]}),
+    )
+    assert "### Goal\n\nFoundation" in markdown
+    for heading in ("### Provided contracts", "### Integration scenarios", "### Required stubs"):
+        assert heading not in markdown

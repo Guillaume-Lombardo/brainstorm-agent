@@ -626,21 +626,40 @@ def _statement_key(statement: str) -> str:
     return " ".join(statement.casefold().split()).rstrip(" .!;")
 
 
-def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](items: list[T], updated: set[str]) -> list[T]:
+def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
+    items: list[T],
+    updated: set[str],
+    settled: set[str],
+) -> list[T]:
     kept: dict[str, T] = {}
+    dropped: set[str] = set()
     for item in items:
         key = _statement_key(item.statement)
-        # An item the turn updated by id wins over another one with the same text.
-        if key not in kept or (item.id in updated and kept[key].id not in updated):
+        first = kept.get(key)
+        if first is None:
             kept[key] = item
-    return list(kept.values())
+        elif first.id in settled and item.id in settled:
+            # Two stored items the turn left alone, such as two decisions an edit saved with
+            # one wording and their own rationale, are not a repeat of the turn.
+            continue
+        elif item.id in updated and first.id not in updated:
+            # An item the turn updated by id wins over another one with the same text.
+            dropped.add(first.id)
+            kept[key] = item
+        else:
+            dropped.add(item.id)
+    return [item for item in items if item.id not in dropped]
 
 
-def _drop_repeated_statements(analysis: AssistantAnalysis, updated: set[str]) -> AssistantAnalysis:
+def _drop_repeated_statements(
+    analysis: AssistantAnalysis,
+    updated: set[str],
+    settled: set[str],
+) -> AssistantAnalysis:
     # Providers give a new id to a fact they already listed, so the text identifies it.
-    analysis.facts = _distinct(analysis.facts, updated)
-    analysis.assumptions = _distinct(analysis.assumptions, updated)
-    analysis.decisions = _distinct(analysis.decisions, updated)
+    analysis.facts = _distinct(analysis.facts, updated, settled)
+    analysis.assumptions = _distinct(analysis.assumptions, updated, settled)
+    analysis.decisions = _distinct(analysis.decisions, updated, settled)
     return analysis
 
 
@@ -660,12 +679,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in {item.id: item for item in patch.open_questions}.values()
     ]
     if previous is None:
-        return _drop_repeated_statements(patch, set())
+        return _drop_repeated_statements(patch, set(), set())
     # Items the turn changed under their known id; a known text under a new id, or an item
     # repeated as it was, is only a repeat.
     updated: set[str] = set()
+    known_items: set[str] = set()
     for collection in ("facts", "assumptions", "decisions"):
         known = {item.id: item for item in getattr(previous, collection)}
+        known_items |= set(known)
         updated |= {
             item.id for item in getattr(patch, collection) if item.id in known and item != known[item.id]
         }
@@ -712,4 +733,4 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    return _drop_repeated_statements(patch, updated)
+    return _drop_repeated_statements(patch, updated, known_items - updated)
