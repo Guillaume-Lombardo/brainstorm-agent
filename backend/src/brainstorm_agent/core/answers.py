@@ -531,6 +531,19 @@ def answer_field(answer: ChosenAnswer, helps: list[QuestionHelp]) -> str | None:
     return answer.field or (found.field if found else None)
 
 
+def is_suggested(answer: ChosenAnswer, helps: list[QuestionHelp]) -> bool:
+    """Tell whether a clicked option is one of the answers suggested for its question.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        bool: True when a help on the question suggested the option.
+    """
+    return _suggestion_help(answer, helps) is not None
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,

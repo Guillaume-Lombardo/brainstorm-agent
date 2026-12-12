@@ -92,7 +92,7 @@ def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) ->
 
     A fact says an answer when its text, without the `<field>: ` prefix, is that answer. A fact
     stating the whole current value of a list field also says each of its items, as stored: a
-    `;` inside one item does not split it.
+    `;` inside one item does not split it. A yes or no field states no answer.
 
     Args:
         answer (str): Answer of a clarification.
@@ -104,6 +104,9 @@ def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) ->
         bool: True when a fact on the field states the answer, whatever its case, spacing or final
             punctuation.
     """
+    if isinstance(value, bool):
+        # A yes or no field says nothing of an answer that happens to read "Yes" or "No".
+        return False
     key = statement_key(_one_line(answer))
     whole = statement_key(format_field_value(value)) if value is not None else None
     items = cast("list[object]", value) if isinstance(value, list) else []

@@ -139,7 +139,7 @@ class StageEditService:
 
         A field the edit fills with a usable value, where it held none or a placeholder such as
         `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
-        user has now written. A field the edit changes loses its partial-coverage reason and, when
+        user has now written, and the facts the stage held on it give way. A field the edit changes loses its partial-coverage reason and, when
         its value is usable, gets a fact stating it: a fact in the `<field>: <value>` form with
         another value, or on a field left without a usable value, gives way, and one stating it
         otherwise is kept instead.
@@ -166,7 +166,18 @@ class StageEditService:
             name: format_field_value(new[name]) if concrete(new.get(name)) else None
             for name in changed_fields(before.extracted_fields, after.extracted_fields) | filled
         }
-        kept = [fact for fact in after.facts if not _states_another_value(fact.bound_to(names), texts)]
+        # What the stage said of a field while it had no value no longer holds once it has one.
+        stale = {
+            (fact.bound_to(names).field, statement_key(fact.statement))
+            for fact in before.facts
+            if fact.bound_to(names).field in filled
+        }
+        kept = [
+            fact
+            for fact in after.facts
+            if not _states_another_value(bound := fact.bound_to(names), texts)
+            and (bound.field, statement_key(bound.statement)) not in stale
+        ]
         stated = {fact.bound_to(names).field for fact in kept}
         after.facts = distinct_facts([
             *kept,

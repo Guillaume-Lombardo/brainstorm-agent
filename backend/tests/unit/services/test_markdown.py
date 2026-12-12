@@ -11,7 +11,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import PitchFields, ProblemFields
+from brainstorm_agent.core.stage_contracts import EventFields, PitchFields, ProblemFields
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -288,6 +288,31 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
         "- Q: Keep a history? / A: Yes\n"
         "- Q: Which goal? / A: Grow\n\n"
     ) in markdown
+
+
+def test_a_yes_or_no_field_never_hides_an_answer_that_reads_yes_or_no() -> None:
+    events = Stage.STAGE_3_EVENT_STORMING
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=events,
+        analysis=AssistantAnalysis(
+            stage=events,
+            summary="Events.",
+            assistant_message="Thanks.",
+            extracted_fields=EventFields(event_storming_relevant=False),
+            facts=[FactItem(statement="event_storming_relevant: no", field="event_storming_relevant")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Should we reconsider skipping event storming?",
+                    answer="No",
+                    field="event_storming_relevant",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=events, transition_decision_reason="Open."),
+    )
+
+    assert "- Q: Should we reconsider skipping event storming? / A: No\n" in markdown
 
 
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:

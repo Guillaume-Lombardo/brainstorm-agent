@@ -525,7 +525,8 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Clarifications read `- Q: <question> / A: <answer>`, once each, without a date. A clarification
   names the field of its question (`field`, null for a question on no field or one saved before);
   an answer a current fact on that field states is not listed again: the fact's text is the answer,
-  or the fact states the field's whole list and the answer is one of its items as stored.
+  or the fact states the field's whole list and the answer is one of its items as stored. A yes or
+  no field hides no answer.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -846,13 +847,15 @@ question the user answered is resolved: another stored question on the same fiel
 else ("Who validates?" next to "Who uses it?") and stays open until it is answered. A turn of
 clicks with no typed text answers the clicked questions only. The analysis can neither resolve nor
 restate another stored question, whatever it extracted, nor ask it again under another id (same
-field, its shown or first wording). It confirms only the fields the clicks answer (the
+field, its own or the one its help names, and its shown or first wording). It confirms only the fields the clicks answer (the
 confirmation of every proposal is added by its own option). A proposed field the turn changes, as
 an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
-confirmation or a suggested answer replacing a proposed text settles it. An item of a proposed
-collection leaves only on a click about that collection. The conflicting statements stay unless a
-click names the correct one ("Both, depending on the context: I will explain" waits for the
-explanation); a conflict question saved by an older version is recognized by its wording. A
+confirmation or a suggested answer replacing a proposed text (whatever its case or final
+punctuation) settles it. An item of a proposed collection leaves only on a click about that
+collection, and such a turn never empties a proposal. The conflicting statements stay unless a
+click names the correct one, an option or a suggested answer ("Both, depending on the context: I
+will explain" waits for the explanation); a conflict question saved by an older version is
+recognized by its wording. A
 clicked suggestion's clarification names the field its help fills. When typed text settles another
 question on a field a click answered, its clarification is the typed text, not the clicked value.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
@@ -905,7 +908,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
   A field an edit fills with a usable value, where it held none or a placeholder such as `TBD`, is
-  answered as a turn would answer it: the open questions on it and its missing-field note go. A
+  answered as a turn would answer it: the open questions on it, its missing-field note and the facts
+  the stage held on it while it had no value go. A
   field an edit changes loses its partial-coverage reason and, when its value is usable, gets a
   fact `<field>: <value>` stating it; a fact in that form with another value, or on a field left
   with no usable value, gives way, and one stating it in other words is kept instead.

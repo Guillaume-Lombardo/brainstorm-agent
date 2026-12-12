@@ -1922,6 +1922,104 @@ def test_a_clicked_suggestion_names_the_field_its_help_fills():
     assert [(item.field, item.answer) for item in analysis.clarifications] == [("users_actors", "Ops")]
 
 
+def test_a_click_alone_never_empties_a_proposal_it_does_not_answer():
+    audit = OpenQuestionItem(id="q-o", question="Who owns the audit?")
+    _, previous = _proposed_users()
+    previous.open_questions = [audit]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=[]),
+        ),
+        previous=previous,
+        answers=[_chosen(audit, "Ops")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_naming_one_of_the_conflicting_statements_settles_them():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.question_help = [_suggested(conflict, "Sales pay", "Ops pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "Sales pay")],
+    )
+    assert analysis.contradictions == []
+
+
+def test_a_suggested_answer_the_model_writes_without_its_final_period_still_replaces_the_proposal():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost.")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost.")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_no_to_a_proposal_copied_into_its_field_leaves_it_to_confirm():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem that leads wait?",
+        field="problem_statement",
+        options=["Yes", "No"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="No"),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, "No")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_click_alone_never_asks_again_a_question_whose_field_only_its_help_knows():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    approves = OpenQuestionItem(id="q-3", question="Who approves requests?")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, approves],
+        question_help=[_suggested(approves, "Legal").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[OpenQuestionItem(question="Who approves requests?", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-3"]
+
+
 def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
     confirm = OpenQuestionItem(
         id="q-9",
@@ -2020,7 +2118,7 @@ def test_a_click_alone_leaves_the_conflict_for_the_challenge_too(mocker: MockerF
             "user_message": "",
             "typed_text": "",
             "answers": [_chosen(question, "Ops").model_dump(mode="json")],
-            "session_state": {},
+            "session_state": BrainstormSessionState(session_id="s").model_dump(mode="json"),
             "analysis": AssistantAnalysis(
                 summary="",
                 assistant_message="",

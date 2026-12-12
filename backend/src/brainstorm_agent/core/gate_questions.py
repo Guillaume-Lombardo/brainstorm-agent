@@ -745,15 +745,17 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     return questions
 
 
-def settles_contradictions(answer: ChosenAnswer) -> bool:
+def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> bool:
     """Tell whether a chosen option settles the conflicting statements the gate asked about.
 
     Only naming the correct statement settles them: "Both, depending on the context: I will
-    explain" waits for the explanation. A question saved by an older version, whose `gate:` id
-    names no check, is recognized by the wording it was asked in.
+    explain" waits for the explanation. A suggested answer to the question, such as one of the
+    statements, names it too. A question saved by an older version, whose `gate:` id names no
+    check, is recognized by the wording it was asked in.
 
     Args:
         answer (ChosenAnswer): Option chosen.
+        suggested (bool): Whether the option is an answer suggested for the question.
 
     Returns:
         bool: True when the option picks one of the conflicting statements.
@@ -769,4 +771,4 @@ def settles_contradictions(answer: ChosenAnswer) -> bool:
             return False
     elif rule != gate_rule(gate_id("contradictions")):
         return False
-    return any(answer.option in options[:2] for options in wording.options.values())
+    return suggested or any(answer.option in options[:2] for options in wording.options.values())

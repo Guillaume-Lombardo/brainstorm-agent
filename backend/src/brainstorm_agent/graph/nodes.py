@@ -17,6 +17,7 @@ from brainstorm_agent.core.answers import (
     field_answer,
     help_reply,
     helped_question,
+    is_suggested,
     suggested_fields,
 )
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
@@ -152,6 +153,21 @@ def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
     return values if values and not _typed(state) else None
 
 
+def _settles_conflict(clicked: list[ChosenAnswer], previous: StageState) -> bool:
+    """Tell whether a click names the correct one of the conflicting statements.
+
+    Args:
+        clicked (list[ChosenAnswer]): Options chosen.
+        previous (StageState): Stored stage, with the help given on its questions.
+
+    Returns:
+        bool: True when a clicked option settles the conflict.
+    """
+    return any(
+        settles_contradictions(item, suggested=is_suggested(item, previous.question_help)) for item in clicked
+    )
+
+
 def _clicked_fields(answers: list[ChosenAnswer], previous: StageState) -> set[str]:
     """Tell the fields the clicked options answer, as the suggested answers fill them.
 
@@ -275,12 +291,17 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
-            # A text a clicked option now holds was replaced by it; "No" to a proposal replaces nothing.
-            options = {item.option for item in values.values()}
+            # A text a clicked suggested answer now holds was replaced by it; "No" replaces nothing.
+            options = {
+                statement_key(item.option)
+                for item in values.values()
+                if is_suggested(item, current_stage_state.question_help)
+            }
             texts = {
                 name
                 for name in clicked_fields
-                if isinstance(text := getattr(merged.extracted_fields, name, None), str) and text in options
+                if isinstance(text := getattr(merged.extracted_fields, name, None), str)
+                and statement_key(text) in options
             }
             _keep_proposed(merged, current_stage_state, replaced=texts)
         return {"analysis": merged.model_dump(mode="json")}
@@ -294,8 +315,8 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
     Clicks answer the clicked questions only. The model can neither settle nor restate another
     stored question, nor ask it again under another id (on the same field, in its shown or first
     wording). It confirms only the fields the clicks answer: the confirmation of every proposal is
-    added by its own click (`confirms_proposals`). Items of a proposal no click answers stay. The
-    conflicting statements stay unless a click names the correct one.
+    added by its own click (`confirms_proposals`). A proposal no click answers keeps its items and
+    is never emptied. The conflicting statements stay unless a click names the correct one.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
@@ -305,9 +326,14 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
     ids = {item.question_id for item in clicked}
     fields = _clicked_fields(clicked, previous)
     first = {item.question_id: item.asked for item in previous.question_help}
+    # A question stored without a field may have one through the help given on it.
+    helped = {item.question_id: item.field for item in previous.question_help}
     others = [q for q in previous.open_questions if q.id not in ids]
     asked = {
-        (q.field, statement_key(text)) for q in others for text in (q.question, first.get(q.id, q.question))
+        (field, statement_key(text))
+        for q in others
+        for field in {q.field, helped.get(q.id)}
+        for text in (q.question, first.get(q.id, q.question))
     }
     analysis.resolved_question_ids = [
         item for item in analysis.resolved_question_ids if item not in {q.id for q in others}
@@ -329,7 +355,15 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
         for item in getattr(previous.extracted_fields, name, None) or []
     }
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
-    if not any(settles_contradictions(item) for item in clicked):
+    # Nor can it empty a proposal no click answers.
+    emptied = {
+        name
+        for name in proposed_fields(previous.partial_fields) - fields
+        if concrete(getattr(previous.extracted_fields, name, None))
+        and not concrete(getattr(analysis.extracted_fields, name, None))
+    }
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
+    if not _settles_conflict(clicked, previous):
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
 
 
@@ -415,7 +449,11 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         stage = Stage(state["current_stage"])
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
-        if (clicked := _clicks_only(state)) and not any(settles_contradictions(item) for item in clicked):
+        previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
+        if (clicked := _clicks_only(state)) and not _settles_conflict(
+            clicked,
+            previous or StageState(stage=stage),
+        ):
             # Clicks that do not answer the conflict leave it standing, whatever the model says.
             challenged.contradictions = list(
                 dict.fromkeys([*analysis.contradictions, *challenged.contradictions]),

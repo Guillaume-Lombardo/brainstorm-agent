@@ -46,6 +46,14 @@ def test_a_fact_sent_with_another_value_than_the_one_written_gives_way() -> None
     assert [(fact.field, fact.statement) for fact in after.facts] == [("users_actors", "users_actors: Ops")]
 
 
+def test_a_fact_the_stage_held_while_the_field_had_no_value_gives_way() -> None:
+    pending = [FactItem(statement="The users are yet to be determined.", field="users_actors")]
+
+    after = _settled(_stage(["TBD"], pending), _stage(["Ops"], pending))
+
+    assert [(fact.field, fact.statement) for fact in after.facts] == [("users_actors", "users_actors: Ops")]
+
+
 def test_a_fact_sent_unbound_with_the_value_written_is_not_repeated() -> None:
     sent = [FactItem(statement="users_actors: Ops", field=None)]
 
