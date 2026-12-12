@@ -83,6 +83,7 @@ from brainstorm_agent.graph.nodes import (
     changed_fields,
     current_facts,
     distinct_facts,
+    recased_fields,
     statement_key,
     without_outdated,
 )
@@ -1123,7 +1124,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         changed = changed_fields(before.extracted_fields, after.extracted_fields)
         if not sent:
             return current_facts(before.facts, names, changed)
-        return distinct_facts(without_outdated(after.facts, before.facts, names, changed))
+        recased = recased_fields(before.extracted_fields, after.extracted_fields)
+        return distinct_facts(without_outdated(after.facts, before.facts, names, changed, recased))
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.

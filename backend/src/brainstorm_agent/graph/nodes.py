@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+import json
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -742,35 +743,39 @@ def without_outdated(
     previous: list[FactItem],
     fields: Iterable[str],
     changed: set[str],
+    recased: Collection[str] = frozenset(),
 ) -> list[FactItem]:
     """Leave out the facts that state again the old value of a changed field.
 
-    An old fact is told by its field and its words; a fact without field by its words. Spacing and
-    final punctuation do not tell them apart. The same words on another field, or a value changed
-    only in case, still state the new value.
+    An old fact is told by its field and its words; a fact without field by its words. Case,
+    spacing and final punctuation do not tell them apart, except case on a field whose value
+    changed only in case: there the fact in the new case states the new value. The same words on
+    another field still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
         previous (list[FactItem]): Facts stored before it.
         fields (Iterable[str]): Field names of the stage contract.
         changed (set[str]): Fields whose value changed.
+        recased (Collection[str]): Changed fields whose value changed only in case.
 
     Returns:
         list[FactItem]: The facts given, bound to their field, without the outdated ones.
     """
     names = set(fields)
-    outdated = {
-        (item.field, _spelled(item.statement))
-        for item in current_facts(previous, names, set())
-        if item.field in changed
-    }
-    words = {statement for _, statement in outdated}
-    return [
-        item
-        for item in current_facts(facts, names, set())
-        if (item.field, _spelled(item.statement)) not in outdated
-        and not (item.field is None and _spelled(item.statement) in words)
-    ]
+
+    def words(field: str | None, statement: str) -> str:
+        return _spelled(statement) if field in recased else statement_key(statement)
+
+    stored = [item for item in current_facts(previous, names, set()) if item.field in changed]
+    outdated = {(item.field, words(item.field, item.statement)) for item in stored}
+    old_fields = {item.field for item in stored}
+
+    def states_old_value(item: FactItem) -> bool:
+        candidates = old_fields if item.field is None else {item.field}
+        return any((field, words(field, item.statement)) in outdated for field in candidates)
+
+    return [item for item in current_facts(facts, names, set()) if not states_old_value(item)]
 
 
 def _spelled(statement: str) -> str:
@@ -843,6 +848,27 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
         elif before.get(name) != after.get(name):
             superseded.add(name)
     return superseded
+
+
+def recased_fields(previous: StageFields, merged: StageFields) -> set[str]:
+    """Tell the fields whose value changed only in case.
+
+    Args:
+        previous (StageFields): Fields before the turn or edit.
+        merged (StageFields): Fields after it.
+
+    Returns:
+        set[str]: Fields whose value differs only in case.
+    """
+    before = previous.model_dump(mode="json", exclude_none=True)
+    after = merged.model_dump(mode="json", exclude_none=True)
+    return {
+        name
+        for name in before.keys() & after.keys()
+        if before[name] != after[name]
+        and json.dumps(before[name], sort_keys=True).casefold()
+        == json.dumps(after[name], sort_keys=True).casefold()
+    }
 
 
 def _stated_fields(facts: list[FactItem], stored: list[FactItem]) -> set[str]:
@@ -942,7 +968,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     stated = _stated_fields(patch.facts, current_facts(previous.facts, names, set()))
     # The old fact of a changed or restated field is no longer current, even when the turn lists it
     # again.
-    patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated)
+    recased = recased_fields(previous.extracted_fields, patch.extracted_fields)
+    patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated, recased)
     previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
         items = {item.id: item for item in getattr(previous, collection)}

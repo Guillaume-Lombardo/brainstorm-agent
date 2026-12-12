@@ -152,12 +152,29 @@ def test_two_fields_that_swap_values_keep_their_new_facts():
 
 def test_a_value_changed_only_in_case_keeps_its_new_fact():
     previous = _framing(problem_statement="Code abc")
+    previous.extracted_fields = ProblemFields(problem_statement="Code abc", five_w_one_h="Who and why")
     patch = _turn(
         previous,
         ProblemFields(problem_statement="Code ABC", five_w_one_h="Who and why"),
         FactItem(id="new", statement="problem_statement: Code ABC", field="problem_statement"),
     )
     assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["said", "new"]
+
+
+def test_an_old_fact_repeated_in_other_case_goes_when_its_field_gets_another_value():
+    """Case tells a value only when the field changed only in case."""
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Operations"]),
+        facts=[FactItem(id="ops", statement="Operations use the tool.", field="users_actors")],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Sales"]),
+        FactItem(id="ops", statement="operations use the tool", field="users_actors"),
+        FactItem(id="sales", statement="Sales uses the tool.", field="users_actors"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["sales"]
 
 
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():

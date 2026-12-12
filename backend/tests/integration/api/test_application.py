@@ -819,21 +819,43 @@ def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(
     assert changed.json()["stage_states"][framing]["facts"] == []
 
 
-def test_an_edit_drops_the_old_fact_sent_back_without_its_full_stop(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool"])
+def test_an_edit_drops_the_old_fact_sent_back_without_its_full_stop(
+    tmp_path: Path,
+    sent_statement: str,
+) -> None:
+    """The old value sent back in other case, spacing or final punctuation goes with its field."""
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value
     base = _at_framing(
         client,
         [{"id": "ops", "statement": "Operations use the tool.", "field": "users_actors"}],
     )
-    sent = [{"id": "ops", "statement": "Operations use the tool"}]
+    sent = [
+        {"id": "ops", "statement": sent_statement},
+        {"id": "sales", "statement": "Sales uses the tool.", "field": "users_actors"},
+    ]
 
     edited = client.patch(
         base + f"/stages/{framing}",
         json={"fields": {"users_actors": ["Sales"]}, "items": {"facts": sent}},
     )
 
-    assert edited.json()["stage_states"][framing]["facts"] == []
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["sales"]
+
+
+def test_an_edit_that_corrects_a_value_only_in_case_keeps_the_corrected_fact(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(client, [{"id": "ops", "statement": "users_actors: Ops", "field": "users_actors"}])
+    sent = [{"id": "ops2", "statement": "users_actors: OPS", "field": "users_actors"}]
+
+    edited = client.patch(
+        base + f"/stages/{framing}",
+        json={"fields": {"users_actors": ["OPS"]}, "items": {"facts": sent}},
+    )
+
+    assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]
 
 
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
