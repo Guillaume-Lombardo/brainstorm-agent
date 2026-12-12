@@ -2,6 +2,8 @@ import { STAGE_FIELDS } from "@/lib/backend/generated/stage-fields";
 import { STAGES, type CoverageStatus, type Stage } from "@/lib/backend/types";
 import { serverText, type Messages } from "@/lib/i18n";
 
+import { HELP_OPTIONS } from "./help-options";
+
 export interface MarkdownSection {
   /** `null` for the text under a `#` heading, before its first `##` heading. */
   heading: string | null;
@@ -108,18 +110,12 @@ function withoutOptions(rest: string): string {
 }
 
 /** Options asking for help that versions older than the questions panel listed as answers. */
-const LEGACY_HELP = new Set([
-  "Suggest a few answers I can choose from",
-  "Ask me a simpler question about it",
-  "Propose-moi quelques réponses à choisir",
-  "Pose-moi une question plus simple à ce sujet",
-]);
 
 /** A question line without the help options older versions listed and recommended. */
 function withoutLegacyHelp(text: string): string {
   let line = text;
   const recommended = line.lastIndexOf(" | Recommended: ");
-  if (recommended >= 0 && LEGACY_HELP.has(line.slice(recommended + 16).trim())) {
+  if (recommended >= 0 && HELP_OPTIONS.has(line.slice(recommended + 16).trim())) {
     line = line.slice(0, recommended);
   }
   const start = line.lastIndexOf(" | Options: ");
@@ -131,7 +127,7 @@ function withoutLegacyHelp(text: string): string {
   const kept = line
     .slice(start + 12, end)
     .split("; ")
-    .filter((option) => !LEGACY_HELP.has(option.trim()));
+    .filter((option) => !HELP_OPTIONS.has(option.trim()));
   return (
     line.slice(0, start) + (kept.length ? ` | Options: ${kept.join("; ")}` : "") + line.slice(end)
   );

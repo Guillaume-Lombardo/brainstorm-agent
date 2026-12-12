@@ -170,6 +170,9 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
                     answer="Sales",
                     created_at=datetime(2026, 12, 11, 20, 5, 42, 123456, tzinfo=UTC),
                 ),
+                # The same answer given again, to a question written on two lines.
+                Clarification(question_id="q", question="Who uses it?", answer="Sales"),
+                Clarification(question_id="r", question="Which\nprice?", answer="Low"),
             ],
         ),
         validation=StageValidationResult(
@@ -180,7 +183,8 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
 
     assert "* Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
     assert "* Which price?: Sets the margin.\n" in markdown
-    assert "- 2026-12-11 21:05: Who uses it? -> Sales" in markdown
+    assert "### Clarifications\n\n- Q: Who uses it? / A: Sales\n- Q: Which price? / A: Low\n\n" in markdown
+    assert "->" not in markdown
 
 
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:

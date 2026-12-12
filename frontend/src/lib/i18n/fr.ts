@@ -262,6 +262,10 @@ export const fr: Messages = {
         [/ \| action: /, " | action\u00a0: "],
       ],
       Readiness: [[/ passed\/total$/, " contrôles validés"]],
+      Clarifications: [
+        [/^Q: /, "Q\u00a0: "],
+        [/ \/ A: /, " / R\u00a0: "],
+      ],
       "Transition Decision": [
         [/^Stage clear enough: yes$/, "Étape assez claire\u00a0: oui"],
         [/^Stage clear enough: no$/, "Étape assez claire\u00a0: non"],
@@ -291,6 +295,7 @@ export const fr: Messages = {
       suggest: "Proposer des réponses",
       simpler: "Question plus simple",
     },
+    helpAbout: (help, name) => `${help}\u00a0: ${name}`,
   },
   research: {
     region: "Benchmark",

@@ -69,7 +69,7 @@ describe("OpenQuestions", () => {
     render(
       <OpenQuestions
         questions={questions}
-        reply="First: **Who uses it?**"
+        reply="First: **Which goal?**"
         disabled={false}
         onAnswer={onAnswer}
       />,
@@ -82,9 +82,11 @@ describe("OpenQuestions", () => {
     expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
     expect(screen.queryByText("★")).not.toBeInTheDocument();
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
-    // A question the reply words is named by its field; the others keep their wording.
+    // A question is named by its field, worded in the reply or not; one with no field, by its
+    // wording. The full wording stays at hand.
     const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
+    expect(screen.getByText("Problem")).toHaveAttribute("title", "Who uses it?");
     const goal = within(screen.getByRole("group", { name: "Which goal?" }));
     expect(goal.getByRole("button", { name: "Suggest answers: Which goal?" })).not.toHaveAttribute(
       "data-recommended",

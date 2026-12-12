@@ -483,9 +483,9 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
         json={"answers": [_answer(first, suggest), _answer(second, suggest)]},
     )
     assert response.status_code == 200
-    # The conversation shows the click once, not each question again.
+    # Each help request names the question it is about, by its field.
     shown = client.get(base + "/messages").json()["items"][-2]
-    assert shown["content"] == f"{suggest} (2 questions)"
+    assert shown["content"] == f"{suggest}: {first['field']}\n{suggest}: {second['field']}"
     helped = {item["question"]: item for item in _open_questions(client, sid)}
     assert helped[first["question"]]["options"] == [
         "Réponse proposée 1",
@@ -515,7 +515,7 @@ def test_the_last_answer_chosen_for_a_question_is_the_one_kept(tmp_path: Path) -
     changed = [_answer(first, SUGGEST_OPTION[Language.FR]), _answer(first, SIMPLER_OPTION[Language.FR])]
     assert client.post(base + "/messages", json={"answers": changed}).status_code == 200
     shown = client.get(base + "/messages").json()["items"][-2]
-    assert shown["content"] == SIMPLER_OPTION[Language.FR]
+    assert shown["content"] == f"{SIMPLER_OPTION[Language.FR]}: {first['field']}"
 
 
 def _events(response: Response) -> list[dict[str, Any]]:

@@ -213,6 +213,36 @@ describe("Workspace stage opening", () => {
     expect(await screen.findByText("Prepared proposals")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Start this stage" })).toBeNull();
   });
+
+  it("stops saying the analysis runs as soon as the turn ends", async () => {
+    const asking: SessionOverview = {
+      ...opened,
+      stage_states: {
+        ...opened.stage_states,
+        [PROBLEM]: stageStateFixture(PROBLEM, { open_questions: [questionFixture()] }),
+      },
+    };
+    const load = vi.spyOn(api, "getSession");
+    load.mockResolvedValueOnce({ session: asking, messages: [...pitchTurns, openingTurn] });
+    // The read after the turn takes its time: the turn itself is over.
+    let release: (snapshot: SessionSnapshot) => void = () => {};
+    load.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    const gate: (() => void)[] = [];
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "t-noted", stage: PROBLEM };
+      await new Promise<void>((resolve) => gate.push(resolve));
+      yield* turn(PROBLEM, PROBLEM, "Noted");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("About the problem");
+    expect(await screen.findByText(/^Analysis running\./)).toBeVisible();
+
+    gate[0]();
+
+    expect(await screen.findByText("Noted")).toBeVisible();
+    expect(screen.queryByText(/^Analysis running\./)).toBeNull();
+    await act(async () => release({ session: asking, messages: [...pitchTurns, openingTurn] }));
+  });
 });
 
 describe("Workspace layout", () => {

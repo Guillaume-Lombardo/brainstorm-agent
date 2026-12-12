@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, cast
-from zoneinfo import ZoneInfo
 
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.gate_questions import MISSING_WHY
@@ -214,11 +213,13 @@ class MarkdownRenderer:
             "",
             *self._part(
                 "### Clarifications",
-                [
-                    f"- {item.created_at.astimezone(ZoneInfo('Europe/Paris')):%Y-%m-%d %H:%M}: "
-                    f"{item.question} -> {item.answer}"
-                    for item in analysis.clarifications
-                ],
+                # One line per question answered, once: when it was answered tells the reader nothing.
+                list(
+                    dict.fromkeys(
+                        f"- Q: {_one_line(item.question)} / A: {_one_line(item.answer)}"
+                        for item in analysis.clarifications
+                    ),
+                ),
             ),
             "### Transition Decision",
             "",

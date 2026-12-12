@@ -45,6 +45,18 @@ describe("turn queue", () => {
     expect(shownMessage({ message: "", answers: changed })).toBe("Speed\nTeams");
   });
 
+  it("names the question of each help request, as the backend does", () => {
+    const simpler = "Pose-moi une question plus simple à ce sujet";
+    const answers = [
+      { question_id: "q1", question: "Who?", option: simpler, field: "clear_points" },
+      { question_id: "q2", question: "Why\n it  matters?", option: simpler },
+      { question_id: "q3", question: "When?", option: "Soon" },
+    ];
+    expect(shownMessage({ message: "", answers })).toBe(
+      `${simpler}: clear_points\n${simpler}: Why it matters?\nSoon`,
+    );
+  });
+
   it("goes on only when the turn stayed on its stage and input is accepted", () => {
     const stage = "stage_2_user_story_mapping";
     expect(acceptsNext(stage2Session(), stage)).toBe(true);

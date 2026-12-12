@@ -584,7 +584,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     : null
                 }
                 disabled={acting || blockedReason !== null}
-                queueing={running}
+                // Only while a turn runs: the read that follows it is no analysis.
+                queueing={state.streaming !== null}
                 onAnswer={answer}
               />
             }

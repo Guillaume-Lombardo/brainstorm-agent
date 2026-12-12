@@ -90,11 +90,10 @@ export function OpenQuestions({
   }
   // With several groups, each wording tells which buttons answer which question.
   const repeated = groups.length === 1 && askedIn(groups[0].questions, reply);
-  // A question the reply already words is named by its field, shorter than its wording, unless
-  // another question asks about the same field.
+  // A question is named by its field, shorter than its wording, the same way wherever it is
+  // shown, unless another question asks about the same field.
   const label = (question: OpenQuestionItem) =>
     question.field &&
-    askedIn([question], reply) &&
     questions.every((other) => other === question || other.field !== question.field)
       ? fieldLabel(question.field, messages)
       : question.question;
@@ -177,7 +176,9 @@ export function OpenQuestions({
                 aria-label={label(question)}
                 className="flex flex-wrap items-center gap-x-2 gap-y-1"
               >
-                <span className="min-w-0 text-[13px] text-pretty">{label(question)}</span>
+                <span className="min-w-0 text-[13px] text-pretty" title={question.question}>
+                  {label(question)}
+                </span>
                 <HelpButtons
                   question={question}
                   name={label(question)}

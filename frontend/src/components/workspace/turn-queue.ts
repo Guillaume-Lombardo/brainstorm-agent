@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from "react";
 
 import type { QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
 
+import { HELP_OPTIONS, helpLine } from "./help-options";
+
 /** A message written while a turn runs, sent with the others once that turn ends. */
 export interface QueuedMessage {
   id: string;
@@ -37,7 +39,8 @@ export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
 
 /**
  * The user message a turn shows, as the backend stores it: the typed text, then one line per
- * option chosen, with the number of questions it answers. The questions are in the reply above.
+ * option chosen, with the number of questions it answers, and one per help request with the
+ * question it is about. The questions are in the reply above.
  */
 export function shownMessage({ message, answers }: TurnMessage): string {
   // The backend keeps the last answer chosen for each question, in the order last chosen.
@@ -48,10 +51,13 @@ export function shownMessage({ message, answers }: TurnMessage): string {
   }
   const counts = new Map<string, number>();
   for (const answer of last.values()) {
-    counts.set(answer.option.trim(), (counts.get(answer.option.trim()) ?? 0) + 1);
+    const option = answer.option.trim();
+    // A help request names its question: two of them ask about two questions.
+    const line = HELP_OPTIONS.has(option) ? helpLine(option, answer) : option;
+    counts.set(line, (counts.get(line) ?? 0) + 1);
   }
-  const lines = [...counts].map(([option, count]) =>
-    count === 1 ? option : `${option} (${count} questions)`,
+  const lines = [...counts].map(([line, count]) =>
+    count === 1 ? line : `${line} (${count} questions)`,
   );
   return [message.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
 }

@@ -226,7 +226,7 @@ def test_vague_pitch_blocks_until_clarification_and_logs_answer(tmp_path):
         assert second.stage_clear_enough
         assert second.next_stage is Stage.STAGE_1_PROBLEM_FRAMING
         assert "### Clarifications" in second.step_markdown
-        assert "Who uses this? -> Accountants" in second.step_markdown
+        assert "- Q: Who uses this? / A: Accountants" in second.step_markdown
         assert "passed/total" in second.step_markdown
         assert len(service.list_documents(session_id)) == 2
         state = service.sessions.to_state(service.sessions.require(session_id))

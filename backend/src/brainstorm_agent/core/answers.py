@@ -316,18 +316,22 @@ def answers_text(answers: list[ChosenAnswer]) -> str:
     """Write the chosen options as the user message shown in the conversation.
 
     The questions are already in the reply above: one line per option is enough, with the
-    number of questions it answers.
+    number of questions it answers. A help request names the question it is about, by its field
+    when it has one (the interface shows the field's label), else by its wording on one line.
 
     Args:
         answers (list[ChosenAnswer]): Chosen answers.
 
     Returns:
-        str: One line per distinct option.
+        str: One line per distinct option or help request.
     """
-    counts = Counter(answer.option for answer in answers)
-    return "\n".join(
-        option if count == 1 else f"{option} ({count} questions)" for option, count in counts.items()
+    counts = Counter(
+        answer.option
+        if answer.kind is AnswerKind.VALUE
+        else f"{answer.option}: {answer.field or ' '.join(answer.question.split())}"
+        for answer in answers
     )
+    return "\n".join(line if count == 1 else f"{line} ({count} questions)" for line, count in counts.items())
 
 
 def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
