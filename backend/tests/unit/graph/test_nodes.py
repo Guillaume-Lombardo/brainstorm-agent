@@ -236,6 +236,20 @@ def test_a_slice_goal_corrected_in_case_keeps_the_fact_written_from_the_raw_valu
     assert [item.id for item in merged.facts] == ["new"]
 
 
+def test_a_text_corrected_to_the_spelling_of_another_item_keeps_its_new_fact():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Api export", "API export"]),
+        facts=[FactItem(id="old", statement="users_actors: Api export; API export", field="users_actors")],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["API export", "API export"]),
+        FactItem(id="new", statement="users_actors: API export; API export", field="users_actors"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["new"]
+
+
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     """An unbound fact given again with its field takes it, so a later change of the field drops it."""
     previous = StageState(

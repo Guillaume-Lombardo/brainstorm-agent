@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from brainstorm_agent.core.answers import (
@@ -864,12 +864,12 @@ def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, li
         merged (StageFields): Fields after it.
 
     Returns:
-        dict[str, list[str]]: New texts that differ from the old ones, by retouched field.
+        dict[str, list[str]]: New texts that differ from the old text at their place, by field.
     """
     before = previous.model_dump(mode="json", exclude_none=True)
     after = merged.model_dump(mode="json", exclude_none=True)
     return {
-        name: [text for text in _texts(after[name]) if text not in _texts(before[name])]
+        name: _retouched_texts(before[name], after[name])
         for name in before.keys() & after.keys()
         if before[name] != after[name] and _keyed(before[name]) == _keyed(after[name])
     }
@@ -885,13 +885,23 @@ def _keyed(value: object) -> object:
     return value
 
 
-def _texts(value: object) -> list[str]:
-    if isinstance(value, str):
-        return [value] if value.strip() else []
-    if isinstance(value, list):
-        return [text for item in value for text in _texts(item)]
-    if isinstance(value, dict):
-        return [text for item in value.values() for text in _texts(item)]
+def _retouched_texts(before: object, after: object) -> list[str]:
+    """Walk two values of the same shape and give the new texts that differ at their place.
+
+    Args:
+        before (object): Old value, as JSON.
+        after (object): New value, as JSON, of the same shape.
+
+    Returns:
+        list[str]: New texts that differ from the old text at their place.
+    """
+    if isinstance(before, str) and isinstance(after, str):
+        return [after] if after != before and after.strip() else []
+    if isinstance(before, list) and isinstance(after, list):
+        return [text for old, new in zip(before, after, strict=True) for text in _retouched_texts(old, new)]
+    if isinstance(before, dict) and isinstance(after, dict):
+        old_items, new_items = cast("dict[str, object]", before), cast("dict[str, object]", after)
+        return [text for key, new in new_items.items() for text in _retouched_texts(old_items.get(key), new)]
     return []
 
 
