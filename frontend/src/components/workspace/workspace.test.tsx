@@ -9,7 +9,7 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 
 import { Workspace } from "./workspace";
 
-vi.mock("./research-panel", () => ({ ResearchPanel: () => null }));
+vi.mock("./research-panel", () => ({ ResearchPanel: () => <p>Benchmark panel</p> }));
 /** What the document panel reports: the latest version of its stage is not on screen. */
 const documentBehind = vi.hoisted(() => ({ value: false }));
 vi.mock("./document-panel", async () => {
@@ -164,6 +164,36 @@ describe("Workspace layout", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     documentBehind.value = false;
+  });
+
+  it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
+    const research = vi
+      .spyOn(api, "getResearch")
+      .mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: pitching, messages: pitchTurns });
+    const { unmount } = render(<Workspace sessionId={pitching.session_id} />);
+    expect(await screen.findByRole("tab", { name: "Document" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
+    expect(research).not.toHaveBeenCalled();
+    unmount();
+
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    expect(screen.getByText("Benchmark panel")).toBeVisible();
+    const conversation = screen.getByRole("region", { name: "Conversation" });
+    expect(within(conversation).queryByText("Benchmark panel")).not.toBeInTheDocument();
+  });
+
+  it("offers no benchmark tab where the deployment does not search the web", async () => {
+    const research = vi
+      .spyOn(api, "getResearch")
+      .mockResolvedValue({ enabled: false, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(research).toHaveBeenCalled());
+    expect(await screen.findByRole("tab", { name: "Document" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
   });
 
   it("offers the answer options in the conversation and answers with one", async () => {

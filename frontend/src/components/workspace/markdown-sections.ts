@@ -124,7 +124,8 @@ const FIELD_LABELS = new Map(
   Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name, label }) => [name, label])),
 ) as ReadonlyMap<string, string>;
 
-function fieldLabel(name: string, messages: Messages): string {
+/** Readable label of a stage field, in the interface language when it has one. */
+export function fieldLabel(name: string, messages: Messages): string {
   return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
 }
 
@@ -163,6 +164,9 @@ function assessmentText(section: string, text: string, messages: Messages): stri
   return text;
 }
 
+/** Sections listing the questions of the stage, before and since they share one with the gaps. */
+const QUESTION_SECTIONS = new Set(["Open Questions", "Open Questions and Uncertainties"]);
+
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
 export function translateDocument(
   markdown: string,
@@ -190,8 +194,8 @@ export function translateDocument(
       const rules = Object.hasOwn(words.sections, section) ? words.sections[section] : [];
       // The options of the current questions are in the questions panel.
       const shown =
-        hideOptions && section === "Open Questions"
-          ? text.replace(/ \| Options: .* \| Recommended: .+$/, "")
+        hideOptions && QUESTION_SECTIONS.has(section)
+          ? assessmentText(section, text.replace(/ \| (Options|Recommended): .*$/, ""), messages)
           : assessmentText(section, text, messages);
       const translated = rules.reduce(
         (result, [source, word]) => result.replace(source, word),

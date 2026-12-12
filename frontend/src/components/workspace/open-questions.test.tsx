@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -27,10 +27,7 @@ describe("OpenQuestions", () => {
   });
 
   it("offers shared options once for the questions that all propose them", async () => {
-    const generic = {
-      options: ["Suggest answers", "Later"],
-      recommended_option: "Suggest answers",
-    };
+    const generic = { options: ["Now", "Later"], recommended_option: "Now" };
     const questions = [
       questionFixture({ id: "q-1", question: "Who uses it?", ...generic }),
       questionFixture({ id: "q-2", question: "Which goal?" }),
@@ -38,8 +35,8 @@ describe("OpenQuestions", () => {
     ];
     const onAnswer = vi.fn();
     render(<OpenQuestions questions={questions} disabled={false} onAnswer={onAnswer} />);
-    // One row of shared buttons instead of the same three buttons under each question.
-    expect(screen.getAllByRole("button", { name: /^Suggest answers/ })).toHaveLength(1);
+    // One row of shared buttons instead of the same buttons under each question.
+    expect(screen.getAllByRole("button", { name: /^Now/ })).toHaveLength(1);
     expect(screen.getByText("One answer for these 2 questions:")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "No" })).toHaveLength(1);
 
@@ -47,8 +44,57 @@ describe("OpenQuestions", () => {
     expect(onAnswer).toHaveBeenCalledWith([questions[0], questions[2]], "Later");
   });
 
+  it("offers help one question at a time, apart from the answers and never recommended", async () => {
+    const suggest = "Suggest a few answers I can choose from";
+    const simpler = "Ask me a simpler question about it";
+    const help = {
+      options: [suggest, simpler],
+      recommended_option: null,
+      help_options: [
+        { kind: "suggest" as const, option: suggest },
+        { kind: "simpler" as const, option: simpler },
+      ],
+    };
+    const questions = [
+      questionFixture({ id: "q-1", question: "Who uses it?", field: "problem_statement", ...help }),
+      questionFixture({ id: "q-2", question: "Which goal?", ...help }),
+      questionFixture({
+        id: "q-3",
+        question: "Which budget?",
+        ...help,
+        options: ["Small", "Large", suggest, simpler],
+      }),
+    ];
+    const onAnswer = vi.fn();
+    render(
+      <OpenQuestions
+        questions={questions}
+        reply="First: **Who uses it?**"
+        disabled={false}
+        onAnswer={onAnswer}
+      />,
+    );
+    // The third question offers its answers, then its help under them, named once.
+    expect(screen.getByRole("button", { name: "Small" })).toBeInTheDocument();
+    expect(screen.getAllByText("Which budget?")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Suggest answers" })).toHaveLength(3);
+    expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
+    expect(screen.queryByText("★")).not.toBeInTheDocument();
+    expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
+    // A question the reply words is named by its field; the others keep their wording.
+    const rows = screen.getAllByRole("group");
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
+    const goal = within(screen.getByRole("group", { name: "Which goal?" }));
+    expect(goal.getByRole("button", { name: "Suggest answers" })).not.toHaveAttribute(
+      "data-recommended",
+    );
+    await userEvent.click(goal.getByRole("button", { name: "Simpler question" }));
+    // Help goes to the one question it is asked on, with the text the server offered.
+    expect(onAnswer).toHaveBeenCalledWith([questions[1]], simpler);
+  });
+
   it("does not repeat the questions the reply above already words", () => {
-    const shared = { options: ["Suggest answers", "Simpler"], recommended_option: null };
+    const shared = { options: ["Now", "Later"], recommended_option: null };
     const questions = [
       questionFixture({ id: "q-1", question: "Who uses it?", ...shared }),
       questionFixture({ id: "q-2", question: "Which  goal?", ...shared }),

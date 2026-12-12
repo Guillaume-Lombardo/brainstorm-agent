@@ -24,7 +24,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_check,
     gate_id,
 )
-from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
 
 
 @pytest.mark.parametrize(
@@ -420,3 +420,20 @@ def test_help_given_to_a_question_is_not_taken_by_its_twin():
 )
 def test_suggestions_count_as_they_are_shown(options: list[str]):
     assert clean_suggestions(options) == []
+
+
+def test_a_saved_question_recommending_help_loads_with_typed_help_and_no_recommendation():
+    suggest = SUGGEST_OPTION[Language.FR]
+    question = OpenQuestionItem.model_validate({
+        "id": "gate:1",
+        "question": "Qui utilise le produit ?",
+        "options": ["Ventes", suggest, SIMPLER_OPTION[Language.FR]],
+        "recommended_option": suggest,
+        # A client cannot impose help options: the server derives them from the options.
+        "help_options": [],
+    })
+    assert question.recommended_option is None
+    assert [(item.kind, item.option) for item in question.help_options] == [
+        (HelpKind.SUGGEST, suggest),
+        (HelpKind.SIMPLER, SIMPLER_OPTION[Language.FR]),
+    ]

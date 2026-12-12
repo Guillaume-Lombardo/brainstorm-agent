@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validat
 from brainstorm_agent.core.enums import (
     AuthMode,
     HumanReviewDecision,
+    Language,
     MessageRole,
     Modality,
     OpenQuestionStatus,
@@ -45,6 +46,37 @@ RETIRED_OPTIONS = frozenset({
 
 # Longest question or option shown: a click sends it back, within what a turn accepts.
 QUESTION_TEXT_LIMIT = 2000
+
+
+class HelpKind(StrEnum):
+    """Help an option asks the server for, instead of answering its question."""
+
+    SUGGEST = "suggest"
+    SIMPLER = "simpler"
+
+
+# Options that ask for help instead of answering: the server handles them, never as an answer.
+SUGGEST_OPTION = {
+    Language.EN: "Suggest a few answers I can choose from",
+    Language.FR: "Propose-moi quelques réponses à choisir",
+}
+SIMPLER_OPTION = {
+    Language.EN: "Ask me a simpler question about it",
+    Language.FR: "Pose-moi une question plus simple à ce sujet",
+}
+HELP_KINDS: dict[str, HelpKind] = {
+    **dict.fromkeys(SUGGEST_OPTION.values(), HelpKind.SUGGEST),
+    **dict.fromkeys(SIMPLER_OPTION.values(), HelpKind.SIMPLER),
+}
+
+
+class HelpOption(BaseModel):
+    """Option of a question that asks for help on it: clients offer it apart from the answers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: HelpKind
+    option: str
 
 
 def clipped(text: str, limit: int = QUESTION_TEXT_LIMIT) -> str:
@@ -142,19 +174,32 @@ class OpenQuestionItem(BaseModel):
     field: str | None = None
     blocking: bool = True
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
+    # Server-owned, derived from `options` on every validation: the options asking for help.
+    help_options: list[HelpOption] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def drop_retired_options(self) -> OpenQuestionItem:
-        """Remove options no longer offered, and bound the texts a click sends back.
+        """Remove options no longer offered, bound the texts a click sends back, type the help.
+
+        Help is never recommended: it answers nothing, and the user should pick an answer first.
 
         Returns:
-            OpenQuestionItem: Question without the retired options, with bounded texts.
+            OpenQuestionItem: Question without the retired options, with bounded texts and its
+                help options.
         """
         self.question = clipped(self.question)
         self.options = [clipped(option) for option in self.options if option.strip() not in RETIRED_OPTIONS]
+        self.help_options = [
+            HelpOption(kind=HELP_KINDS[option.strip()], option=option)
+            for option in self.options
+            if option.strip() in HELP_KINDS
+        ]
         if self.recommended_option:
             self.recommended_option = clipped(self.recommended_option)
-        if self.recommended_option and self.recommended_option.strip() in RETIRED_OPTIONS:
+        if self.recommended_option and (
+            self.recommended_option.strip() in RETIRED_OPTIONS
+            or self.recommended_option.strip() in HELP_KINDS
+        ):
             self.recommended_option = None
         return self
 
@@ -327,6 +372,25 @@ class BrainstormSessionState(BaseModel):
     pending_human_review: PendingHumanReview | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+    def earlier_stage_states(self, stage: Stage) -> dict[str, StageState]:
+        """Give the states of the stages before one, without the stale ones.
+
+        A later stage, even kept from before a reopening, rests on answers that may change, and a
+        stale one is no longer true: neither grounds the work on a stage.
+
+        Args:
+            stage (Stage): Stage being worked on.
+
+        Returns:
+            dict[str, StageState]: States by stage key, in workflow order.
+        """
+        ordered = Stage.ordered()
+        return {
+            item.value: state
+            for item in ordered[: ordered.index(stage)]
+            if (state := self.stage_states.get(item.value)) is not None and not state.stale
+        }
 
 
 class StageValidationResult(BaseModel):

@@ -238,6 +238,17 @@ Alors it is saved`);
     );
   });
 
+  it("reads the gaps and the questions of one section", () => {
+    const gaps =
+      "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Who buys? (blocking) | Options: Teams; Shops | Recommended: Teams\n- Which goal? (blocking)";
+    expect(translateDocument(gaps, MESSAGES.fr)).toBe(
+      "# Questions ouvertes et incertitudes\n\n- Encore manquant\u00a0: Points clairs\n- Who buys? (bloquante) | Options\u00a0: Teams; Shops | Recommandé\u00a0: Teams\n- Which goal? (bloquante)",
+    );
+    expect(translateDocument(gaps, MESSAGES.en, { hideOptions: true })).toBe(
+      "# Open Questions and Uncertainties\n\n- Still missing: What is clear\n- Who buys? (blocking)\n- Which goal? (blocking)",
+    );
+  });
+
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptions: true })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",

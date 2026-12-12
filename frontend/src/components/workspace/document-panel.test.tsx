@@ -19,12 +19,17 @@ function version(number: number, summary: string): StepDocument {
   };
 }
 
-function panel(revision: number, onBehind?: (updating: boolean) => void) {
+function panel(
+  revision: number,
+  onBehind?: (updating: boolean) => void,
+  pushed: StepDocument[] = [],
+) {
   return (
     <DocumentPanel
       sessionId={SESSION}
       stage="stage_0_pitch"
       revision={revision}
+      pushed={pushed}
       asked
       comments={[]}
       readOnly={false}
@@ -55,6 +60,21 @@ describe("DocumentPanel", () => {
     resolve([version(1, "First take."), version(2, "Second take.")]);
     expect(await screen.findByText("Second take.")).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows a version a turn pushed without reading the documents again", async () => {
+    const list = vi.spyOn(api, "listDocuments").mockResolvedValue([version(1, "First take.")]);
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind));
+    expect(await screen.findByText("First take.")).toBeVisible();
+    const other = { ...version(7, "Another stage."), stage: "stage_1_problem_framing" as const };
+    rerender(panel(0, onBehind, [version(2, "Second take."), other]));
+    expect(screen.getByText("Second take.")).toBeVisible();
+    expect(screen.queryByText("Another stage.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v2 (latest)");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+    expect(list).toHaveBeenCalledOnce();
   });
 
   it("tells while the latest version is not on screen", async () => {

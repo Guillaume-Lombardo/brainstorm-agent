@@ -27,11 +27,21 @@ import {
 
 type Loaded = ({ versions: StepDocument[] } | { error: unknown }) & { key: string; stage: Stage };
 
+/** The versions read, with those a turn pushed since, in version order and each once. */
+function withPushed(versions: StepDocument[], pushed: StepDocument[]): StepDocument[] {
+  const byVersion = new Map(versions.map((version) => [version.version, version]));
+  for (const version of pushed) {
+    byVersion.set(version.version, version);
+  }
+  return [...byVersion.values()].sort((a, b) => a.version - b.version);
+}
+
 /** Versioned stage document with diff view and section comments. */
 export function DocumentPanel({
   sessionId,
   stage,
   revision,
+  pushed = [],
   asked,
   comments,
   readOnly,
@@ -40,7 +50,10 @@ export function DocumentPanel({
 }: {
   sessionId: string;
   stage: Stage;
+  /** Changes when the documents must be read again from the backend. */
   revision: number;
+  /** Versions the turns pushed since the last read, of any stage. */
+  pushed?: StepDocument[];
   /** The conversation offers the answer options of this stage's questions. */
   asked: boolean;
   comments: SectionComment[];
@@ -74,7 +87,8 @@ export function DocumentPanel({
       ? loaded
       : null;
   const updating = shown !== null && shown.key !== key;
-  const shownVersions = shown && !("error" in shown) ? shown.versions : [];
+  const stagePushed = pushed.filter((version) => version.stage === stage);
+  const shownVersions = shown && !("error" in shown) ? withPushed(shown.versions, stagePushed) : [];
   const readingOlder =
     selection !== null &&
     selection.key === shown?.key &&
@@ -97,7 +111,7 @@ export function DocumentPanel({
   if ("error" in shown) {
     return <ErrorState error={shown.error} className="m-4" />;
   }
-  const { versions } = shown;
+  const versions = shownVersions;
   if (versions.length === 0 && !updating) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }

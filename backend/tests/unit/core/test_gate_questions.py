@@ -13,7 +13,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_questions,
     gate_rule,
 )
-from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS
 from brainstorm_agent.core.validation import validate_stage
@@ -30,11 +30,14 @@ def test_every_gated_field_and_rule_has_wording_in_each_language() -> None:
 
 
 @pytest.mark.parametrize("language", list(Language))
-def test_field_question_offers_options_and_a_recommendation(language: Language) -> None:
+def test_field_question_offers_help_and_recommends_none(language: Language) -> None:
     question = field_question("measurable_objectives", language=language)
     assert question.field == "measurable_objectives"
     assert 2 <= len(question.options) <= 4
-    assert question.recommended_option in question.options
+    # Help answers nothing: it is typed for clients, and never the recommended choice.
+    assert question.recommended_option is None
+    assert [item.kind for item in question.help_options] == [HelpKind.SUGGEST, HelpKind.SIMPLER]
+    assert [item.option for item in question.help_options] == question.options
     assert question.why_it_matters
     assert "measurable_objectives" not in question.question
 
@@ -61,7 +64,12 @@ def test_gate_questions_follow_the_session_language() -> None:
     partial = next(q for q in questions if q.field == "problem_statement")
     assert "Périmètre flou" in (partial.why_it_matters or "")
     assert all(q.id.startswith("gate:") and len(q.id) <= 36 for q in questions)
-    assert all(2 <= len(q.options) <= 4 and q.recommended_option in q.options for q in questions)
+    assert all(2 <= len(q.options) <= 4 for q in questions)
+    # A question offering help recommends nothing; the contradiction offers answers, one recommended.
+    assert all(
+        q.recommended_option is None if q.help_options else q.recommended_option in q.options
+        for q in questions
+    )
 
 
 def test_gate_skips_fields_the_model_already_asks_about() -> None:

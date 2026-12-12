@@ -429,3 +429,20 @@ ADR impact: ADR 0013 added (structured answers and question help); ADR 0011 and 
 - [x] `SessionService` hands research and exports to their own services; the sessions list reads
       its rows without one query per session; the research API is typed end to end (history
       response, SSE events in OpenAPI, the research panel on the typed client and SSE parser).
+
+### Lot 19: Quieter help, lighter document, roomier workspace
+
+Validated scope: steps 1 to 3 of the fourth project-state review. Help on questions is offered
+per question and has no side effect, the stage document says each gap once, and the workspace
+keeps the conversation at full height.
+ADR impact: ADR 0013 and ADR 0011 updated.
+
+- [x] Help options are typed (`help_options`) and never recommended; the interface offers them per
+      question under short labels, apart from the answers; help given to several questions keeps
+      their order; a turn that only asks for help writes no document version nor transition
+      record, and its reply is composed by the server without a model call.
+- [x] The stage document lists uncertainties and open questions in one section, without help
+      options, and leaves out the parts that have nothing to say.
+- [x] The benchmark moves to a tab of the document column; a turn's document is shown from its
+      `document.updated` event without a second fetch; the analysis only reads earlier stages that
+      are not stale.

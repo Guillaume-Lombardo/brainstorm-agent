@@ -59,15 +59,18 @@ many sign-in attempts".
 unchanged and unbuffered, keepalive comments included (the parser ignores comments). The relay
 ends a stream that stays silent for 60 seconds (four backend keepalives) with a `turn_failed`
 `error` frame and cancels the backend request; the LLM timeout no longer bounds a turn there. The browser reducer applies `message.delta` as tentative text and
-`coverage.updated`, `stage.changed` and `review.required` as state patches. It reloads the stored
-session after `turn.completed`. A terminal `error`, or a refused request, restores the message in
+`coverage.updated`, `stage.changed` and `review.required` as state patches, and shows the version
+`document.updated` carries without reading the documents again. It reloads the stored session
+after `turn.completed`; that reload reads no document either, since the turn pushed its version. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.
 
 **Queued answers.** The composer and the answer options stay usable while a turn runs. The
 options of the retained questions are buttons under the last assistant message; the reply itself
-asks the questions without listing the options. Questions offering the same options share one row of
+asks the questions without listing the options. Questions offering the same answers share one row of
 buttons: one click answers each of them, in one turn. When they all share it and the reply already
-words them, the buttons do not repeat the questions. A click is sent as structured answers
+words them, the buttons do not repeat the questions. Help (candidate answers, a simpler wording) is
+not an answer: it is offered one question at a time, under the answers of a question asked alone or
+in a quieter list named by field, never recommended and never shared by several questions. A click is sent as structured answers
 (ADR 0013), and the conversation shows it as one line per option. What is sent while a turn runs
 joins a queue, in browser memory only, and goes as one turn when the running one completes, so
 several answers cost one turn. Answered
@@ -94,8 +97,13 @@ language renders the server components again and keeps the client state, a runni
 The language of the interface does not change the conversation, which follows the language the user
 writes in, nor stored documents and exports. The workspace translates on display what the backend
 writes in English: fixed lines of the document template, readiness messages and errors, by exact
-text. An unknown text is shown as received. The document tab also leaves out the repeated question
-lists and folds the assessment of the stage (fields, readiness, transition); exports keep everything.
+text. An unknown text is shown as received. The document tab also leaves out the question lists
+older versions repeated and folds the assessment of the stage (fields, readiness, transition);
+exports keep everything.
+
+**Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
+in the right column, beside the document and the delivery plan, instead of a band above the
+conversation: the conversation keeps its height, and the benchmark its room.
 
 **Errors.** Every proxy error is `{"error": {"code", "message", "retryAfterSeconds?"}}` with the
 status relayed:

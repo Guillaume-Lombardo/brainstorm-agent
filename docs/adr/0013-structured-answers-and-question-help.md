@@ -33,17 +33,27 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   does not run, the stage keeps the readiness verdict of its last analysed turn, the turn never
   moves the session to the next stage nor asks for a review, and pending section comments wait
   for the next analysed turn. A stage left stale by a reopening stays stale on such a turn. The kept verdict is set before the document is rendered, so the
-  document and the transition agree. Questions given help are shown first in the reply and the
-  panel (within the three shown), the help given last first, so the help just asked for is
-  always in sight.
+  document and the transition agree. Such a turn writes no document version and no transition
+  record, and the stream sends no `document.updated`: the stage document stays the one of the last
+  analysed turn. Its reply is worded by the server from the help given (the simpler wordings, a
+  pointer to the candidates), without a model call; a turn that also brings an answer or typed
+  text gets a model reply as before. Questions given help are shown first in the reply and the
+  panel (within the three shown), the help of the last turn first, in the order it was asked, so
+  the help just asked for is always in sight.
+- Help options are typed: each question carries `help_options` (`[{kind, option}]`, `kind` being
+  `suggest` or `simpler`), derived by the server from its options and left out of the schema the
+  model answers. Help is never recommended: a question recommending a help option, as older
+  versions stored them, loads without a recommendation. The interface offers help one question at
+  a time, apart from the answers and quieter than them; one click answers several questions only
+  with a business option.
 - A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
   still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
   for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
   no recommended one; a rewrite keeps the options. Help the model leaves missing or unusable (fewer
   than two distinct candidates, an empty wording or one that repeats the question shown) gets the one bounded repair of any structured
   output, then fails the turn, to be retried: a help click never succeeds without help. It is
-  stored in `StageState.question_help`, most recent first, with the id of the open question it
-  was given to. Gate question ids start with a key of the check that raised them (`gate:<key>-…`),
+  stored in `StageState.question_help`, the help of the last turn first in the order it was
+  asked, with the id of the open question it was given to. Gate question ids start with a key of the check that raised them (`gate:<key>-…`),
   so a question is found again under the next turn's id. Help is matched with the open questions
   all at once, in three steps: the question it was given to or the same check raised again, then a
   question worded alike for the same field, then a question about the same field. Help on a rule
@@ -92,7 +102,8 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
 - Positives: answers are exact; help options do what they say; the conversation shows one line
   per click.
 - Negatives: one more model call (two with its repair) on turns that ask for help, hence a longer
-  session lock; the help node and the state carry a small extra list.
+  session lock; the help node and the state carry a small extra list. A turn that only asks for
+  help makes that call alone: no analysis, no reply.
 - Risks: a question reworded for another field, two questions on one field, or a rule question
   worded alike to another one when its help was kept by an older version may lose their help; it
   is rebuilt on the next request. A Redis outage longer than one lease still lets a second turn

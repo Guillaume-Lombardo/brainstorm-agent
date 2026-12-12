@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.enums import (
+    Language,
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import SIMPLER_OPTION, SUGGEST_OPTION, gate_check, rule_check
-from brainstorm_agent.core.models import QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
+from brainstorm_agent.core.gate_questions import gate_check, rule_check
+from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
@@ -45,12 +46,8 @@ class AnswerKind(StrEnum):
         Returns:
             AnswerKind: Help kind, or `VALUE` for a business answer.
         """
-        text = option.strip()
-        if text in SUGGEST_OPTION.values():
-            return cls.SUGGEST
-        if text in SIMPLER_OPTION.values():
-            return cls.SIMPLER
-        return cls.VALUE
+        kind = HELP_KINDS.get(option.strip())
+        return cls.VALUE if kind is None else cls(kind.value)
 
 
 # Longest question or option wording a client may send back with an answer.
@@ -425,3 +422,36 @@ def clean_suggestions(options: list[str]) -> list[str]:
     kept = list(dict.fromkeys(text for text in shown if text and text not in RETIRED_OPTIONS))
     kept = [option for option in kept if AnswerKind.of(option) is AnswerKind.VALUE][:MAX_SUGGESTIONS]
     return kept if len(kept) >= MIN_SUGGESTIONS else []
+
+
+# Reply of a turn that only asked for help, written by the server: the help is in the questions.
+SIMPLER_REPLY = {
+    Language.EN: "Put more simply:",
+    Language.FR: "Plus simplement :",
+}
+SUGGEST_REPLY = {
+    Language.EN: "A few possible answers are below: pick one, or write your own.",
+    Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
+}
+
+
+def help_reply(language: Language, simpler: list[str], *, suggested: bool) -> str:
+    """Write the reply of a turn that only asked for help, without a model call.
+
+    The candidate answers are the options shown under the reply: the reply does not repeat the
+    questions they answer. A simpler wording is the help itself, so the reply gives it.
+
+    Args:
+        language (Language): Session language.
+        simpler (list[str]): Questions as reworded this turn, in the order they were asked.
+        suggested (bool): Candidate answers were prepared this turn.
+
+    Returns:
+        str: Markdown reply.
+    """
+    parts: list[str] = []
+    if simpler:
+        parts.append("\n".join([SIMPLER_REPLY[language], "", *(f"- **{question}**" for question in simpler)]))
+    if suggested:
+        parts.append(SUGGEST_REPLY[language])
+    return "\n\n".join(parts)

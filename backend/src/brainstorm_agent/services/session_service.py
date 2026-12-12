@@ -505,7 +505,10 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 open_questions=graph_output["analysis"]["open_questions"],
                 question_help=graph_output.get("question_help", []),
                 risks=output.risks,
-                latest_markdown=output.step_markdown,
+                # Help writes no document version (see below): the latest one stays the stored one.
+                latest_markdown=previous.latest_markdown
+                if turn.asks_only_help and previous is not None
+                else output.step_markdown,
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
@@ -577,45 +580,58 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                     stage=output.processed_stage,
                 ),
             )
-            version = (
-                len(
-                    [
-                        item
-                        for item in self.documents.list_all(session_id)
-                        if item.stage is output.processed_stage
-                    ],
-                )
-                + 1
-            )
-            self.documents.create_version(
-                StepDocument(
-                    session_id=session_id,
-                    stage=output.processed_stage,
-                    version=version,
-                    markdown=output.step_markdown,
-                    summary=output.summary,
-                    facts=output.facts,
-                    assumptions=output.assumptions,
-                    decisions=output.decisions,
-                    uncertainties=output.uncertainties,
-                    open_questions=graph_output["analysis"]["open_questions"],
-                    risks=output.risks,
-                ),
-            )
             self.open_questions.sync_stage_questions(
                 session_id=session_id,
                 stage=output.processed_stage,
                 questions=processed_stage_state.open_questions,
             )
-            validation = graph_output["validation"]
-            self.transitions.add(
-                session_id=session_id,
-                from_stage=output.processed_stage,
-                to_stage=output.next_stage,
-                validation=validation,
-            )
+            # A turn that only asks for help changes nothing the document or the gate records: the
+            # help lives in the questions, so neither a document version nor a decision is written.
+            if not turn.asks_only_help:
+                self._record_turn(session_id, output, graph_output)
             self.db_session.commit()
             return output
+
+    def _record_turn(
+        self,
+        session_id: str,
+        output: AssistantTurnOutput,
+        graph_output: dict[str, Any],
+    ) -> None:
+        """Write the document version and the transition decision of an analysed turn.
+
+        Args:
+            session_id (str): Session the turn belongs to.
+            output (AssistantTurnOutput): Turn output.
+            graph_output (dict[str, Any]): Completed graph state.
+        """
+        version = (
+            len([
+                item for item in self.documents.list_all(session_id) if item.stage is output.processed_stage
+            ])
+            + 1
+        )
+        self.documents.create_version(
+            StepDocument(
+                session_id=session_id,
+                stage=output.processed_stage,
+                version=version,
+                markdown=output.step_markdown,
+                summary=output.summary,
+                facts=output.facts,
+                assumptions=output.assumptions,
+                decisions=output.decisions,
+                uncertainties=output.uncertainties,
+                open_questions=graph_output["analysis"]["open_questions"],
+                risks=output.risks,
+            ),
+        )
+        self.transitions.add(
+            session_id=session_id,
+            from_stage=output.processed_stage,
+            to_stage=output.next_stage,
+            validation=graph_output["validation"],
+        )
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.
@@ -1131,6 +1147,8 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=stage)
         yield AnalysisStatus()
+        # A turn that only asks for help writes no document: only a new version is announced.
+        known = {item.id for item in self.list_documents(session_id)}
         queue: asyncio.Queue[str] = asyncio.Queue()
 
         async def on_delta(delta: str) -> None:
@@ -1160,12 +1178,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                         await waiter
             output = await task
             document = next(
-                item
-                for item in reversed(self.list_documents(session_id))
-                if item.stage == output.processed_stage
+                (
+                    item
+                    for item in reversed(self.list_documents(session_id))
+                    if item.stage == output.processed_stage and item.id not in known
+                ),
+                None,
             )
             overview = self.get_session(session_id)
-            yield DocumentUpdated(document=document)
+            if document is not None:
+                yield DocumentUpdated(document=document)
             yield CoverageUpdated(stage=overview.stage_states[stage.value])
             if output.current_stage != stage:
                 yield StageChanged(from_stage=stage, to_stage=output.current_stage)

@@ -156,7 +156,7 @@ def test_failed_gate_asks_readable_questions_in_the_session_language(message: st
     assert gate
     assert any(q.question.startswith(expected) for q in gate)
     assert not any("Please clarify" in q.question or "Required field" in q.question for q in gate)
-    assert all(2 <= len(q.options) <= 4 and q.recommended_option in q.options for q in gate)
+    assert all(2 <= len(q.options) <= 4 and q.help_options and q.recommended_option is None for q in gate)
     assert all(q.why_it_matters and q.field for q in gate)
 
 
@@ -1128,3 +1128,68 @@ def test_help_on_a_gate_question_saved_by_an_older_version_is_given():
     rebuilt = legacy.model_copy(update={"id": gate_id("field:users_actors")})
     update = _help([rebuilt], [_chosen(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
     assert [item.question for item in _questions(update)] == ["Simply put: Who uses it?"]
+
+
+def test_help_on_several_questions_keeps_the_order_they_were_asked_in():
+    first = OpenQuestionItem(id="gate:1", question="Who uses it?", options=["Sales", "Support"])
+    second = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads", "Margin"])
+    update = _help(
+        [first, second],
+        [_chosen(first, SIMPLER_OPTION[Language.EN]), _chosen(second, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
+    assert [item["asked"] for item in update["question_help"]] == ["Who uses it?", "Which goal?"]
+    assert update["help_given"] == [
+        {"question_id": "gate:1", "kind": "simpler"},
+        {"question_id": "gate:2", "kind": "simpler"},
+    ]
+
+
+def test_a_help_only_turn_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    delivered: list[str] = []
+
+    async def consume(delta: str) -> None:
+        await asyncio.sleep(0)
+        delivered.append(delta)
+
+    simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
+    suggested = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads"])
+    answers = [
+        _chosen(simpler, SIMPLER_OPTION[Language.EN]),
+        _chosen(suggested, SUGGEST_OPTION[Language.EN]),
+    ]
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)({
+            "session_id": "session",
+            "current_stage": "stage_1_problem_framing",
+            "session_state": {},
+            "user_message": "",
+            "user_text": "",
+            "answers": [item.model_dump(mode="json") for item in answers],
+            "help_given": [
+                {"question_id": "gate:1", "kind": "simpler"},
+                {"question_id": "gate:2", "kind": "suggest"},
+            ],
+            "on_delta": consume,
+            "analysis": AssistantAnalysis(
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+                summary="",
+                assistant_message="",
+                open_questions=[simpler, suggested],
+            ).model_dump(mode="json"),
+            "validation": {"stage": "stage_1_problem_framing", "transition_decision_reason": "Incomplete"},
+        })
+
+    result = asyncio.run(render())
+    message = AssistantAnalysis.model_validate(result["analysis"]).assistant_message
+    assert message == (
+        "Put more simply:\n\n- **Simply put: Who uses it?**\n\n"
+        "A few possible answers are below: pick one, or write your own."
+    )
+    assert "".join(delivered) == message
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()

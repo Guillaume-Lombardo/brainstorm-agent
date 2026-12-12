@@ -135,6 +135,9 @@ def test_provider_schema_leaves_out_server_owned_fields(mode):
         assert not SERVER_OWNED_FIELDS & set(schema["properties"])
         assert {"summary", "extracted_fields", "open_questions"} <= set(schema["properties"])
         assert "Clarification" not in schema["$defs"]
+        # Help options are derived by the server from the options: the model never writes them.
+        assert "help_options" not in schema["$defs"]["OpenQuestionItem"]["properties"]
+        assert not {"HelpOption", "HelpKind"} & set(schema["$defs"])
 
 
 def test_analysis_without_server_owned_fields_is_accepted():
@@ -184,6 +187,38 @@ def test_analysis_context_replaces_older_messages_by_the_structured_state():
         assert dropped not in prompt
     assert prompt.count("assistant message 3") == 1
     assert "Latest message" in prompt
+
+
+def test_analysis_context_holds_only_the_earlier_stages_that_still_hold():
+    stage = Stage.STAGE_2_USER_STORY_MAPPING
+    llm = make_llm([json.dumps({"stage": stage.value, "summary": "Map", "assistant_message": ""})])
+    states = {
+        Stage.STAGE_0_PITCH: StageState(stage=Stage.STAGE_0_PITCH, summary="Pitch summary"),
+        Stage.STAGE_1_PROBLEM_FRAMING: StageState(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Stale framing summary",
+            stale=True,
+        ),
+        Stage.STAGE_3_EVENT_STORMING: StageState(
+            stage=Stage.STAGE_3_EVENT_STORMING,
+            summary="Later events summary",
+        ),
+    }
+    run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="Latest message",
+            session_state=BrainstormSessionState(
+                session_id="test",
+                stage_states={stage.value: state for stage, state in states.items()},
+            ),
+            current_stage_state=None,
+        ),
+    )
+    prompt = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"][-1]["content"]
+    assert "Pitch summary" in prompt
+    assert "Stale framing summary" not in prompt
+    assert "Later events summary" not in prompt
 
 
 def test_prompts_state_the_session_language():

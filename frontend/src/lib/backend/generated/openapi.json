@@ -1197,6 +1197,34 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HelpKind": {
+        "description": "Help an option asks the server for, instead of answering its question.",
+        "enum": [
+          "suggest",
+          "simpler"
+        ],
+        "title": "HelpKind",
+        "type": "string"
+      },
+      "HelpOption": {
+        "additionalProperties": false,
+        "description": "Option of a question that asks for help on it: clients offer it apart from the answers.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/HelpKind"
+          },
+          "option": {
+            "title": "Option",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "option"
+        ],
+        "title": "HelpOption",
+        "type": "object"
+      },
       "HumanReviewDecision": {
         "description": "Decision taken during optional human review.",
         "enum": [
@@ -2039,6 +2067,13 @@
             ],
             "default": null,
             "title": "Field"
+          },
+          "help_options": {
+            "items": {
+              "$ref": "#/components/schemas/HelpOption"
+            },
+            "title": "Help Options",
+            "type": "array"
           },
           "id": {
             "title": "Id",

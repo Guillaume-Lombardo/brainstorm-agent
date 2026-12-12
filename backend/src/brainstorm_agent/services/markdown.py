@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
@@ -9,6 +10,9 @@ from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.services.delivery import render_delivery
+
+# Uncertainty the analysis writes for a required field nobody gave yet.
+MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
@@ -51,38 +55,7 @@ class MarkdownRenderer:
         self.prompt_loader = prompt_loader
 
     @staticmethod
-    def _bullet_lines(items: list[str], *, empty_message: str) -> list[str]:
-        if not items:
-            return [f"- {empty_message}"]
-        return [f"- {item}" for item in items]
-
-    @staticmethod
-    def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
-        if not analysis.facts:
-            return ["- None explicitly confirmed yet."]
-        return [f"- {item.statement}" for item in analysis.facts]
-
-    @staticmethod
-    def _assumption_lines(analysis: AssistantAnalysis) -> list[str]:
-        if not analysis.assumptions:
-            return ["- None explicitly recorded."]
-        return [
-            f"- {item.statement}{' (to confirm)' if item.to_confirm else ''}" for item in analysis.assumptions
-        ]
-
-    @staticmethod
-    def _decision_lines(analysis: AssistantAnalysis) -> list[str]:
-        if not analysis.decisions:
-            return ["- None taken yet."]
-        return [
-            f"- {item.statement}{f' ({item.rationale})' if item.rationale else ''}"
-            for item in analysis.decisions
-        ]
-
-    @staticmethod
     def _risk_lines(analysis: AssistantAnalysis) -> list[str]:
-        if not analysis.risks:
-            return ["- No explicit risks recorded yet."]
         return [
             (
                 f"- [{item.category}] {item.description} | impact: {item.impact} | "
@@ -92,23 +65,53 @@ class MarkdownRenderer:
         ]
 
     @staticmethod
-    def _open_question_lines(analysis: AssistantAnalysis, *, with_details: bool) -> list[str]:
-        if not analysis.open_questions:
-            return ["- None."]
-        if with_details:
-            # The generic reason says nothing a blocking mark does not say already.
-            generic = set(MISSING_WHY.values())
-            return [
-                (
-                    f"- {item.question}"
-                    f"{' (blocking)' if item.blocking else ''}"
-                    f"{f': {item.why_it_matters}' if item.why_it_matters and item.why_it_matters not in generic else ''}"
-                    f" | Options: {'; '.join(item.options) or 'none'}"
-                    f" | Recommended: {item.recommended_option or 'none'}"
-                )
-                for item in selected_questions(analysis.open_questions)
-            ]
-        return [f"- {item.question}" for item in selected_questions(analysis.open_questions)]
+    def _gap_lines(analysis: AssistantAnalysis) -> list[str]:
+        """List what the stage still lacks once: uncertainties, then the questions to answer.
+
+        A missing field already asked by a question is not listed again, and the options asking
+        for help are left out: they are actions of the interface, not answers.
+
+        Args:
+            analysis (AssistantAnalysis): Structured assistant analysis.
+
+        Returns:
+            list[str]: Bullet lines, empty when nothing is missing.
+        """
+        questions = selected_questions(analysis.open_questions)
+        asked = {question.field for question in questions if question.field}
+        uncertainties = [
+            item
+            for item in analysis.uncertainties
+            if (missing := MISSING_FIELD.match(item)) is None or missing.group(1) not in asked
+        ]
+        # The generic reason says nothing a blocking mark does not say already.
+        generic = set(MISSING_WHY.values())
+        lines = [f"- {item}" for item in uncertainties]
+        for item in questions:
+            help_options = {help_option.option for help_option in item.help_options}
+            answers = [option for option in item.options if option not in help_options]
+            why = item.why_it_matters if item.why_it_matters and item.why_it_matters not in generic else ""
+            lines.append(
+                f"- {item.question}"
+                f"{' (blocking)' if item.blocking else ''}"
+                f"{f': {why}' if why else ''}"
+                f"{f' | Options: {"; ".join(answers)}' if answers else ''}"
+                f"{f' | Recommended: {item.recommended_option}' if item.recommended_option else ''}",
+            )
+        return lines
+
+    @staticmethod
+    def _part(heading: str, lines: list[str]) -> list[str]:
+        """Write a part of the document, or nothing when it has nothing to say.
+
+        Args:
+            heading (str): Markdown heading line.
+            lines (list[str]): Content lines.
+
+        Returns:
+            list[str]: The heading, its lines and a blank line, or no line at all.
+        """
+        return [heading, "", *lines, ""] if lines else []
 
     def render(
         self,
@@ -118,6 +121,9 @@ class MarkdownRenderer:
         validation: StageValidationResult,
     ) -> str:
         """Render a Markdown document for one assistant turn.
+
+        Each gap is said once, under "Open Questions and Uncertainties"; the deliverable keeps
+        facts, assumptions, decisions and risks apart and leaves out a part with nothing in it.
 
         Args:
             stage: Processed stage.
@@ -135,52 +141,34 @@ class MarkdownRenderer:
             "",
             analysis.summary,
             "",
-            "# Open Questions and Uncertainties",
-            "",
-            *self._bullet_lines(analysis.uncertainties, empty_message="None currently identified."),
-            "",
-            "## Open Questions",
-            "",
-            *self._open_question_lines(analysis, with_details=True),
-            "",
-            "# Questions to Continue",
-            "",
-            *self._bullet_lines(
-                [item.question for item in selected_questions(analysis.open_questions)],
-                empty_message="No further question required to complete this stage.",
-            ),
-            "",
+            *self._part("# Open Questions and Uncertainties", self._gap_lines(analysis)),
             "# Stage Deliverable",
             "",
             f"## {stage.label}",
             "",
-            "### Facts",
-            "",
-            *self._fact_lines(analysis),
-            "",
-            "### Assumptions",
-            "",
-            *self._assumption_lines(analysis),
-            "",
-            "### Decisions",
-            "",
-            *self._decision_lines(analysis),
-            "",
-            "### Risks",
-            "",
-            *self._risk_lines(analysis),
-            "",
-            "### Open Questions",
-            "",
-            *self._open_question_lines(analysis, with_details=False),
-            "",
-            "### Stage Fields",
-            "",
-            *[
-                f"- {name}: {format_field_value(value)}"
-                for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
-            ],
-            "",
+            *self._part("### Facts", [f"- {item.statement}" for item in analysis.facts]),
+            *self._part(
+                "### Assumptions",
+                [
+                    f"- {item.statement}{' (to confirm)' if item.to_confirm else ''}"
+                    for item in analysis.assumptions
+                ],
+            ),
+            *self._part(
+                "### Decisions",
+                [
+                    f"- {item.statement}{f' ({item.rationale})' if item.rationale else ''}"
+                    for item in analysis.decisions
+                ],
+            ),
+            *self._part("### Risks", self._risk_lines(analysis)),
+            *self._part(
+                "### Stage Fields",
+                [
+                    f"- {name}: {format_field_value(value)}"
+                    for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
+                ],
+            ),
             "### Readiness",
             "",
             f"- {sum(item.passed for item in validation.readiness)}/{len(validation.readiness)} passed/total",
@@ -190,13 +178,14 @@ class MarkdownRenderer:
             ],
             *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
-            "### Clarifications",
-            "",
-            *[
-                f"- {item.created_at.astimezone(ZoneInfo('Europe/Paris')):%Y-%m-%d %H:%M}: {item.question} -> {item.answer}"
-                for item in analysis.clarifications
-            ],
-            "",
+            *self._part(
+                "### Clarifications",
+                [
+                    f"- {item.created_at.astimezone(ZoneInfo('Europe/Paris')):%Y-%m-%d %H:%M}: "
+                    f"{item.question} -> {item.answer}"
+                    for item in analysis.clarifications
+                ],
+            ),
             "### Transition Decision",
             "",
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",

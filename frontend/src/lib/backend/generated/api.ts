@@ -1476,6 +1476,21 @@ export interface components {
       detail?: components["schemas"]["ValidationError"][];
     };
     /**
+     * HelpKind
+     * @description Help an option asks the server for, instead of answering its question.
+     * @enum {string}
+     */
+    HelpKind: "suggest" | "simpler";
+    /**
+     * HelpOption
+     * @description Option of a question that asks for help on it: clients offer it apart from the answers.
+     */
+    HelpOption: {
+      kind: components["schemas"]["HelpKind"];
+      /** Option */
+      option: string;
+    };
+    /**
      * HumanReviewDecision
      * @description Decision taken during optional human review.
      * @enum {string}
@@ -1892,6 +1907,8 @@ export interface components {
        * @default null
        */
       field: string | null;
+      /** Help Options */
+      help_options?: components["schemas"]["HelpOption"][];
       /** Id */
       id?: string;
       /** Options */

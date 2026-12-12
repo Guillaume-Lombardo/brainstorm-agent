@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
-from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
+from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -45,11 +45,8 @@ def _options(en: tuple[str, ...], fr: tuple[str, ...]) -> LocalizedOptions:
     return {Language.EN: en, Language.FR: fr}
 
 
-# Options that ask for help instead of answering: the server handles them, never as an answer.
-SUGGEST_OPTION = _text("Suggest a few answers I can choose from", "Propose-moi quelques réponses à choisir")
-SIMPLER_OPTION = _text("Ask me a simpler question about it", "Pose-moi une question plus simple à ce sujet")
-# The first is recommended because the user picks from concrete proposals instead of starting
-# from scratch. There is no "not decided yet": a default never satisfies a gate (decision D5).
+# A question with no answer to pick offers help only, never recommended (see `OpenQuestionItem`).
+# There is no "not decided yet": a default never satisfies a gate (decision D5).
 DEFAULT_OPTIONS = _options(
     (SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]),
     (SUGGEST_OPTION[Language.FR], SIMPLER_OPTION[Language.FR]),

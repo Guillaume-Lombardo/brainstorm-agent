@@ -13,6 +13,7 @@ from brainstorm_agent.core.answers import (
     asks_only_help,
     assign_help,
     clean_suggestions,
+    help_reply,
     helped_question,
 )
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
@@ -49,7 +50,7 @@ from brainstorm_agent.services.llm_client import StreamingReply
 
 if TYPE_CHECKING:
     from brainstorm_agent.graph.state import TurnGraphState
-    from brainstorm_agent.services.llm_client import BrainstormLLM
+    from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
     from brainstorm_agent.services.markdown import MarkdownRenderer
 
 
@@ -340,10 +341,7 @@ def _rebased(request: ChosenAnswer, question: OpenQuestionItem) -> ChosenAnswer:
 
 
 def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, object]]:
-    """Give the summary and fields of the stages before the current one, to ground help.
-
-    A later stage, even kept from before a reopening, rests on answers that may change, and a
-    stale one is no longer true.
+    """Give the summary and fields of the earlier stages that still hold, to ground help.
 
     Args:
         state (TurnGraphState): Graph state.
@@ -352,11 +350,13 @@ def _earlier_stages(state: TurnGraphState, stage: Stage) -> dict[str, dict[str, 
     Returns:
         dict[str, dict[str, object]]: Summary and fields by stage key.
     """
-    earlier = {item.value for item in Stage.ordered()[: Stage.ordered().index(stage)]}
+    session_state = BrainstormSessionState.model_validate(state["session_state"])
     return {
-        key: {"summary": item.get("summary", ""), "fields": item.get("extracted_fields", {})}
-        for key, item in state["session_state"].get("stage_states", {}).items()
-        if key in earlier and not item.get("stale", False)
+        key: {
+            "summary": item.summary,
+            "fields": item.extracted_fields.model_dump(mode="json", exclude_none=True),
+        }
+        for key, item in session_state.earlier_stage_states(stage).items()
     }
 
 
@@ -389,6 +389,49 @@ def _kept_help(
         for item in (QuestionHelp.model_validate(raw) for raw in previous.get("question_help", []))
         if item.question_id not in resolved
     ]
+
+
+def _new_help(
+    request: ChosenAnswer,
+    item: HelpItem,
+    question: OpenQuestionItem,
+    known: QuestionHelp | None,
+    language: Language,
+) -> QuestionHelp | None:
+    """Turn what the model prepared for one request into the help kept for its question.
+
+    Args:
+        request (ChosenAnswer): Help request.
+        item (HelpItem): What the model prepared for it.
+        question (OpenQuestionItem): Open question it is about.
+        known (QuestionHelp | None): Help the question already carried.
+        language (Language): Session language.
+
+    Returns:
+        QuestionHelp | None: New help, or None when the model gave nothing usable.
+    """
+    if request.kind is AnswerKind.SUGGEST:
+        options = clean_suggestions(item.options)
+        if not options:
+            return None
+        # Candidates are the user's to choose: none is recommended.
+        return QuestionHelp(
+            asked=request.asked,
+            question=known.question if known else question.question,
+            options=[*options, SIMPLER_OPTION[language]],
+            field=question.field,
+            question_id=question.id,
+        )
+    if not (wording := " ".join(item.question.split())):
+        return None
+    return QuestionHelp(
+        asked=request.asked,
+        question=wording,
+        options=known.options if known else question.options,
+        recommended_option=known.recommended_option if known else question.recommended_option,
+        field=question.field,
+        question_id=question.id,
+    )
 
 
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
@@ -431,46 +474,55 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             if requests
             else {}
         )
+        fresh: list[QuestionHelp] = []
+        given_now: list[dict[str, str]] = []
         for request in requests:
-            item = prepared.get(request.question_id)
             question = targets[request.question_id]
             known = carried.get(question.id)
-            new = None
-            if item is None:
-                continue
-            if request.kind is AnswerKind.SUGGEST:
-                options = clean_suggestions(item.options)
-                if options:
-                    # Candidates are the user's to choose: none is recommended.
-                    new = QuestionHelp(
-                        asked=request.asked,
-                        question=known.question if known else question.question,
-                        options=[*options, SIMPLER_OPTION[language]],
-                        field=question.field,
-                        question_id=question.id,
-                    )
-            elif wording := " ".join(item.question.split()):
-                new = QuestionHelp(
-                    asked=request.asked,
-                    question=wording,
-                    options=known.options if known else question.options,
-                    recommended_option=known.recommended_option if known else question.recommended_option,
-                    field=question.field,
-                    question_id=question.id,
-                )
-            if new is not None:
-                # The help given now replaces the question's earlier help, and is shown first.
-                given = [new, *(g for g in given if g is not known)]
+            item = prepared.get(request.question_id)
+            if item is not None and (new := _new_help(request, item, question, known, language)) is not None:
+                fresh.append(new)
+                given_now.append({"question_id": question.id, "kind": request.kind.value})
             # The question may carry an earlier rewrite: give it the original wording again, so
             # the help found next matches it whatever it became.
             question.question = request.asked
+        # The help given now replaces the questions' earlier help and is shown first, in the
+        # order the questions were asked.
+        given = [
+            *fresh,
+            *(g for g in given if all(g is not carried.get(new.question_id or "") for new in fresh)),
+        ]
         kept = apply_help(analysis.open_questions, given)
         return {
             "analysis": analysis.model_dump(mode="json"),
             "question_help": [item.model_dump(mode="json") for item in kept],
+            "help_given": given_now,
         }
 
     return help_questions
+
+
+def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | None:
+    """Write the reply of a turn that only asked for help, when the help was given.
+
+    Args:
+        state (TurnGraphState): Current graph state, after the help node.
+        analysis (AssistantAnalysis): Analysis carrying the questions with their help.
+
+    Returns:
+        str | None: The reply, or None when a model must write it.
+    """
+    given = state.get("help_given", [])
+    if not given or not _only_help(state):
+        return None
+    questions = {question.id: question.question for question in analysis.open_questions}
+    simpler = [
+        questions[item["question_id"]]
+        for item in given
+        if item["kind"] == AnswerKind.SIMPLER and item["question_id"] in questions
+    ]
+    suggested = any(item["kind"] == AnswerKind.SUGGEST for item in given)
+    return help_reply(turn_language(state), simpler, suggested=suggested)
 
 
 def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode:
@@ -492,7 +544,14 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
             update={"open_questions": selected_questions(analysis.open_questions, _helped(state))},
         )
         callback = state.get("on_delta")
-        if callback is not None and isinstance(llm, StreamingReply):
+        composed = _help_reply(state, analysis)
+        if composed is not None:
+            # Only help was asked for, and given: the server words the reply, with no model call.
+            analysis.assistant_message = composed
+            if callback is not None:
+                for part in composed.splitlines(keepends=True):
+                    await callback(part)
+        elif callback is not None and isinstance(llm, StreamingReply):
             parts = []
             async for part in llm.stream_reply(
                 stage=stage,

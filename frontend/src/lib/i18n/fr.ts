@@ -1,5 +1,16 @@
 import type { Messages } from "./en";
 
+/** A question line of a stage document, in French. */
+const QUESTION_RULES: readonly (readonly [RegExp, string])[] = [
+  [/ \(blocking\): /, " (bloquante)\u00a0: "],
+  [/ \(blocking\)(?= \| Options: |$)/, " (bloquante)"],
+  [/^([^?`]*\?): /, "$1\u00a0: "],
+  [/ \| Options: none \| Recommended: none$/, ""],
+  [/ \| Options: /, " | Options\u00a0: "],
+  [/ \| Recommended: none$/, ""],
+  [/ \| Recommended: /, " | Recommandé\u00a0: "],
+];
+
 /** French interface texts. */
 export const fr: Messages = {
   brand: {
@@ -119,7 +130,7 @@ export const fr: Messages = {
     conversation: "Conversation",
     panels: "Panneaux",
     views: { conversation: "Conversation", stages: "Étapes", document: "Document" },
-    tabs: { document: "Document", delivery: "Livraison" },
+    tabs: { document: "Document", benchmark: "Benchmark", delivery: "Livraison" },
     blocked: {
       archived: "Session archivée, en lecture seule.",
       review: "Validez l'étape pour continuer.",
@@ -238,15 +249,9 @@ export const fr: Messages = {
     },
     slice: "Lot ",
     sections: {
-      "Open Questions": [
-        [/ \(blocking\): /, " (bloquante)\u00a0: "],
-        [/ \(blocking\)(?= \| Options: |$)/, " (bloquante)"],
-        [/^([^?`]*\?): /, "$1\u00a0: "],
-        [/ \| Options: none \| Recommended: none$/, ""],
-        [/ \| Options: (?=.* \| Recommended: )/, " | Options\u00a0: "],
-        [/ \| Recommended: none$/, ""],
-        [/ \| Recommended: /, " | Recommandé\u00a0: "],
-      ],
+      "Open Questions": QUESTION_RULES,
+      // Since the gaps and the questions share one section.
+      "Open Questions and Uncertainties": QUESTION_RULES,
       Assumptions: [[/ \(to confirm\)$/, " (à confirmer)"]],
       Risks: [
         [/ \| impact: /, " | impact\u00a0: "],
@@ -279,13 +284,16 @@ export const fr: Messages = {
     queueing: "Analyse en cours. Les réponses choisies maintenant partiront ensemble à la fin.",
     recommended: "recommandé",
     together: (count) => `Une réponse pour ces ${count}\u00a0questions\u00a0:`,
+    help: {
+      title: "Besoin d'aide sur une question\u00a0?",
+      suggest: "Proposer des réponses",
+      simpler: "Question plus simple",
+    },
   },
   research: {
     region: "Benchmark",
     run: "Rechercher des produits similaires",
     running: "Recherche en cours…",
-    show: "Afficher le benchmark",
-    hide: "Replier le benchmark",
     unreadable: "Impossible de lire le benchmark.",
     unavailable: "Recherche indisponible.",
     failed: "La recherche a échoué. Réessayez.",

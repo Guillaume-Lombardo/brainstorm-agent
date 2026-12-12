@@ -491,6 +491,12 @@ test("the side columns resize by dragging their inner edge, within bounds", asyn
 test("a French pitch gets readable gate questions and a formatted reply", async ({ page }) => {
   await signIn(page, "francais@example.com");
   await createSession(page, `Cadrage ${Date.now()}`);
+  await expect(page.getByText("No document yet for this stage.")).toBeVisible();
+  // The turns push the version they write: the document is not read again after them.
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/documents")) reads.push(request.url());
+  });
   const turn = page.waitForResponse((response) => response.url().endsWith("/turns"));
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await turn).text();
@@ -506,40 +512,69 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   await page.screenshot({ path: `${SCREENSHOTS}/06-markdown-reply.png` });
 
   // Questions are phrased in the session language, in the reply. The three gate questions
-  // offer the same options: one row of buttons answers them all, and the panel does not
-  // repeat the questions the reply just asked.
+  // offer no answer to pick yet, only help, one question at a time: the panel names each by
+  // its field, since the reply just asked them.
   await expect(reply).toContainText("Quels points de l'idée sont déjà clairs et arrêtés ?");
   const panel = page
     .getByRole("region", { name: "Conversation" })
     .getByRole("region", { name: "Questions to answer" });
-  await expect(panel.locator("li li")).toHaveCount(0);
-  await expect(panel).toContainText("One answer for these 3 questions:");
+  await expect(panel).not.toContainText("One answer for these");
   await expect(panel).not.toContainText("Please clarify");
   await expect(panel).not.toContainText("scope");
-  await expect(panel.getByRole("button")).toHaveText([
-    /Propose-moi quelques réponses à choisir/,
-    "Pose-moi une question plus simple à ce sujet",
+  await expect(panel).toContainText("Need help with a question?");
+  const rows = panel.getByRole("group");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toHaveAccessibleName("What is clear");
+  await expect(rows.first().getByRole("button")).toHaveText([
+    "Suggest answers",
+    "Simpler question",
   ]);
+  await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
+  await expect(panel).not.toContainText("★");
   await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
+  const version = page.getByRole("combobox", { name: "Version" });
+  await expect(version).toHaveValue("1");
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 
-  // Asking for suggestions shows the click once, then offers candidate answers to pick.
+  // Asking for suggestions on one question offers candidate answers for it alone; the server
+  // words the reply, and the document gets no new version for a turn that brought nothing.
   const help = page.waitForResponse((response) => response.url().endsWith("/turns"));
-  await panel.getByRole("button", { name: /Propose-moi/ }).click();
+  await rows.first().getByRole("button", { name: "Suggest answers" }).click();
   await (await help).text();
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
   await expect(page.locator('[data-role="user"]').last()).toHaveText(
-    "Propose-moi quelques réponses à choisir (3 questions)",
+    "Propose-moi quelques réponses à choisir",
   );
+  await expect(page.locator('[data-role="assistant"]').last()).toHaveText(
+    "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
+  );
+  // The question answered on its own offers its remaining help under its candidates.
   await expect(panel.getByRole("button")).toHaveText([
     "Réponse proposée 1",
     "Réponse proposée 2",
     "Réponse proposée 3",
-    "Pose-moi une question plus simple à ce sujet",
+    "Simpler question",
+    "Suggest answers",
+    "Simpler question",
+    "Suggest answers",
+    "Simpler question",
   ]);
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
+  await expect(version).toHaveValue("1");
+  await expect(version.locator("option")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   await page.screenshot({ path: `${SCREENSHOTS}/07b-suggested-answers-fr.png` });
+
+  // A simpler wording of another question leaves the candidates of the first one in place.
+  const simpler = page.waitForResponse((response) => response.url().endsWith("/turns"));
+  await expect(rows).toHaveCount(2);
+  await rows.first().getByRole("button", { name: "Simpler question" }).click();
+  await (await simpler).text();
+  await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("Plus simplement :");
+  await expect(panel.getByRole("button", { name: "Réponse proposée 1" })).toBeVisible();
+  await expect(version.locator("option")).toHaveCount(1);
+  expect(reads).toEqual([]);
 });
 
 test("questions are answered while a turn runs and leave together in the next one", async ({
@@ -551,7 +586,7 @@ test("questions are answered while a turn runs and leave together in the next on
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await pitch).text();
   const panel = page.getByRole("region", { name: "Questions to answer" });
-  await expect(panel).toContainText("One answer for these 3 questions:");
+  await expect(panel.getByRole("group")).toHaveCount(3);
 
   // Hold the next turn open, as a slow model would.
   let release = () => {};
@@ -568,8 +603,10 @@ test("questions are answered while a turn runs and leave together in the next on
   });
   await send(page, "Une précision de plus");
   await expect(panel).toContainText("sent together when it ends");
-  // One click answers the three questions; each answer waits in the queue on its own.
-  await panel.locator('[data-recommended="true"]').click();
+  // Help is asked on each question; each request waits in the queue on its own.
+  for (let index = 0; index < 3; index += 1) {
+    await panel.getByRole("button", { name: "Suggest answers" }).first().click();
+  }
   // Every question is answered: nothing is left to choose from.
   await expect(panel).toHaveCount(0);
   const queue = page.getByRole("region", { name: "Waiting answers" });
@@ -645,22 +682,29 @@ test("research products and retain two benchmark features", async ({ page }) => 
   await send(page, PITCH);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
+  // The benchmark has its own tab beside the document, once the pitch is framed.
+  const tab = page.getByRole("tab", { name: "Benchmark" });
+  await tab.click();
   await expect(page.getByRole("button", { name: "Find similar products" })).toBeVisible();
   await send(page, "problem: Teams need shared project framing");
   await expect(page.getByLabel("Message")).toBeEnabled();
   await page.getByRole("button", { name: "Find similar products" }).click();
   const panel = page.getByRole("region", { name: "Benchmark" });
+  await expect(
+    page.getByRole("region", { name: "Conversation" }).getByRole("region", { name: "Benchmark" }),
+  ).toHaveCount(0);
   await expect(panel.getByText("Frameboard", { exact: true })).toBeVisible();
   await panel.getByRole("checkbox").nth(0).check();
   await panel.getByRole("checkbox").nth(1).check();
   await panel.getByRole("button", { name: "Keep selected features" }).click();
   await expect(panel.getByText(/2 features kept/)).toBeVisible();
-  await expect(panel.getByRole("checkbox")).toHaveCount(0);
-  await expect(page.getByTestId("stage-document")).toContainText("Benchmark");
+  await expect(panel.getByRole("checkbox").nth(0)).toBeChecked();
   await page.screenshot({ path: `${SCREENSHOTS}/10-benchmark.png`, fullPage: true });
+  await page.getByRole("tab", { name: "Document" }).click();
+  await expect(page.getByTestId("stage-document")).toContainText("Benchmark");
   await page.reload();
+  await page.getByRole("tab", { name: "Benchmark" }).click();
   const reloaded = page.getByRole("region", { name: "Benchmark" });
-  await reloaded.getByRole("button", { name: "Show benchmark" }).click();
   await expect(reloaded.getByRole("checkbox").nth(0)).toBeChecked();
 });
 

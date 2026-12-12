@@ -52,7 +52,9 @@ def test_exports_and_stage_renderer(delivery_plan):
         ),
     )
     assert markdown in rendered
-    assert "### Facts" in rendered
+    # A part with nothing to say is left out, instead of saying so.
+    assert "### Facts" not in rendered
+    assert "None explicitly" not in rendered
 
 
 def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
