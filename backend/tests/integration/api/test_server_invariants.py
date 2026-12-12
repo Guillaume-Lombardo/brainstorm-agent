@@ -155,6 +155,33 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
     assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
 
 
+def test_a_review_sent_again_after_archiving_tells_the_session_is_archived(tmp_path: Path) -> None:
+    """A second tab that sends a decision already made learns the session is archived."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    assert isinstance(client.app, FastAPI)
+    sid = base.rsplit("/", 1)[1]
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        state.pending_human_review = PendingHumanReview(
+            from_stage=FRAMING,
+            to_stage=STORIES,
+            summary="Framed.",
+            transition_decision_reason="Gate passed.",
+        )
+        repository.save_state(sid, state)
+        db.commit()
+    decision = {"stage": FRAMING.value, "action": "approve"}
+    assert client.post(base + "/review", json=decision).status_code == 200
+    assert client.patch(base, json={"archived": True}).status_code == 200
+
+    response = client.post(base + "/review", json=decision)
+
+    assert response.status_code == 409
+    assert "Unarchive" in response.text
+
+
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [

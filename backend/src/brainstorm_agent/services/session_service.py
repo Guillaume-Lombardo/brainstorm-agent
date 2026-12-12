@@ -1268,20 +1268,16 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
     def submit_review(self, session_id: str, review: ReviewInput) -> SessionOverview:
         """Apply an explicit review action to the pending stage.
 
+        Checks run under the session lock, the archive first, so a decision sent again from another
+        tab learns why it is refused.
+
         Args:
             session_id (str): Owned session.
             review (ReviewInput): Action and note.
 
         Returns:
             SessionOverview: Updated session.
-
-        Raises:
-            ConflictError: Review stage does not match pending review.
         """
-        overview = self.get_session(session_id)
-        if overview.pending_human_review is None or overview.pending_human_review.from_stage != review.stage:
-            message = "Review does not match the pending stage."
-            raise ConflictError(message)
         return self.review_pending_transition(
             session_id=session_id,
             approved=review.action == ReviewAction.APPROVE,
