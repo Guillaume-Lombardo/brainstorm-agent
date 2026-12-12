@@ -1652,6 +1652,57 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
     ]
 
 
+def _users_questions() -> tuple[OpenQuestionItem, OpenQuestionItem, StageState]:
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    validates = OpenQuestionItem(id="q-2", question="Who validates?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who, validates],
+        question_help=[_suggested(who, "Ops", "Sales")],
+    )
+    return who, validates, previous
+
+
+def test_a_click_alone_never_settles_another_question_whatever_the_model_extracted():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        # The model set the field itself, so the server fills nothing, and settles both questions.
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+            resolved_item_ids=["q-2"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-2"]
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [("q-1", "Ops")]
+
+
+def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.open_questions == []
+    # The click filled the field after the model read the text: it is not the second answer.
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
+
+
 def test_an_action_option_of_a_question_fills_no_field():
     scope = OpenQuestionItem(
         id="q-1",

@@ -66,9 +66,9 @@ def _clarification_lines(
     """List each answer once, after the questions it answered, unless a fact already states it.
 
     When a question was answered tells the reader nothing, and a message that answered several
-    questions is read once. An answer to a question on a field that is now that field's value, or
-    one item of its list, is read in the fact on that field: listing it again would say it twice.
-    A clarification that names no field is always listed.
+    questions is read once. An answer a current fact on the question's field states, whole or as
+    one item of a list field, is read in that fact: listing it again would say it twice. A
+    clarification that names no field is always listed.
 
     Args:
         clarifications (list[Clarification]): Clarifications of the stage, oldest first.
@@ -79,32 +79,36 @@ def _clarification_lines(
         list[str]: One line per distinct answer no fact states, in the order answers were first
             given.
     """
-    stated = {fact.field for fact in facts if fact.field}
     questions: dict[str, dict[str, None]] = {}
     for item in clarifications:
-        if item.field in stated and _is_value_of(item.answer, fields.get(item.field)):
+        if item.field is not None and _stated_by(item.answer, item.field, facts, fields.get(item.field)):
             continue
         questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
     return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
 
 
-def _is_value_of(answer: str, value: object) -> bool:
-    """Tell whether an answer is a field's value or one item of its list.
+def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
+    """Tell whether a current fact on a field says an answer given to a question on it.
 
     Args:
         answer (str): Answer of a clarification.
-        value (object): Current field value, as JSON.
+        field (str): Field of the question answered.
+        facts (list[FactItem]): Current facts of the stage.
+        value (object): Current value of the field, as JSON: a list lets one item of a fact answer.
 
     Returns:
-        bool: True when the answer says what the field holds, whatever its case, spacing or final
-            punctuation.
+        bool: True when a fact on the field states the answer, whole or, for a list, as one item,
+            whatever its case, spacing or final punctuation.
     """
-    if value is None:
-        return False
-    items = cast("list[object]", value) if isinstance(value, list) else []
-    return statement_key(_one_line(answer)) in {
-        statement_key(format_field_value(part)) for part in [value, *items]
-    }
+    said: set[str] = set()
+    for fact in facts:
+        if fact.field != field:
+            continue
+        text = fact.statement.removeprefix(f"{field}: ")
+        said |= {
+            statement_key(part) for part in [text, *(text.split("; ") if isinstance(value, list) else [])]
+        }
+    return statement_key(_one_line(answer)) in said
 
 
 def _one_line(text: str) -> str:

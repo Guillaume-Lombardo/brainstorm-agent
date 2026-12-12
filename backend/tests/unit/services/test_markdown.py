@@ -224,7 +224,7 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
             assistant_message="Thanks.",
             extracted_fields=ProblemFields(
                 problem_statement="Leads wait days; quotes get lost.",
-                users_actors=["Ops", "Sales"],
+                users_actors=["Ops", "Sales", "Leads"],
             ),
             facts=[
                 FactItem(
@@ -258,6 +258,8 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
                 # The same words as a fact on another field, or on no field, say something else.
                 Clarification(question_id="s", question="Keep a history?", answer="Yes", field="constraints"),
                 Clarification(question_id="u", question="Who pays?", answer="Ops"),
+                # The field holds it, but no fact on the field says it yet.
+                Clarification(question_id="v", question="Who reviews?", answer="Leads", field="users_actors"),
             ],
         ),
         validation=StageValidationResult(
@@ -270,7 +272,8 @@ def test_an_answer_a_fact_already_states_is_not_listed_again_as_a_clarification(
         "### Clarifications\n\n"
         "- Q: Since when? / A: Quotes get lost\n"
         "- Q: Keep a history? / A: Yes\n"
-        "- Q: Who pays? / A: Ops\n\n"
+        "- Q: Who pays? / A: Ops\n"
+        "- Q: Who reviews? / A: Leads\n\n"
     ) in markdown
 
 

@@ -194,6 +194,15 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
+        if current_stage_state and values and not typed:
+            # Clicks alone answer the clicked questions only: the model can neither settle nor
+            # restate another stored question, whatever it extracted.
+            others = {q.id for q in current_stage_state.open_questions if q.id not in values}
+            analysis.resolved_question_ids = [
+                item for item in analysis.resolved_question_ids if item not in others
+            ]
+            analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in others]
+            analysis.open_questions = [item for item in analysis.open_questions if item.id not in others]
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
         if current_stage_state:
@@ -205,11 +214,12 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 list(values.values()),
                 current_stage_state.question_help,
             )
-            _settle_filled(analysis, analysed, current_stage_state, set(values), typed=bool(typed))
+            _settle_filled(analysis, analysed, current_stage_state, set(values))
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             # A typed message answers each question with what it set in the question's field:
-            # the whole message once per question would repeat it.
+            # the whole message once per question would repeat it. The field as the model read the
+            # text, before the clicks filled it: a click answers its own question only.
             analysis.clarifications = [
                 Clarification(
                     question_id=q.id,
@@ -217,7 +227,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                     question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
                     answer=values[q.id].option
                     if q.id in values
-                    else field_answer(analysis.extracted_fields, stored, q.field) or typed,
+                    else field_answer(analysed, stored, q.field) or typed,
                 )
                 for q in current_stage_state.open_questions
                 if q.id in analysis.resolved_question_ids and (q.id in values or typed)
@@ -237,17 +247,13 @@ def _settle_filled(
     analysed: StageFields,
     previous: StageState,
     answered: set[str],
-    *,
-    typed: bool,
 ) -> None:
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
     The model analysed the turn before the server filled the field: what it said about the field
     is about the empty one. Its new questions, partial-coverage reason and missing-field note on it
     go, and its fact states the new value. Another stored question on the same field asks something
-    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered. When the
-    user typed nothing, the click answered its own question only: the model can neither resolve nor
-    restate the others on the field.
+    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
@@ -255,7 +261,6 @@ def _settle_filled(
         analysed (StageFields): Fields as the model set them, before the chosen answers.
         previous (StageState): Stored stage.
         answered (set[str]): Ids of the questions the chosen answers answer.
-        typed (bool): Whether the user typed text with the chosen answers.
     """
     filled = {
         name
@@ -266,15 +271,7 @@ def _settle_filled(
         return
     # Stored questions on a filled field that the user did not answer; the model may restate them.
     pending = {q.id for q in previous.open_questions if q.field in filled and q.id not in answered}
-    analysis.open_questions = [
-        q
-        for q in analysis.open_questions
-        if (q.field not in filled and q.id not in pending) or (typed and q.id in pending)
-    ]
-    if not typed:
-        analysis.resolved_question_ids = [
-            item for item in analysis.resolved_question_ids if item not in pending
-        ]
+    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled or q.id in pending]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in filled]
     analysis.uncertainties = [
         note

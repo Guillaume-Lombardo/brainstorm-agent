@@ -140,8 +140,9 @@ class StageEditService:
         A field the edit fills with a usable value, where it held none or a placeholder such as
         `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
         user has now written. A field the edit changes loses its partial-coverage reason and, when
-        its value is usable, gets a fact stating it: a fact the edit sent in the `<field>: <value>`
-        form with another value gives way, and one stating it otherwise is kept instead.
+        its value is usable, gets a fact stating it: a fact in the `<field>: <value>` form with
+        another value, or on a field left without a usable value, gives way, and one stating it
+        otherwise is kept instead.
 
         Args:
             before (StageState): Stage before the edit.
@@ -160,10 +161,10 @@ class StageEditService:
             for note in after.uncertainties
             if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
         ]
+        # The text of each field the edit wrote; None for one left without a usable value.
         texts = {
-            name: format_field_value(new[name])
+            name: format_field_value(new[name]) if concrete(new.get(name)) else None
             for name in changed_fields(before.extracted_fields, after.extracted_fields) | filled
-            if concrete(new.get(name))
         }
         kept = [fact for fact in after.facts if not _states_another_value(fact.bound_to(names), texts)]
         stated = {fact.bound_to(names).field for fact in kept}
@@ -171,8 +172,8 @@ class StageEditService:
             *kept,
             *(
                 FactItem(statement=f"{name}: {text}", field=name)
-                for name, text in sorted(texts.items())
-                if name not in stated
+                for name in sorted(texts)
+                if (text := texts[name]) is not None and name not in stated
             ),
         ])
 
@@ -293,16 +294,21 @@ class StageEditService:
             return self.session.get_session(session_id)
 
 
-def _states_another_value(fact: FactItem, texts: dict[str, str]) -> bool:
+def _states_another_value(fact: FactItem, texts: dict[str, str | None]) -> bool:
     """Tell whether a fact in the `<field>: <value>` form states another value than the one written.
 
     Args:
         fact (FactItem): Fact, bound to its field.
-        texts (dict[str, str]): New value text of each field the edit wrote.
+        texts (dict[str, str | None]): New value text of each field the edit wrote, None for one
+            left without a usable value.
 
     Returns:
-        bool: True when the fact names a written field in its generated form with other words.
+        bool: True when the fact names a written field in its generated form with other words, or
+            any words when the field has no usable value.
     """
     if fact.field not in texts or not fact.statement.startswith(f"{fact.field}: "):
         return False
-    return statement_key(fact.statement.removeprefix(f"{fact.field}: ")) != statement_key(texts[fact.field])
+    text = texts[fact.field]
+    return text is None or statement_key(fact.statement.removeprefix(f"{fact.field}: ")) != statement_key(
+        text,
+    )

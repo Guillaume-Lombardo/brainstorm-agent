@@ -67,3 +67,15 @@ def test_the_fact_of_a_typed_collection_reads_as_text() -> None:
     assert fact.field == "mvp_user_stories"
     assert "statement: Plan" in fact.statement
     assert "id='s1'" not in fact.statement
+
+
+def test_a_fact_on_a_field_written_back_to_a_placeholder_goes() -> None:
+    sent = [
+        FactItem(statement="users_actors: Ops", field="users_actors"),
+        FactItem(statement="users_actors: Sales", field="users_actors"),
+        FactItem(statement="Ops run the pilot", field="users_actors"),
+    ]
+
+    after = _settled(_stage(["Ops"]), _stage(["TBD"], sent))
+
+    assert [fact.statement for fact in after.facts] == ["Ops run the pilot"]
