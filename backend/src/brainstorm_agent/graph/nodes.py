@@ -630,20 +630,28 @@ def _statement_key(statement: str) -> str:
     return " ".join(statement.casefold().split()).rstrip(" .!;")
 
 
+def _field_of(item: FactItem | AssumptionItem | DecisionItem) -> str | None:
+    return item.field if isinstance(item, FactItem) else None
+
+
 def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
     items: list[T],
     updated: set[str],
     settled: set[str],
 ) -> list[T]:
-    kept: dict[str, T] = {}
+    kept: dict[str, list[T]] = {}
     dropped: set[str] = set()
     # One item per id first: an item listed twice is not a repeat of another one.
     items = list({item.id: item for item in items}.values())
     for item in items:
-        key = _statement_key(item.statement)
-        first = kept.get(key)
+        same = kept.setdefault(_statement_key(item.statement), [])
+        # The same words stating two different fields are two facts.
+        first = next(
+            (other for other in same if _field_of(other) in {None, _field_of(item)} or not _field_of(item)),
+            None,
+        )
         if first is None:
-            kept[key] = item
+            same.append(item)
         elif first.id in settled and item.id in settled:
             # Two stored items the turn left alone, such as two decisions an edit saved with
             # one wording and their own rationale, are not a repeat of the turn.
@@ -651,7 +659,7 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
         elif item.id in updated and first.id not in updated:
             # An item the turn updated by id wins over another one with the same text.
             dropped.add(first.id)
-            kept[key] = item
+            same[same.index(first)] = item
         else:
             dropped.add(item.id)
     return [item for item in items if item.id not in dropped]
@@ -703,24 +711,23 @@ def current_facts(facts: list[FactItem], fields: Iterable[str], superseded: set[
     return kept
 
 
-def _superseded_fields(previous: StageState, merged: AssistantAnalysis) -> set[str]:
-    """Tell the fields whose stored facts no longer state the current value.
+def _changed_fields(previous: StageState, merged: AssistantAnalysis) -> set[str]:
+    """Tell the fields whose value the turn changed, so their stored facts no longer hold.
 
     Fields are compared once merged and resolved, so retracting the last item of a collection
-    changes it too. A collection merged by item id only supersedes its facts when a stored item
-    changed or left: an added item leaves the facts on the others true, and a new fact on it states
-    that item, not the whole collection.
+    changes it too. A collection merged by item id only changes when a stored item changed or left:
+    an added item leaves the facts on the others true.
 
     Args:
         previous (StageState): Persisted accumulated state.
         merged (AssistantAnalysis): Turn update with its fields already merged.
 
     Returns:
-        set[str]: Fields whose stored facts must go.
+        set[str]: Changed fields.
     """
     before = previous.extracted_fields.model_dump(exclude_none=True)
     after = merged.extracted_fields.model_dump(exclude_none=True)
-    superseded = {item.field for item in merged.facts if item.field and item.field not in MERGED_COLLECTIONS}
+    superseded: set[str] = set()
     for name in before.keys() | after.keys():
         if name in MERGED_COLLECTIONS:
             kept = {item["id"]: item for item in after.get(name, [])}
@@ -795,15 +802,22 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         if name in fields:
             fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
-    previous = previous.model_copy(
-        update={
-            "facts": current_facts(
-                previous.facts,
-                type(previous.extracted_fields).model_fields,
-                _superseded_fields(previous, patch),
-            ),
-        },
-    )
+    names = type(previous.extracted_fields).model_fields
+    changed = _changed_fields(previous, patch)
+    # The old fact of a changed field is no longer current, even when the turn lists it again.
+    outdated = {
+        _statement_key(item.statement)
+        for item in current_facts(previous.facts, names, set())
+        if item.field in changed
+    }
+    patch.facts = [
+        item
+        for item in patch.facts
+        if not (_statement_key(item.statement) in outdated and (item.field is None or item.field in changed))
+    ]
+    # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
+    stated = {item.field for item in patch.facts if item.field and item.field not in MERGED_COLLECTIONS}
+    previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
         items = {item.id: item for item in getattr(previous, collection)}
         for item in getattr(patch, collection):

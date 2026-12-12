@@ -844,7 +844,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   field: a turn or an edit that changes the field (retracting its last item included), or a turn
   that states it in another fact, replaces it. Earlier document versions keep the older fact. A
   fact saved earlier in the generated form `<field>: <value>` counts as naming that field. Facts
-  sent back in `items` as read do not bring back the fact of a field the same edit changes.
+  sent back in `items` as read, or listed again by the turn, do not bring back the fact of a field
+  the same edit or turn changes; the facts of unchanged fields stay. The same words stating two
+  fields are two facts.
   Stories, risks, spikes and cross-cutting work merge by item id: their facts give way only when a
   stored item changes or leaves, not when an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.

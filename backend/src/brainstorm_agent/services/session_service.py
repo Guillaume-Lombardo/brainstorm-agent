@@ -1054,8 +1054,20 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         kept = current_facts(current.facts, previous_fields, changed)
         if "facts" not in patch.items:
             return [item.model_dump() for item in kept]
-        stale = {(item.id, item.statement) for item in current.facts if item not in kept}
-        return [item for item in patch.items["facts"] if (item.get("id"), item.get("statement")) not in stale]
+        stale = {(item.id, item.statement) for item in current.facts} - {
+            (item.id, item.statement) for item in kept
+        }
+        # A malformed fact is kept as sent: validation refuses it next.
+        return [
+            item
+            for item in patch.items["facts"]
+            if not (
+                isinstance(item, dict)
+                and isinstance(item.get("id"), str)
+                and isinstance(item.get("statement"), str)
+                and (item["id"], item["statement"]) in stale
+            )
+        ]
 
     def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
         """Edit current stage fields/items and regenerate a validated document.

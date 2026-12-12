@@ -646,6 +646,55 @@ def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(t
     assert len(kept) == len(facts) - 1
 
 
+def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_path: Path) -> None:
+    """Facts saved before they named their field stay when the edit leaves their field alone."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(
+        base + "/messages",
+        json={
+            "content": "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nmissing: Adoption target",
+        },
+    )
+    client.post(base + f"/stages/{STAGE}/reopen")
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        state = repository.to_state(repository.require(sid))
+        stage = state.stage_states[STAGE]
+        # As saved before facts named their field.
+        stage.facts = [item.model_copy(update={"field": None}) for item in stage.facts]
+        repository.save_state(sid, state)
+        db.commit()
+    facts = client.get(base).json()["stage_states"][STAGE]["facts"]
+    others = [item["statement"] for item in facts if not item["statement"].startswith("pitch_summary: ")]
+    assert others
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach for project framing."}, "items": {"facts": facts}},
+    )
+
+    assert edited.status_code == 200
+    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
+
+
+def test_an_edit_with_a_malformed_fact_is_refused(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+
+    edited = client.patch(
+        base + f"/stages/{STAGE}",
+        json={"fields": {"pitch_summary": "A coach."}, "items": {"facts": [{"id": "x", "statement": ["a"]}]}},
+    )
+
+    assert edited.status_code == 409
+
+
 def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     """A changed field leaves one fact, with its new value; the older version keeps the old one."""
     client = client_for(tmp_path)

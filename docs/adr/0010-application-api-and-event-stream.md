@@ -33,7 +33,8 @@ item collections, run the shared deterministic gate and create an immutable docu
 Edits never advance the workflow. A fact may name the field whose value it states; an edit or a
 turn that changes that field (retracting its last item included) replaces the fact, so the document
 shows the current value and earlier versions keep the older one. An edit that sends the facts back
-as read does not bring that fact back. Collections merged by item id (stories, risks, spikes,
+as read, or a turn that lists it again, does not bring that fact back; one text stating two fields
+stays a fact of each. Collections merged by item id (stories, risks, spikes,
 cross-cutting work) replace their facts only when a stored item changes or leaves: an added item
 keeps the facts on the others. Facts saved before that rule are
 bound to their field when they have the generated form `<field>: <value>`. Complete edits rebuild pending human review when configured.

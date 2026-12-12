@@ -104,6 +104,64 @@ def test_a_fact_holds_the_current_value_of_its_field():
     assert [item.id for item in result.facts] == ["said", "fact-five_w_one_h", "new"]
 
 
+def test_a_turn_that_lists_the_old_fact_again_does_not_bring_it_back():
+    """A changed field keeps only its new fact, even when the turn lists the old one too."""
+    previous = _framing(problem_statement="Slow discovery")
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(problem_statement="Lost leads", five_w_one_h="Who and why"),
+        facts=[
+            FactItem(id="old", statement="problem_statement: Slow discovery", field="problem_statement"),
+            FactItem(id="new", statement="problem_statement: Lost leads", field="problem_statement"),
+        ],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in result.facts] == ["said", "new"]
+
+
+def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():
+    previous = _framing(five_w_one_h="Who and why")
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(problem_statement="Slow discovery", five_w_one_h="Who and why"),
+        facts=[FactItem(id="again", statement="five_w_one_h: Who and why", field="five_w_one_h")],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert [item.statement for item in result.facts] == ["Budget is 15k", "five_w_one_h: Who and why"]
+
+
+def test_one_text_stated_by_two_fields_stays_a_fact_of_each():
+    """The same words for two fields are two facts: a change of one leaves the other."""
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Ops"]),
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Ops"]),
+        facts=[
+            FactItem(id="users", statement="Ops only", field="users_actors"),
+            FactItem(id="limits", statement="Ops only", field="constraints"),
+        ],
+    )
+    first = merge_analysis(previous=previous, patch=patch)
+    assert [item.id for item in first.facts] == ["users", "limits"]
+    stored = previous.model_copy(update={"facts": first.facts})
+    changed = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(users_actors=["Sales"], constraints=["Ops"]),
+    )
+    assert [item.id for item in merge_analysis(previous=stored, patch=changed).facts] == ["limits"]
+
+
 def test_a_changed_field_drops_its_fact_even_when_the_turn_states_none():
     previous = _framing(problem_statement="Slow discovery", five_w_one_h="Who and why")
     patch = AssistantAnalysis(
