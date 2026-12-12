@@ -617,7 +617,7 @@ def test_a_reopening_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path
         service.sessions.save_state(session_id, state)
         db_session.commit()
 
-        service.reopen_stage(session_id, Stage.STAGE_0_PITCH)
+        service.edits.reopen_stage(session_id, Stage.STAGE_0_PITCH)
 
         record = service.sessions.get(session_id)
         assert record is not None

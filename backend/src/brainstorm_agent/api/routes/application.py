@@ -103,7 +103,7 @@ def reopen_stage(session_id: str, stage: Stage, service: Service) -> SessionOver
     Returns:
         SessionOverview: Session with the selected stage reopened.
     """
-    return service.reopen_stage(session_id, stage)
+    return service.edits.reopen_stage(session_id, stage)
 
 
 @router.patch("/{session_id}/stages/{stage}")
@@ -119,7 +119,7 @@ def edit_stage(session_id: str, stage: Stage, payload: StagePatch, service: Serv
     Returns:
         SessionOverview: Session with the edited and revalidated stage.
     """
-    return service.edit_stage(session_id, stage, payload)
+    return service.edits.edit_stage(session_id, stage, payload)
 
 
 @router.patch("/{session_id}/stages/{stage}/fields/{field}")
@@ -142,7 +142,7 @@ def edit_field(
     Returns:
         SessionOverview: Session with the edited field and recalculated coverage.
     """
-    return service.edit_stage(session_id, stage, StagePatch(fields={field: payload.value}))
+    return service.edits.edit_stage(session_id, stage, StagePatch(fields={field: payload.value}))
 
 
 @router.post("/{session_id}/comments")

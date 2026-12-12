@@ -10,15 +10,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from pydantic import ValidationError
-
 from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.answers import (
     ChosenAnswer,
     QuestionAnswer,
     answers_context,
     answers_text,
-    apply_help,
     asks_only_help,
     match_answers,
 )
@@ -35,7 +32,6 @@ from brainstorm_agent.core.application import (
     SessionPage,
     SessionPatch,
     StageChanged,
-    StagePatch,
     TurnCompleted,
     TurnError,
     TurnEvent,
@@ -49,14 +45,6 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.facts import (
-    changed_fields,
-    current_facts,
-    distinct_facts,
-    retouched_fields,
-    statement_key,
-    without_outdated,
-)
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -64,21 +52,17 @@ from brainstorm_agent.core.language import (
     session_language,
 )
 from brainstorm_agent.core.models import (
-    AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
     ConversationTurn,
-    FactItem,
     HumanReviewRecord,
     OpenQuestionItem,
     PendingHumanReview,
     SectionComment,
     SessionOverview,
     StageState,
-    StageValidationResult,
     StepDocument,
 )
-from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -86,7 +70,6 @@ from brainstorm_agent.exceptions import (
     NotFoundError,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.graph.nodes import apply_stage_rules
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
@@ -103,6 +86,7 @@ from brainstorm_agent.services.locks import NoopSessionLockManager, SessionLockM
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.research_service import ResearchService
+from brainstorm_agent.services.stage_edits import StageEditService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings.app import TURN_SAVE_SECONDS
 
@@ -241,7 +225,7 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
     return TurnError()
 
 
-class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
+class SessionService:
     """Orchestrate session creation and message processing."""
 
     @staticmethod
@@ -299,6 +283,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         self.open_questions = OpenQuestionRepository(db_session)
         self.human_reviews = HumanReviewRepository(db_session)
         self.research = ResearchService(self)
+        self.edits = StageEditService(self)
         self.exports = ExportService(self)
         self.graph = build_turn_graph(llm=self.llm, renderer=self.renderer)
 
@@ -433,7 +418,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         )
 
     @staticmethod
-    def _require_active(state: BrainstormSessionState) -> None:
+    def require_active(state: BrainstormSessionState) -> None:
         """Refuse any change to an archived session: it is read-only until unarchived.
 
         Args:
@@ -455,7 +440,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         Raises:
             pending_human_review_in_progress: A human validation decision is still pending.
         """
-        SessionService._require_active(state)
+        SessionService.require_active(state)
         if state.pending_human_review is not None:
             raise ConflictError.pending_human_review_in_progress()
 
@@ -471,7 +456,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ConflictError: The session is archived, the stage asked for is no longer the current
                 one, or the stage is the pitch or was already worked on.
         """
-        SessionService._require_active(state)
+        SessionService.require_active(state)
         if stage is not None and state.current_stage is not stage:
             message = "Only the current stage can be opened."
             raise ConflictError(message)
@@ -917,7 +902,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            self._require_active(state)
+            self.require_active(state)
             pending = state.pending_human_review
             if pending is None:
                 raise ConflictError.no_pending_human_review()
@@ -1041,210 +1026,6 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
                 return self.sessions.overview(record, self.sessions.to_state(record), [])
             return self.get_session(session_id)
 
-    def reopen_stage(self, session_id: str, stage: Stage) -> SessionOverview:
-        """Reopen an earlier visited stage and invalidate all downstream state.
-
-        Args:
-            session_id (str): Owned session.
-            stage (Stage): Previously visited stage.
-
-        Returns:
-            SessionOverview: Reopened state.
-
-        Raises:
-            ConflictError: The session is archived or the target is not an earlier visited stage.
-        """
-        self.require_owned(session_id)
-        with self.lock_manager.lock(session_id):
-            record = self.require_owned(session_id)
-            state = self.sessions.to_state(record)
-            self._require_active(state)
-            ordered = Stage.ordered()
-            if stage.value not in state.stage_states or ordered.index(stage) >= ordered.index(
-                state.current_stage,
-            ):
-                message = "Only an earlier visited stage can be reopened."
-                raise ConflictError(message)
-            state.invalidate_after(stage)
-            state.current_stage = stage
-            state.pending_human_review = None
-            state.stage_states[stage.value].stage_is_clear_enough = False
-            self.sessions.save_state(session_id, state)
-            self.db_session.commit()
-            return self.get_session(session_id)
-
-    @staticmethod
-    def _check_sent_facts(current: StageState, patch: StagePatch) -> None:
-        """Check the facts an edit sends, before the state reads them.
-
-        A fact naming a field the stage does not have is refused. A fact sent back by id and text,
-        its field left out, gets the field it was stored with.
-
-        Args:
-            current (StageState): Stage before the edit.
-            patch (StagePatch): The edit, its facts updated in place.
-
-        Raises:
-            ConflictError: A fact sent names a field the stage does not have.
-        """
-        names = STAGE_MODELS[current.stage].model_fields
-        stored = {(item.id, statement_key(item.statement)): item.field for item in current.facts}
-        for item in patch.items.get("facts", []):
-            if not isinstance(item, dict):
-                continue
-            if "field" not in item:
-                fact_id, statement = item.get("id"), item.get("statement")
-                if isinstance(fact_id, str) and isinstance(statement, str):
-                    key = (fact_id, statement_key(statement))
-                    if key in stored:
-                        item["field"] = stored[key]
-                continue
-            field = item["field"]
-            if field is not None and (not isinstance(field, str) or field not in names):
-                message = "A fact names a field the stage does not have."
-                raise ConflictError(message)
-
-    @staticmethod
-    def _edited_facts(before: StageState, after: StageState, *, sent: bool) -> list[FactItem]:
-        """Keep the facts that still state the current value of their field after an edit.
-
-        A fact on a field the edit changes goes, even when the client sends the facts back as it
-        read them. Fields change as for a turn (`changed_fields`): adding an item to a collection
-        merged by id keeps the facts on the others.
-
-        Args:
-            before (StageState): Stage before the edit.
-            after (StageState): Validated stage after the edit.
-            sent (bool): Whether the edit replaces the facts.
-
-        Returns:
-            list[FactItem]: Facts to store.
-        """
-        names = type(before.extracted_fields).model_fields
-        changed = changed_fields(before.extracted_fields, after.extracted_fields)
-        if not sent:
-            return current_facts(before.facts, names, changed)
-        retouched = retouched_fields(before.extracted_fields, after.extracted_fields)
-        return distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
-
-    def edit_stage(self, session_id: str, stage: Stage, patch: StagePatch) -> SessionOverview:
-        """Edit current stage fields/items and regenerate a validated document.
-
-        Args:
-            session_id (str): Owned session.
-            stage (Stage): Active stage; reopen earlier stages first.
-            patch (StagePatch): Supplied field values and replacement collections.
-
-        Returns:
-            SessionOverview: Revalidated state.
-
-        Raises:
-            ConflictError: The session is archived, the stage is inactive or an edit violates the
-                typed contract.
-        """
-        self.require_owned(session_id)
-        with self.lock_manager.lock(session_id):
-            record = self.require_owned(session_id)
-            state = self.sessions.to_state(record)
-            self._require_active(state)
-            if stage != state.current_stage:
-                message = "Reopen the stage before editing it."
-                raise ConflictError(message)
-            current = state.stage_states.get(stage.value, StageState(stage=stage))
-            previous_fields = current.extracted_fields.model_dump()
-            data = current.model_dump()
-            data["extracted_fields"] = previous_fields | patch.fields
-            allowed = {"facts", "assumptions", "decisions", "risks"}
-            if patch.items.keys() - allowed:
-                message = "Unknown item collection."
-                raise ConflictError(message)
-            self._check_sent_facts(current, patch)
-            data.update(patch.items)
-            before = current
-            try:
-                current = StageState.model_validate(data)
-            except ValidationError as exc:
-                message = "Edit does not match the stage contract."
-                raise ConflictError(message) from exc
-            current.facts = self._edited_facts(before, current, sent="facts" in patch.items)
-            current.partial_fields = {
-                key: value
-                for key, value in current.partial_fields.items()
-                if key not in patch.fields or patch.fields[key] == previous_fields.get(key)
-            }
-            analysis_data = {
-                key: value
-                for key, value in current.model_dump().items()
-                if key in AssistantAnalysis.model_fields and key != "partial_fields"
-            }
-            analysis_data["partial_fields"] = [
-                {"field": key, "reason": value} for key, value in current.partial_fields.items()
-            ]
-            validated = apply_stage_rules({
-                "session_id": session_id,
-                "current_stage": stage.value,
-                "session_state": state.model_dump(mode="json"),
-                "user_message": "",
-                "analysis": analysis_data,
-            })
-            analysis = AssistantAnalysis.model_validate(validated["analysis"])
-            validation = StageValidationResult.model_validate(validated["validation"])
-            # Rebuilt gate questions get the help the user already asked for.
-            current.question_help = apply_help(analysis.open_questions, current.question_help)
-            current.open_questions = analysis.open_questions
-            current.coverage = validation.coverage
-            current.readiness = validation.readiness
-            current.stage_is_clear_enough = validation.stage_is_clear_enough
-            current.transition_decision_reason = validation.transition_decision_reason
-            current.stale = False
-            current.latest_markdown = self.renderer.render(
-                stage=stage,
-                analysis=analysis,
-                validation=validation,
-            )
-            if stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self.research.render_benchmark_stage(
-                    current,
-                    self.research.list_benchmarks(session_id),
-                    session_language("", state.transcript),
-                )
-            state.stage_states[stage.value] = current
-            state.pending_human_review = (
-                PendingHumanReview(
-                    from_stage=stage,
-                    to_stage=stage.next_stage(),
-                    summary=current.summary,
-                    transition_decision_reason=current.transition_decision_reason,
-                )
-                if self.settings.require_human_validation_for_transitions
-                and current.stage_is_clear_enough
-                and stage.next_stage() is not None
-                else None
-            )
-            versions = [item.version for item in self.documents.list_all(session_id) if item.stage == stage]
-            document = StepDocument(
-                session_id=session_id,
-                stage=stage,
-                version=max(versions, default=0) + 1,
-                markdown=current.latest_markdown,
-                summary=current.summary,
-                facts=current.facts,
-                assumptions=current.assumptions,
-                decisions=current.decisions,
-                uncertainties=current.uncertainties,
-                open_questions=current.open_questions,
-                risks=current.risks,
-            )
-            self.documents.create_version(document)
-            self.open_questions.sync_stage_questions(
-                session_id=session_id,
-                stage=stage,
-                questions=current.open_questions,
-            )
-            self.sessions.save_state(session_id, state)
-            self.db_session.commit()
-            return self.get_session(session_id)
-
     def add_comment(self, session_id: str, comment: CommentInput) -> SessionOverview:
         """Persist section feedback for the next successful turn.
 
@@ -1259,7 +1040,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
         with self.lock_manager.lock(session_id):
             record = self.require_owned(session_id)
             state = self.sessions.to_state(record)
-            self._require_active(state)
+            self.require_active(state)
             state.comments.append(SectionComment(**comment.model_dump()))
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
