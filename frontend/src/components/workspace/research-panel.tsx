@@ -234,7 +234,10 @@ export function ResearchPanel({
                     <span className="font-semibold">{feature.feature}</span>{" "}
                     <Badge variant={RECOMMENDATION_BADGE[feature.recommendation]}>
                       {t.recommendation[feature.recommendation]}
-                    </Badge>
+                    </Badge>{" "}
+                    {latest.selected_ids?.includes(id) ? (
+                      <Badge variant="muted">{t.stored}</Badge>
+                    ) : null}
                     <span className="block text-muted-foreground">
                       {t.seenIn(feature.products.join(", "), feature.justification)}
                     </span>

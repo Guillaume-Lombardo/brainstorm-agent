@@ -202,6 +202,9 @@ it("shows the selection another tab saved and keeps the user's picks to save ove
   expect(await screen.findByText(/1 feature kept/)).toBeVisible();
   expect(first).toBeChecked();
   expect(second).not.toBeChecked();
+  // The feature the other tab kept is marked, next to the picks of this tab.
+  expect(screen.getByText("Offline mode").parentElement).toHaveTextContent("kept");
+  expect(screen.getByText("Share link").parentElement).not.toHaveTextContent("kept");
   const keep = screen.getByRole("button", { name: "Keep selected features" });
   expect(keep).toBeEnabled();
   await userEvent.click(keep);

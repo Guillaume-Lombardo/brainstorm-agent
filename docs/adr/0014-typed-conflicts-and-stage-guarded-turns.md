@@ -32,8 +32,8 @@ the interface. Two tabs on one session then broke in ways the user could not see
   selection equals the stored one, which the server would ignore anyway.
 - A benchmark selection names the selection the tab read (`read_ids`). Under the lock, a different
   stored one means another tab saved meanwhile: the save is refused with `selection_changed`. The
-  tab reads the benchmark again and shows the saved count, keeping the user's picks, so a second
-  save is a deliberate override. The tab tells a save ("Saving…") from a search ("Searching…").
+  tab reads the benchmark again, marks the features the saved selection keeps ("kept") and keeps
+  the user's picks, so a second save is a deliberate override. The tab tells a save ("Saving…") from a search ("Searching…").
 
 ## Alternatives considered
 

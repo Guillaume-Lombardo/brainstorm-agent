@@ -323,6 +323,7 @@ export const fr: Messages = {
     choose: "Fonctionnalités proposées",
     recommendation: { adopt: "à reprendre", adapt: "à adapter", skip: "déconseillé" },
     save: "Retenir la sélection",
+    stored: "retenue",
   },
   delivery: {
     empty: "Les lots apparaissent à la dernière étape.",

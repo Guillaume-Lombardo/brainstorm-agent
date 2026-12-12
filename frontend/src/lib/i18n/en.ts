@@ -241,6 +241,8 @@ export const en = {
     choose: "Proposed features",
     recommendation: { adopt: "adopt", adapt: "adapt", skip: "skip" },
     save: "Keep selected features",
+    /** Marks a feature the stored selection keeps, so picks not saved yet stand out. */
+    stored: "kept",
   },
   delivery: {
     empty: "Slices appear with the last stage.",

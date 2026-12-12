@@ -497,5 +497,5 @@ ADR impact: ADR 0014 updated.
       missing-field note on it go, the stored questions on it are resolved, a fact states the new
       value, and the clarification is recorded under the question as first asked.
 - [x] A benchmark selection sends the selection the tab read (`read_ids`); a different stored one
-      is refused under the lock with 409 `selection_changed`, the tab shows the saved count and
-      keeps the user's picks. The tab says "Saving…" for a save, "Searching…" only for a search.
+      is refused under the lock with 409 `selection_changed`, the tab marks the saved features
+      ("kept") and keeps the user's picks. The tab says "Saving…" for a save, "Searching…" only for a search.
