@@ -850,10 +850,12 @@ restate another stored question, whatever it extracted, nor ask it again under a
 field, its own or the one its help names, and its shown or first wording). It confirms only the fields the clicks answer (the
 confirmation of every proposal is added by its own option). A proposed field the turn changes, as
 an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
-confirmation or a suggested answer chosen for that proposed text (whatever its case or final
-punctuation, even the proposed text itself) settles it. An item of a proposed collection leaves only on a click about that
+confirmation or a suggested answer chosen for that proposed text (even the proposed text itself,
+however the analysis words it) settles it. An item of a proposed collection leaves only on a click about that
 collection, and such a turn never empties a proposal nor fills a field no click answers from
-nothing (the action of a rule question, such as adding MVP items to the capabilities, may). The conflicting statements stay unless a
+nothing (the action of a rule question, such as adding MVP items to the capabilities, and the
+answer to a question on no field, which may be about several, can; confirming every proposal
+cannot). The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the
 explanation, wherever and however it is offered); a conflict question saved by an older version is

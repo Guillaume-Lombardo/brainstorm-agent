@@ -2054,6 +2054,67 @@ def test_a_click_alone_never_fills_a_field_the_user_left_unanswered():
     assert "hypotheses" not in {fact.field for fact in analysis.facts}
 
 
+def test_confirming_every_proposal_fills_no_field_the_user_left_unanswered():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "hypotheses" not in analysis.extracted_fields.model_dump(exclude_none=True)
+
+
+def test_an_answer_to_a_question_on_several_fields_fills_them():
+    pilot = OpenQuestionItem(id="q-x", question="Who runs the pilot, and where is its data hosted?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["EU hosting only"]),
+        ),
+        previous=previous,
+        answers=[_chosen(pilot, "Ops, EU hosting only")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["users_actors"] == ["Ops"]
+    assert fields["constraints"] == ["EU hosting only"]
+
+
+def test_a_suggested_answer_the_model_rewords_still_replaces_the_proposed_text():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="The team loses track of quotes"),
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
 def test_a_comment_and_typed_text_beside_a_click_both_answer():
     who, _, previous = _users_questions()
     analysis = _extract(

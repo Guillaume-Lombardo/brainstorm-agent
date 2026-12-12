@@ -40,6 +40,7 @@ from brainstorm_agent.core.gate_questions import (
     SIMPLER_OPTION,
     confirms_proposals,
     gate_check,
+    gate_id,
     gate_questions,
     gate_rule,
     proposed_fields,
@@ -303,15 +304,14 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
-            # A text a suggested answer clicked for it now holds was replaced by it; "No" replaces
-            # nothing, nor does an answer clicked for another field.
+            # A text field a suggested answer was clicked for was replaced by that choice, however
+            # the model worded it; "No" replaces nothing, nor does an answer for another field.
             texts = {
                 name
                 for item in values.values()
                 if is_suggested(item, current_stage_state.question_help)
                 for name in _clicked_fields([item], current_stage_state)
-                if isinstance(text := getattr(merged.extracted_fields, name, None), str)
-                and statement_key(text) == statement_key(item.option)
+                if isinstance(getattr(merged.extracted_fields, name, None), str)
             }
             _keep_proposed(merged, current_stage_state, replaced=texts)
         return {"analysis": merged.model_dump(mode="json")}
@@ -373,10 +373,18 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
         and not concrete(getattr(analysis.extracted_fields, name, None))
     }
     # Nor fill a field the user never answered: that would invent it. The action of a rule
-    # question, such as adding MVP items to the capabilities, may write beyond its own field.
+    # question, such as adding MVP items to the capabilities, may write beyond its own field, as
+    # may an answer to a question on no field, which can be about several; confirming every
+    # proposal writes nothing.
     names = type(analysis.extracted_fields).model_fields
+    proposal = gate_rule(gate_id("proposal"))
+    unbounded = any(
+        gate_rule(item.question_id) != proposal
+        and (rule_check(item.question_id, item.field) is not None or not _clicked_fields([item], previous))
+        for item in clicked
+    )
     invented = set()
-    if not any(rule_check(item.question_id, item.field) for item in clicked):
+    if not unbounded:
         invented = {
             name
             for name in set(names) - fields
