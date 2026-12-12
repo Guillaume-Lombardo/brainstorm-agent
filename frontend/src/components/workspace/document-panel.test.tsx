@@ -154,7 +154,8 @@ describe("DocumentPanel", () => {
     const onBehind = vi.fn();
     const { rerender } = render(panel(0, onBehind, [], 1));
     await screen.findByText("First take.");
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    // The panel reports it from an effect, which may run just after the text shows.
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
 
     // Another tab wrote v2 and asks for its review; reading it fails.
     rerender(panel(0, onBehind, [], 2));
@@ -358,7 +359,8 @@ describe("DocumentPanel", () => {
     const onBehind = vi.fn();
     const { rerender } = render(panel(0, onBehind));
     await screen.findByText("First take.");
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    // The panel reports it from an effect, which may run just after the text shows.
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
 
     rerender(panel(1, onBehind));
     expect(onBehind).toHaveBeenLastCalledWith(true);
