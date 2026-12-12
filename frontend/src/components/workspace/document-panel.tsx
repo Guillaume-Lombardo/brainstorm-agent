@@ -58,8 +58,8 @@ export function DocumentPanel({
   /** Versions the turns pushed since the last read, of any stage. */
   pushed?: StepDocument[];
   /**
-   * Number of the stage's latest version, as the stored session holds it once no turn runs;
-   * undefined while a turn runs or before the stage has a document.
+   * Number of the stage's latest version, as the stored session holds it once no turn runs:
+   * 0 when the stage has no document yet, undefined while a turn runs.
    */
   stored?: number;
   /** The conversation offers the answer options of this stage's questions. */
@@ -84,6 +84,11 @@ export function DocumentPanel({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
+  /** Versions pushed since the last successful read, kept even once the turns' list is cleared. */
+  const [kept, setKept] = useState<{ read: string | null; versions: StepDocument[] }>({
+    read: null,
+    versions: [],
+  });
 
   useEffect(() => {
     let active = true;
@@ -112,7 +117,23 @@ export function DocumentPanel({
       : null;
   const updating = shown !== null && shown.key !== key;
   const stagePushed = pushed.filter((version) => version.stage === stage);
-  const shownVersions = shown ? withPushed(shown.versions, stagePushed) : [];
+  // Only a successful read confirms the versions pushed before it: until then they stay shown.
+  const read = loaded && !("error" in loaded) ? loaded.key : kept.read;
+  const held = kept.read === read ? kept.versions : [];
+  const fresh = stagePushed.filter(
+    (version) =>
+      !held.some((other) => other.stage === version.stage && other.version === version.version),
+  );
+  if (kept.read !== read || fresh.length > 0) {
+    setKept({ read, versions: [...held, ...fresh] });
+  }
+  const shownVersions = shown
+    ? withPushed(shown.versions, [
+        ...held.filter((version) => version.stage === stage),
+        ...stagePushed,
+      ])
+    : [];
+  const shownLatest = shownVersions.at(-1)?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;
   const unreadable = failed && shownVersions.length === 0;
@@ -122,17 +143,19 @@ export function DocumentPanel({
     selection.version !== shownVersions.at(-1)?.version &&
     shownVersions.some((version) => version.version === selection.version);
   // The stored session names a version not on screen: a read failed or is still to come.
-  const expected = stored !== undefined && shownVersions.at(-1)?.version !== stored;
+  const expected = stored !== undefined && shownLatest !== stored;
   const behind = shown === null || shown.key !== key || unreadable || readingOlder || expected;
   // The panel shows a version the stored session does not know yet: that session is older.
-  const ahead = stored !== undefined && (shownVersions.at(-1)?.version ?? 0) > stored;
-  const aheadOf = useRef<number | null>(null);
+  const ahead = stored !== undefined && shownLatest > stored;
+  // Once for each stage and stored version: the same number on another stage is another state.
+  const aheadOf = useRef<string | null>(null);
   useEffect(() => {
-    if (ahead && aheadOf.current !== stored) {
-      aheadOf.current = stored ?? null;
+    const state = `${stage}:${stored}`;
+    if (ahead && aheadOf.current !== state) {
+      aheadOf.current = state;
       onAhead?.();
     }
-  }, [ahead, stored, onAhead]);
+  }, [ahead, stage, stored, onAhead]);
   const missing =
     shown?.key === key &&
     !(resync?.base === base && resync.stored === stored) &&

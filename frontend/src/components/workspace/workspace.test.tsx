@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,17 +25,24 @@ vi.mock("./research-panel", async () => {
   };
 });
 /** What the document panel reports: the latest version of its stage is not on screen. */
-const documentBehind = vi.hoisted(() => ({ value: false, ahead: false }));
+const documentBehind = vi.hoisted(() => ({
+  value: false,
+  ahead: false,
+  stored: undefined as number | undefined,
+}));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
   return {
     DocumentPanel: ({
       onBehind,
       onAhead,
+      stored,
     }: {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
+      stored?: number;
     }) => {
+      documentBehind.stored = stored;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
       useEffect(() => {
         if (documentBehind.ahead) onAhead?.();
@@ -188,6 +195,7 @@ describe("Workspace layout", () => {
     vi.restoreAllMocks();
     documentBehind.value = false;
     documentBehind.ahead = false;
+    documentBehind.stored = undefined;
   });
 
   it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
@@ -576,6 +584,39 @@ describe("Workspace layout", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
     // The decision is about the review of the version on screen, not the one first read.
     expect(submitReview.mock.calls[0][1].requested_at).toBe("2026-12-11T20:09:00Z");
+  });
+
+  it("tells the document panel a stage without a stored document is at version 0", async () => {
+    stored({ session: { ...pitching, document_versions: {} }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.stored).toBe(0));
+  });
+
+  it("keeps a decision made while an older read of the session was still running", async () => {
+    documentBehind.ahead = true;
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42Z",
+    } as const;
+    const before = { session: { ...pitching, pending_human_review: review }, messages: pitchTurns };
+    let answer: (snapshot: SessionSnapshot) => void = () => {};
+    vi.spyOn(api, "getSession")
+      .mockResolvedValueOnce(before)
+      .mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    vi.spyOn(api, "submitReview").mockResolvedValue({ ...pitching, current_stage: PROBLEM });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument(),
+    );
+
+    // The read started before the decision answers last, with the review still pending.
+    await act(async () => answer(before));
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {

@@ -877,8 +877,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state.pending_human_review = None
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
-            state = self.sessions.to_state(record)
-        return self._overview_with_question_metadata(record, state, self.open_questions.list_open(session_id))
+        return self.get_session(session_id)
 
     def list_human_reviews(self, session_id: str) -> list[HumanReviewRecord]:
         """Return all human review decisions for a session.
@@ -953,8 +952,9 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             state.deleted = delete
             self.sessions.save_state(session_id, state)
             self.db_session.commit()
-            state = self.sessions.to_state(record)
-            return self.sessions.overview(record, state, self.open_questions.list_open(session_id))
+            if delete:
+                return self.sessions.overview(record, self.sessions.to_state(record), [])
+            return self.get_session(session_id)
 
     def reopen_stage(self, session_id: str, stage: Stage) -> SessionOverview:
         """Reopen an earlier visited stage and invalidate all downstream state.

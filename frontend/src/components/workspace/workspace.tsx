@@ -182,15 +182,22 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const tabs = TABS.filter((id) => id !== "benchmark" || researchShown);
   const shownTab = tabs.includes(tab) ? tab : "document";
 
+  /** Counts the session reads and changes: only the latest one may set the session shown. */
+  const sessionReads = useRef(0);
+
   /**
    * Reads the stored session again.
    *
    * @param documentsKnown - A completed turn already pushed its document version.
    */
   async function reload(documentsKnown = false): Promise<SessionSnapshot | null> {
+    const read = ++sessionReads.current;
     try {
       const snapshot = await api.getSession(sessionId);
-      dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
+      // A later read or a change made meanwhile holds a newer session than this one.
+      if (read === sessionReads.current) {
+        dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
+      }
       return snapshot;
     } catch (error) {
       setActionError(error);
@@ -200,9 +207,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** Reads the stored session again when the document panel shows a version it does not know. */
   const reloadSession = useCallback(() => {
+    const read = ++sessionReads.current;
     void api
       .getSession(sessionId)
-      .then((snapshot) => dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true }))
+      .then(
+        (snapshot) =>
+          read === sessionReads.current &&
+          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true }),
+      )
       .catch(setActionError);
   }, [sessionId]);
 
@@ -214,6 +226,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function runTurn(input: TurnInput): Promise<SessionOverview | null> {
     const controller = new AbortController();
     abortRef.current = controller;
+    // A session read still running holds the state from before this turn.
+    sessionReads.current += 1;
     setActionError(null);
     if ("opening" in input) {
       dispatch({ type: "opening.started" });
@@ -345,6 +359,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
+    // A read already running may answer after this change, with a session from before it.
+    sessionReads.current += 1;
     setActing(true);
     try {
       dispatch({ type: "session.updated", session: await run() });
@@ -588,7 +604,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 stage={stage}
                 revision={state.documentFetch}
                 pushed={state.pushedDocuments}
-                stored={running ? undefined : session.document_versions?.[stage]}
+                stored={
+                  running || !session.document_versions
+                    ? undefined
+                    : (session.document_versions[stage] ?? 0)
+                }
                 asked={stage === session.current_stage}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
