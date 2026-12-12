@@ -149,12 +149,14 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
   }
 }
 
-/** The documents changed in a way no turn pushed: panels read them again. */
+/**
+ * The documents changed in a way no turn pushed: panels read them again. The versions pushed
+ * stay: each is stored, and a read that fails must not take them off the screen.
+ */
 function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
   return {
     documentRevision: state.documentRevision + 1,
     documentFetch: state.documentFetch + 1,
-    pushedDocuments: [],
   };
 }
 

@@ -236,6 +236,7 @@ describe("workspaceReducer", () => {
     expect(known.pushedDocuments).toHaveLength(1);
     const unknown = workspaceReducer(pushed, { type: "snapshot.loaded", snapshot });
     expect([unknown.documentRevision, unknown.documentFetch]).toEqual([2, 1]);
-    expect(unknown.pushedDocuments).toEqual([]);
+    // Pushed versions are stored ones: they stay on screen even if the next read fails.
+    expect(unknown.pushedDocuments).toHaveLength(1);
   });
 });

@@ -363,7 +363,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     sessionReads.current += 1;
     setActing(true);
     try {
-      dispatch({ type: "session.updated", session: await run() });
+      const changed = await run();
+      // A read started while the change ran may have read the session from before it.
+      sessionReads.current += 1;
+      dispatch({ type: "session.updated", session: changed });
       setActionError(null);
       if (resetSelection) {
         setSelectedStage(null);

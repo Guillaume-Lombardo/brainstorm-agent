@@ -55,7 +55,7 @@ export function DocumentPanel({
   stage: Stage;
   /** Changes when the documents must be read again from the backend. */
   revision: number;
-  /** Versions the turns pushed since the last read, of any stage. */
+  /** Versions the turns pushed while the workspace is open, of any stage. */
   pushed?: StepDocument[];
   /**
    * Number of the stage's latest version, as the stored session holds it once no turn runs:
@@ -84,11 +84,6 @@ export function DocumentPanel({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
-  /** Versions pushed since the last successful read, kept even once the turns' list is cleared. */
-  const [kept, setKept] = useState<{ read: string | null; versions: StepDocument[] }>({
-    read: null,
-    versions: [],
-  });
 
   useEffect(() => {
     let active = true;
@@ -116,23 +111,11 @@ export function DocumentPanel({
       ? loaded
       : null;
   const updating = shown !== null && shown.key !== key;
-  const stagePushed = pushed.filter((version) => version.stage === stage);
-  // Only a successful read confirms the versions pushed before it: until then they stay shown.
-  const read = loaded && !("error" in loaded) ? loaded.key : kept.read;
-  const held = kept.read === read ? kept.versions : [];
-  const fresh = stagePushed.filter(
-    (version) =>
-      !held.some((other) => other.stage === version.stage && other.version === version.version),
+  // The workspace keeps every version pushed while it is open, maybe for another session.
+  const stagePushed = pushed.filter(
+    (version) => version.session_id === sessionId && version.stage === stage,
   );
-  if (kept.read !== read || fresh.length > 0) {
-    setKept({ read, versions: [...held, ...fresh] });
-  }
-  const shownVersions = shown
-    ? withPushed(shown.versions, [
-        ...held.filter((version) => version.stage === stage),
-        ...stagePushed,
-      ])
-    : [];
+  const shownVersions = shown ? withPushed(shown.versions, stagePushed) : [];
   const shownLatest = shownVersions.at(-1)?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;

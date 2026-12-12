@@ -596,7 +596,8 @@ the facade; fake mode reports zero. No word-count estimates are used.
 tokens). `LLM_CONTEXT_TURNS=4` bounds the messages sent to the provider (the last two exchanges).
 Only the messages of the stage being worked on and of the earlier stages that still hold are sent:
 those of a stale or a later stage are left out, like their state, and so are those saved before
-exchanges carried their stage. Older messages are replaced by
+exchanges carried their stage. Reopening a stage forgets the exchanges of the later stages, so
+they do not come back once those stages hold again. Older messages are replaced by
 the structured state the stage document is rendered from: fields,
 facts, assumptions, decisions, risks, uncertainties and questions. Raw past answers
 (clarifications) stay in the document and are not sent. The chat keeps the full history.

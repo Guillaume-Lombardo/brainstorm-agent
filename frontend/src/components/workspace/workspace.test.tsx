@@ -29,6 +29,10 @@ const documentBehind = vi.hoisted(() => ({
   value: false,
   ahead: false,
   stored: undefined as number | undefined,
+  /** Reports, as the panel would, a version on screen newer than the session knows. */
+  aheadNow: undefined as (() => void) | undefined,
+  comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
+  comments: [] as unknown[],
 }));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
@@ -37,12 +41,19 @@ vi.mock("./document-panel", async () => {
       onBehind,
       onAhead,
       stored,
+      onComment,
+      comments,
     }: {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
       stored?: number;
+      onComment?: (section: string, body: string) => Promise<boolean>;
+      comments?: unknown[];
     }) => {
+      documentBehind.comment = onComment;
+      documentBehind.comments = comments ?? [];
       documentBehind.stored = stored;
+      documentBehind.aheadNow = onAhead;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
       useEffect(() => {
         if (documentBehind.ahead) onAhead?.();
@@ -617,6 +628,35 @@ describe("Workspace layout", () => {
     // The read started before the decision answers last, with the review still pending.
     await act(async () => answer(before));
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a comment when a read started while saving it answers after it", async () => {
+    const before = { session: pitching, messages: pitchTurns };
+    let answer: (snapshot: SessionSnapshot) => void = () => {};
+    vi.spyOn(api, "getSession")
+      .mockResolvedValueOnce(before)
+      .mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    let save: (session: SessionOverview) => void = () => {};
+    vi.spyOn(api, "addComment").mockImplementation(() => new Promise((done) => (save = done)));
+    render(<Workspace sessionId={pitching.session_id} />);
+    await waitFor(() => expect(documentBehind.comment).toBeDefined());
+    let saved: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      saved = documentBehind.comment!("Facts", "Name the teams.");
+    });
+    // While the comment is saved, the panel asks for the session again: that read sees it before.
+    act(() => documentBehind.aheadNow?.());
+    await waitFor(() => expect(api.getSession).toHaveBeenCalledTimes(2));
+    const comment = {
+      stage: PITCH,
+      section: "Facts",
+      body: "Name the teams.",
+      consumed: false,
+    } as const;
+    await act(async () => save({ ...pitching, comments: [comment] }));
+    expect(await saved).toBe(true);
+    await act(async () => answer(before));
+    expect(documentBehind.comments).toEqual([comment]);
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {

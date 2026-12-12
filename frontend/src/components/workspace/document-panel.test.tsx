@@ -237,22 +237,14 @@ describe("DocumentPanel", () => {
     await waitFor(() => expect(onAhead).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the pushed versions when the read after a change fails", async () => {
-    vi.spyOn(api, "listDocuments")
-      .mockResolvedValueOnce([version(1, "First take.")])
-      .mockRejectedValue(new Error("offline"));
+  it("shows only the pushed versions of its own session", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([version(1, "First take.")]);
     const { rerender } = render(panel(0));
     await screen.findByText("First take.");
-    rerender(panel(0, undefined, [version(2, "Second take.")]));
-    expect(screen.getByText("Second take.")).toBeVisible();
-
-    // A comment clears the versions the turns pushed and reads the documents again.
-    rerender(panel(1, undefined, []));
-    expect(screen.getByText("Second take.")).toBeVisible();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The version history could not be read",
-    );
-    expect(screen.getByText("Second take.")).toBeVisible();
+    const elsewhere = { ...version(2, "Another session."), session_id: "another-session" };
+    rerender(panel(0, undefined, [elsewhere]));
+    expect(screen.getByText("First take.")).toBeVisible();
+    expect(screen.queryByText("Another session.")).not.toBeInTheDocument();
   });
 
   it("follows the latest version once the user chose it again", async () => {

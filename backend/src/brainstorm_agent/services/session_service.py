@@ -157,6 +157,10 @@ class TurnText:
         return asks_only_help(self.typed, self.answers)
 
 
+SNAPSHOT_READS = 3
+"""Attempts to read a session state and its document versions with no write in between."""
+
+
 def _held_comments(state: BrainstormSessionState) -> list[SectionComment]:
     """Give the section comments an analysed turn reads, and so consumes.
 
@@ -732,13 +736,24 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
 
         """
         record = self.require_owned(session_id)
-        state = self.sessions.to_state(record)
-        overview = self._overview_with_question_metadata(
-            record,
-            state,
-            self.open_questions.list_open(session_id),
-        )
-        overview.document_versions = self.documents.latest_versions(session_id)
+        for _ in range(SNAPSHOT_READS):
+            read_at = record.updated_at
+            state = self.sessions.to_state(record)
+            questions = self.open_questions.list_open(session_id)
+            versions = self.documents.latest_versions(session_id)
+            # Every write of a document saves the session row in the same commit: an unchanged
+            # row means the versions read belong to the state read, not to a later one.
+            self.db_session.refresh(record)
+            if record.updated_at == read_at:
+                break
+        else:
+            # Still written to: versions read after the state can only be newer, which a review
+            # decision then refuses instead of approving a version nobody read.
+            state = self.sessions.to_state(record)
+            questions = self.open_questions.list_open(session_id)
+            versions = self.documents.latest_versions(session_id)
+        overview = self._overview_with_question_metadata(record, state, questions)
+        overview.document_versions = versions
         return overview
 
     def _overview_with_question_metadata(
@@ -979,9 +994,13 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             ):
                 message = "Only an earlier visited stage can be reopened."
                 raise ConflictError(message)
+            later = {item.value for item in ordered[ordered.index(stage) + 1 :]}
             for key, value in state.stage_states.items():
-                if ordered.index(Stage(key)) > ordered.index(stage):
+                if key in later:
                     value.stale = True
+            # Those exchanges answered the stage as it was: once it holds again, they would come
+            # back into the model's context with answers the session no longer holds.
+            state.transcript = [item for item in state.transcript if item.get("stage") not in later]
             state.current_stage = stage
             state.pending_human_review = None
             state.stage_states[stage.value].stage_is_clear_enough = False

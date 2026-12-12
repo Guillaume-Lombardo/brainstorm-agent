@@ -71,10 +71,11 @@ fails), the review decision waits. A version newer than the stored session knows
 meanwhile) has the session read again, so the review decided is the one of the version on
 screen. A stage missing from `document_versions` counts as version 0, and the session is read
 again once for each stage and stored version. Every response that returns the whole session
-(reads, comments, edits, reviews, renames) carries `document_versions`, and a change or a turn
-started meanwhile discards a session read still running, so an older read never replaces it.
-Versions pushed since the last successful read stay on screen until a read confirms them: a
-failed read keeps them with a notice, even after a comment cleared the turns' list. Choosing the latest version in the version list follows the
+(reads, comments, edits, reviews, renames) carries `document_versions`, read with the state it
+goes with (the read is retried when a write lands between the two). A change or a turn that
+starts, or a change saved, discards a session read still running, so an older read never
+replaces it. The versions pushed stay known while the workspace is open (each one is stored), so
+a failed read keeps them on screen with a notice. Choosing the latest version in the version list follows the
 latest one: a version pushed next replaces it. A request refused before it starts (the clicked questions closed in another tab, for instance)
 reloads the stored session and gives back only the clicks whose question is still open. A terminal `error`, or a refused request, restores the message in
 the composer, before any text typed meanwhile.

@@ -17,6 +17,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     QuestionPriority,
     SectionComment,
+    StageState,
 )
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError
 from brainstorm_agent.persistence.models import TransitionDecisionRecord
@@ -575,3 +576,70 @@ def test_a_comment_on_a_stage_no_longer_held_waits_for_that_stage(
         assert record is not None
         consumed = {item.body: item.consumed for item in service.sessions.to_state(record).comments}
         assert consumed == {"Later stage note": False, "Pitch note": True}
+
+
+def test_a_reopening_forgets_the_exchanges_of_the_stages_it_invalidates(tmp_path: Path) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        record = service.sessions.get(session_id)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        state.stage_states = {
+            Stage.STAGE_0_PITCH.value: StageState(stage=Stage.STAGE_0_PITCH, stage_is_clear_enough=True),
+            Stage.STAGE_1_PROBLEM_FRAMING.value: StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING),
+        }
+        state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
+        state.transcript += [
+            {"role": "user", "content": "SaaS B2B", "stage": Stage.STAGE_0_PITCH.value},
+            {"role": "user", "content": "Teams lose a day", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
+            {"role": "assistant", "content": "Who loses it?", "stage": Stage.STAGE_1_PROBLEM_FRAMING.value},
+        ]
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+
+        service.reopen_stage(session_id, Stage.STAGE_0_PITCH)
+
+        record = service.sessions.get(session_id)
+        assert record is not None
+        kept = service.sessions.to_state(record).transcript
+        # The framing answers were about the pitch as it was: they must not come back once it holds.
+        assert [item["content"] for item in kept[1:]] == ["SaaS B2B"]
+
+
+def test_a_session_read_gives_the_versions_of_the_state_it_returns(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    factory = create_session_factory(engine)
+
+    with factory() as db_session, factory() as other_db:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        other = SessionService(db_session=other_db, settings=settings)
+        other.get_session(session_id)
+        other_db.commit()
+        original = service.documents.latest_versions
+        written: list[bool] = []
+
+        def other_turn_first(read_id: str) -> dict[str, int]:
+            # Another tab's turn commits a version and its state between the two reads.
+            if not written:
+                written.append(True)
+                other.process_user_message(session_id=session_id, content="target: product teams")
+            return original(read_id)
+
+        mocker.patch.object(service.documents, "latest_versions", side_effect=other_turn_first)
+        overview = service.get_session(session_id)
+
+        assert written
+        assert overview.document_versions == {Stage.STAGE_0_PITCH.value: 2}
+        assert overview == other.get_session(session_id)
