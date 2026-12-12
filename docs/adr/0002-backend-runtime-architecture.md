@@ -21,9 +21,12 @@ The implementation must avoid mixing transport, orchestration, domain rules, and
 Adopt a layered runtime architecture with these boundaries:
 
 - `api/`: FastAPI routes, dependency wiring, HTTP schemas
-- `core/`: enums, domain schemas, stage contracts, deterministic validators
+- `core/`: enums, domain schemas, stage contracts, deterministic validators, and the
+  reconciliation of facts with the fields they state (`facts.py`), which the graph nodes call
 - `graph/`: LangGraph orchestration for one conversation turn
-- `services/`: prompt loading, LLM adapters, Markdown rendering, session application service
+- `services/`: prompt loading, LLM adapters, Markdown rendering, session application service;
+  the session service delegates research (`research_service.py`) and direct stage edits and
+  reopenings (`stage_edits.py`) to services it owns
 - `persistence/`: SQLAlchemy models, session factory, repositories
 - `settings/`: environment-backed application settings
 

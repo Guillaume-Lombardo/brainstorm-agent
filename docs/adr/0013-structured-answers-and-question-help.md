@@ -102,6 +102,17 @@ satisfies a gate (D5), so choosing it closed nothing and misled the user.
   with an `error` of code `conflict`, which asks the user to read the questions, not to retry.
 - Server texts a session shows (the human-validation notice, the benchmark rationale) follow the
   session language, which is read from what the user typed, never from the options chosen.
+- The candidates of a "Suggest a few answers" help are kept apart from its other options
+  (`QuestionHelp.suggested`; a simpler wording keeps them). A click on one is a value of the
+  question's field: when the turn leaves that field empty, the extract node puts it in a text field
+  or adds it to a list of texts. The other options of a question are not values (a gate question
+  may offer actions such as "Add them to the capabilities") and fill nothing; nested collections
+  are never filled this way.
+- A typed message that resolves several questions records, for each, what the turn set in the
+  question's field (the items it added to a list, the new text of a text field), and the whole
+  message only for a question without a field or whose field the turn left as it was. The document
+  lists each distinct answer once, after the questions it answered, which also merges the copies
+  older versions stored.
 
 ## Alternatives considered
 

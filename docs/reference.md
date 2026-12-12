@@ -795,16 +795,27 @@ before changing it") until a PATCH sets `archived` back to false (a PATCH may re
 unarchiving it). A PATCH that changes nothing, such as archiving it again, keeps its date. It can
 still be deleted.
 
+Every 409 that a change of the stored session causes has the body
+`{"detail": "...", "reason": "..."}`. `reason` tells clients what to read again without comparing
+messages: `session_archived` (archived, maybe from another tab), `review_pending` (a review waits
+for the owner), `stage_changed` (the session is no longer on the stage the request was made for,
+or the review shown was replaced), `questions_closed` (the questions answered are no longer open),
+or `conflict` for anything else. Stream `error` events of code `conflict` carry the same `reason`
+(`null` for any other code), and so does a research `error` (`null` when the provider failed).
+
 `POST /sessions/{id}/turns` (under `/api/v1`) accepts
-`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}]}`
+`{"content":"...","answers":[{"question_id":"...","question":"...","option":"...","stage":"...","field":"..."}],"stage":"..."}`
 (either may be empty, not both; at most 20 answers; `stage` and `field` optional; the legacy message endpoints
-accept the same body) and returns
+accept the same body). The top-level `stage` is the stage shown when the message was written: once
+the session is on another stage, the turn is refused with a 409 of reason `stage_changed`, before
+the stream starts or, when another request moved the session meanwhile, as the stream's `error`;
+nothing is stored. Without it, the turn goes to the current stage. The endpoint returns
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated` (with the new version;
 absent on a turn that only asks for help, which writes none), `coverage.updated`,
 optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
-that are no longer open). `coverage.updated` and `stage.changed` name the stage the turn processed,
+that are no longer open, with its `reason`). `coverage.updated` and `stage.changed` name the stage the turn processed,
 even if another request moved the session between `turn.started` and the turn taking the lock. The user message is stored under the `turn_id` of `turn.started`, so a
 client whose stream broke can tell from the session whether its turn was kept.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
@@ -822,6 +833,12 @@ in the order it was asked. Shown questions and options are cut to 2,000 characte
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
+A suggested answer the user picks (one of the candidates "Suggest a few answers" gave the question)
+is a value of the question's field: when the turn leaves that field empty, a text field takes it
+and a list of texts gets it added. The other options of a question, such as actions, fill nothing.
+Each question a turn resolves gets a clarification: the option chosen, or, for typed text, what the
+turn set in the question's field (the whole message when the question has no field or the turn
+left it as it was). The document lists each distinct answer once, after the questions it answered.
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
 and one line per help request naming its question: `<help option>: <field>`, or the question's
 wording on one line when it has no field, another help request of the turn shares that field, or

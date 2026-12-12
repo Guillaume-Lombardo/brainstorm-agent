@@ -472,16 +472,16 @@ counts for its field and is recorded once, and the fact and edit logic leave the
 the session service.
 ADR impact: ADR 0014 added; ADR 0002 and ADR 0013 updated.
 
-- [ ] Every 409 carries a typed `code` (`session_archived`, `review_pending`, `stage_changed`,
+- [x] Every 409 carries a typed `reason` (`session_archived`, `review_pending`, `stage_changed`,
       `questions_closed`, `conflict`); the proxy and the interface switch on it, never on the
-      message text, and show a translated title and hint for each.
-- [ ] A typed turn names the stage it was written for; the server refuses it under the lock when
+      message text, and show a translated title for each.
+- [x] A typed turn names the stage it was written for; the server refuses it under the lock when
       that stage is no longer current (`stage_changed`), the interface reloads the session and
       keeps the draft. The benchmark tab shows the refusal it gets (HTTP or stream) and reloads
       the session on a conflict; "Keep selected features" stays disabled until the selection
       changes.
-- [ ] A candidate answer the user picks fills the field of its question when the turn left that
+- [x] A candidate answer the user picks fills the field of its question when the turn left that
       field empty; a typed message that answers several questions records, for each, the value
       of its field, and the document lists one clarification per distinct answer.
-- [ ] Fact reconciliation moves from `graph/nodes.py` to `core/facts.py`; direct stage edits move
+- [x] Fact reconciliation moves from `graph/nodes.py` to `core/facts.py`; direct stage edits move
       from `SessionService` to their own service.
