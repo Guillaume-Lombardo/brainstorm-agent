@@ -598,7 +598,11 @@ test("questions are answered while a turn runs and leave together in the next on
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const sent: { message: string; answers: { question: string; option: string }[] }[] = [];
+  const sent: {
+    message: string;
+    answers: { question: string; option: string }[];
+    stage?: string;
+  }[] = [];
   await page.route(`**/api/backend/sessions/${sessionId}/turns`, async (route) => {
     sent.push(route.request().postDataJSON() as (typeof sent)[number]);
     if (sent.length === 1) {
@@ -623,9 +627,15 @@ test("questions are answered while a turn runs and leave together in the next on
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   expect(sent).toHaveLength(2);
-  expect(sent[0]).toEqual({ message: "Une précision de plus", answers: [] });
+  // Each turn names the stage it was written for: the server refuses it once the session moved.
+  expect(sent[0]).toEqual({
+    message: "Une précision de plus",
+    answers: [],
+    stage: "stage_0_pitch",
+  });
   // The queued clicks leave as answers, one per question, with no text to parse.
   expect(sent[1].message).toBe("");
+  expect(sent[1].stage).toBe("stage_0_pitch");
   expect(sent[1].answers).toHaveLength(3);
   expect(new Set(sent[1].answers.map((answer) => answer.option)).size).toBe(1);
 });
