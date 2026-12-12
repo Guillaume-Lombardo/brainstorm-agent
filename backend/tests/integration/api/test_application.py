@@ -844,15 +844,28 @@ def test_an_edit_drops_the_old_fact_sent_back_without_its_full_stop(
     assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["sales"]
 
 
-def test_an_edit_that_corrects_a_value_only_in_case_keeps_the_corrected_fact(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("old", "new"), [("Ops", "OPS"), ("Équipe Ops", "équipe Ops")])
+def test_an_edit_that_corrects_a_value_only_in_case_keeps_the_corrected_fact(
+    tmp_path: Path,
+    old: str,
+    new: str,
+) -> None:
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value
-    base = _at_framing(client, [{"id": "ops", "statement": "users_actors: Ops", "field": "users_actors"}])
-    sent = [{"id": "ops2", "statement": "users_actors: OPS", "field": "users_actors"}]
+    base = _at_framing(client, [{"id": "ops", "statement": f"users_actors: {old}", "field": "users_actors"}])
+    sent = [{"id": "ops2", "statement": f"users_actors: {new}", "field": "users_actors"}]
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        repository = SessionRepository(db)
+        record = repository.require(base.rsplit("/", 1)[-1])
+        payload = repository.to_state(record).model_dump(mode="json")
+        payload["stage_states"][framing]["extracted_fields"]["users_actors"] = [old]
+        record.state_payload = payload
+        db.commit()
 
     edited = client.patch(
         base + f"/stages/{framing}",
-        json={"fields": {"users_actors": ["OPS"]}, "items": {"facts": sent}},
+        json={"fields": {"users_actors": [new]}, "items": {"facts": sent}},
     )
 
     assert [item["id"] for item in edited.json()["stage_states"][framing]["facts"]] == ["ops2"]

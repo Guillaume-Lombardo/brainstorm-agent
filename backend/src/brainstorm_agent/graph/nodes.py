@@ -866,8 +866,8 @@ def recased_fields(previous: StageFields, merged: StageFields) -> set[str]:
         name
         for name in before.keys() & after.keys()
         if before[name] != after[name]
-        and json.dumps(before[name], sort_keys=True).casefold()
-        == json.dumps(after[name], sort_keys=True).casefold()
+        and json.dumps(before[name], sort_keys=True, ensure_ascii=False).casefold()
+        == json.dumps(after[name], sort_keys=True, ensure_ascii=False).casefold()
     }
 
 
