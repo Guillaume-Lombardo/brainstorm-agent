@@ -765,11 +765,14 @@ def without_outdated(
 
 
 def _keep_stored_fields(
-    facts: list[FactItem], previous: list[FactItem], fields: Iterable[str],
+    facts: list[FactItem],
+    previous: list[FactItem],
+    fields: Iterable[str],
 ) -> list[FactItem]:
     """Give a stored fact repeated by id and text, its field left out, the field it was stored with.
 
-    An explicit null or another field stays as given, and so does a field its text names.
+    The stored field, null included, wins over what the text would name. A field given, null
+    included, stays as given.
 
     Args:
         facts (list[FactItem]): Facts a turn gives.
@@ -784,12 +787,7 @@ def _keep_stored_fields(
     kept = []
     for item in facts:
         known = stored.get(item.id)
-        if (
-            known is not None
-            and known.statement == item.statement
-            and "field" not in item.model_fields_set
-            and item.bound_to(names).field is None
-        ):
+        if known is not None and known.statement == item.statement and "field" not in item.model_fields_set:
             item = item.model_copy(update={"field": known.field})  # noqa: PLW2901 - Repeat bound as stored
         kept.append(item)
     return kept
@@ -889,10 +887,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)
-    # The old fact of a changed field is no longer current, even when the turn lists it again.
-    patch.facts = without_outdated(
-        _keep_stored_fields(patch.facts, previous.facts, names), previous.facts, names, changed,
-    )
+    patch.facts = current_facts(_keep_stored_fields(patch.facts, previous.facts, names), names, set())
     # A new fact on a field replaces the stored one; on a collection merged by id it states an item.
     # A stored fact repeated as it was states nothing new.
     stored = {(item.field, item.statement) for item in current_facts(previous.facts, names, set())}
@@ -901,6 +896,9 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         for item in patch.facts
         if item.field and item.field not in MERGED_COLLECTIONS and (item.field, item.statement) not in stored
     }
+    # The old fact of a changed or restated field is no longer current, even when the turn lists it
+    # again.
+    patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated)
     previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
         items = {item.id: item for item in getattr(previous, collection)}

@@ -258,7 +258,9 @@ def test_a_stored_fact_repeated_without_its_field_keeps_it():
     repeated = FactItem.model_validate({"id": "fact-problem_statement", "statement": "Discovery is slow"})
     previous.facts[-1] = previous.facts[-1].model_copy(update={"statement": "Discovery is slow"})
     patch = _turn(
-        previous, ProblemFields(problem_statement="Slow discovery", constraints=["Budget"]), repeated,
+        previous,
+        ProblemFields(problem_statement="Slow discovery", constraints=["Budget"]),
+        repeated,
     )
     merged = merge_analysis(previous=previous, patch=patch)
     assert [(item.id, item.field) for item in merged.facts] == [
@@ -267,9 +269,43 @@ def test_a_stored_fact_repeated_without_its_field_keeps_it():
     ]
     stored = previous.model_copy(update={"facts": merged.facts})
     changed = merge_analysis(
-        previous=stored, patch=_turn(stored, ProblemFields(problem_statement="Lost leads")),
+        previous=stored,
+        patch=_turn(stored, ProblemFields(problem_statement="Lost leads")),
     )
     assert [item.id for item in changed.facts] == ["said"]
+
+
+def test_a_stored_fact_without_field_repeated_keeps_no_field_whatever_its_text():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(constraints=["Budget"]),
+        facts=[FactItem(id="pilot", statement="constraints: no export during the pilot", field=None)],
+    )
+    repeated = FactItem.model_validate({
+        "id": "pilot",
+        "statement": "constraints: no export during the pilot",
+    })
+    merged = merge_analysis(
+        previous=previous,
+        patch=_turn(previous, ProblemFields(constraints=["Budget"]), repeated),
+    )
+    assert [(item.id, item.field) for item in merged.facts] == [("pilot", None)]
+
+
+def test_a_turn_that_corrects_a_fact_does_not_keep_the_old_one_it_lists_again():
+    """A new fact on an unchanged field replaces the stored one, even when the turn lists both."""
+    previous = _framing(problem_statement="Discovery takes two days")
+    patch = _turn(
+        previous,
+        ProblemFields(problem_statement="Slow discovery", five_w_one_h="Who and why"),
+        FactItem(
+            id="fact-problem_statement",
+            statement="problem_statement: Discovery takes two days",
+            field="problem_statement",
+        ),
+        FactItem(id="three", statement="Discovery takes three days", field="problem_statement"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["said", "three"]
 
 
 def test_a_turn_that_states_an_unchanged_field_again_keeps_its_fact():

@@ -1072,19 +1072,30 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             return self.get_session(session_id)
 
     @staticmethod
-    def _require_known_fact_fields(stage: Stage, patch: StagePatch) -> None:
-        """Refuse facts that name a field the stage does not have, before the state drops it.
+    def _check_sent_facts(current: StageState, patch: StagePatch) -> None:
+        """Check the facts an edit sends, before the state reads them.
+
+        A fact naming a field the stage does not have is refused. A fact sent back by id and text,
+        its field left out, gets the field it was stored with.
 
         Args:
-            stage (Stage): Edited stage.
-            patch (StagePatch): The edit.
+            current (StageState): Stage before the edit.
+            patch (StagePatch): The edit, its facts updated in place.
 
         Raises:
             ConflictError: A fact sent names a field the stage does not have.
         """
-        names = STAGE_MODELS[stage].model_fields
+        names = STAGE_MODELS[current.stage].model_fields
+        stored = {(item.id, item.statement): item.field for item in current.facts}
         for item in patch.items.get("facts", []):
-            field = item.get("field") if isinstance(item, dict) else None
+            if not isinstance(item, dict):
+                continue
+            if "field" not in item:
+                fact_id, statement = item.get("id"), item.get("statement")
+                if isinstance(fact_id, str) and isinstance(statement, str) and (fact_id, statement) in stored:
+                    item["field"] = stored[fact_id, statement]
+                continue
+            field = item["field"]
             if field is not None and (not isinstance(field, str) or field not in names):
                 message = "A fact names a field the stage does not have."
                 raise ConflictError(message)
@@ -1142,7 +1153,7 @@ class SessionService:  # noqa: PLR0904 - Shared owner authorization boundary
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
                 raise ConflictError(message)
-            self._require_known_fact_fields(stage, patch)
+            self._check_sent_facts(current, patch)
             data.update(patch.items)
             before = current
             try:

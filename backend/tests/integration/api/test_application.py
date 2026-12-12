@@ -754,6 +754,24 @@ def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(t
     assert changed.json()["stage_states"][framing]["facts"] == []
 
 
+def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(tmp_path: Path) -> None:
+    """A fact sent back by id and text, field left out, keeps its field: a later change drops it."""
+    client = client_for(tmp_path)
+    framing = Stage.STAGE_1_PROBLEM_FRAMING.value
+    base = _at_framing(
+        client,
+        [{"id": "ops", "statement": "Operations use the tool", "field": "users_actors"}],
+    )
+    url = base + f"/stages/{framing}"
+    sent = [{"id": "ops", "statement": "Operations use the tool"}]
+
+    edited = client.patch(url, json={"fields": {"constraints": ["Time"]}, "items": {"facts": sent}})
+
+    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == ["users_actors"]
+    changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
+    assert changed.json()["stage_states"][framing]["facts"] == []
+
+
 def test_an_edit_refuses_a_fact_on_an_unknown_field(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     framing = Stage.STAGE_1_PROBLEM_FRAMING.value
