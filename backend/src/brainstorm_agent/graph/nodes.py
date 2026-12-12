@@ -748,9 +748,9 @@ def without_outdated(
     """Leave out the facts that state again the old value of a changed field.
 
     An old fact is told by its field and its words; a fact without field by its words. Case,
-    spacing and final punctuation do not tell them apart. A fact that carries what the change only
-    retouched (`retouched_fields`: a recased word as written, or a text retouched only in spacing or
-    punctuation) states the new value and stays; an old fact sent back as it was stays old. The same words on another field still state the new value.
+    spacing and final punctuation do not tell them apart. On a field the change only retouched
+    (`retouched_fields`), a fact other than the old one sent back as it was states the new value
+    when it carries a recased word as written, or when the field changed only spacing or marks. The same words on another field still state the new value.
 
     Args:
         facts (list[FactItem]): Facts a turn or an edit gives.
@@ -773,9 +773,7 @@ def without_outdated(
         retouch = spelled.get(field or "")
         if retouch is None or (field, statement) in verbatim:
             return False
-        return bool(retouch.words & set(_words(statement))) or any(
-            text in statement for text in retouch.texts
-        )
+        return retouch.marks or bool(retouch.words & set(_words(statement)))
 
     def states_old_value(item: FactItem) -> bool:
         candidates = old_fields if item.field is None else {item.field}
@@ -867,11 +865,11 @@ class Retouch(NamedTuple):
 
     Attributes:
         words (set[str]): New words whose case changed, as written.
-        texts (list[str]): New texts retouched only in spacing or punctuation.
+        marks (bool): Whether a text kept its words and changed only its spacing or punctuation.
     """
 
     words: set[str]
-    texts: list[str]
+    marks: bool
 
 
 def _words(text: str) -> list[str]:
@@ -919,15 +917,15 @@ def retouched_fields(previous: StageFields, merged: StageFields) -> dict[str, Re
         spellings: dict[tuple[str, ...], set[str]] = {}
         for text in _texts(before[name]):
             spellings.setdefault(_word_key(text), set()).add(text)
-        retouch = Retouch(words=set(), texts=[])
+        words: set[str] = set()
+        marks = False
         for text in _texts(after[name]):
             for old in spellings.get(_word_key(text), set()) - {text}:
                 recased = {new for was, new in zip(_words(old), _words(text), strict=False) if was != new}
-                retouch.words.update(recased)
-                if not recased:
-                    retouch.texts.append(text)
-        if retouch.words or retouch.texts:
-            retouched[name] = retouch
+                words.update(recased)
+                marks = marks or not recased
+        if words or marks:
+            retouched[name] = Retouch(words=words, marks=marks)
     return retouched
 
 

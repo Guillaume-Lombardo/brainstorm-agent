@@ -310,6 +310,22 @@ def test_a_case_correction_that_also_changes_the_apostrophe_keeps_its_new_fact()
     assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops2"]
 
 
+def test_a_spacing_correction_keeps_the_fact_that_carries_it():
+    old, new = "Réseau   OPS assure l\u2019astreinte.", "Réseau OPS assure l\u2019astreinte."
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(users_actors=["Réseau   OPS (astreinte de nuit)"]),
+        facts=[FactItem(id="ops", statement=old, field="users_actors")],
+    )
+    patch = _turn(
+        previous,
+        ProblemFields(users_actors=["Réseau OPS (astreinte de nuit)"]),
+        FactItem(id="ops", statement=old, field="users_actors"),
+        FactItem(id="ops2", statement=new, field="users_actors"),
+    )
+    assert [item.id for item in merge_analysis(previous=previous, patch=patch).facts] == ["ops2"]
+
+
 def test_a_fact_stated_again_with_its_field_is_bound_to_it():
     """An unbound fact given again with its field takes it, so a later change of the field drops it."""
     previous = StageState(
