@@ -106,12 +106,16 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
         for item in value
         if isinstance(item, str)
     }
-    # The `<field>: <item>` form repeats it too.
+    # The `<field>: <item>` form repeats it too, as does the field value with or without its
+    # prefix, whatever its case or spacing.
+    texts = {name: statement_key(format_field_value(value)) for name, value in values.items()}
     return [
         f"- {item.statement}"
         for item in analysis.facts
         if statement_key(item.statement) not in fields
-        and (item.field, statement_key(_without_field(item.statement, item.field))) not in items
+        and (stated := statement_key(_without_field(item.statement, item.field)))
+        != texts.get(item.field or "")
+        and (item.field, stated) not in items
     ]
 
 
@@ -152,8 +156,7 @@ def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) ->
         return False
     key = statement_key(_one_line(answer))
     return any(
-        fact.field == field and statement_key(fact.statement.removeprefix(f"{field}: ")) == key
-        for fact in facts
+        fact.field == field and statement_key(_without_field(fact.statement, field)) == key for fact in facts
     )
 
 

@@ -4614,3 +4614,128 @@ def test_stage_rules_read_only_earlier_stages_that_still_hold(stage_states: dict
     })
     reasons = StageValidationResult.model_validate(result["validation"]).blocking_reasons
     assert ("Impact actors must exist in stage 1 users/actors." not in reasons) is consistent
+
+
+def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_typed_confirmation_with_no_proposal_open_settles_no_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost.", users_actors=["Sales"]),
+            resolved_question_ids=["q-1"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert "q-1" in [q.id for q in analysis.open_questions]
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("users_actors") is None
+
+
+def _copied_question_state(previous: StageState) -> TurnGraphState:
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    previous.stage_is_clear_enough = False
+    previous.transition_decision_reason = "Reopened."
+    return {
+        "session_id": "s",
+        "current_stage": previous.stage.value,
+        "user_message": wording,
+        "typed_text": wording,
+        "answers": [],
+        "session_state": BrainstormSessionState(
+            session_id="s",
+            current_stage=previous.stage,
+            stage_states={previous.stage.value: previous},
+        ).model_dump(mode="json"),
+        "analysis": AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            stage_is_clear_enough=True,
+        ).model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    }
+
+
+def test_the_proposal_question_copied_alone_never_moves_a_reopened_stage_on():
+    _, previous = _confirm_all()
+    output = AssistantTurnOutput.model_validate(
+        decide_transition(_copied_question_state(previous))["assistant_output"],
+    )
+    assert (output.next_stage, output.current_stage) == (None, previous.stage)
+
+
+def test_the_proposal_question_copied_alone_keeps_the_stage_verdict():
+    _, previous = _confirm_all()
+    update = apply_stage_rules(_copied_question_state(previous))
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (False, "Reopened.")
+
+
+def test_a_conflict_choice_drops_a_fact_only_the_replaced_version_of_an_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Replicate the US database"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu, vendor]),
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") or []
+    assert [item["description"] for item in risks] == ["Quotes are hosted in the EU"]
+    assert "f-r" not in [fact.id for fact in analysis.facts]

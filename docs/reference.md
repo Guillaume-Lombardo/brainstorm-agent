@@ -526,9 +526,10 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   names the field of its question (`field`, null for a question on no field or one saved before);
   an answer a current fact on a text field states is not listed again: the fact's text is the
   answer. A list or yes or no field hides no answer, since an item may answer another question.
-  A fact that only repeats a stage field line (`<field>: <value>`), or an item of the list field it
-  is on (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is listed
-  under the fields only.
+  A fact that only repeats a stage field line (`<field>: <value>`), the value of the field it is on
+  (with or without its `<field>: ` prefix, whatever its case or spacing), or an item of the list
+  field it is on (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
+  listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -876,15 +877,18 @@ states, even beside a conflict choice (except a field the choice changes as the 
 statements say: a yes or no field, or a collection whose added, removed or resolved items they
 mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
 change or gain only the items they mention, in their stored or new text: the others stay as stored,
-no other is added and what the analysis stated of those, on that collection, goes unless an item kept,
-and not resolved, still states it; each collection
+no other is added and what the analysis stated of those, on that collection, goes unless an item
+the collection ends up holding (not a version it replaced, nor a resolved item) still states it;
+each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
 confirmation typed alone counts as its click, even beside a request for help or other clicks (the
 question copied without its answer, as written or as reworded on request, says nothing: alone, the
 turn changes, proposes, states, asks and settles nothing, nor rewrites the summary or writes a
 field, even one holding a placeholder, and the conflict check does not run, whatever the analysis
-returns (an older rewording no longer stored is typed text, read by the analysis); beside clicks, the turn is a turn of those clicks): the turn gets the
+returns, nor moves the session on, even a reopened stage, which keeps its stored verdict (an older
+rewording no longer stored is typed text, read by the analysis); beside clicks, the turn is a turn
+of those clicks; with no proposal question open, the confirmation typed alone says nothing either): the turn gets the
 protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
 but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
 stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
@@ -896,7 +900,8 @@ states nor drops anything of it; what was still open on a proposal stays as its 
 reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
 click answers its own question only, so it never settles that, even on the same field (the gap is
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
-and the turn leaves as it was (a text up to case, spacing and final punctuation). Typing only the
+and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
+only adds items to. Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one

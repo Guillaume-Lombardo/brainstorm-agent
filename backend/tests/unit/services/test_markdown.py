@@ -455,3 +455,28 @@ def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> Non
     )
     assert "- users_actors: Support" not in markdown
     assert "- Users_actors : Support." not in markdown
+
+
+def test_a_fact_stating_a_text_field_with_a_prefix_written_otherwise_is_not_listed_twice() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="A project framing tool"),
+            facts=[FactItem(statement="Pitch_summary : a project framing tool.", field="pitch_summary")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="What is it?",
+                    answer="A project framing tool",
+                    field="pitch_summary",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "Pitch_summary : a project framing tool." not in markdown
+    assert "A: A project framing tool" not in markdown
+    assert markdown.count("A project framing tool") == 1

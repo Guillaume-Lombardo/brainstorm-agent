@@ -149,6 +149,29 @@ def _only_help(state: TurnGraphState) -> bool:
     return asks_only_help(_typed(state), answers)
 
 
+def _says_nothing(state: TurnGraphState) -> bool:
+    """Tell whether the turn says nothing of the project: help only, or no click and no answer.
+
+    Such a turn, as the proposal question copied alone, keeps the stage as its last analysed turn
+    left it, verdict and transition included.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        bool: True when the turn changes nothing on the stage.
+    """
+    if _only_help(state):
+        return True
+    if not _typed(state) or not state["session_state"].get("stage_states", {}).get(state["current_stage"]):
+        # Nothing typed, clicks say what they choose; on a stage never analysed, all is new.
+        return False
+    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
+        state["current_stage"]
+    ]
+    return _turn_clicks(state, previous) == []
+
+
 def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
     """Read the options a turn of clicks alone chose, with nothing typed.
 
@@ -384,7 +407,7 @@ def _keep_clicked_proposals(
         if name not in answered
         and name not in merged.confirmed_fields
         and not is_proposed(reason)
-        and _same_value(
+        and _keeps_value(
             getattr(merged.extracted_fields, name, None),
             getattr(previous.extracted_fields, name, None),
         )
@@ -619,7 +642,8 @@ def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnsw
         return clicked
     confirmation = _typed_confirmation(previous)
     if confirmation is None or any(item.question_id == confirmation.question_id for item in clicked):
-        return clicked or None
+        # With no proposal open, the confirmation typed alone confirms nothing: it says nothing.
+        return clicked
     return [*clicked, confirmation]
 
 
@@ -713,6 +737,21 @@ def _same_value(first: object, second: object) -> bool:
     if isinstance(first, str) and isinstance(second, str):
         return statement_key(first) == statement_key(second)
     return first == second
+
+
+def _keeps_value(new: object, stored: object) -> bool:
+    """Tell whether a field still holds its stored value: the same, or a list it only added to.
+
+    Args:
+        new (object): Value of the field after the turn.
+        stored (object): Stored value of the field.
+
+    Returns:
+        bool: True when nothing stored was replaced or removed.
+    """
+    if isinstance(new, list) and isinstance(stored, list):
+        return all(item in new for item in stored)
+    return _same_value(new, stored)
 
 
 def _not_confirming(clicked: list[ChosenAnswer]) -> list[ChosenAnswer]:
@@ -871,9 +910,11 @@ def _keep_proposed_items(
                 if item.id in here or (item.id not in stored and not about(item))
                 for text in _item_texts(item.model_dump(mode="json"))
             } - {
+                # Only what the collection ends up holding still states it: a replaced version
+                # of an item no longer does.
                 statement_key(text)
-                for item in [*stored.values(), *update[name]]
-                if item.id in here or item.id not in analysis.resolved_item_ids
+                for key, item in (stored | {item.id: item for item in update[name]}).items()
+                if key in here or key not in analysis.resolved_item_ids
                 for text in _item_texts(item.model_dump(mode="json"))
             }
             gone |= {(name, text) for text in texts}
@@ -1049,14 +1090,11 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
     """
 
     async def challenge_contradictions(state: TurnGraphState) -> dict[str, object]:
-        if _only_help(state):
+        if _says_nothing(state):
             # Nothing new to challenge: the stage is as the last analysed turn left it.
             return {}
         stage = Stage(state["current_stage"])
         previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
-        if previous is not None and _turn_clicks(state, previous) == []:
-            # A turn that says nothing, such as the proposal question copied alone, neither.
-            return {}
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
         if (clicked := _clicks_only(state)) and not _settles_conflict(
@@ -1119,9 +1157,10 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
-    if _only_help(state):
-        # Help on a question says nothing about the project: the stage keeps the verdict of its
-        # last analysed turn, in the document as in the transition.
+    if _says_nothing(state):
+        # Help on a question, or the proposal question copied alone, says nothing about the
+        # project: the stage keeps the verdict of its last analysed turn, in the document as in
+        # the transition.
         stored = session_state.get("stage_states", {}).get(stage.value, {})
         validation.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
         validation.transition_decision_reason = str(
@@ -1445,8 +1484,8 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     """
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
-    # A turn that only asks for help never moves the session on, even on a stage already clear.
-    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _only_help(state) else None
+    # A turn that says nothing never moves the session on, even on a stage already clear.
+    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _says_nothing(state) else None
     current_stage = next_stage or stage
     output = AssistantTurnOutput(
         prompt_tokens=analysis.prompt_tokens,
