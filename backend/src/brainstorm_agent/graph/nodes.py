@@ -894,7 +894,15 @@ def _keep_clicked_gaps(
             for item in getattr(previous.extracted_fields, name) or []
         ):
             return True
-        return any(not (_said(item) & clicked.get(name, set())) for item in new_items(name, analysed))
+        # An item changed under a stored id is judged by the texts it adds: a click repeating a
+        # value it already held hides no typed change.
+        stored = {
+            key: item for item in getattr(previous.extracted_fields, name) or [] if (key := _item_id(item))
+        }
+        return any(
+            not ((_said(item) - _said(stored.get(_item_id(item)))) & clicked.get(name, set()))
+            for item in new_items(name, analysed)
+        )
 
     repeated = {
         name
@@ -907,8 +915,8 @@ def _keep_clicked_gaps(
         for name, reason in previous.partial_fields.items()
         if name not in reasons
         and name not in answered
-        # A list the typed text confirms as it is has no gap left.
-        and name not in merged.confirmed_fields
+        # A list the typed text confirms as it is has no gap left; clicks alone confirm nothing.
+        and not (said and name in merged.confirmed_fields)
         and not is_proposed(reason)
         and _list_field(contract, name)
         and not typed_item(name)

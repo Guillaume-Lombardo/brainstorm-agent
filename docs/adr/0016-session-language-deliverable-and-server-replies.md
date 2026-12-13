@@ -26,8 +26,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
   closes it: one neither stored nor clicked for that field, as does a stored item the merged list
   no longer holds, neither by content nor by id (a patch repeating some items of a list merged by
-  id removes none; an item changed under its id is judged as a new one), and a list
-  the typed text confirms as it is. Clicks alone type nothing, nor does
+  id removes none; an item changed under its id is judged as a new one, by the texts it adds, so
+  a click repeating a value it already held hides no typed change), and a list the typed text
+  confirms as it is (clicks alone confirm nothing). Clicks alone type nothing, nor does
   the confirmation of the proposals typed instead of clicked: an item the analysis wrote from them,
   however reworded, closes no gap. A text chosen on the gate question that a stored item already
   holds adds nothing. In a turn with clicks this holds for

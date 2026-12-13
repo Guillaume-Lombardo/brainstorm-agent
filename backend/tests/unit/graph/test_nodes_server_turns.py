@@ -611,8 +611,18 @@ def test_an_item_the_typed_text_removes_beside_a_click_elsewhere_closes_the_gap(
     assert "users_actors" not in {item.field for item in analysis.partial_fields}
 
 
+@pytest.mark.parametrize(
+    ("typed", "closed"),
+    [
+        ("The Support team is the only user, that is complete.", True),
+        # Clicks alone: the analysis confirming the list read nothing typed.
+        ("", False),
+    ],
+)
 def test_a_list_the_typed_text_confirms_beside_a_click_elsewhere_closes_the_gap(
     mocker: MockerFixture,
+    typed: str,
+    closed: bool,  # noqa: FBT001 - parametrized expectation
 ) -> None:
     previous, _ = _support_gap("Finance")
     other = OpenQuestionItem(
@@ -633,14 +643,13 @@ def test_a_list_the_typed_text_confirms_beside_a_click_elsewhere_closes_the_gap(
             confirmed_fields=["users_actors"],
         ),
     )
-    typed = "The Support team is the only user, that is complete."
     state = _click_turn(previous, [click_on(other, "SSO")])
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
 
     async def run() -> AssistantAnalysis:
         return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
 
-    assert "users_actors" not in {item.field for item in asyncio.run(run()).partial_fields}
+    assert ("users_actors" not in {item.field for item in asyncio.run(run()).partial_fields}) is closed
 
 
 def _apply_rules(state: TurnGraphState) -> None:
@@ -856,6 +865,40 @@ def _risk(item_id: str, category: str) -> RiskField:
     )
 
 
+def _run_turn(
+    mocker: MockerFixture,
+    previous: StageState,
+    clicks: list[ChosenAnswer],
+    analysis: AssistantAnalysis,
+    typed: str,
+) -> TurnGraphState:
+    """Run a turn's extraction and stage rules, the model answering with a given analysis.
+
+    Args:
+        mocker (MockerFixture): Mock factory.
+        previous (StageState): Stored stage.
+        clicks (list[ChosenAnswer]): Options chosen.
+        analysis (AssistantAnalysis): What the model reads.
+        typed (str): Text typed beside the clicks.
+
+    Returns:
+        TurnGraphState: State after the stage rules.
+    """
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=analysis)
+    state = _click_turn(previous, clicks)
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> None:
+        state["analysis"] = AssistantAnalysis.model_validate(
+            (await make_extract_node(llm)(state))["analysis"],
+        ).model_dump(mode="json")
+        _apply_rules(state)
+
+    asyncio.run(run())
+    return state
+
+
 def _supplier_risk(description: str) -> RiskField:
     """Build the supplier risk the stage lacks.
 
@@ -890,6 +933,8 @@ def _supplier_risk(description: str) -> RiskField:
         # A click on another question read into a stored risk's mitigation, its id kept: the typed
         # text removed nothing.
         ("clicked mitigation", False),
+        # A click repeating a stored risk's mitigation beside a typed owner: the typed change counts.
+        ("typed beside a repeated click", True),
     ],
 )
 def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(
@@ -957,6 +1002,12 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         partial = [PartialField(field="risks_by_category", reason=reason)]
     elif case == "partial patch":
         risks = [stored[0]]
+    elif case == "typed beside a repeated click":
+        repeat = other.model_copy(update={"options": [stored[0].mitigation]})
+        previous.open_questions = [pilot, repeat]
+        clicks.append(click_on(repeat, stored[0].mitigation))
+        typed = "Alice owns the technical risk."
+        risks = [stored[0].model_copy(update={"action": "Alice owns it"}), *stored[1:]]
     elif case == "clicked mitigation":
         clicks.append(click_on(other, other.options[0]))
         typed = "The pilot starts in June."
@@ -964,26 +1015,14 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
     else:
         typed = "A supplier may deliver late."
         risks.append(_supplier_risk("Our supplier may deliver the devices late"))
-    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    llm.analyze = mocker.AsyncMock(
-        return_value=AssistantAnalysis(
-            stage=previous.stage,
-            summary="",
-            assistant_message="",
-            extracted_fields=RiskFields(risks_by_category=risks),
-            partial_fields=partial,
-        ),
+    analysis = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=RiskFields(risks_by_category=risks),
+        partial_fields=partial,
     )
-    state = _click_turn(previous, clicks)
-    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
-
-    async def run() -> None:
-        state["analysis"] = AssistantAnalysis.model_validate(
-            (await make_extract_node(llm)(state))["analysis"],
-        ).model_dump(mode="json")
-        _apply_rules(state)
-
-    asyncio.run(run())
+    state = _run_turn(mocker, previous, clicks, analysis, typed)
     reasons = {item["field"] for item in state["analysis"]["partial_fields"]}
     assert ("risks_by_category" not in reasons) is closed
     assert StageValidationResult.model_validate(state["validation"]).stage_is_clear_enough is closed
