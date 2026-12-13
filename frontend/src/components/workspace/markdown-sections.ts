@@ -240,18 +240,19 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;
   }
   if (section === "Stage Fields") {
-    const field = /^(\w+): (.*)$/.exec(text);
+    // A field name is followed by its value, or ends its line when its value starts below.
+    const field = /^(\w+):( |$)(.*)$/.exec(text);
     if (!field) {
       return text;
     }
-    const [, name, value] = field;
+    const [, name, gap, value] = field;
     // Only a yes or no field is written `yes` or `no` by the renderer: a text keeps what was said.
     const shown = STRUCTURED_FIELDS.has(name)
       ? itemParts(value, messages)
       : BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
         ? messages.document.yesNo[value]
         : value;
-    return `${fieldLabel(name, messages)}${messages.document.colon} ${shown}`;
+    return `${fieldLabel(name, messages)}${messages.document.colon}${gap}${shown}`;
   }
   if (section === "Readiness") {
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);
@@ -296,7 +297,7 @@ export function translateDocument(
       const [, marker, , end] = match;
       let text = match[2];
       if (marker) {
-        const field = /^(\w+): /.exec(text);
+        const field = /^(\w+):( |$)/.exec(text);
         items = section === "Stage Fields" && field !== null && STRUCTURED_FIELDS.has(field[1]);
       } else if (items && text.startsWith("  ")) {
         // The next lines of an item's text, indented under its bullet, may hold its parts.

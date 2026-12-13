@@ -365,7 +365,8 @@ class MarkdownRenderer:
             *self._part(
                 "### Stage Fields",
                 [
-                    f"- {name}: {_indented(text)}"
+                    # A value opening with a code block starts below its field name.
+                    f"- {name}:{'' if text.startswith(chr(10)) else ' '}{_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
                     if (text := _document_value(_shown(value))).strip()

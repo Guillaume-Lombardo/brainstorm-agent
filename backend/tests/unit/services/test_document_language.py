@@ -12,7 +12,14 @@ from brainstorm_agent.core.models import (
     ReadinessItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, DeliveryFields, PitchFields
+from brainstorm_agent.core.stage_contracts import (
+    BacklogFields,
+    BacklogItem,
+    DeliveryFields,
+    PitchFields,
+    ProblemFields,
+    StageFields,
+)
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -346,12 +353,12 @@ def test_an_indented_code_block_in_the_summary_stays_code_to_its_closing_fence()
     assert "### Contrôles" in localized
 
 
-def _fields_document(stage: Stage, fields: BacklogFields | DeliveryFields) -> str:
+def _fields_document(stage: Stage, fields: StageFields) -> str:
     """Render a stage document holding only its fields.
 
     Args:
         stage (Stage): Stage of the document.
-        fields (BacklogFields | DeliveryFields): Its fields.
+        fields (StageFields): Its fields.
 
     Returns:
         str: Stored stage document.
@@ -475,3 +482,12 @@ def test_a_fenced_stub_keeps_its_keys_and_the_next_slice_reads_in_french() -> No
     assert "Identifiant\u00a0: slice-1, But\u00a0: Next" in french
     assert "## Lot slice-1" in french
     assert "### Objectif\n\nNext" in french
+
+
+def test_a_list_opening_with_a_code_block_names_its_field_and_keeps_the_block() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_1_PROBLEM_FRAMING,
+        ProblemFields(constraints=["```yaml\nid: quote\n```", "On premises"]),
+    )
+    french = localize_document(markdown, Language.FR)
+    assert "- Contraintes\u00a0:\n  ```yaml\n  id: quote\n  ```\n  ; On premises" in french

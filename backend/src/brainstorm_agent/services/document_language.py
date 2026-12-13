@@ -40,7 +40,8 @@ CHECKS_PASSED = {Language.EN: "checks passed", Language.FR: "contrôles validés
 
 _FIELD_CHECK = re.compile(r"^Required field (\w+): (clear|partial|missing)(.*)$")
 _MISSING = re.compile(r"^Required field `(\w+)` is still missing\.$")
-_FIELD_LINE = re.compile(r"^(\w+): ")
+# A field name is followed by its value, or ends its line when its value starts below.
+_FIELD_LINE = re.compile(r"^(\w+):( |$)")
 _CHECK_LINE = re.compile(r"^(\[[ x]\]) [\w:.-]+: (.+)$")
 _COVERAGE_LINE = re.compile(r"^(\w+): (clear|partial|missing)$")
 _TOTAL_LINE = re.compile(r"^(\d+/\d+) passed/total$")
@@ -239,7 +240,7 @@ def _labelled(text: str, language: Language, *, known_only: bool = False) -> str
         name = match.group(1)
         if known_only and name not in FIELD_LABELS[language]:
             return match.group(0)
-        return f"{field_label(name, language)}{COLON[language]} "
+        return f"{field_label(name, language)}{COLON[language]}{match.group(2)}"
 
     labelled = _FIELD_LINE.sub(label, text, count=1)
     field = _FIELD_LINE.match(text)

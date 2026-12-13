@@ -242,9 +242,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const shownRead = useRef(0);
   /**
    * Reads the session again; true once that read, a read started meanwhile (the document
-   * panel's) or a change put the stored session on screen. False once nothing still running can:
-   * the reads failed or were replaced, a change failed, or a turn started. A change already
-   * running is waited for first: it may answer with the session from before what changed.
+   * panel's), a change or a turn ending put the stored session on screen. False once nothing
+   * still running can: the reads failed or were replaced, a change failed, or a turn ended
+   * without reading the session. A change already running is waited for first: it may answer
+   * with the session from before what changed.
    */
   async function refreshed(): Promise<boolean> {
     while (changes.current.size > 0) {
@@ -396,7 +397,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
-      const stored = await runTurn(turn);
+      // A turn reads the stored session when it ends: a benchmark waiting for a read waits for it.
+      const ended = deferred();
+      started(ended.promise, () => true);
+      const stored = await runTurn(turn).finally(() => ended.resolve());
       next = null;
       if (stored && "message" in turn && canOpen(stored)) {
         // Queued answers were about the previous stage: they wait for the user.

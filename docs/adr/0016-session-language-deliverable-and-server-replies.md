@@ -60,11 +60,13 @@ check asks about a short list did not close that check, so the gate asked it aga
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
-  its label ending the line before, and the slice sheets indent stubs and contract specifications
+  its label (or the field name, for a list opening with one) ending the line before, and the slice sheets indent stubs and contract specifications
   under their bullet, a fenced specification starting on the line after its contract id (the
   sheets, exported alone or in the archive, read in the session language too): the block opens and closes on its own lines and keeps what it says.
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only
-  once that change answered: the change answers with the session from before the benchmark.
+  once that change answered: the change answers with the session from before the benchmark. A
+  turn sent while the benchmark reads the session counts as work still running: the benchmark
+  unlocks once the turn's final read shows the stored session.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, as is

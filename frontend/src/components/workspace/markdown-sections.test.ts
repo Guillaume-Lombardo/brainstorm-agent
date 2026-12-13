@@ -220,6 +220,13 @@ describe("translateDocument", () => {
     );
   });
 
+  it("names a field whose list opens with a code block and keeps the block", () => {
+    const block = "  ```yaml\n  id: quote\n  ```\n  ; On premises";
+    expect(translateDocument(`### Stage Fields\n\n- constraints:\n${block}`, MESSAGES.fr)).toBe(
+      `### Champs\n\n- Contraintes\u00a0:\n${block}`,
+    );
+  });
+
   it("says in French why the delivery waves are unavailable", () => {
     expect(
       translateDocument(
