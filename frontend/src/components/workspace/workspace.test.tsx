@@ -342,6 +342,23 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(false);
   });
 
+  it("unlocks the benchmark once a newer session read is shown, without waiting for a slow one", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    vi.mocked(api.getSession)
+      // The benchmark's read never answers.
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    act(() => documentBehind.aheadNow?.());
+    await expect(read).resolves.toBe(true);
+  });
+
   it("keeps the benchmark locked when a failed change replaced its session read", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });

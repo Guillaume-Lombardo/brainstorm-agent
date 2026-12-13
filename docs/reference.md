@@ -871,8 +871,10 @@ session language, listing each clicked question with the option chosen, then the
 the stage verdict once the stage is clear, or the next open question. A model outage does not lose
 the click. Help asked beside the clicks still asks the model; if that fails, the clicks are kept
 and the reply says the help could not be prepared. A click that adds an item on the gap question a
-stage check asks about a list field closes that gap; an item already in the list, or another
-question on the same field, leaves it open.
+stage check asks about a list field closes that gap; an item already in the list (up to case,
+spacing and final punctuation, and never added twice), or another question on the same field,
+leaves it open, also beside typed text the analysis reads. Help asked on the conflict question
+picks no statement: the conflict stays.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the

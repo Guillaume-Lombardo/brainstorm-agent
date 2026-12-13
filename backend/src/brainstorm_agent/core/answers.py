@@ -18,6 +18,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
     gate_check,
@@ -744,7 +745,9 @@ def suggested_fields(
             # list from the model must not wipe the field the user just answered.
             listed = [item for item in getattr(fields, name, None) or [] if concrete(item)]
             items = cast("list[str]", updates.get(name, listed or list(getattr(stored, name, None) or [])))
-            updates[name] = items if answer.option in items else [*items, answer.option]
+            # An item already listed, up to case, spacing and final punctuation, is not added again.
+            known = {statement_key(item) for item in items}
+            updates[name] = items if statement_key(answer.option) in known else [*items, answer.option]
     return fields.model_copy(update=updates) if updates else fields
 
 

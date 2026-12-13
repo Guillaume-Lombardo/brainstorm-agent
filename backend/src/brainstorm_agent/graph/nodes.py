@@ -358,7 +358,12 @@ def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
     """
     if previous is None or not previous.contradictions:
         return False
-    chosen = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    # Help asked on the conflict question ("Put it more simply") picks no statement.
+    chosen = [
+        answer
+        for item in state.get("answers", [])
+        if (answer := ChosenAnswer.model_validate(item)).kind is AnswerKind.VALUE
+    ]
     if any(settles_conflict(item) for item in chosen):
         return False
     # Putting the choice off says the conflict holds, whatever is typed beside it: the analysis
@@ -521,6 +526,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _settle_clicked(merged, current_stage_state, analysis, values)
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
+            _keep_clicked_gaps(merged, current_stage_state, values)
         if current_stage_state and _keeps_conflict(state, current_stage_state):
             merged.contradictions = list(
                 dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
@@ -706,6 +712,39 @@ def _keep_clicked_proposals(
     })
     merged.partial_fields = [PartialField(field=name, reason=reason) for name, reason in reasons.items()]
     _drop_proposed_facts(merged, previous, kept)
+
+
+def _keep_clicked_gaps(
+    merged: AssistantAnalysis,
+    previous: StageState,
+    values: dict[str, ChosenAnswer],
+) -> None:
+    """Keep open what a list lacked when a click beside typed text left the list as it was.
+
+    An item already listed adds nothing: the gap stays, as in a turn of clicks alone.
+
+    Args:
+        merged (AssistantAnalysis): Merged stage; updated in place.
+        previous (StageState): Stored stage.
+        values (dict[str, ChosenAnswer]): Options chosen by question id.
+    """
+    contract = type(previous.extracted_fields).model_fields
+    reasons = {item.field: item.reason for item in merged.partial_fields}
+    kept = {
+        name: reason
+        for name, reason in previous.partial_fields.items()
+        if name in _clicked_fields(list(values.values()), previous)
+        and name not in reasons
+        and not is_proposed(reason)
+        and name in contract
+        and contract[name].annotation == (list[str] | None)
+        and _same_value(getattr(merged.extracted_fields, name), getattr(previous.extracted_fields, name))
+    }
+    if kept:
+        merged.partial_fields = [
+            *merged.partial_fields,
+            *(PartialField(field=k, reason=v) for k, v in kept.items()),
+        ]
 
 
 def _drop_proposed_facts(merged: AssistantAnalysis, previous: StageState, proposed: set[str]) -> None:

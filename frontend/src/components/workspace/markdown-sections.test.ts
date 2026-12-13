@@ -205,6 +205,20 @@ describe("translateDocument", () => {
     );
   });
 
+  it("reads a backtick escaped by a backslash as no code, and keeps a quoted separator", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format?: A \\` sign, then `source | Options: raw`. | Options: CSV";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "then `source | Options: raw`. | Options\u00a0: CSV",
+    );
+    // Shown in the conversation, the question keeps its reason whole: it has no options.
+    const asked =
+      "## Open Questions and Uncertainties\n\n* Which format?: It reads `source | Options: raw`.";
+    expect(translateDocument(asked, MESSAGES.en, { hideOptionsOf: ["Which format?"] })).toContain(
+      "* Which format?: It reads `source | Options: raw`.",
+    );
+  });
+
   it("names a missing field by its label", () => {
     const missing =
       "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";

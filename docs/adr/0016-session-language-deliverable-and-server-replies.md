@@ -23,7 +23,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   whatever is typed beside it; naming one statement settles it.
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, or another question on the same field, leaves it open.
-- French exports and the workspace translate template words only outside inline code.
+- French exports and the workspace translate template words only outside inline code, as
+  Markdown reads it (a backtick escaped by a backslash opens no code).
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, with labels

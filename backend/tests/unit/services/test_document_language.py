@@ -124,6 +124,17 @@ def test_code_quoted_in_a_question_stays_as_written() -> None:
     )
 
 
+def test_code_quoted_after_an_escaped_backtick_or_in_a_reason_stays_as_written() -> None:
+    markdown = (
+        "## Open Questions and Uncertainties\n\n"
+        "* Which format?: A \\` sign, then `source | Options: raw`. | Options: CSV\n\n"
+        "## Transition Decision\n\n- Reason: Check `a; b: c` first.\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "then `source | Options: raw`. | Options\u00a0: CSV" in localized
+    assert "`a; b: c`" in localized
+
+
 def test_stage_headings_and_checks_follow_the_session_language() -> None:
     assert stage_heading(Stage.STAGE_7_DELIVERY_SLICING, Language.FR) == "Étape 7 - Découpage en lots"
     assert check_text("Required field users_actors: partial (Who signs?)", Language.EN) == (

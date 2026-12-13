@@ -439,6 +439,70 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
     assert not validation.stage_is_clear_enough
 
 
+def test_help_asked_on_a_conflict_beside_another_click_does_not_settle_it(mocker: MockerFixture) -> None:
+    previous, answers = _defer_beside(SIMPLER_OPTION[Language.EN])
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    # The analysis reads the turn and leaves the conflict out.
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    state = _click_turn(previous, answers)
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    assert asyncio.run(run()).contradictions == ["Ops pay vs Sales pay"]
+
+
+def _support_gap(option: str) -> tuple[StageState, ChosenAnswer]:
+    """Build a list holding "Support team" with a gap, and a click suggesting an item on its gap.
+
+    Args:
+        option (str): Suggested item clicked.
+
+    Returns:
+        tuple[StageState, ChosenAnswer]: Stored stage and the click.
+    """
+    gap = OpenQuestionItem(
+        id=gate_id("field:users_actors"),
+        question="Users and stakeholders are incomplete: who validates the quotes?",
+        field="users_actors",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[gap],
+        extracted_fields=ProblemFields(users_actors=["Support team"]),
+        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        question_help=[suggested_help(gap, option)],
+    )
+    return previous, click_on(gap, option)
+
+
+@pytest.mark.parametrize("typed", ["", "The pilot starts in June."])
+@pytest.mark.parametrize("option", ["Support team", "support team."])
+def test_an_item_listed_already_up_to_case_adds_nothing_and_keeps_the_gap(
+    mocker: MockerFixture,
+    option: str,
+    typed: str,
+) -> None:
+    previous, click = _support_gap(option)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    # Read beside typed text, the analysis sets nothing and finds no gap.
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    state = _click_turn(previous, [click])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    analysis = asyncio.run(run())
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Support team"]
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons["users_actors"] == "Who validates the quotes is unknown."
+
+
 def _apply_rules(state: TurnGraphState) -> None:
     """Run the stage rules on a turn, keeping their analysis and validation in its state.
 

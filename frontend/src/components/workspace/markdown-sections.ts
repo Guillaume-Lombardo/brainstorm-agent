@@ -233,14 +233,24 @@ function isQuestionLine(marker: string, section: string): boolean {
 }
 
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
-const CODE_SPAN = /(`+)(?!`).+?(?<!`)\1(?!`)/g;
-const SET_ASIDE = /`\ue000(\d+)\ue000`/g;
+/** An inline code span, as Markdown reads it: a backtick escaped by a backslash opens none. */
+const CODE_SPAN = /(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)/g;
+const GUARDED: Record<string, string> = {
+  ":": "\ue001",
+  "|": "\ue002",
+  "?": "\ue003",
+  ";": "\ue004",
+};
+const RESTORED = Object.fromEntries(Object.entries(GUARDED).map(([from, to]) => [to, from]));
 
-/** Rewrites a line, leaving the code it quotes as written, as the backend exports do. */
-function outsideCode(text: string, rewrite: (plain: string) => string): string {
-  const quoted: string[] = [];
-  const plain = text.replace(CODE_SPAN, (span) => `\`\ue000${quoted.push(span) - 1}\ue000\``);
-  return rewrite(plain).replace(SET_ASIDE, (_, index: string) => quoted[Number(index)]);
+/** Hides the separators of the code a line quotes, so no rule reads them as the template's. */
+function guarded(text: string): string {
+  return text.replace(CODE_SPAN, (span) => span.replace(/[:|?;]/g, (sign) => GUARDED[sign]));
+}
+
+/** Gives back the separators `guarded` hid. */
+function restored(text: string): string {
+  return text.replace(/[\ue001-\ue004]/g, (sign) => RESTORED[sign]);
 }
 
 export function translateDocument(
@@ -257,7 +267,9 @@ export function translateDocument(
       if (!match) {
         return line;
       }
-      const [, marker, text, end] = match;
+      const [, marker, written, end] = match;
+      // Code quoted in the line stays as written, whatever the rules rewrite around it.
+      const text = marker.startsWith("#") ? written : guarded(written);
       if (marker.startsWith("#")) {
         section = text;
       }
@@ -277,7 +289,7 @@ export function translateDocument(
       // The options of the current questions are in the questions panel.
       const question = questionLine
         ? hideOptionsOf
-            .map(oneLine)
+            .map((asked) => guarded(oneLine(asked)))
             .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
       // Older versions put the options of a reason on several lines on its last line.
@@ -292,10 +304,11 @@ export function translateDocument(
           : question + withoutOptions(answers.slice(question.length)),
         messages,
       );
-      const translated = outsideCode(shown, (plain) =>
-        rules.reduce((result, [source, word]) => result.replace(source, word), plain),
+      const translated = rules.reduce(
+        (result, [source, word]) => result.replace(source, word),
+        shown,
       );
-      return marker + translated + end;
+      return marker + restored(translated) + end;
     })
     .join("\n");
 }

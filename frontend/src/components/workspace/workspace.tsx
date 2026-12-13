@@ -208,12 +208,20 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
-    latestRead.current = { read, reading };
+    readStarted(reading);
     return reading;
   }
 
-  /** The last session read started, by a change or by the document panel, with its number. */
-  const latestRead = useRef<{ read: number; reading: Promise<unknown> } | null>(null);
+  /** The last session read started, by a change or by the document panel. */
+  const latestRead = useRef<Promise<unknown> | null>(null);
+  /** Settles when the next session read starts: a wait follows the newest read at once. */
+  const nextRead = useRef(Promise.withResolvers<void>());
+  /** Records a session read just started as the latest one. */
+  const readStarted = useCallback((reading: Promise<unknown>) => {
+    latestRead.current = reading;
+    nextRead.current.resolve();
+    nextRead.current = Promise.withResolvers<void>();
+  }, []);
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
@@ -223,13 +231,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    */
   async function refreshed(): Promise<boolean> {
     void reload();
-    let latest = latestRead.current;
-    while (latest) {
-      await latest.reading;
+    // A slower earlier read cannot hold the answer once a newer one has started.
+    for (let latest = latestRead.current; latest; latest = latestRead.current) {
+      await Promise.race([latest, nextRead.current.promise]);
       if (latestRead.current === latest) break;
-      latest = latestRead.current;
     }
-    return latest !== null && shownRead.current === sessionReads.current;
+    return shownRead.current === sessionReads.current;
   }
 
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
@@ -253,8 +260,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
-    latestRead.current = { read, reading };
-  }, [sessionId]);
+    readStarted(reading);
+  }, [sessionId, readStarted]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;

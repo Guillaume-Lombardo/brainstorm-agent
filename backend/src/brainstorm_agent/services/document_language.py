@@ -67,7 +67,10 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
 }
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
-_CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)")
+# An inline code span, as Markdown reads it: a backtick escaped by a backslash opens none.
+_CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)")
+_GUARDED = str.maketrans({":": "\ue001", "|": "\ue002", "?": "\ue003", ";": "\ue004"})
+_RESTORED = str.maketrans({"\ue001": ":", "\ue002": "|", "\ue003": "?", "\ue004": ";"})
 
 
 def stage_heading(stage: Stage, language: Language) -> str:
@@ -234,17 +237,21 @@ def _translated(section: str, marker: str, text: str) -> str:
         if section in _QUESTION_PARTS
         else _RULES_FR.get(section, [])
     )
-    # Code quoted in the line stays as written: its text is set aside while the rules run.
-    quoted: list[str] = []
-
-    def aside(found: re.Match[str]) -> str:
-        quoted.append(found.group(0))
-        return f"`\ue000{len(quoted) - 1}\ue000`"
-
-    text = _CODE_SPAN.sub(aside, text)
     for source, word in rules:
         text = re.sub(source, word, text)
-    return re.sub(r"`\ue000(\d+)\ue000`", lambda found: quoted[int(found.group(1))], text)
+    return text
+
+
+def _guarded(text: str) -> str:
+    """Hide the separators of the code a line quotes, so no rule reads them as the template's.
+
+    Args:
+        text (str): Line text.
+
+    Returns:
+        str: The text, its inline code spans with their separators replaced; `_RESTORED` undoes it.
+    """
+    return _CODE_SPAN.sub(lambda found: found.group(0).translate(_GUARDED), text)
 
 
 def localize_document(markdown: str, language: Language) -> str:
@@ -284,8 +291,9 @@ def localize_document(markdown: str, language: Language) -> str:
         if prefix and language is Language.FR and text in DOCUMENT_LINES_FR:
             lines.append(prefix + DOCUMENT_LINES_FR[text] + end)
             continue
-        text = _assessed(section, text, language)
+        # Code quoted in the line stays as written, whatever the rules rewrite around it.
+        text = _assessed(section, _guarded(text), language)
         if language is Language.FR:
             text = _translated(section, prefix, text)
-        lines.append(prefix + text + end)
+        lines.append(prefix + text.translate(_RESTORED) + end)
     return "\n".join(lines)
