@@ -862,9 +862,11 @@ question on no field, which may be about several, fill fields as said; a suggest
 question, putting a conflict off and confirming every proposal, under any id, do not.
 The question confirming every proposal is named by the fields it proposes and their values: a
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
-or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone)
-keeps each proposed value as shown, whatever the analysis returns; what was still open on a
-proposal stays as its partial reason once it is confirmed. A gate question on no field, even under
+or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone,
+with no section comment) keeps each proposed value as shown, whatever the analysis returns or
+states, except a field another option of the turn answers; what was still open on a proposal stays
+as its partial reason once it is confirmed or its proposed text chosen, unless the turn changes the
+value. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the

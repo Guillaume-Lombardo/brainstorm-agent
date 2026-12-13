@@ -306,8 +306,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
-            if _clicks_only(state) or _only_confirms(typed):
-                _confirm_as_shown(analysis, current_stage_state)
+            if _clicks_only(state) or (_only_confirms(typed) and not state.get("comment_text")):
+                _confirm_as_shown(analysis, current_stage_state, list(values.values()))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
             _keep_clicked_proposals(
@@ -481,16 +481,32 @@ def _only_confirms(typed: str) -> bool:
     return bool(lines) and all(line in words for line in lines)
 
 
-def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState) -> None:
+def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
     """Keep each confirmed proposal as it was shown: a bare confirmation changes no value.
+
+    A field another option of the turn answers, such as "Support" chosen for "Who else uses
+    it?", takes that answer; what the analysis stated of a field kept as shown goes.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
         previous (StageState): Stored stage.
+        clicked (list[ChosenAnswer]): Options chosen this turn.
     """
-    confirmed = set(analysis.confirmed_fields)
+    confirming = set(PROPOSAL_QUESTION.question.values())
+    proposal = gate_rule(gate_id("proposal"))
+    answered = _clicked_fields(
+        [
+            item
+            for item in clicked
+            if item.asked not in confirming and gate_rule(item.question_id) != proposal
+        ],
+        previous,
+    )
+    confirmed = set(analysis.confirmed_fields) - answered
     shown = {name: getattr(previous.extracted_fields, name, None) for name in confirmed}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=shown)
+    names = type(analysis.extracted_fields).model_fields
+    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in confirmed]
     kept = {
         item["id"]
         for name in confirmed & set(MERGED_COLLECTIONS)
@@ -515,9 +531,17 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
     for name in proposed_fields(previous.partial_fields) - set(merged.confirmed_fields) - replaced:
         reasons[name] = previous.partial_fields[name]
     for name in replaced:
-        # Choosing a text, even the proposed one, is settling it.
-        if is_proposed(reasons.get(name)):
-            del reasons[name]
+        # Choosing a text, even the proposed one, is settling it; what was still open on the
+        # proposed text stays open if the text stays.
+        if is_proposed(reason := reasons.get(name)):
+            detail = proposal_detail(reason)
+            same = statement_key(str(getattr(merged.extracted_fields, name, None) or "")) == statement_key(
+                str(getattr(previous.extracted_fields, name, None) or ""),
+            )
+            if detail and same:
+                reasons[name] = detail
+            else:
+                del reasons[name]
     merged.partial_fields = [PartialField(field=key, reason=value) for key, value in reasons.items()]
 
 
@@ -1045,11 +1069,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             for key, reason in previous.partial_fields.items()
             if key not in patch.confirmed_fields and (key not in updates or key in unconfirmed)
         },
-        # Confirming a proposal leaves open what was still open on it, such as a figure to set.
+        # Confirming a proposal as it was leaves open what was still open on it, such as a figure
+        # to set; a turn that changes the value answers it.
         **{
             key: detail
             for key, reason in previous.partial_fields.items()
-            if key in patch.confirmed_fields and (detail := proposal_detail(reason))
+            if key in patch.confirmed_fields
+            and updates.get(key, fields.get(key)) == fields.get(key)
+            and (detail := proposal_detail(reason))
         },
         **{
             item.field: item.reason

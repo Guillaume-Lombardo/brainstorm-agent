@@ -2174,6 +2174,107 @@ def test_confirming_every_proposal_keeps_each_value_as_it_was_shown(how: str):
     assert "users_actors" not in _reasons(analysis)
 
 
+def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answer():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions.append(other)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
+        "Sales",
+        "Ops",
+        "Support",
+    ]
+
+
+def test_a_typed_confirmation_next_to_a_comment_keeps_what_the_comment_adds():
+    _, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        comment="Support uses it too.",
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
+        "Sales",
+        "Ops",
+        "Support",
+    ]
+
+
+def test_a_bare_confirmation_states_nothing_but_the_value_shown():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales"]),
+            facts=[FactItem(statement="users_actors: Sales", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors: Sales" not in {fact.statement for fact in analysis.facts}
+
+
+def test_a_confirmation_that_also_settles_what_was_open_leaves_nothing_open():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Legal"]),
+        ),
+        previous=previous,
+        user_text="Legal validates each request.",
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
+    scope = OpenQuestionItem(id="q-s", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Quotes get lost.")],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Quotes get lost.")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
