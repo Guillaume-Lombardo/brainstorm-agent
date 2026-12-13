@@ -616,6 +616,25 @@ def proposal_wordings(help_items: list[QuestionHelp]) -> set[str]:
     return wordings | {item.question.strip() for item in help_items if item.asked.strip() in wordings}
 
 
+def only_proposal_words(typed: str) -> bool:
+    """Tell whether typed text only copies the proposal question or its confirmation, as written.
+
+    On a stage with no proposal open, such a text says nothing: there is nothing to confirm.
+
+    Args:
+        typed (str): Text the user typed.
+
+    Returns:
+        bool: True when each line is the proposal question or its confirming option.
+    """
+    words = {
+        *PROPOSAL_QUESTION.question.values(),
+        *(options[0] for options in PROPOSAL_QUESTION.options.values()),
+    }
+    lines = [line.strip() for line in typed.splitlines() if line.strip()]
+    return bool(lines) and all(line in words for line in lines)
+
+
 def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> bool:
     """Tell whether a question only copies the proposal question, as the analysis once asked it.
 

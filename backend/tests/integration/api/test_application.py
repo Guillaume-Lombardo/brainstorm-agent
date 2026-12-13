@@ -452,6 +452,35 @@ def test_stage_opening_streams_one_assistant_turn_without_user_message(tmp_path:
     assert client.post(base + "/messages", json={"content": "problem: slow framing"}).status_code == 200
 
 
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_nobody_worked_on_opens_it(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    opened, quiet = (client.post("/api/v1/sessions").json()["session_id"] for _ in range(2))
+    for sid in (opened, quiet):
+        assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+    assert client.post(f"/api/v1/sessions/{opened}/stages/stage_1_problem_framing/opening").status_code == 200
+    before = client.get(f"/api/v1/sessions/{quiet}/messages").json()["items"]
+
+    assert client.post(f"/api/v1/sessions/{quiet}/messages", json={"content": said}).status_code == 200
+
+    # The stage opens as its opening would, and the message is kept in the conversation.
+    stages = [
+        client.get(f"/api/v1/sessions/{sid}").json()["stage_states"]["stage_1_problem_framing"]
+        for sid in (opened, quiet)
+    ]
+    for key in ("extracted_fields", "partial_fields", "summary"):
+        assert stages[0][key] == stages[1][key]
+    added = client.get(f"/api/v1/sessions/{quiet}/messages").json()["items"][len(before) :]
+    assert [(item["role"], item["content"]) for item in added] == [
+        ("user", said),
+        ("assistant", stages[1]["assistant_message"]),
+    ]
+
+
 def test_stage_opening_is_refused_while_a_review_is_pending(tmp_path: Path) -> None:
     client = TestClient(
         create_app(

@@ -25,6 +25,7 @@ from brainstorm_agent.core.models import (
     AssistantTurnOutput,
     AssumptionItem,
     BrainstormSessionState,
+    Clarification,
     DecisionItem,
     FactItem,
     OpenQuestionItem,
@@ -4754,11 +4755,13 @@ def test_a_turn_that_says_nothing_on_a_stage_never_analysed_writes_nothing(said:
             assistant_message="",
             extracted_fields=PitchFields(pitch_summary="Quote tool"),
             facts=[FactItem(statement="Quote tool", field="pitch_summary")],
+            clarifications=[Clarification(question_id="q", question="What is it?", answer="Quote tool")],
         ),
         user_text=said,
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
     assert analysis.facts == []
+    assert analysis.clarifications == []
 
 
 @pytest.mark.parametrize(
@@ -4842,3 +4845,67 @@ def test_a_click_is_not_asked_again_under_another_id():
         answers=[_chosen(owner, "Sales team")],
     )
     assert "Who owns the process?" not in [q.question for q in analysis.open_questions]
+
+
+def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_conflict_choice_drops_a_fact_a_revised_resolved_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    revised = _risk("r-us", "Quotes are hosted in the US").model_copy(
+        update={"mitigation": "Mirror the US database daily"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[revised]),
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Mirror the US database daily", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]

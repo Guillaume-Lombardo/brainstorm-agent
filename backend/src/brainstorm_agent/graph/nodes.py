@@ -47,6 +47,7 @@ from brainstorm_agent.core.gate_questions import (
     is_proposal_copy,
     is_proposal_question,
     is_proposed,
+    only_proposal_words,
     proposal_detail,
     proposal_wordings,
     proposed_fields,
@@ -170,8 +171,7 @@ def _says_nothing(state: TurnGraphState) -> bool:
     if not state["session_state"].get("stage_states", {}).get(state["current_stage"]):
         # A stage never analysed has no question to answer: the proposal question copied or its
         # confirmation typed alone says nothing there either.
-        quiet = _copies_question(typed, None) or _only_confirms(typed)
-        return quiet and not state.get("answers") and not state.get("comment_text")
+        return only_proposal_words(typed) and not state.get("answers") and not state.get("comment_text")
     previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
         state["current_stage"]
     ]
@@ -489,7 +489,19 @@ def _keep_unclicked(
         for item in analysis.open_questions
         if item.id not in {q.id for q in others} and (item.field, statement_key(item.question)) not in asked
     ]
-    analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in fields]
+    # A click that writes a field with a detail still open on it, such as adding an item, answers
+    # its question, not that detail: only one that leaves the value as stored may confirm it.
+    analysis.confirmed_fields = [
+        name
+        for name in analysis.confirmed_fields
+        if name in fields
+        and (
+            name not in previous.partial_fields
+            or is_proposed(previous.partial_fields[name])
+            or (value := getattr(analysis.extracted_fields, name, None)) is None
+            or _same_value(value, getattr(previous.extracted_fields, name, None))
+        )
+    ]
     # Items of a proposed collection no click answers stay as stored: only a click on it may drop,
     # change or add one, as a conflict choice the items the conflicting statements are about.
     kept = _keep_proposed_items(
@@ -540,7 +552,15 @@ def _say_nothing(analysis: AssistantAnalysis, previous: StageState) -> None:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
         previous (StageState): Stored stage.
     """
-    for name in ("facts", "assumptions", "decisions", "risks", "open_questions", "partial_fields"):
+    for name in (
+        "facts",
+        "assumptions",
+        "decisions",
+        "risks",
+        "open_questions",
+        "partial_fields",
+        "clarifications",
+    ):
         setattr(analysis, name, [])
     analysis.resolved_item_ids = []
     analysis.resolved_question_ids = []
@@ -917,7 +937,11 @@ def _keep_proposed_items(
         # What the analysis wrote of an item it may not write goes, with what it stated of it, as
         # does what it stated of a stored item the choice resolves.
         dropped = [
-            *(item for item in value or [] if item.id in here or (item.id not in stored and not about(item))),
+            *(
+                item
+                for item in value or []
+                if item.id in here or item.id in resolved or (item.id not in stored and not about(item))
+            ),
             *(item for key, item in stored.items() if key in resolved and key not in here),
         ]
         # Only what the collection ends up holding still states it: a replaced version of an item

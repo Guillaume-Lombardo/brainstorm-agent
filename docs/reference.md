@@ -879,7 +879,7 @@ mention, nested texts such as acceptance criteria included; a proposed collectio
 change or gain only the items they mention, in their stored or new text: the others stay as stored,
 no other is added and what the analysis stated of those, on that collection, goes unless an item
 the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
-as does what it stated of a stored item the choice resolves;
+as does what it stated of a stored item the choice resolves, in its stored or revised version;
 each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
@@ -904,7 +904,8 @@ click answers its own question only, so it never settles that, even on the same 
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
 only adds items to. The analysis may not ask a clicked question again under another id (on the
-same field, in its shown or first wording). Typing only the
+same field, in its shown or first wording), nor confirm a field with a detail still open on it when
+the click writes that field (adding an item, say); a click that leaves it as stored may. Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
@@ -931,7 +932,9 @@ assistant starts the current stage without any user message. It works once per s
 after the pitch that nobody worked on yet; otherwise, or while a review is pending, it returns 409.
 If the session moved to another stage after the request was accepted, the stream ends with an
 `error` of code `conflict` instead of opening that other stage.
-The workspace calls it after each move to a new stage. The legacy message endpoints and the
+The workspace calls it after each move to a new stage. A message that only copies the proposal
+question or its confirmation on such a stage says nothing: the turn opens the stage as this endpoint
+would, and the message is kept in the conversation. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
 - POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,

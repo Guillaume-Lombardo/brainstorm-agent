@@ -45,6 +45,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.gate_questions import only_proposal_words
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -568,6 +569,14 @@ class SessionService:
             self._require_turn_for(state, content, stage)
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
+            # Copying the proposal question, or its confirmation, on a stage after the pitch nobody
+            # worked on says nothing: the assistant opens the stage, as its opening would.
+            opens = content is None or (
+                current_stage is not Stage.STAGE_0_PITCH
+                and current_stage.value not in state.stage_states
+                and not turn.answers
+                and only_proposal_words(turn.typed)
+            )
             self._reopen_llm()
             comments = [] if turn.asks_only_help else _held_comments(state)
             graph_output = await self._invoke_graph(
@@ -575,12 +584,12 @@ class SessionService:
                     "session_id": session_id,
                     "session_state": state.model_dump(mode="json"),
                     "current_stage": current_stage.value,
-                    "user_message": self._turn_context(state, turn.model_input, comments),
-                    "user_text": turn.shown,
-                    "typed_text": turn.typed,
+                    "user_message": self._turn_context(state, None if opens else turn.model_input, comments),
+                    "user_text": "" if opens else turn.shown,
+                    "typed_text": "" if opens else turn.typed,
                     "comment_text": "\n".join(item.body for item in comments),
                     "answers": [item.model_dump(mode="json") for item in turn.answers],
-                    "opening": content is None,
+                    "opening": opens,
                     "on_delta": on_delta,
                 },
             )
