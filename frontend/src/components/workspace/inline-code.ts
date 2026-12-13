@@ -17,7 +17,7 @@ const CELL_PIPE = /(?<!\\)\|/;
  * A fence may open a list item; a backtick fence has no backtick after it on its line: ```a```
  * is inline code (CommonMark).
  */
-export const FENCE = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})/;
 /** A line opening a block of its own: a code span never runs across it. */
 const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s)/;
 /** An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph. */
@@ -120,12 +120,32 @@ function opensBlock(line: string, block: readonly string[]): boolean {
   );
 }
 
+/** An open fenced block: its marker and the indent of the list item it opened in. */
+export type Fence = { marker: string; indent: number } | null;
+
+/**
+ * Reads one line against the fenced block open before it: the block open after the line, and
+ * whether the line is a fence or inside a block. A block opened in a list item (`- ```yaml`)
+ * ends with the item: a line indented less than the item's text closes it, as in CommonMark.
+ */
+export function fenced(line: string, fence: Fence): [Fence, boolean] {
+  const found = FENCE.exec(line);
+  if (fence && (!line.trim() || line.length - line.trimStart().length >= fence.indent)) {
+    const closes = found !== null && found[1].startsWith(fence.marker) && line.trim() === found[1];
+    return [closes ? null : fence, true];
+  }
+  if (!found) {
+    return [null, false];
+  }
+  return [{ marker: found[1], indent: found[0].length - found[1].length }, true];
+}
+
 /** Hides every inline code span from the rules; fenced blocks stay as they are. Keeps lines. */
 export function guardCode(markdown: string): string {
   const escaped = markdown.replace(ESCAPED, (char) => ESCAPE + char);
   const lines: string[] = [];
   const block: string[] = [];
-  let fence = "";
+  let fence: Fence = null;
   const flush = () => {
     if (block.length > 0) {
       lines.push(...guardBlock(block.join("\n")).split("\n"));
@@ -135,15 +155,11 @@ export function guardCode(markdown: string): string {
   const source = escaped.split("\n");
   let table = false;
   source.forEach((line, index) => {
-    const marker = FENCE.exec(line)?.[1];
-    if (fence || marker) {
+    const [open, code] = fenced(line, fence);
+    fence = open;
+    if (code) {
       flush();
       table = false;
-      if (fence && marker?.startsWith(fence) && line.trim() === marker) {
-        fence = "";
-      } else if (!fence) {
-        fence = marker ?? "";
-      }
       lines.push(line);
       return;
     }

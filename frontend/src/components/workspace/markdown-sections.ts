@@ -1,9 +1,10 @@
 import { STAGE_FIELDS } from "@/lib/backend/generated/stage-fields";
+import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
 import { STAGES, type CoverageStatus, type Stage } from "@/lib/backend/types";
 import { serverText, type Messages } from "@/lib/i18n";
 
 import { HELP_OPTIONS } from "./help-options";
-import { FENCE, guardCode, restoreCode } from "./inline-code";
+import { fenced, guardCode, restoreCode, type Fence } from "./inline-code";
 
 export interface MarkdownSection {
   /** `null` for the text under a `#` heading, before its first `##` heading. */
@@ -18,17 +19,11 @@ interface Line {
 }
 
 function markdownLines(markdown: string): Line[] {
-  let fence = "";
+  let fence: Fence = null;
   return markdown.split("\n").map((text) => {
-    const marker = FENCE.exec(text)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && text.trim() === marker) {
-        fence = "";
-      }
-      return { text, code: true };
-    }
-    fence = marker ?? "";
-    return { text, code: marker !== undefined };
+    const [next, code] = fenced(text, fence);
+    fence = next;
+    return { text, code };
   });
 }
 
@@ -185,6 +180,21 @@ const BOOLEAN_FIELDS: ReadonlySet<string> = new Set(
   ),
 );
 
+/** Fields listing structured items, whose parts the renderer writes `name: value`. */
+const STRUCTURED_FIELDS: ReadonlySet<string> = new Set(
+  Object.values(STAGE_FIELDS).flatMap((fields) =>
+    fields.filter(({ kind }) => kind === "structured").map(({ name }) => name),
+  ),
+);
+/** A part of an item opens the value or follows a separator the renderer writes. */
+const ITEM_PART = new RegExp(
+  `(^|, |; )(${Object.keys(VOCABULARY.item_fields.en)
+    // The longest first, so `ears_criteria` is not read as `ears`.
+    .sort((first, second) => second.length - first.length)
+    .join("|")}): `,
+  "g",
+);
+
 /** Readable label of a stage field, in the interface language when it has one. */
 export function fieldLabel(name: string, messages: Messages): string {
   return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
@@ -219,8 +229,13 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     }
     const [, name, value] = field;
     // Only a yes or no field is written `yes` or `no` by the renderer: a text keeps what was said.
-    const shown =
-      BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
+    const shown = STRUCTURED_FIELDS.has(name)
+      ? value.replace(
+          ITEM_PART,
+          (_, separator: string, part: string) =>
+            `${separator}${messages.document.itemFields[part] ?? part}${messages.document.colon} `,
+        )
+      : BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
         ? messages.document.yesNo[value]
         : value;
     return `${fieldLabel(name, messages)}${messages.document.colon} ${shown}`;

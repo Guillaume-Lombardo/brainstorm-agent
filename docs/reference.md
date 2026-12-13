@@ -993,7 +993,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   delivery files are left out until the plan is ready. The chat and older versions stay in the
   JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
   session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
-  summary" instead of `pitch_summary` and the values of yes or no fields in that language; only
+  summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
+  named the same way without their ids, and the values of yes or no fields in that language; only
   template words are translated (benchmark labels and recommendations included), never what was
   said, sourced nor quoted as inline code (read as CommonMark reads it). The JSON exports keep the
   stored English documents.

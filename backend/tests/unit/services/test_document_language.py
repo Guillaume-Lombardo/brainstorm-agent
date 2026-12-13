@@ -11,7 +11,7 @@ from brainstorm_agent.core.models import (
     ReadinessItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import PitchFields
+from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, PitchFields
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -263,3 +263,61 @@ def test_a_code_block_opening_a_bullet_ends_where_it_closes() -> None:
     assert "### Champs" in localized
     assert "- Résumé du pitch\u00a0: A quote tool" in localized
     assert "### Contrôles" in localized
+
+
+def test_a_code_block_left_open_in_a_bullet_ends_with_the_bullet() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="A quote tool"),
+            facts=[FactItem(statement="```yaml\nusers_actors: support"), FactItem(statement="Sales sign")],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "- ```yaml\n  users_actors: support\n- Sales sign" in localized
+    assert "### Champs" in localized
+    assert "### Contrôles" in localized
+
+
+def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[
+                    BacklogItem(
+                        id="s-1",
+                        statement="As a seller, I send a quote",
+                        definition_of_done="Sent",
+                        ears_criteria=["WHEN a quote is sent THE SYSTEM SHALL log it"],
+                    ),
+                ],
+            ),
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+    assert "s-1" not in markdown
+    assert "objective" not in markdown
+    english = localize_document(markdown, Language.EN)
+    assert (
+        "Statement: As a seller, I send a quote, Definition of done: Sent, "
+        "EARS criteria: WHEN a quote is sent THE SYSTEM SHALL log it"
+    ) in english
+    french = localize_document(markdown, Language.FR)
+    assert "Énoncé\u00a0: As a seller, I send a quote, Définition de terminé\u00a0: Sent" in french
+    assert "definition_of_done" not in french

@@ -436,4 +436,24 @@ Alors it is saved`);
     expect(shown).toContain("### Contrôles");
     expect(readableDocument(rendered).record).toContain("### Readiness");
   });
+
+  it("ends a code block left open in a bullet with the bullet", () => {
+    const rendered =
+      "### Facts\n\n- ```yaml\n  users_actors: support\n- Sales sign\n\n### Readiness\n\n- 0/0 passed/total\n";
+    expect(translateDocument(rendered, MESSAGES.fr)).toContain("### Contrôles");
+    expect(readableDocument(rendered).record).toContain("### Readiness");
+  });
+
+  it("names the parts of a structured item by their labels", () => {
+    const rendered =
+      "### Stage Fields\n\n- mvp_user_stories: statement: As a seller, I send a quote, definition_of_done: Sent, ears_criteria: WHEN a quote is sent THE SYSTEM SHALL log it\n";
+    expect(translateDocument(rendered, MESSAGES.en)).toContain(
+      "Statement: As a seller, I send a quote, Definition of done: Sent, EARS criteria: WHEN a quote is sent THE SYSTEM SHALL log it",
+    );
+    const french = translateDocument(rendered, MESSAGES.fr);
+    expect(french).toContain(
+      "Énoncé\u00a0: As a seller, I send a quote, Définition de terminé\u00a0: Sent",
+    );
+    expect(french).not.toContain("definition_of_done");
+  });
 });

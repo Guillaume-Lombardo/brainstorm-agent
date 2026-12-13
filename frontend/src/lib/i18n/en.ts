@@ -145,6 +145,8 @@ export const en = {
     colon: ":",
     /** Values of a yes or no field, as the renderer writes them. */
     yesNo: { yes: "yes", no: "no" } as Record<string, string>,
+    /** Labels of the parts of a structured item (a risk, a story, a slice). */
+    itemFields: VOCABULARY.item_fields.en as Record<string, string>,
     empty: "No document yet for this stage.",
     historyFailed:
       "The version history could not be read: the versions already received are shown.",

@@ -68,3 +68,10 @@ def test_three_backticks_closed_on_their_line_are_inline_code_not_a_fence() -> N
     guarded = guard(markdown)
     assert "make all" not in guarded
     assert restore(guarded) == markdown
+
+
+def test_a_code_block_left_open_in_a_bullet_ends_with_the_bullet() -> None:
+    markdown = "- ```yaml\n  a: b\n- Run `make all` first."
+    guarded = guard(markdown)
+    assert "make all" not in guarded
+    assert restore(guarded) == markdown

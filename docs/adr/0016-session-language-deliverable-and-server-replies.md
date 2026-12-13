@@ -24,8 +24,10 @@ check asks about a short list did not close that check, so the gate asked it aga
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
-  closes it: one neither stored nor clicked for that field. Clicks alone type nothing: an item
-  the analysis wrote from them, however reworded, closes no gap. In a turn with clicks this holds for
+  closes it: one neither stored nor clicked for that field. Clicks alone type nothing, nor does
+  the confirmation of the proposals typed instead of clicked: an item the analysis wrote from them,
+  however reworded, closes no gap. A text chosen on the gate question that a stored item already
+  holds adds nothing. In a turn with clicks this holds for
   every list, clicked or not, of texts or of structured items (compared by content, each text up
   to case, spacing and punctuation, whatever their ids): an analysis repeating a list does not
   close its gap, nor does an item made of a click (a structured item holding the clicked text). A
@@ -35,7 +37,7 @@ check asks about a short list did not close that check, so the gate asked it aga
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, three backticks followed by another backtick on their line open
-  no fenced block, a fenced block may open a list item, a span closes on a run of its own length and may cover several
+  no fenced block, a fenced block may open a list item and ends with it, a span closes on a run of its own length and may cover several
   lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
   under a header and a delimiter row as wide; an ordered item interrupts a paragraph only when
   numbered 1, as in CommonMark). The whole content of a span is moved to a
@@ -45,6 +47,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   what was sourced stays as written, and only the first recommendation of a line is the
   template's. Separators inside code are swapped for private-use characters while the
   rules run; private-use characters already in the text are escaped first.
+- The parts of a structured item (a risk, a story, a slice) are written `name: value` without
+  ids nor empty parts; both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they
+  do field names. Versions stored before keep their ids.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only

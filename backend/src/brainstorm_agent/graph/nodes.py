@@ -530,7 +530,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _settle_clicked(merged, current_stage_state, analysis, values)
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
-            _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=bool(said))
+            # Typing only the confirmation of the proposals says what its click says: nothing more.
+            wrote = _turn_clicks(state, current_stage_state) is None
+            _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
         if current_stage_state and _keeps_conflict(state, current_stage_state):
             merged.contradictions = list(
                 dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
@@ -825,7 +827,8 @@ def _keep_clicked_gaps(
         previous (StageState): Stored stage.
         analysed (StageFields): Fields as the model set them, before the clicks filled them.
         values (dict[str, ChosenAnswer]): Options chosen by question id.
-        said (bool): Whether the turn holds typed text or a section comment for the analysis.
+        said (bool): Whether the turn says more than its clicks: typed text other than the
+            confirmation of the proposals, or a section comment.
     """
     contract = type(previous.extracted_fields).model_fields
     reasons = {item.field: item.reason for item in merged.partial_fields}
@@ -846,18 +849,21 @@ def _keep_clicked_gaps(
         if items & {statement_key(item) for item in getattr(merged.extracted_fields, name) or []}
     }
     # A structured list is written by the analysis: a new item holding the text chosen on its gate
-    # question answers that gap.
+    # question answers that gap. A text already held by a stored item adds nothing, whatever else
+    # the analysis reworded.
     for q in previous.open_questions:
         field = q.field or ""
-        if (
+        if not (
             q.id in values
             and _list_field(contract, field)
             and contract[field].annotation != (list[str] | None)
             and gate_check(q.id) == gate_check(gate_id(f"field:{field}"))
-            and any(
-                statement_key(values[q.id].option) in _said(item)
-                for item in new_items(field, merged.extracted_fields)
-            )
+        ):
+            continue
+        chosen = statement_key(values[q.id].option)
+        held = {key for item in getattr(previous.extracted_fields, field) or [] for key in _said(item)}
+        if chosen not in held and any(
+            chosen in _said(item) for item in new_items(field, merged.extracted_fields)
         ):
             answered.add(field)
 

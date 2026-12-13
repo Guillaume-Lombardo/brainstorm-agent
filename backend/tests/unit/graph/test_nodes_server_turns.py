@@ -803,6 +803,10 @@ def _supplier_risk(description: str) -> RiskField:
         ("clicked elsewhere", False),
         # Clicks alone, the click on another question reworded into a risk: nothing was typed.
         ("reworded click", False),
+        # The same, the confirmation of the proposals typed instead of clicked: nothing more said.
+        ("typed confirmation", False),
+        # A stored risk chosen on the gate question, its mitigation reworded: nothing new.
+        ("stored risk chosen", False),
         # A risk holding the text chosen on the gate question, the old reason repeated.
         ("gate click", True),
         # A supplier risk read in the typed text.
@@ -834,8 +838,8 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         # Only the questions the case clicks: an open question blocks the stage on its own.
         open_questions=[
             pilot,
-            *([other] if case in {"clicked elsewhere", "reworded click"} else []),
-            *([gate] if case == "gate click" else []),
+            *([other] if case in {"clicked elsewhere", "reworded click", "typed confirmation"} else []),
+            *([gate] if case in {"gate click", "stored risk chosen"} else []),
         ],
         extracted_fields=RiskFields(risks_by_category=stored),
         partial_fields={"risks_by_category": reason},
@@ -850,14 +854,20 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
     elif case == "clicked elsewhere":
         clicks.append(click_on(other, other.options[0]))
         risks.append(_supplier_risk(other.options[0]))
-    elif case == "reworded click":
+    elif case in {"reworded click", "typed confirmation"}:
         clicks.append(click_on(other, other.options[0]))
-        typed = ""
+        typed = "" if case == "reworded click" else PROPOSAL_QUESTION.options[Language.EN][0]
         risks.append(
             _risk("r-net", "Network").model_copy(
                 update={"description": "Network outage", "mitigation": "Keep a backup link"},
             ),
         )
+    elif case == "stored risk chosen":
+        chosen = gate.model_copy(update={"options": [stored[0].description]})
+        previous.open_questions = [pilot, chosen]
+        clicks.append(click_on(chosen, stored[0].description))
+        risks[0] = risks[0].model_copy(update={"mitigation": "Review it every week"})
+        partial = [PartialField(field="risks_by_category", reason=reason)]
     elif case == "gate click":
         clicks.append(click_on(gate, gate.options[0]))
         risks.append(_supplier_risk(gate.options[0]))

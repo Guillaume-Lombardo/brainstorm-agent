@@ -14,7 +14,7 @@ import string
 
 # A fence may open a list item; a backtick fence has no backtick after it on its line: ```a```
 # is inline code (CommonMark).
-FENCE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})")
+_FENCE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})")
 # A line opening a block of its own: a code span never runs across it.
 _BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s)")
 # An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph.
@@ -164,6 +164,37 @@ def _opens_block(line: str, block: list[str]) -> bool:
     )
 
 
+# An open fenced block: its marker and the indent of the list item it opened in, else None.
+type Fence = tuple[str, int] | None
+
+
+def fenced(line: str, fence: Fence) -> tuple[Fence, bool]:
+    """Read one line against the fenced block open before it.
+
+    A block opened in a list item (`- ```yaml`) ends with the item: a line indented less than
+    the item's text closes it, as in CommonMark.
+
+    Args:
+        line (str): Markdown line.
+        fence (Fence): Block open before the line, if any.
+
+    Returns:
+        tuple[Fence, bool]: The block open after the line, and whether the line is a fence or
+        inside a block.
+    """
+    found = _FENCE.match(line)
+    if fence is not None:
+        marker, indent = fence
+        if not line.strip() or len(line) - len(line.lstrip(" ")) >= indent:
+            closes = (
+                found is not None and found.group(1).startswith(marker) and line.strip() == found.group(1)
+            )
+            return (None if closes else fence), True
+    if found is None:
+        return None, False
+    return (found.group(1), found.start(1)), True
+
+
 def guard(markdown: str) -> str:
     """Hide every inline code span from the rules; fenced blocks are left as they are.
 
@@ -178,7 +209,7 @@ def guard(markdown: str) -> str:
     escaped = _ESCAPED.sub(lambda found: _ESCAPE + found.group(0), markdown)
     lines: list[str] = []
     block: list[str] = []
-    fence = ""
+    fence: Fence = None
 
     def flush() -> None:
         if block:
@@ -188,14 +219,10 @@ def guard(markdown: str) -> str:
     source = escaped.split("\n")
     table = False
     for index, line in enumerate(source):
-        marker = found.group(1) if (found := FENCE.match(line)) else None
-        if fence or marker:
+        fence, code = fenced(line, fence)
+        if code:
             flush()
             table = False
-            if fence and marker and marker.startswith(fence) and line.strip() == marker:
-                fence = ""
-            elif not fence:
-                fence = marker or ""
             lines.append(line)
             continue
         # A line with a pipe is a table row only under a header followed by its delimiter row.

@@ -226,6 +226,65 @@ RECOMMENDATIONS: dict[Language, dict[str, str]] = {
 }
 
 
+# Labels of the parts of a structured item (a risk, a story, a slice), in each language.
+ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
+    Language.EN: {
+        "category": "Category",
+        "description": "Description",
+        "impact": "Impact",
+        "probability": "Probability",
+        "mitigation": "Mitigation",
+        "action": "Action",
+        "statement": "Statement",
+        "objective": "Objective",
+        "definition_of_done": "Definition of done",
+        "link": "Link",
+        "capability": "Capability",
+        "ears_criteria": "EARS criteria",
+        "goal": "Goal",
+        "backlog_item_ids": "Backlog items",
+        "owned_domain": "Owned domain",
+        "provided_contracts": "Provided contracts",
+        "consumed_contracts": "Consumed contracts",
+        "dependencies": "Dependencies",
+        "integration_scenarios": "Integration scenarios",
+        "stubs": "Stubs",
+        "specification": "Specification",
+        "given": "Given",
+        "when": "When",
+        "then": "Then",
+        "ears": "EARS",
+    },
+    Language.FR: {
+        "category": "Catégorie",
+        "description": "Description",
+        "impact": "Impact",
+        "probability": "Probabilité",
+        "mitigation": "Parade",
+        "action": "Action",
+        "statement": "Énoncé",
+        "objective": "Objectif",
+        "definition_of_done": "Définition de terminé",
+        "link": "Lien",
+        "capability": "Capacité",
+        "ears_criteria": "Critères EARS",
+        "goal": "But",
+        "backlog_item_ids": "Éléments du backlog",
+        "owned_domain": "Domaine possédé",
+        "provided_contracts": "Contrats fournis",
+        "consumed_contracts": "Contrats consommés",
+        "dependencies": "Dépendances",
+        "integration_scenarios": "Scénarios d'intégration",
+        "stubs": "Bouchons",
+        "specification": "Spécification",
+        "given": "Étant donné",
+        "when": "Quand",
+        "then": "Alors",
+        "ears": "EARS",
+    },
+}
+
+
 def field_label(name: str, language: Language) -> str:
     """Give the label of a stage field for people.
 
@@ -243,8 +302,9 @@ def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
     Returns:
-        dict[str, object]: Field labels, stage names, coverage and recommendation words by language,
-            French document lines, checks and benchmark labels.
+        dict[str, object]: Field labels, stage names, coverage and recommendation words and the
+            labels of the parts of structured items by language, French document lines, checks
+            and benchmark labels.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -257,4 +317,5 @@ def vocabulary_export() -> dict[str, object]:
         "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
         "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
+        "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
     }

@@ -158,6 +158,7 @@ export const fr: Messages = {
     updating: "Mise à jour du document…",
     colon: "\u00a0:",
     yesNo: { yes: "oui", no: "non" },
+    itemFields: VOCABULARY.item_fields.fr,
     empty: "Pas encore de document pour cette étape.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",

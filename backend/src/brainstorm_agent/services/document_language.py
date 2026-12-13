@@ -9,7 +9,9 @@ it is.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
+
+from pydantic import BaseModel
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
@@ -19,11 +21,12 @@ from brainstorm_agent.core.vocabulary import (
     COVERAGE_WORDS,
     DOCUMENT_LINES_FR,
     FIELD_LABELS,
+    ITEM_FIELD_LABELS,
     RECOMMENDATIONS,
     STAGE_NAMES,
     field_label,
 )
-from brainstorm_agent.services.inline_code import FENCE, guard, restore
+from brainstorm_agent.services.inline_code import Fence, fenced, guard, restore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -96,6 +99,21 @@ _BOOLEAN_FIELDS = frozenset(
     if info.annotation == (bool | None)
 )
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
+# Fields listing structured items, whose parts the renderer writes `name: value`.
+_STRUCTURED_FIELDS = frozenset(
+    name
+    for model in STAGE_MODELS.values()
+    for name, info in model.model_fields.items()
+    if any(
+        isinstance(item, type) and issubclass(item, BaseModel)
+        for arg in get_args(info.annotation)
+        for item in get_args(arg)
+    )
+)
+# A part of an item opens the value or follows a separator the renderer writes.
+# The longest first, so `ears_criteria` is not read as `ears`.
+_ITEM_KEYS = sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key))
+_ITEM_PART = re.compile(rf"(^|, |; )({'|'.join(_ITEM_KEYS)}): ")
 
 
 def stage_heading(stage: Stage, language: Language) -> str:
@@ -240,6 +258,13 @@ def _assessed(section: str, text: str, language: Language) -> str:
     written = text
     if section in {"Stage Fields", "Facts"}:
         written = _labelled(text, language, known_only=section == "Facts")
+        field = _FIELD_LINE.match(text)
+        if section == "Stage Fields" and field is not None and field.group(1) in _STRUCTURED_FIELDS:
+            value = text[field.end() :]
+            written = written.removesuffix(value) + _ITEM_PART.sub(
+                lambda part: f"{part.group(1)}{ITEM_FIELD_LABELS[language][part.group(2)]}{COLON[language]} ",
+                value,
+            )
     elif section in _QUESTION_PARTS and (missing := _MISSING.match(text)) is not None:
         written = f"{STILL_MISSING[language]}{COLON[language]} {field_label(missing.group(1), language)}"
     elif section == "Readiness":
@@ -287,20 +312,14 @@ def localize_document(markdown: str, language: Language) -> str:
     Returns:
         str: The document for its reader; text the user or the model wrote stays as it is.
     """
-    fence = ""
+    fence: Fence = None
     section = ""
     lines: list[str] = []
     # Code quoted in the document stays as written, whatever the rules rewrite around it.
     for line in guard(markdown).split("\n"):
-        marker = found.group(1) if (found := FENCE.match(line)) else None
-        if fence:
+        fence, code = fenced(line, fence)
+        if code:
             # Inside a fenced block nothing is a heading or a list item.
-            if marker and marker.startswith(fence) and line.strip() == marker:
-                fence = ""
-            lines.append(line)
-            continue
-        if marker:
-            fence = marker
             lines.append(line)
             continue
         match = _LINE.match(line)

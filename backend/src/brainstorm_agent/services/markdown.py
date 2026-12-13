@@ -45,6 +45,26 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
+def _shown(value: object) -> object:
+    """Leave out of a field value what says nothing to people: ids and empty parts of its items.
+
+    Args:
+        value (object): Field value as stored in the stage contract.
+
+    Returns:
+        object: The value to write in the document.
+    """
+    if isinstance(value, list):
+        return [_shown(item) for item in cast("list[object]", value)]
+    if isinstance(value, dict):
+        return {
+            key: _shown(item)
+            for key, item in cast("dict[str, object]", value).items()
+            if key != "id" and format_field_value(item).strip()
+        }
+    return value
+
+
 def _indented(text: str) -> str:
     """Keep the next lines of a list item inside its bullet.
 
@@ -318,7 +338,7 @@ class MarkdownRenderer:
                     f"- {name}: {_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
-                    if (text := format_field_value(value)).strip()
+                    if (text := format_field_value(_shown(value))).strip()
                 ],
             ),
             "### Readiness",
