@@ -120,24 +120,47 @@ function opensBlock(line: string, block: readonly string[]): boolean {
   );
 }
 
-/** An open fenced block: its marker and the indent of the list item it opened in. */
-export type Fence = { marker: string; indent: number } | null;
+/**
+ * The fenced block open, if any (its marker, and the indent of the list item it opened in, 0
+ * outside a list), and the indent of the text of the list item open, 0 outside a list.
+ */
+export type Fence = { block: { marker: string; indent: number } | null; item: number };
+export const NO_FENCE: Fence = { block: null, item: 0 };
+const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/;
 
 /**
- * Reads one line against the fenced block open before it: the block open after the line, and
- * whether the line is a fence or inside a block. A block opened in a list item (`- ```yaml`)
- * ends with the item: a line indented less than the item's text closes it, as in CommonMark.
+ * Reads one line against the fenced block and the list item open before it: what is open after
+ * the line, and whether the line is a fence or inside a block. A block opened in a list item
+ * (`- ```yaml`, or a fence under its text) ends with the item: a line indented less than the
+ * item's text closes it, as in CommonMark. Elsewhere only its closing fence ends a block.
  */
-export function fenced(line: string, fence: Fence): [Fence, boolean] {
+export function fenced(line: string, { block, item }: Fence): [Fence, boolean] {
   const found = FENCE.exec(line);
-  if (fence && (!line.trim() || line.length - line.trimStart().length >= fence.indent)) {
-    const closes = found !== null && found[1].startsWith(fence.marker) && line.trim() === found[1];
-    return [closes ? null : fence, true];
+  const lead = line.length - line.trimStart().length;
+  let open = item;
+  if (block) {
+    if (!line.trim() || lead >= block.indent) {
+      const closes =
+        found !== null && found[1].startsWith(block.marker) && line.trim() === found[1];
+      return [{ block: closes ? null : block, item }, true];
+    }
+    // Indented less than the item's text: the item ends, and the block with it.
+    open = 0;
+  }
+  const bullet = ITEM.exec(line);
+  if (bullet) {
+    open = bullet[0].length;
+  } else if (line.trim() && lead < open) {
+    open = 0;
   }
   if (!found) {
-    return [null, false];
+    return [{ block: null, item: open }, false];
   }
-  return [{ marker: found[1], indent: found[0].length - found[1].length }, true];
+  const indent = found[0].length - found[1].length;
+  return [
+    { block: { marker: found[1], indent: open && indent >= open ? indent : 0 }, item: open },
+    true,
+  ];
 }
 
 /** Hides every inline code span from the rules; fenced blocks stay as they are. Keeps lines. */
@@ -145,7 +168,7 @@ export function guardCode(markdown: string): string {
   const escaped = markdown.replace(ESCAPED, (char) => ESCAPE + char);
   const lines: string[] = [];
   const block: string[] = [];
-  let fence: Fence = null;
+  let fence = NO_FENCE;
   const flush = () => {
     if (block.length > 0) {
       lines.push(...guardBlock(block.join("\n")).split("\n"));

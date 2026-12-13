@@ -229,6 +229,7 @@ RECOMMENDATIONS: dict[Language, dict[str, str]] = {
 # Labels of the parts of a structured item (a risk, a story, a slice), in each language.
 ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
     Language.EN: {
+        "id": "ID",
         "category": "Category",
         "description": "Description",
         "impact": "Impact",
@@ -256,6 +257,7 @@ ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
         "ears": "EARS",
     },
     Language.FR: {
+        "id": "Identifiant",
         "category": "Catégorie",
         "description": "Description",
         "impact": "Impact",

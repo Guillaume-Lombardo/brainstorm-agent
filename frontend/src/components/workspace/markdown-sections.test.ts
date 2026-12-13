@@ -456,4 +456,26 @@ Alors it is saved`);
     );
     expect(french).not.toContain("definition_of_done");
   });
+
+  it("keeps an indented code block outside a list as code up to its closing fence", () => {
+    const rendered =
+      "## Stage 0 - Pitch\n\nSee:\n  ```markdown\n### Readiness\n  ```\n\n### Stage Fields\n\n- pitch_summary: A quote tool\n\n### Readiness\n\n- 0/0 passed/total\n";
+    const shown = translateDocument(rendered, MESSAGES.fr);
+    expect(shown).toContain("  ```markdown\n### Readiness\n  ```");
+    expect(shown).toContain("### Champs");
+    expect(readableDocument(rendered).body).toContain("  ```markdown\n### Readiness\n  ```");
+  });
+
+  it("names the parts of nested items and of the next lines of an item", () => {
+    const slices =
+      "### Stage Fields\n\n- slices: id: slice-0, goal: Walk, provided_contracts: id: quote-api, specification: POST /quotes, integration_scenarios: given: a quote, when: sent, then: logged\n";
+    expect(translateDocument(slices, MESSAGES.en)).toContain(
+      "ID: slice-0, Goal: Walk, Provided contracts: ID: quote-api, Specification: POST /quotes, Integration scenarios: Given: a quote, When: sent, Then: logged",
+    );
+    const stories =
+      "### Stage Fields\n\n- mvp_user_stories: statement: As a seller,\n  I send a quote, objective: Win, definition_of_done: Sent\n";
+    expect(translateDocument(stories, MESSAGES.fr)).toContain(
+      "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent",
+    );
+  });
 });

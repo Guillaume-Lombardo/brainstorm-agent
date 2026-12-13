@@ -37,7 +37,8 @@ check asks about a short list did not close that check, so the gate asked it aga
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, three backticks followed by another backtick on their line open
-  no fenced block, a fenced block may open a list item and ends with it, a span closes on a run of its own length and may cover several
+  no fenced block, a fenced block may open a list item and then ends with it (elsewhere only its
+  closing fence ends it), a span closes on a run of its own length and may cover several
   lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
   under a header and a delimiter row as wide; an ordered item interrupts a paragraph only when
   numbered 1, as in CommonMark). The whole content of a span is moved to a
@@ -48,8 +49,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   template's. Separators inside code are swapped for private-use characters while the
   rules run; private-use characters already in the text are escaped first.
 - The parts of a structured item (a risk, a story, a slice) are written `name: value` without
-  ids nor empty parts; both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they
-  do field names. Versions stored before keep their ids.
+  generated ids (a named id such as `slice-0` stays: other items refer to it) nor empty parts;
+  both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they do field names, in
+  nested items and on the next lines of an item's text too. Versions stored before keep their ids.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only

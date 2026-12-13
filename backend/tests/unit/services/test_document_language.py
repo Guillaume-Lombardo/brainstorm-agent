@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from brainstorm_agent.core.delivery import DeliveryContract, DeliverySlice, IntegrationScenario
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -11,7 +12,7 @@ from brainstorm_agent.core.models import (
     ReadinessItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, PitchFields
+from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, DeliveryFields, PitchFields
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
@@ -297,7 +298,7 @@ def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> No
             extracted_fields=BacklogFields(
                 mvp_user_stories=[
                     BacklogItem(
-                        id="s-1",
+                        id="3f2b8c1e-0d4a-4b6e-9a7c-5e1f2d3c4b5a",
                         statement="As a seller, I send a quote",
                         definition_of_done="Sent",
                         ears_criteria=["WHEN a quote is sent THE SYSTEM SHALL log it"],
@@ -311,7 +312,8 @@ def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> No
             transition_decision_reason="",
         ),
     )
-    assert "s-1" not in markdown
+    # A generated id says nothing to people.
+    assert "3f2b8c1e" not in markdown
     assert "objective" not in markdown
     english = localize_document(markdown, Language.EN)
     assert (
@@ -321,3 +323,86 @@ def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> No
     french = localize_document(markdown, Language.FR)
     assert "Énoncé\u00a0: As a seller, I send a quote, Définition de terminé\u00a0: Sent" in french
     assert "definition_of_done" not in french
+
+
+def test_an_indented_code_block_in_the_summary_stays_code_to_its_closing_fence() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="See:\n  ```markdown\n### Readiness\n  ```",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="A quote tool"),
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "  ```markdown\n### Readiness\n  ```" in localized
+    assert "### Champs" in localized
+    assert "### Contrôles" in localized
+
+
+def _fields_document(stage: Stage, fields: BacklogFields | DeliveryFields) -> str:
+    """Render a stage document holding only its fields.
+
+    Args:
+        stage (Stage): Stage of the document.
+        fields (BacklogFields | DeliveryFields): Its fields.
+
+    Returns:
+        str: Stored stage document.
+    """
+    return MarkdownRenderer(PromptLoader()).render(
+        stage=stage,
+        analysis=AssistantAnalysis(stage=stage, summary="", assistant_message="", extracted_fields=fields),
+        validation=StageValidationResult(
+            stage=stage,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+
+
+def test_the_parts_of_items_nested_in_a_slice_read_by_their_labels() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_7_DELIVERY_SLICING,
+        DeliveryFields(
+            slices=[
+                DeliverySlice(
+                    id="slice-0",
+                    goal="Walk",
+                    provided_contracts=[DeliveryContract(id="quote-api", specification="POST /quotes")],
+                    integration_scenarios=[IntegrationScenario(given="a quote", when="sent", then="logged")],
+                ),
+            ],
+        ),
+    )
+    english = localize_document(markdown, Language.EN)
+    assert "ID: slice-0, Goal: Walk" in english
+    assert "Provided contracts: ID: quote-api, Specification: POST /quotes" in english
+    assert "Integration scenarios: Given: a quote, When: sent, Then: logged" in english
+    french = localize_document(markdown, Language.FR)
+    assert "Spécification\u00a0: POST /quotes" in french
+    assert "Étant donné\u00a0: a quote, Quand\u00a0: sent, Alors\u00a0: logged" in french
+
+
+def test_the_parts_of_an_item_on_the_next_line_of_its_text_read_by_their_labels() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    statement="As a seller,\nI send a quote",
+                    objective="Win",
+                    definition_of_done="Sent",
+                ),
+            ],
+        ),
+    )
+    french = localize_document(markdown, Language.FR)
+    assert "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent" in french
+    assert "definition_of_done" not in localize_document(markdown, Language.EN)

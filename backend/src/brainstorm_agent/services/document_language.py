@@ -26,7 +26,7 @@ from brainstorm_agent.core.vocabulary import (
     STAGE_NAMES,
     field_label,
 )
-from brainstorm_agent.services.inline_code import Fence, fenced, guard, restore
+from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -110,10 +110,28 @@ _STRUCTURED_FIELDS = frozenset(
         for item in get_args(arg)
     )
 )
-# A part of an item opens the value or follows a separator the renderer writes.
+# A part of an item opens the value or a line of it, or follows a separator the renderer writes:
+# `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
 # The longest first, so `ears_criteria` is not read as `ears`.
 _ITEM_KEYS = sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key))
-_ITEM_PART = re.compile(rf"(^|, |; )({'|'.join(_ITEM_KEYS)}): ")
+_ITEM_PART = re.compile(rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(_ITEM_KEYS)}): ")
+
+
+def _item_parts(value: str, language: Language) -> str:
+    """Name the parts of the structured items a field value lists by their labels.
+
+    Args:
+        value (str): Field value as the renderer wrote it, or one of its next lines.
+        language (Language): Session language.
+
+    Returns:
+        str: The value, each part named by its label.
+    """
+    text = value.lstrip(" ")
+    return value[: len(value) - len(text)] + _ITEM_PART.sub(
+        lambda part: f"{ITEM_FIELD_LABELS[language][part.group(1)]}{COLON[language]} ",
+        text,
+    )
 
 
 def stage_heading(stage: Stage, language: Language) -> str:
@@ -261,10 +279,7 @@ def _assessed(section: str, text: str, language: Language) -> str:
         field = _FIELD_LINE.match(text)
         if section == "Stage Fields" and field is not None and field.group(1) in _STRUCTURED_FIELDS:
             value = text[field.end() :]
-            written = written.removesuffix(value) + _ITEM_PART.sub(
-                lambda part: f"{part.group(1)}{ITEM_FIELD_LABELS[language][part.group(2)]}{COLON[language]} ",
-                value,
-            )
+            written = written.removesuffix(value) + _item_parts(value, language)
     elif section in _QUESTION_PARTS and (missing := _MISSING.match(text)) is not None:
         written = f"{STILL_MISSING[language]}{COLON[language]} {field_label(missing.group(1), language)}"
     elif section == "Readiness":
@@ -312,8 +327,10 @@ def localize_document(markdown: str, language: Language) -> str:
     Returns:
         str: The document for its reader; text the user or the model wrote stays as it is.
     """
-    fence: Fence = None
+    fence = NO_FENCE
     section = ""
+    # Whether the lines read last are those of a field listing structured items.
+    items = False
     lines: list[str] = []
     # Code quoted in the document stays as written, whatever the rules rewrite around it.
     for line in guard(markdown).split("\n"):
@@ -327,6 +344,12 @@ def localize_document(markdown: str, language: Language) -> str:
             lines.append(line)
             continue
         prefix, text, end = match.groups()
+        if prefix:
+            field = _FIELD_LINE.match(text)
+            items = section == "Stage Fields" and field is not None and field.group(1) in _STRUCTURED_FIELDS
+        elif items and text.startswith("  "):
+            # The next lines of an item's text, indented under its bullet, may hold its parts.
+            text = _item_parts(text, language)
         if prefix.startswith("#"):
             section = text
             lines.append(prefix + _heading(text, language) + end)

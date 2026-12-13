@@ -75,3 +75,11 @@ def test_a_code_block_left_open_in_a_bullet_ends_with_the_bullet() -> None:
     guarded = guard(markdown)
     assert "make all" not in guarded
     assert restore(guarded) == markdown
+
+
+def test_an_indented_code_block_outside_a_list_ends_only_on_its_closing_fence() -> None:
+    markdown = "  ```md\n`a b`\n  ```\nRun `make all` first."
+    guarded = guard(markdown)
+    assert "\n`a b`\n" in guarded
+    assert "make all" not in guarded
+    assert restore(guarded) == markdown

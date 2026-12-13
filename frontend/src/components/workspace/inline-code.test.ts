@@ -73,4 +73,12 @@ describe("guardCode", () => {
     expect(guarded).not.toContain("make all");
     expect(restoreCode(guarded)).toBe(markdown);
   });
+
+  it("ends an indented code block outside a list only on its closing fence", () => {
+    const markdown = "  ```md\n`a b`\n  ```\nRun `make all` first.";
+    const guarded = guardCode(markdown);
+    expect(guarded).toContain("\n`a b`\n");
+    expect(guarded).not.toContain("make all");
+    expect(restoreCode(guarded)).toBe(markdown);
+  });
 });

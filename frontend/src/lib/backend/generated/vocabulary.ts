@@ -199,6 +199,7 @@ export const VOCABULARY = {
   },
   item_fields: {
     en: {
+      id: "ID",
       category: "Category",
       description: "Description",
       impact: "Impact",
@@ -226,6 +227,7 @@ export const VOCABULARY = {
       ears: "EARS",
     },
     fr: {
+      id: "Identifiant",
       category: "Catégorie",
       description: "Description",
       impact: "Impact",
