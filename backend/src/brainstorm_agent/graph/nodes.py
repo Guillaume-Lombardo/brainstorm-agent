@@ -375,9 +375,9 @@ def _keep_details_unconfirmed(
 ) -> None:
     """Keep a click that writes a field from confirming what is still open or proposed on it.
 
-    A click that writes a field, such as a suggested answer adding an item, answers its question,
-    not the detail open on the field nor the rest of its proposal: only one that leaves the value
-    as stored, or makes it the option chosen, may confirm it.
+    A click answers its question, never the detail still open on its field. Nor does one that
+    writes a proposed field, such as a suggested answer adding an item, confirm the rest of the
+    proposal: only one that leaves the value as stored, or makes it the option chosen, may.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, with the chosen answers written; updated in
@@ -390,6 +390,9 @@ def _keep_details_unconfirmed(
     }
 
     def confirms(name: str) -> bool:
+        if not is_proposed(previous.partial_fields[name]):
+            # A click never settles the detail still open on a field: it is asked again.
+            return False
         value = getattr(analysis.extracted_fields, name, None)
         if value is None or _same_value(value, getattr(previous.extracted_fields, name, None)):
             return True
@@ -960,8 +963,7 @@ def _keep_proposed_items(
 
     kept: set[str] = set()
     update = {}
-    gone: set[tuple[str, str]] = set()
-    stored_gone: set[tuple[str, str]] = set()
+    seen: list[tuple[str, list[BaseModel], list[BaseModel], list[BaseModel]]] = []
     for name in names:
         stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
         value = getattr(analysis.extracted_fields, name, None)
@@ -977,30 +979,9 @@ def _keep_proposed_items(
                 for item in value
                 if item.id in stored or about(item)
             ]
-        resolved = set(analysis.resolved_item_ids)
-        # What the analysis wrote of an item it may not write goes, with what it stated of it, as
-        # does what it stated of a stored item the choice resolves.
-        # Any version of an item, stored or returned, the collection no longer holds.
-        dropped = [*(value or []), *stored.values()]
-        # Only what the collection ends up holding still states it: a replaced version of an item
-        # no longer does.
-        final = stored | {item.id: item for item in update.get(name, [])}
-        texts = {
-            statement_key(text) for item in dropped for text in _item_texts(item.model_dump(mode="json"))
-        } - {
-            statement_key(text)
-            for key, item in final.items()
-            if key in here or key not in resolved
-            for text in _item_texts(item.model_dump(mode="json"))
-        }
-        gone |= {(name, text) for text in texts}
-        # A stored fact stating a stored item the collection no longer holds goes too.
-        left = {
-            statement_key(text)
-            for item in stored.values()
-            for text in _item_texts(item.model_dump(mode="json"))
-        } & texts
-        stored_gone |= {(name, text) for text in left}
+        seen.append((name, list(stored.values()), list(value or []), update.get(name, [])))
+    # An id kept anywhere is not resolved: the caller keeps the conflict open instead.
+    gone, stored_gone = _gone_texts(seen, set(analysis.resolved_item_ids) - kept)
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
     fields = type(analysis.extracted_fields).model_fields
     analysis.resolved_item_ids = [
@@ -1025,6 +1006,40 @@ def _keep_proposed_items(
         )
     ]
     return kept
+
+
+def _gone_texts(
+    seen: list[tuple[str, list[BaseModel], list[BaseModel], list[BaseModel]]],
+    resolved: set[str],
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Tell the item texts each proposed collection no longer holds after a turn of clicks.
+
+    Args:
+        seen (list[tuple[str, list[BaseModel], list[BaseModel], list[BaseModel]]]): Per
+            collection, its stored items, the items the analysis returned and those the turn
+            writes over the stored ones.
+        resolved (set[str]): Ids the turn resolves for good.
+
+    Returns:
+        tuple[set[tuple[str, str]], set[tuple[str, str]]]: `(collection, text key)` pairs of any
+            version, stored or returned, no longer held; and those of stored items alone.
+    """
+
+    def keys(items: list[BaseModel]) -> set[str]:
+        return {statement_key(text) for item in items for text in _item_texts(item.model_dump(mode="json"))}
+
+    gone: set[tuple[str, str]] = set()
+    stored_gone: set[tuple[str, str]] = set()
+    for name, stored, returned, updated in seen:
+        # Only what the collection ends up holding still states it: a replaced version of an
+        # item no longer does, nor a resolved one.
+        final = {getattr(item, "id", ""): item for item in [*stored, *updated]}
+        texts = keys([*stored, *returned]) - keys([
+            item for key, item in final.items() if key not in resolved
+        ])
+        gone |= {(name, text) for text in texts}
+        stored_gone |= {(name, text) for text in keys(stored) & texts}
+    return gone, stored_gone
 
 
 def _shared_ids(previous: StageState) -> set[str]:
@@ -1111,7 +1126,13 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
     """
     reasons = {item.field: item.reason for item in merged.partial_fields}
     for name in proposed_fields(previous.partial_fields) - set(merged.confirmed_fields) - replaced:
-        reasons[name] = previous.partial_fields[name]
+        stored, found = previous.partial_fields[name], reasons.get(name)
+        # A gap the analysis found on the proposal is added to what was open on it.
+        if found and not is_proposed(found):
+            detail = _with_detail(proposal_detail(stored) or "", found).strip()
+            reasons[name] = f"{_proposal_prefix(stored)}: {detail}"
+        else:
+            reasons[name] = stored
     for name in replaced:
         # Choosing a text, even the proposed one, is settling it; what was still open on the
         # proposed text stays open if the text stays.
@@ -1125,6 +1146,18 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
             else:
                 del reasons[name]
     merged.partial_fields = [PartialField(field=key, reason=value) for key, value in reasons.items()]
+
+
+def _proposal_prefix(reason: str) -> str:
+    """Give the proposal mark a proposal reason starts with, in the language it was written in.
+
+    Args:
+        reason (str): Partial coverage reason of a proposal.
+
+    Returns:
+        str: The proposal mark, without what was left open on the proposal.
+    """
+    return next((text for text in PROPOSED_REASON.values() if reason.startswith(text)), reason)
 
 
 def _settle_filled(

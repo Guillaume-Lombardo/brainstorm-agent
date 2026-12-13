@@ -883,7 +883,7 @@ no other is added and what the analysis stated of those, on that collection, goe
 the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
 as does what it stated of any version of an item, stored or returned, the collection no longer
 holds (a resolved item, or the old text of an item the choice revises), as does a stored fact
-stating a stored item that leaves;
+stating a stored item that leaves (an item a shared id keeps in place does not leave);
 each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
@@ -909,10 +909,11 @@ asked again rather than the stage advancing on it), nor what is open on a field 
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
 only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
 its place. The analysis may not ask a clicked question again under another id (on the
-same field, in its shown or first wording), nor confirm a field with a detail still open or a proposal on it when
-the click writes that field (adding an item, say, even one the analysis leaves out and the chosen
-suggestion adds): only a click that leaves it as stored, or makes it the option chosen, may. When a
-chosen suggestion fills a field that held values, the gap the analysis found on it stays. Typing only the
+same field, in its shown or first wording), nor confirm the detail still open on a field, nor a proposal when the click writes that field
+(adding an item, say, even one the analysis leaves out and the chosen suggestion adds): only a click
+that leaves a proposal as stored, or makes it the option chosen, may confirm it. When a chosen
+suggestion fills a field that held values, the gap the analysis found on it stays, joined to what
+was open on it (a proposal stays to confirm, with that gap as what is left open on it). Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
@@ -941,8 +942,9 @@ If the session moved to another stage after the request was accepted, the stream
 `error` of code `conflict` instead of opening that other stage.
 The workspace calls it after each move to a new stage. A message streamed by the workspace (`POST /sessions/{id}/turns`) that only copies the proposal
 question or its confirmation on such a stage says nothing: the turn opens the stage as this endpoint
-would, and the message is kept in the conversation. The legacy message endpoints and the facade do
-not open it: there, such a message says nothing. The legacy message endpoints and the
+would, and the message is kept in the conversation, unless a section comment is pending: the turn
+is then analysed with it. The legacy message endpoints and the facade do not open it: there, such a
+message says nothing. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
 - POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,

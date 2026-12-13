@@ -584,6 +584,8 @@ class SessionService:
                 and current_stage.value not in state.stage_states
                 and not turn.answers
                 and only_proposal_words(turn.typed)
+                # A pending section comment says something: the turn is analysed with it.
+                and not _held_comments(state)
             )
             self._reopen_llm()
             comments = [] if turn.asks_only_help else _held_comments(state)

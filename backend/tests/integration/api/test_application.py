@@ -481,6 +481,32 @@ def test_a_turn_that_says_nothing_on_a_stage_nobody_worked_on_opens_it(tmp_path:
     ]
 
 
+def test_a_streamed_message_that_says_nothing_beside_a_comment_is_analysed_with_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Only Sales use it"})
+    payloads: list[dict[str, object]] = []
+    invoke = SessionService._invoke_graph
+
+    async def spy(self: SessionService, payload: dict[str, object]) -> dict[str, object]:
+        payloads.append(payload)
+        return await invoke(self, payload)
+
+    monkeypatch.setattr(SessionService, "_invoke_graph", spy)
+
+    said = PROPOSAL_QUESTION.options[Language.EN][0]
+    assert client.post(base + "/turns", json={"content": said}).status_code == 200
+
+    # The comment says something: the turn is analysed with it rather than opening the stage.
+    assert [(item["opening"], item["typed_text"]) for item in payloads] == [(False, said)]
+    assert "Only Sales use it" in str(payloads[0]["comment_text"])
+
+
 @pytest.mark.parametrize(
     "said",
     [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],

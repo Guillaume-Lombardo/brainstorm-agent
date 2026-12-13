@@ -19,6 +19,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_check,
     gate_id,
     is_proposed,
+    proposal_detail,
 )
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -2794,7 +2795,7 @@ def test_a_typed_confirmation_alone_settles_no_other_question():
     assert "q-1" not in {item.question_id for item in analysis.clarifications}
 
 
-def test_a_typed_confirmation_beside_a_click_keeps_what_the_click_confirms():
+def test_a_typed_confirmation_beside_a_click_confirms_the_proposals_but_no_detail_left_open():
     confirm, previous = _confirm_all()
     scope = OpenQuestionItem(
         id="q-s",
@@ -2822,7 +2823,8 @@ def test_a_typed_confirmation_beside_a_click_keeps_what_the_click_confirms():
         user_text=PROPOSAL_QUESTION.options[Language.EN][0],
         answers=[_chosen(scope, "Yes")],
     )
-    assert _reasons(analysis) == {}
+    # The proposals are confirmed; the click answers its question, not the detail open on its field.
+    assert _reasons(analysis) == {"problem_statement": "scope to confirm"}
 
 
 def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
@@ -5097,3 +5099,87 @@ def test_a_conflict_choice_drops_a_stored_fact_naming_no_field_that_a_dropped_it
         answers=answers,
     )
     assert [fact.id for fact in analysis.facts] == ["f-k"]
+
+
+def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it():
+    team = OpenQuestionItem(
+        id="q-t",
+        question="Which team uses it?",
+        field="clear_points",
+        options=["Sales use it"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[team],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(team, "Sales use it")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_suggestion_added_to_a_proposed_list_keeps_the_gap_found_on_it():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support", SIMPLER_OPTION[Language.EN]],
+    )
+    previous.open_questions = [confirm, other]
+    previous.question_help = [_suggested(other, "Support")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="users_actors", reason="What Support does is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(other, "Support")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("users_actors")
+    assert "Support" in (analysis.extracted_fields.model_dump().get("users_actors") or [])
+    assert is_proposed(reason)
+    assert proposal_detail(reason) == "What Support does is unknown."
+
+
+def test_a_conflict_choice_blocked_by_a_shared_id_keeps_a_fact_the_item_left_in_place_states():
+    conflict = "Quotes are hosted in the EU vs Quotes are hosted in the US"
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+        ),
+        "risk_spikes",
+        conflict,
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.partial_fields["mvp_user_stories"] = PROPOSED_REASON[Language.EN]
+    previous.facts = [FactItem(id="f-us", statement="Quotes are hosted in the US")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="2", statement="Quotes are hosted in the EU")],
+            ),
+            resolved_item_ids=["1"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert conflict in analysis.contradictions
+    assert "f-us" in [fact.id for fact in analysis.facts]
