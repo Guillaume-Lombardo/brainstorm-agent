@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
-from brainstorm_agent.core.delivery import DeliverySlice, delivery_checks, delivery_waves, dependency_graph
+from brainstorm_agent.core.delivery import (
+    DeliveryContract,
+    DeliverySlice,
+    delivery_checks,
+    delivery_waves,
+    dependency_graph,
+)
 from brainstorm_agent.core.enums import Stage
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.stage_contracts import DeliveryFields
+
+
+# A line opening or closing a fenced code block.
+FENCE_LINE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})", re.MULTILINE)
 
 
 def _cell(value: str) -> str:
@@ -29,13 +40,29 @@ def _slice_spec(item: DeliverySlice) -> str:
         f"### Owned domain\n\n{', '.join(item.owned_domain) or 'Cross-cutting foundation'}",
         *_listed(
             "### Provided contracts",
-            [f"- {c.id}: {_bulleted(c.specification)}" for c in item.provided_contracts],
+            [_contract_line(contract) for contract in item.provided_contracts],
         ),
         f"### Consumed contracts\n\n{', '.join(item.consumed_contracts) or 'None'}",
         f"### Declared dependencies\n\n{', '.join(item.dependencies) or 'None'}",
         *_listed("### Integration scenarios", scenarios),
         *_listed("### Required stubs", [f"- {_bulleted(stub)}" for stub in item.stubs]),
     ])
+
+
+def _contract_line(contract: DeliveryContract) -> str:
+    """Write a contract a slice provides as a bullet: its id, then its specification.
+
+    A specification holding a fenced code block starts on the next line, so the block opens on a
+    line of its own.
+
+    Args:
+        contract (DeliveryContract): Contract provided.
+
+    Returns:
+        str: The bullet, its next lines indented under it.
+    """
+    gap = "\n  " if FENCE_LINE.search(contract.specification) else " "
+    return f"- {contract.id}:{gap}{_bulleted(contract.specification)}"
 
 
 def _bulleted(text: str) -> str:

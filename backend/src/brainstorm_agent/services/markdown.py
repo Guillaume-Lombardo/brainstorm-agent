@@ -9,7 +9,7 @@ from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
-from brainstorm_agent.services.delivery import render_delivery
+from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
@@ -45,10 +45,6 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-# A line opening or closing a fenced code block.
-_FENCE_LINE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})", re.MULTILINE)
-
-
 def _document_value(value: object, *, nested: bool = False) -> str:
     """Write a field value for the stage document, as `format_field_value` does.
 
@@ -72,7 +68,7 @@ def _document_value(value: object, *, nested: bool = False) -> str:
         )
         # A code block set on its own lines leaves its label at the end of the line before.
         return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
-    if nested and isinstance(value, str) and _FENCE_LINE.search(value):
+    if nested and isinstance(value, str) and FENCE_LINE.search(value):
         return f"\n{value.strip(chr(10))}\n"
     return format_field_value(value)
 
