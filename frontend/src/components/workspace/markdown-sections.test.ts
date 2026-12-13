@@ -209,6 +209,17 @@ describe("translateDocument", () => {
     expect(shown).toContain("Identifiant\u00a0: slice-0");
   });
 
+  it("names the part a fenced stub starts under, keeps its keys and reads the next slice", () => {
+    const stub = "  ```yaml\n  id: quote\n  action: send\n  ```";
+    const shown = translateDocument(
+      `### Stage Fields\n\n- slices: id: slice-0, goal: Base, stubs:\n${stub}\n  ; id: slice-1, goal: Next`,
+      MESSAGES.fr,
+    );
+    expect(shown).toContain(
+      `Bouchons\u00a0:\n${stub}\n  ; Identifiant\u00a0: slice-1, But\u00a0: Next`,
+    );
+  });
+
   it("says in French why the delivery waves are unavailable", () => {
     expect(
       translateDocument(

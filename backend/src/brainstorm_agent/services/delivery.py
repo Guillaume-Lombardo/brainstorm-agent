@@ -27,12 +27,27 @@ def _slice_spec(item: DeliverySlice) -> str:
         f"### Goal\n\n{item.goal}",
         f"### Backlog items\n\n{', '.join(item.backlog_item_ids) or 'None'}",
         f"### Owned domain\n\n{', '.join(item.owned_domain) or 'Cross-cutting foundation'}",
-        *_listed("### Provided contracts", [f"- {c.id}: {c.specification}" for c in item.provided_contracts]),
+        *_listed(
+            "### Provided contracts",
+            [f"- {c.id}: {_bulleted(c.specification)}" for c in item.provided_contracts],
+        ),
         f"### Consumed contracts\n\n{', '.join(item.consumed_contracts) or 'None'}",
         f"### Declared dependencies\n\n{', '.join(item.dependencies) or 'None'}",
         *_listed("### Integration scenarios", scenarios),
-        *_listed("### Required stubs", [f"- {stub}" for stub in item.stubs]),
+        *_listed("### Required stubs", [f"- {_bulleted(stub)}" for stub in item.stubs]),
     ])
+
+
+def _bulleted(text: str) -> str:
+    """Keep the next lines of a bulleted text, a code block among them, inside its bullet.
+
+    Args:
+        text (str): Text, possibly on several lines.
+
+    Returns:
+        str: The text, each next line indented under the bullet.
+    """
+    return "\n  ".join(text.splitlines())
 
 
 def _listed(heading: str, lines: list[str]) -> list[str]:

@@ -45,6 +45,38 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
+# A line opening or closing a fenced code block.
+_FENCE_LINE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})", re.MULTILINE)
+
+
+def _document_value(value: object, *, nested: bool = False) -> str:
+    """Write a field value for the stage document, as `format_field_value` does.
+
+    A text holding a fenced code block inside a list or an item is set on its own lines, so the
+    block opens and closes on lines of its own instead of after a label or before a separator.
+
+    Args:
+        value (object): Field value, its empty parts left out.
+        nested (bool): Whether the value is a part of a list or an item.
+
+    Returns:
+        str: Readable text.
+    """
+    if isinstance(value, list):
+        texts = (_document_value(item, nested=True) for item in cast("list[object]", value))
+        return "; ".join(text for text in texts if text.strip())
+    if isinstance(value, dict):
+        parts = (
+            (key, _document_value(item, nested=True))
+            for key, item in cast("dict[str, object]", value).items()
+        )
+        # A code block set on its own lines leaves its label at the end of the line before.
+        return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
+    if nested and isinstance(value, str) and _FENCE_LINE.search(value):
+        return f"\n{value.strip(chr(10))}\n"
+    return format_field_value(value)
+
+
 def _shown(value: object) -> object:
     """Leave out of a field value what says nothing to people: the empty parts of its items.
 
@@ -340,7 +372,7 @@ class MarkdownRenderer:
                     f"- {name}: {_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
-                    if (text := format_field_value(_shown(value))).strip()
+                    if (text := _document_value(_shown(value))).strip()
                 ],
             ),
             "### Readiness",

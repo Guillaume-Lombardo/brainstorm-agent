@@ -121,7 +121,8 @@ _STRUCTURED_FIELDS = frozenset(
 # `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
 # The longest first, so `ears_criteria` is not read as `ears`.
 _ITEM_KEYS = sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key))
-_ITEM_PART = re.compile(rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(_ITEM_KEYS)}): ")
+# A part's label is followed by its text, or ends its line when its code block starts below.
+_ITEM_PART = re.compile(rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(_ITEM_KEYS)}):( |$)")
 
 
 def _item_parts(value: str, language: Language) -> str:
@@ -136,7 +137,7 @@ def _item_parts(value: str, language: Language) -> str:
     """
     text = value.lstrip(" ")
     return value[: len(value) - len(text)] + _ITEM_PART.sub(
-        lambda part: f"{ITEM_FIELD_LABELS[language][part.group(1)]}{COLON[language]} ",
+        lambda part: f"{ITEM_FIELD_LABELS[language][part.group(1)]}{COLON[language]}{part.group(2)}",
         text,
     )
 

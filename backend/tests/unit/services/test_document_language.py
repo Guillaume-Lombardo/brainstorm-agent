@@ -454,3 +454,24 @@ def test_an_indented_code_block_in_a_slice_stub_keeps_its_keys() -> None:
     french = localize_document(markdown, Language.FR)
     assert "      id: quote\n      action: send" in french
     assert "Identifiant\u00a0: slice-0" in french
+
+
+def test_a_fenced_stub_keeps_its_keys_and_the_next_slice_reads_in_french() -> None:
+    stub = "```yaml\nid: quote\naction: send\n```"
+    markdown = _fields_document(
+        Stage.STAGE_7_DELIVERY_SLICING,
+        DeliveryFields(
+            slices=[
+                DeliverySlice(id="slice-0", goal="Base", stubs=[stub]),
+                DeliverySlice(id="slice-1", goal="Next", dependencies=["slice-0"]),
+            ],
+        ),
+    )
+    french = localize_document(markdown, Language.FR)
+    # In the stage fields and in the slice sheet, the stub is a code block of its own.
+    assert "Bouchons\u00a0:\n  ```yaml\n  id: quote\n  action: send\n  ```\n  ; Identifiant" in french
+    assert "- ```yaml\n  id: quote\n  action: send\n  ```\n## Lot slice-1" in french
+    assert "Identifiant\u00a0: quote" not in french
+    assert "Identifiant\u00a0: slice-1, But\u00a0: Next" in french
+    assert "## Lot slice-1" in french
+    assert "### Objectif\n\nNext" in french

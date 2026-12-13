@@ -59,6 +59,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   nested items and on the next lines of an item's text too. Versions stored before keep their empty parts.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
+  A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
+  its label ending the line before, and the slice sheets indent stubs and contract specifications
+  under their bullet: the block opens and closes on its own lines and keeps what it says.
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only
   once that change answered: the change answers with the session from before the benchmark.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the

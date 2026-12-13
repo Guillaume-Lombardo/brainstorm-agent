@@ -190,11 +190,12 @@ const STRUCTURED_FIELDS: ReadonlySet<string> = new Set(
  * A part of an item opens the value or a line of it, or follows a separator the renderer writes:
  * `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
  */
+// A part's label is followed by its text, or ends its line when its code block starts below.
 const ITEM_PART = new RegExp(
   `(?:^|(?<=, )|(?<=; )|(?<=: ))(${Object.keys(VOCABULARY.item_fields.en)
     // The longest first, so `ears_criteria` is not read as `ears`.
     .sort((first, second) => second.length - first.length)
-    .join("|")}): `,
+    .join("|")}):( |$)`,
   "g",
 );
 
@@ -205,8 +206,8 @@ function itemParts(value: string, messages: Messages): string {
     value.slice(0, value.length - text.length) +
     text.replace(
       ITEM_PART,
-      (_, part: string) =>
-        `${messages.document.itemFields[part] ?? part}${messages.document.colon} `,
+      (_, part: string, after: string) =>
+        `${messages.document.itemFields[part] ?? part}${messages.document.colon}${after}`,
     )
   );
 }
