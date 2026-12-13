@@ -15,6 +15,7 @@ from brainstorm_agent.core.answers import (
     asks_only_help,
     assign_help,
     clean_suggestions,
+    click_reply,
     competing_texts,
     field_answer,
     help_reply,
@@ -44,6 +45,7 @@ from brainstorm_agent.core.gate_questions import (
     confirms_proposals,
     defers_contradictions,
     gate_check,
+    gate_id,
     gate_questions,
     gate_rule,
     is_proposal_copy,
@@ -53,6 +55,7 @@ from brainstorm_agent.core.gate_questions import (
     proposal_detail,
     proposal_wordings,
     proposed_fields,
+    settles_conflict,
 )
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
@@ -298,6 +301,66 @@ def _server_clicks(state: TurnGraphState, previous: StageState | None) -> list[C
     return clicked if clicked is not None and _applies_alone(clicked, previous) else None
 
 
+def read_turn(state: TurnGraphState) -> dict[str, object]:
+    """Read once what the turn says, for every node after it.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        dict[str, object]: Whether the turn says nothing of the project, and whether the server
+            applies it itself, with no model call (a turn that says nothing included).
+    """
+    return {"said_nothing": _says_nothing(state), "server_applied": _server_applied(state)}
+
+
+def _said_nothing(state: TurnGraphState) -> bool:
+    """Tell whether the turn says nothing of the project, as `read_turn` read it.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        bool: True when the turn changes nothing on the stage.
+    """
+    return bool(state["said_nothing"]) if "said_nothing" in state else _says_nothing(state)
+
+
+def _server_applied(state: TurnGraphState) -> bool:
+    """Tell whether the server applies the turn itself, as `read_turn` read it.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        bool: True for clicks the server applies, or a turn that says nothing on an analysed stage.
+    """
+    if "server_applied" in state:
+        return bool(state["server_applied"])
+    stored = state["session_state"].get("stage_states", {}).get(state["current_stage"])
+    return stored is not None and _server_clicks(state, StageState.model_validate(stored)) is not None
+
+
+def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
+    """Tell whether the stored conflicting statements stay, whatever the analysis says.
+
+    In a turn of clicks alone, only an option of the conflict question naming a statement settles
+    the conflict (`settles_conflict`): "I will explain", or a click on another question, leaves it
+    standing even when the analysis reads the turn and omits it.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        previous (StageState | None): Stored stage, if analysed before.
+
+    Returns:
+        bool: True when the stored conflict must stay.
+    """
+    if previous is None or not previous.contradictions:
+        return False
+    clicked = _clicks_only(state)
+    return clicked is not None and not any(settles_conflict(item) for item in clicked)
+
+
 def _as_stored(previous: StageState) -> AssistantAnalysis:
     """Give a patch that changes nothing on a stored stage.
 
@@ -316,6 +379,84 @@ def _as_stored(previous: StageState) -> AssistantAnalysis:
     )
 
 
+async def _turn_patch(
+    llm: BrainstormLLM,
+    state: TurnGraphState,
+    session_state: BrainstormSessionState,
+    previous: StageState | None,
+) -> AssistantAnalysis:
+    """Get the patch of the turn: from the analysis, or from the stored stage when nothing is read.
+
+    Args:
+        llm (BrainstormLLM): Structured LLM adapter.
+        state (TurnGraphState): Current graph state.
+        session_state (BrainstormSessionState): Stored session.
+        previous (StageState | None): Stored stage, if analysed before.
+
+    Returns:
+        AssistantAnalysis: Patch of the turn, before the clicks are applied.
+    """
+    stage = Stage(state["current_stage"])
+    if previous and (_server_applied(state) or _only_help(state)):
+        # Help, a turn that says nothing, or clicks the server applies itself: nothing for the
+        # model to read, so the patch carries over what a merge would otherwise replace.
+        return _as_stored(previous)
+    if previous is None and _said_nothing(state):
+        # The proposal question copied, or its confirmation typed, on a stage never analysed.
+        return AssistantAnalysis(stage=stage, summary="", assistant_message="")
+    return await llm.analyze(
+        stage=stage,
+        user_message=state["user_message"],
+        session_state=session_state,
+        language=turn_language(state),
+        current_stage_state=StageState.model_validate(previous) if previous else None,
+    )
+
+
+def _clarifications(
+    analysis: AssistantAnalysis,
+    analysed: StageFields,
+    previous: StageState,
+    values: dict[str, ChosenAnswer],
+    said: str,
+) -> list[Clarification]:
+    """Record the answer each resolved question got: its click, else what the text set in its field.
+
+    A typed message answers each question with what it set in the question's field: the whole
+    message once per question would repeat it. The field as the model read the text, before the
+    clicks filled it: a click answers its own question only.
+
+    Args:
+        analysis (AssistantAnalysis): Turn patch, with the questions it resolves.
+        analysed (StageFields): Fields as the model set them, before the clicks filled them.
+        previous (StageState): Stored stage.
+        values (dict[str, ChosenAnswer]): Options chosen by question id.
+        said (str): What the analysis read beside the clicks.
+
+    Returns:
+        list[Clarification]: One clarification per stored question resolved this turn.
+    """
+    stored = previous.extracted_fields
+    helps = previous.question_help
+    # The question as it was first asked: a simpler wording given on request is help.
+    asked = {item.question_id: item.asked for item in helps}
+    clicked_fields = _clicked_fields(list(values.values()), previous)
+    return [
+        Clarification(
+            question_id=q.id,
+            # A clicked suggestion fills the field its help names when the question lost it.
+            field=(answer_field(values[q.id], helps) if q.id in values else None) or q.field,
+            question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
+            answer=values[q.id].option
+            if q.id in values
+            # A click on the same field may be what the model extracted: the text answers.
+            else (None if q.field in clicked_fields else field_answer(analysed, stored, q.field)) or said,
+        )
+        for q in previous.open_questions
+        if q.id in analysis.resolved_question_ids and (q.id in values or said)
+    ]
+
+
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -328,31 +469,13 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
 
     async def extract_structured_state(state: TurnGraphState) -> dict[str, object]:
         session_state = BrainstormSessionState.model_validate(state["session_state"])
-        stage = Stage(state["current_stage"])
-        current_stage_state = session_state.stage_states.get(stage.value)
+        current_stage_state = session_state.stage_states.get(state["current_stage"])
         answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
         typed = _typed(state)
         # What the analysis read beside the clicks: typed text and the owner's section comments.
         said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
-        clicked = _server_clicks(state, current_stage_state)
-        if current_stage_state and (clicked is not None or _only_help(state)):
-            # Help, a turn that says nothing, or clicks the server applies itself: nothing for the
-            # model to read, so the patch carries over what a merge would otherwise replace.
-            analysis = _as_stored(current_stage_state)
-        elif current_stage_state is None and _says_nothing(state):
-            # The proposal question copied, or its confirmation typed, on a stage never analysed.
-            analysis = AssistantAnalysis(stage=stage, summary="", assistant_message="")
-        else:
-            analysis = await llm.analyze(
-                stage=stage,
-                user_message=state["user_message"],
-                session_state=session_state,
-                language=turn_language(state),
-                current_stage_state=StageState.model_validate(current_stage_state)
-                if current_stage_state
-                else None,
-            )
+        analysis = await _turn_patch(llm, state, session_state, current_stage_state)
         helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
         # A chosen option answers its question; asking for help on one never does, whatever
         # the model says: the stored question stays as it was.
@@ -373,52 +496,29 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         filter_defaults(analysis)
         analysed = analysis.extracted_fields
         if current_stage_state:
-            stored = current_stage_state.extracted_fields
             analysis.extracted_fields = suggested_fields(
                 analysed,
-                stored,
+                current_stage_state.extracted_fields,
                 list(values.values()),
                 current_stage_state.question_help,
                 current_stage_state.open_questions,
             )
             _settle_filled(analysis, analysed, current_stage_state, set(values))
-            # The question as it was first asked: a simpler wording given on request is help.
-            asked = {item.question_id: item.asked for item in current_stage_state.question_help}
-            clicked_fields = _clicked_fields(list(values.values()), current_stage_state)
-            # A typed message answers each question with what it set in the question's field:
-            # the whole message once per question would repeat it. The field as the model read the
-            # text, before the clicks filled it: a click answers its own question only.
-            analysis.clarifications = [
-                Clarification(
-                    question_id=q.id,
-                    # A clicked suggestion fills the field its help names when the question lost it.
-                    field=(
-                        answer_field(values[q.id], current_stage_state.question_help)
-                        if q.id in values
-                        else None
-                    )
-                    or q.field,
-                    question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
-                    answer=values[q.id].option
-                    if q.id in values
-                    # A click on the same field may be what the model extracted: the text answers.
-                    else (None if q.field in clicked_fields else field_answer(analysed, stored, q.field))
-                    or said,
-                )
-                for q in current_stage_state.open_questions
-                if q.id in analysis.resolved_question_ids and (q.id in values or said)
-            ]
+            analysis.clarifications = _clarifications(analysis, analysed, current_stage_state, values, said)
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
             _confirm_proposals(analysis, current_stage_state)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
-        if current_stage_state and clicked is not None:
+        if current_stage_state and _server_applied(state):
             _settle_clicked(merged, current_stage_state, analysis, values)
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
-        # The session keeps a stale stage stale, and its document, after a turn that says nothing.
-        return {"analysis": merged.model_dump(mode="json"), "said_nothing": _says_nothing(state)}
+        if current_stage_state and _keeps_conflict(state, current_stage_state):
+            merged.contradictions = list(
+                dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
+            )
+        return {"analysis": merged.model_dump(mode="json")}
 
     return extract_structured_state
 
@@ -453,23 +553,44 @@ def _changed_fields(analysis: AssistantAnalysis, previous: StageState) -> set[st
     }
 
 
+def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> set[str]:
+    """Tell the fields whose gap a click answered: an option of the gate question asking for it.
+
+    Args:
+        values (dict[str, ChosenAnswer]): Options chosen by question id.
+        previous (StageState): Stored stage, with its questions.
+
+    Returns:
+        set[str]: Fields whose own gate question, asked for what is still open on them, got a click.
+    """
+    return {
+        q.field
+        for q in previous.open_questions
+        if q.id in values and q.field and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
+    }
+
+
 def _clicked_reasons(
     previous: StageState,
     analysis: AssistantAnalysis,
     answered: set[str],
+    gaps: set[str],
 ) -> list[PartialField]:
     """Tell what stays open on each field after a turn of clicks the server applied itself.
 
     A confirmed proposal keeps only what was left open on it. A text a click replaces is settled,
     and choosing the proposed text settles the proposal. A field a click filled from nothing is
     answered. Anything else stays as it was: a click answers its own question, never what is
-    still open on its field, and a proposed list a click adds to stays to confirm.
+    still open on its field, and a proposed list a click adds to stays to confirm. A click on the
+    gate question asking for what is open on a field answers that gap: kept, the gate would ask the
+    same question again.
 
     Args:
         previous (StageState): Stored stage.
         analysis (AssistantAnalysis): Turn patch, with the values the clicks wrote and the fields
             confirmed.
         answered (set[str]): Fields the clicked options answer.
+        gaps (set[str]): Fields whose gap a click answered (`_gaps_answered`).
 
     Returns:
         list[PartialField]: What stays open, by field.
@@ -479,6 +600,8 @@ def _clicked_reasons(
     reasons: dict[str, str] = {}
     for name, reason in previous.partial_fields.items():
         text = contract[name].annotation == (str | None) if name in contract else False
+        if name in gaps and not is_proposed(reason):
+            continue
         if name in analysis.confirmed_fields or (name in answered and text and name not in changed):
             if detail := proposal_detail(reason):
                 reasons[name] = detail
@@ -512,6 +635,7 @@ def _settle_clicked(
         previous,
         analysis,
         _clicked_fields(list(values.values()), previous),
+        _gaps_answered(values, previous),
     )
     _drop_proposed_facts(
         merged,
@@ -857,16 +981,19 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
     """
 
     async def challenge_contradictions(state: TurnGraphState) -> dict[str, object]:
-        if _says_nothing(state):
-            # Nothing new to challenge: the stage is as the last analysed turn left it.
+        if _said_nothing(state) or _server_applied(state):
+            # Nothing new to challenge: the stage is as the last analysed turn left it, or holds
+            # only what the user chose.
             return {}
         stage = Stage(state["current_stage"])
         previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
-        if _server_clicks(state, previous) is not None:
-            # The stage holds only what the user chose: nothing new to challenge.
-            return {}
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
+        if _keeps_conflict(state, previous):
+            # Clicks that do not name a statement leave the conflict standing, whatever the model says.
+            challenged.contradictions = list(
+                dict.fromkeys([*analysis.contradictions, *challenged.contradictions]),
+            )
         return {"analysis": challenged.model_dump(mode="json")}
 
     return challenge_contradictions
@@ -919,15 +1046,19 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
-    if _says_nothing(state):
+    if _said_nothing(state):
         # Help on a question, or the proposal question copied alone, says nothing about the
         # project: the stage keeps the verdict of its last analysed turn, in the document as in
         # the transition.
         stored = session_state.get("stage_states", {}).get(stage.value, {})
-        validation.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
-        validation.transition_decision_reason = str(
-            stored.get("transition_decision_reason", validation.transition_decision_reason),
-        )
+        # A stage stored before its checks were kept is checked again now: a check failing today
+        # is never shown beside a stored "clear enough" it contradicts.
+        contradicted = stored.get("stage_is_clear_enough") and not validation.stage_is_clear_enough
+        if stored.get("readiness") or not contradicted:
+            validation.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
+            validation.transition_decision_reason = str(
+                stored.get("transition_decision_reason", validation.transition_decision_reason),
+            )
         if stored.get("readiness"):
             # The checks and the questions they asked too, as the kept document shows them:
             # earlier stages changed since are checked again by the next turn that says
@@ -1171,6 +1302,24 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
     return help_questions
 
 
+def _given_help(state: TurnGraphState, analysis: AssistantAnalysis) -> list[tuple[AnswerKind, str]]:
+    """List the help given this turn, with the question as worded now.
+
+    Args:
+        state (TurnGraphState): Current graph state, after the help node.
+        analysis (AssistantAnalysis): Analysis carrying the questions with their help.
+
+    Returns:
+        list[tuple[AnswerKind, str]]: Kind of each help given and its question, in the order asked.
+    """
+    questions = {question.id: question.question for question in analysis.open_questions}
+    return [
+        (AnswerKind(item["kind"]), questions[item["question_id"]])
+        for item in state.get("help_given", [])
+        if item["question_id"] in questions
+    ]
+
+
 def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | None:
     """Write the reply of a turn that only asked for help, given or not, or that says nothing.
 
@@ -1179,10 +1328,10 @@ def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | Non
         analysis (AssistantAnalysis): Analysis carrying the questions with their help.
 
     Returns:
-        str | None: The reply, or None when the turn holds more than help and a model writes it.
+        str | None: The reply, or None when the turn holds more than help.
     """
     if not _only_help(state):
-        if not _says_nothing(state) or not state["session_state"].get("stage_states", {}).get(
+        if not _said_nothing(state) or not state["session_state"].get("stage_states", {}).get(
             state["current_stage"],
         ):
             return None
@@ -1190,15 +1339,39 @@ def _help_reply(state: TurnGraphState, analysis: AssistantAnalysis) -> str | Non
             # The proposal question copied alone: nothing to answer, so no model writes it.
             return NOTHING_SAID_REPLY[turn_language(state)]
         # Copied beside a help request: the help is the reply.
-    given = state.get("help_given", [])
-    questions = {question.id: question.question for question in analysis.open_questions}
-    return help_reply(
+    return help_reply(turn_language(state), _given_help(state, analysis))
+
+
+def _composed_reply(
+    state: TurnGraphState,
+    analysis: AssistantAnalysis,
+    shown: AssistantAnalysis,
+) -> str | None:
+    """Write the reply of a turn the server handled alone: help, nothing said, or applied clicks.
+
+    Args:
+        state (TurnGraphState): Current graph state, after the help node.
+        analysis (AssistantAnalysis): Analysis carrying the questions with their help.
+        shown (AssistantAnalysis): Analysis as the reply shows it, its questions in display order.
+
+    Returns:
+        str | None: The reply, or None when a model writes it.
+    """
+    if (composed := _help_reply(state, analysis)) is not None:
+        return composed
+    if not _server_applied(state) or _said_nothing(state):
+        return None
+    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
+        state["current_stage"]
+    ]
+    given = _given_help(state, analysis)
+    return click_reply(
         turn_language(state),
-        [
-            (AnswerKind(item["kind"]), questions[item["question_id"]])
-            for item in given
-            if item["question_id"] in questions
-        ],
+        # The confirmation typed alone is told as the click it stands for.
+        _turn_clicks(state, previous) or [],
+        help_text=help_reply(turn_language(state), given) if given else None,
+        next_question=shown.open_questions[0].question if shown.open_questions else None,
+        clear=analysis.stage_is_clear_enough,
     )
 
 
@@ -1221,9 +1394,10 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
             update={"open_questions": selected_questions(analysis.open_questions, _helped(state))},
         )
         callback = state.get("on_delta")
-        composed = _help_reply(state, analysis)
+        composed = _composed_reply(state, analysis, reply_analysis)
         if composed is not None:
-            # Only help was asked for: the server words the reply, with no model call.
+            # Help, a turn that says nothing or clicks the server applied: the server words the
+            # reply, with no model call, so no model failure can lose the turn.
             analysis.assistant_message = composed
             if callback is not None:
                 for part in composed.splitlines(keepends=True):
@@ -1272,7 +1446,7 @@ def decide_transition(state: TurnGraphState) -> dict[str, object]:
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
     # A turn that says nothing never moves the session on, even on a stage already clear.
-    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _says_nothing(state) else None
+    next_stage = stage.next_stage() if analysis.stage_is_clear_enough and not _said_nothing(state) else None
     current_stage = next_stage or stage
     output = AssistantTurnOutput(
         prompt_tokens=analysis.prompt_tokens,

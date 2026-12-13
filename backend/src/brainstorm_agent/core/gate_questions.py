@@ -862,6 +862,30 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     return questions
 
 
+def settles_conflict(answer: ChosenAnswer) -> bool:
+    """Tell whether a chosen option picks one of the conflicting statements the gate asked about.
+
+    Any option of the conflict question but the one putting the choice off names a statement, as
+    a suggested answer to it does. A question saved by an older version, whose `gate:` id names no
+    check, is recognized by the wording it was asked in.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+
+    Returns:
+        bool: True when the option answers the conflict question without deferring it.
+    """
+    rule = gate_rule(answer.question_id)
+    if rule is None:
+        heads = [text.partition("{items}")[0] for text in RULE_QUESTIONS["contradictions"].question.values()]
+        on_conflict = answer.question_id.startswith(GATE_ID_PREFIX) and any(
+            answer.asked.startswith(head) for head in heads
+        )
+    else:
+        on_conflict = rule == gate_rule(gate_id("contradictions"))
+    return on_conflict and not defers_contradictions(answer)
+
+
 def defers_contradictions(answer: ChosenAnswer) -> bool:
     """Tell whether a chosen option puts the conflicting statements off for now.
 

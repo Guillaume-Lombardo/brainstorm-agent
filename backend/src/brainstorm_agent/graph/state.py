@@ -30,6 +30,8 @@ class TurnGraphState(TypedDict):
     analysis: NotRequired[dict[str, Any]]
     # The turn says nothing of the project, as the proposal question copied alone.
     said_nothing: NotRequired[bool]
+    # The server applies the turn itself, with no model call: clicks it applies, or nothing said.
+    server_applied: NotRequired[bool]
     validation: NotRequired[dict[str, Any]]
     markdown: NotRequired[str]
     assistant_output: NotRequired[dict[str, Any]]

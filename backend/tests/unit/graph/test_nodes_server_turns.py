@@ -1,0 +1,560 @@
+"""Turns the server handles alone: clicks it applies, turns that say nothing."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from pytest_mock import MockerFixture  # noqa: TC002
+
+from brainstorm_agent.core.answers import CLICK_REPLY, NOTHING_SAID_REPLY, ChosenAnswer
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.gate_questions import (
+    PROPOSAL_QUESTION,
+    PROPOSED_REASON,
+    SIMPLER_OPTION,
+    gate_id,
+    is_proposed,
+)
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    AssistantTurnOutput,
+    BrainstormSessionState,
+    CoverageStatus,
+    OpenQuestionItem,
+    PartialField,
+    ReadinessItem,
+    StageState,
+    StageValidationResult,
+)
+from brainstorm_agent.core.stage_contracts import (
+    ProblemFields,
+)
+from brainstorm_agent.graph.builder import build_turn_graph
+from brainstorm_agent.graph.nodes import (
+    apply_stage_rules,
+    make_challenge_node,
+    make_extract_node,
+    make_render_node,
+)
+from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
+from brainstorm_agent.services.markdown import MarkdownRenderer
+from brainstorm_agent.services.prompt_loader import PromptLoader
+from tests.unit.graph.support import (
+    click_on,
+    confirm_all,
+    conflict_stage,
+    copied_question_state,
+    run_extract,
+    run_help,
+    suggested_help,
+)
+
+
+def _click_turn(previous: StageState, answers: list[ChosenAnswer]) -> TurnGraphState:
+    """Build the graph state of a turn of clicks alone on a stored stage.
+
+    Args:
+        previous (StageState): Stored stage.
+        answers (list[ChosenAnswer]): Options the user chose.
+
+    Returns:
+        TurnGraphState: Graph state the extract and challenge nodes read.
+    """
+    session = BrainstormSessionState(
+        session_id="s",
+        current_stage=previous.stage,
+        stage_states={previous.stage.value: previous},
+    )
+    return {
+        "session_id": "s",
+        "session_state": session.model_dump(mode="json"),
+        "current_stage": previous.stage.value,
+        "user_message": "clicks",
+        "user_text": "",
+        "typed_text": "",
+        "answers": [item.model_dump(mode="json") for item in answers],
+        "comment_text": "",
+        "opening": False,
+    }
+
+
+def _server_click(kind: str) -> tuple[StageState, ChosenAnswer]:
+    """Build a stored stage and a click on it the server applies itself.
+
+    Args:
+        kind (str): Which click: a suggested answer, an offered item, the confirmation, or putting
+            a conflict off.
+
+    Returns:
+        tuple[StageState, ChosenAnswer]: Stored stage and the click.
+    """
+    if kind == "confirmation":
+        confirm, previous = confirm_all()
+        return previous, click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])
+    if kind == "defer":
+        conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+        return previous, click_on(conflict, "Both, depending on the context: I will explain")
+    who = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        field="users_actors",
+        options=["Ops", "Sales"],
+        options_are_items=True,
+    )
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
+    if kind == "suggested":
+        previous.question_help = [suggested_help(who, "Support")]
+        return previous, click_on(who, "Support")
+    return previous, click_on(who, "Sales")
+
+
+@pytest.mark.parametrize("kind", ["suggested", "offered", "confirmation", "defer"])
+def test_a_click_the_server_applies_asks_the_model_nothing(mocker: MockerFixture, kind: str) -> None:
+    previous, click = _server_click(kind)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(side_effect=AssertionError("no analysis"))
+    llm.challenge = mocker.AsyncMock(side_effect=AssertionError("no challenge"))
+    state = _click_turn(previous, [click])
+
+    async def run() -> dict[str, object]:
+        update = await make_extract_node(llm)(state)
+        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
+        return await make_challenge_node(llm)(state)
+
+    assert asyncio.run(run()) == {}
+    llm.analyze.assert_not_called()
+    llm.challenge.assert_not_called()
+
+
+def test_an_option_the_analysis_offered_on_a_list_question_is_added_to_the_list():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
+    assert analysis.open_questions == []
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [("q-1", "Sales")]
+
+
+@pytest.mark.parametrize(
+    "click",
+    [
+        # A conflict choice: which statement it keeps is for the analysis to apply.
+        "conflict",
+        # An option offered on a text field may be a value or a verdict ("Yes"): it is read.
+        "text",
+        # An answer the user picked on a question about no field.
+        "no_field",
+        # An option on a list question the analysis did not mark as an item: maybe an action.
+        "unmarked",
+        # Two different suggested values for one text field: which one, or both, is for it to say.
+        "two_texts",
+    ],
+)
+def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerFixture, click: str) -> None:
+    answers: list[ChosenAnswer] = []
+    if click == "conflict":
+        question, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+        answers = [click_on(question, "The most recent statement")]
+    elif click == "unmarked":
+        previous, answer = _server_click("offered")
+        previous.open_questions[0].options_are_items = False
+        answers = [answer]
+    elif click == "two_texts":
+        what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+        why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
+        previous = StageState(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            open_questions=[what, why],
+            question_help=[suggested_help(what, "Leads wait"), suggested_help(why, "Quotes get lost")],
+        )
+        answers = [click_on(what, "Leads wait"), click_on(why, "Quotes get lost")]
+    else:
+        question = OpenQuestionItem(
+            id="q-1",
+            question="Is the problem that leads wait?",
+            field="problem_statement" if click == "text" else None,
+            options=["Yes", "No"],
+        )
+        previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[question])
+        answers = [click_on(question, "Yes")]
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    llm.challenge = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    state = _click_turn(previous, answers)
+
+    async def run() -> None:
+        update = await make_extract_node(llm)(state)
+        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
+        await make_challenge_node(llm)(state)
+
+    asyncio.run(run())
+    llm.analyze.assert_awaited_once()
+    llm.challenge.assert_awaited_once()
+
+
+def test_an_offered_option_sent_back_stripped_is_still_an_item():
+    previous, click = _server_click("offered")
+    previous.open_questions[0].options = ["Ops", "Sales "]
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Sales"]}
+    assert analysis.open_questions == []
+
+
+def test_an_item_added_to_a_proposed_list_states_no_fact_on_the_list():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
+
+
+def test_a_turn_that_says_nothing_keeps_the_checks_the_document_shows():
+    _, previous = confirm_all()
+    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
+    previous.coverage = {"users_actors": CoverageStatus.CLEAR}
+    update = apply_stage_rules(copied_question_state(previous))
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert validation.readiness == previous.readiness
+    assert validation.coverage == previous.coverage
+
+
+def test_a_turn_that_says_nothing_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    _, previous = confirm_all()
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    state = copied_question_state(previous)
+    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)(state)
+
+    result = asyncio.run(render())
+    message = AssistantAnalysis.model_validate(result["analysis"]).assistant_message
+    assert message == NOTHING_SAID_REPLY[Language.EN]
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()
+
+
+def _two_texts() -> tuple[StageState, list[ChosenAnswer]]:
+    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+    why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, why],
+        question_help=[suggested_help(what, "Leads wait"), suggested_help(why, "Quotes get lost")],
+    )
+    return previous, [click_on(what, "Leads wait"), click_on(why, "Quotes get lost")]
+
+
+def test_two_suggestions_for_one_text_are_left_to_the_analysis():
+    previous, answers = _two_texts()
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=answers,
+    )
+    # The analysis kept neither and resolved nothing: the field stays empty, both stay asked.
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
+    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
+    assert [fact for fact in analysis.facts if fact.field == "problem_statement"] == []
+
+
+def test_an_item_clicked_beside_typed_text_leaves_its_proposed_list_to_confirm():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text="The budget is 15k.",
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
+
+
+def test_a_turn_that_says_nothing_keeps_the_questions_its_checks_asked():
+    _, previous = confirm_all()
+    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
+    asked = OpenQuestionItem(id=gate_id("consistency", "Ops"), question="Does Ops still apply?")
+    previous.open_questions = [*previous.open_questions, asked]
+    update = apply_stage_rules(copied_question_state(previous))
+    analysis = AssistantAnalysis.model_validate(update["analysis"])
+    assert analysis.open_questions == previous.open_questions
+
+
+def test_a_turn_that_says_nothing_on_a_stage_stored_without_checks_checks_it_again():
+    _, previous = confirm_all()
+    update = apply_stage_rules(copied_question_state(previous))
+    assert StageValidationResult.model_validate(update["validation"]).readiness != []
+
+
+def test_help_asked_beside_the_copied_proposal_question_is_the_reply(mocker: MockerFixture) -> None:
+    _, previous = confirm_all()
+    simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
+    previous.open_questions = [*previous.open_questions, simpler]
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    state = copied_question_state(previous)
+    state["answers"] = [click_on(simpler, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")]
+    state["help_given"] = [{"question_id": "gate:1", "kind": "simpler"}]
+    state["analysis"] = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        open_questions=[simpler],
+    ).model_dump(mode="json")
+    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)(state)
+
+    message = AssistantAnalysis.model_validate(asyncio.run(render())["analysis"]).assistant_message
+    assert message.startswith("Put more simply:")
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()
+
+
+def test_competing_suggestions_left_open_keep_their_help():
+    previous, answers = _two_texts()
+    update = run_help(
+        previous.open_questions,
+        answers,
+        kept=previous.question_help,
+        language="I answer in English.",
+    )
+    assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
+
+
+def test_an_ordinary_answer_beside_competing_suggestions_still_closes_its_question():
+    previous, answers = _two_texts()
+    when = OpenQuestionItem(id="q-3", question="How often?", field="problem_statement", options=["Daily"])
+    previous.open_questions.append(when)
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[*answers, click_on(when, "Daily")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
+
+
+def test_a_gap_found_beside_a_clicked_item_stays_open_on_the_proposed_list():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = run_extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="users_actors", reason="Who validates quotes is unknown")],
+        ),
+        previous=previous,
+        user_text="I still do not know who validates quotes.",
+        answers=[click],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}["users_actors"]
+    assert is_proposed(reason)
+    assert "Who validates quotes is unknown" in reason
+
+
+def _defer_beside(option: str) -> tuple[StageState, list[ChosenAnswer]]:
+    """Build a stored conflict and a turn clicking a conflict option beside an unrelated "Yes".
+
+    Args:
+        option (str): Option clicked on the conflict question.
+
+    Returns:
+        tuple[StageState, list[ChosenAnswer]]: Stored stage and the clicks.
+    """
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    other = OpenQuestionItem(id="q-1", question="Is the pilot in June?", options=["Yes", "No"])
+    previous.open_questions.append(other)
+    return previous, [click_on(conflict, option), click_on(other, "Yes")]
+
+
+@pytest.mark.parametrize(
+    ("option", "kept"),
+    [
+        ("Both, depending on the context: I will explain", ["Ops pay vs Sales pay"]),
+        ("The most recent statement", []),
+    ],
+)
+def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads(
+    mocker: MockerFixture,
+    option: str,
+    kept: list[str],
+) -> None:
+    previous, answers = _defer_beside(option)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    # The analysis reads the turn and leaves the conflict out, as the challenge does.
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    llm.challenge = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    state = _click_turn(previous, answers)
+
+    async def run() -> AssistantAnalysis:
+        update = await make_extract_node(llm)(state)
+        extracted = AssistantAnalysis.model_validate(update["analysis"])
+        assert extracted.contradictions == kept
+        state["analysis"] = extracted.model_dump(mode="json")
+        challenged = await make_challenge_node(llm)(state)
+        return AssistantAnalysis.model_validate(challenged["analysis"])
+
+    assert asyncio.run(run()).contradictions == kept
+    llm.analyze.assert_awaited_once()
+    validation = StageValidationResult.model_validate(apply_stage_rules(state)["validation"])
+    assert not validation.stage_is_clear_enough
+
+
+def _failing_llm(mocker: MockerFixture) -> OpenAICompatibleBrainstormLLM:
+    """Build a model client whose every call fails.
+
+    Args:
+        mocker (MockerFixture): Mock factory.
+
+    Returns:
+        OpenAICompatibleBrainstormLLM: Client failing on any analysis, challenge or reply.
+    """
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    failure = RuntimeError("model down")
+    llm.analyze = mocker.AsyncMock(side_effect=failure)
+    llm.challenge = mocker.AsyncMock(side_effect=failure)
+    llm.reply = mocker.AsyncMock(side_effect=failure)
+    llm.stream_reply = mocker.Mock(side_effect=failure)
+    return llm
+
+
+@pytest.mark.parametrize("kind", ["suggested", "offered", "confirmation", "defer"])
+def test_a_click_the_server_applies_is_recorded_even_when_the_model_is_down(
+    mocker: MockerFixture,
+    kind: str,
+) -> None:
+    previous, click = _server_click(kind)
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+    delivered: list[str] = []
+
+    async def on_delta(part: str) -> None:
+        await asyncio.sleep(0)
+        delivered.append(part)
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke({**_click_turn(previous, [click]), "on_delta": on_delta})
+
+    result = asyncio.run(run())
+    output = AssistantTurnOutput.model_validate(result["assistant_output"])
+    assert (result["server_applied"], result["said_nothing"]) == (True, False)
+    assert output.assistant_message.startswith(CLICK_REPLY[Language.EN])
+    assert f"- {click.asked} **{click.option}**" in output.assistant_message
+    assert "".join(delivered) == output.assistant_message
+
+
+def test_the_reply_to_a_server_click_names_the_next_question(mocker: MockerFixture) -> None:
+    previous, click = _server_click("offered")
+    previous.open_questions.append(OpenQuestionItem(id="q-2", question="Who pays?", field="constraints"))
+    state = _click_turn(previous, [click])
+
+    async def run() -> AssistantAnalysis:
+        state["analysis"] = AssistantAnalysis.model_validate(
+            (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
+        ).model_dump(mode="json")
+        state.update(apply_stage_rules(state))
+        renderer = mocker.Mock()
+        renderer.render.return_value = "# Document"
+        rendered = await make_render_node(renderer, _failing_llm(mocker))(state)
+        return AssistantAnalysis.model_validate(rendered["analysis"])
+
+    message = asyncio.run(run()).assistant_message
+    assert "Who pays?" in message
+    assert "Who uses it?" not in message.split("\n\n")[-1]
+
+
+def test_the_confirmation_typed_alone_is_told_as_its_click(mocker: MockerFixture) -> None:
+    _, previous = confirm_all()
+    typed = PROPOSAL_QUESTION.options[Language.EN][0]
+    state = {**_click_turn(previous, []), "user_message": typed, "user_text": typed, "typed_text": typed}
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+
+    async def run() -> AssistantAnalysis:
+        state["analysis"] = AssistantAnalysis.model_validate(
+            (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
+        ).model_dump(mode="json")
+        state.update(apply_stage_rules(state))
+        rendered = await make_render_node(renderer, _failing_llm(mocker))(state)
+        return AssistantAnalysis.model_validate(rendered["analysis"])
+
+    assert f"**{typed}**" in asyncio.run(run()).assistant_message
+
+
+def test_a_click_on_the_gate_question_for_what_a_list_lacks_answers_that_gap(mocker: MockerFixture) -> None:
+    gap = OpenQuestionItem(
+        id=gate_id("field:users_actors"),
+        question="Users and stakeholders are incomplete: who validates the quotes?",
+        field="users_actors",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[gap],
+        extracted_fields=ProblemFields(users_actors=["Sales"]),
+        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        question_help=[suggested_help(gap, "Finance validates the quotes")],
+    )
+    state = _click_turn(previous, [click_on(gap, "Finance validates the quotes")])
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate(
+            (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
+        )
+
+    analysis = asyncio.run(run())
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
+        "Sales",
+        "Finance validates the quotes",
+    ]
+    assert "users_actors" not in {item.field for item in analysis.partial_fields}
+    state["analysis"] = analysis.model_dump(mode="json")
+    questions = AssistantAnalysis.model_validate(apply_stage_rules(state)["analysis"]).open_questions
+    # The gate does not ask the same question again.
+    assert "users_actors" not in {item.field for item in questions}
+
+
+def test_a_click_on_another_question_of_an_incomplete_list_leaves_its_gap_open(mocker: MockerFixture) -> None:
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": "Who validates the quotes is unknown."}
+    state = _click_turn(previous, [click])
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate(
+            (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
+        )
+
+    reasons = {item.field: item.reason for item in asyncio.run(run()).partial_fields}
+    assert reasons["users_actors"] == "Who validates the quotes is unknown."

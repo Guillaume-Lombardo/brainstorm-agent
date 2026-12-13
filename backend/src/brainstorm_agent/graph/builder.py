@@ -13,6 +13,7 @@ from brainstorm_agent.graph.nodes import (
     make_extract_node,
     make_help_node,
     make_render_node,
+    read_turn,
 )
 from brainstorm_agent.graph.state import TurnGraphState
 
@@ -38,6 +39,7 @@ def build_turn_graph(
         CompiledStateGraph: Compiled LangGraph runtime.
     """
     graph = cast("Any", StateGraph)(TurnGraphState)
+    graph.add_node("read_turn", read_turn)
     graph.add_node("extract_structured_state", cast("Any", make_extract_node(llm)))
     graph.add_node("challenge_contradictions", cast("Any", make_challenge_node(llm)))
     graph.add_node("apply_stage_rules", apply_stage_rules)
@@ -45,7 +47,8 @@ def build_turn_graph(
     graph.add_node("render_step_markdown", cast("Any", make_render_node(renderer, llm)))
     graph.add_node("decide_transition", decide_transition)
 
-    graph.add_edge(START, "extract_structured_state")
+    graph.add_edge(START, "read_turn")
+    graph.add_edge("read_turn", "extract_structured_state")
     graph.add_edge("extract_structured_state", "challenge_contradictions")
     graph.add_edge("challenge_contradictions", "apply_stage_rules")
     graph.add_edge("apply_stage_rules", "help_questions")
