@@ -4909,3 +4909,32 @@ def test_a_conflict_choice_drops_a_fact_a_revised_resolved_item_stated():
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
     assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still_open_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed", SIMPLER_OPTION[Language.EN]],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        question_help=[_suggested(clear, "Quotes are emailed")],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    assert "Quotes are emailed" in (analysis.extracted_fields.model_dump().get("clear_points") or [])
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."

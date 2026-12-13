@@ -465,9 +465,9 @@ def test_a_turn_that_says_nothing_on_a_stage_nobody_worked_on_opens_it(tmp_path:
     assert client.post(f"/api/v1/sessions/{opened}/stages/stage_1_problem_framing/opening").status_code == 200
     before = client.get(f"/api/v1/sessions/{quiet}/messages").json()["items"]
 
-    assert client.post(f"/api/v1/sessions/{quiet}/messages", json={"content": said}).status_code == 200
+    assert client.post(f"/api/v1/sessions/{quiet}/turns", json={"content": said}).status_code == 200
 
-    # The stage opens as its opening would, and the message is kept in the conversation.
+    # In the workspace, the stage opens as its opening would, and the message is kept.
     stages = [
         client.get(f"/api/v1/sessions/{sid}").json()["stage_states"]["stage_1_problem_framing"]
         for sid in (opened, quiet)
@@ -479,6 +479,26 @@ def test_a_turn_that_says_nothing_on_a_stage_nobody_worked_on_opens_it(tmp_path:
         ("user", said),
         ("assistant", stages[1]["assistant_message"]),
     ]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_legacy_message_that_says_nothing_never_opens_a_stage(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+
+    assert client.post(base + "/messages", json={"content": said}).status_code == 200
+
+    stage = client.get(base).json()["stage_states"]["stage_1_problem_framing"]
+    # Nothing was said and nothing opened the stage: no summary of it, no field, no proposal.
+    assert not stage["summary"]
+    assert not any(stage["extracted_fields"].values())
+    assert stage["partial_fields"] == {}
 
 
 def test_stage_opening_is_refused_while_a_review_is_pending(tmp_path: Path) -> None:

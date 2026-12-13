@@ -363,6 +363,7 @@ class SessionService:
         turn_id: str | None = None,
         recorded: list[str] | None = None,
         stage: Stage | None = None,
+        may_open: bool = False,
     ) -> AssistantTurnOutput:
         """Process one user message through the orchestration graph.
 
@@ -376,6 +377,8 @@ class SessionService:
             recorded (list[str] | None): Receives the id of the document version the turn
                 writes, if it writes one.
             stage (Stage | None): Stage shown when the message was written, checked under the lock.
+            may_open (bool): Whether a message that says nothing on a stage nobody worked on opens
+                it, as the workspace does; the legacy endpoints never open a stage.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -389,6 +392,7 @@ class SessionService:
             turn_id=turn_id,
             recorded=recorded,
             stage=stage,
+            may_open=may_open,
         )
 
     async def aopen_stage(
@@ -544,6 +548,7 @@ class SessionService:
         turn_id: str | None = None,
         recorded: list[str] | None = None,
         stage: Stage | None = None,
+        may_open: bool = False,
     ) -> AssistantTurnOutput:
         """Run and persist one turn, from a user message or opening the stage.
 
@@ -557,6 +562,8 @@ class SessionService:
             recorded (list[str] | None): Receives the id of the document version the turn writes.
             stage (Stage | None): Stage the turn was asked for, checked under the lock: the one to
                 open, or the one shown when the message was written.
+            may_open (bool): Whether a message that says nothing on a stage nobody worked on opens
+                it, as the stage opening would.
 
         Returns:
             AssistantTurnOutput: Structured assistant response.
@@ -572,7 +579,8 @@ class SessionService:
             # Copying the proposal question, or its confirmation, on a stage after the pitch nobody
             # worked on says nothing: the assistant opens the stage, as its opening would.
             opens = content is None or (
-                current_stage is not Stage.STAGE_0_PITCH
+                may_open
+                and current_stage is not Stage.STAGE_0_PITCH
                 and current_stage.value not in state.stage_states
                 and not turn.answers
                 and only_proposal_words(turn.typed)
@@ -1174,6 +1182,7 @@ class SessionService:
                 turn_id=turn_id,
                 recorded=recorded,
                 stage=stage,
+                may_open=True,
             ),
         )
         waiter: asyncio.Task[str] | None = None

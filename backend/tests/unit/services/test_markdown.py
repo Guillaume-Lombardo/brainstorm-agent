@@ -480,3 +480,18 @@ def test_a_fact_stating_a_text_field_with_a_prefix_written_otherwise_is_not_list
     assert "Pitch_summary : a project framing tool." not in markdown
     assert "A: A project framing tool" not in markdown
     assert markdown.count("A project framing tool") == 1
+
+
+def test_a_fact_naming_no_field_that_states_one_with_a_prefix_written_otherwise_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="A project framing tool"),
+            facts=[FactItem(statement="Pitch_summary : A project framing tool.")],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "Pitch_summary : A project framing tool." not in markdown

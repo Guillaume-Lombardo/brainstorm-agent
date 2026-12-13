@@ -527,7 +527,8 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   an answer a current fact on a text field states is not listed again: the fact's text is the
   answer. A list or yes or no field hides no answer, since an item may answer another question.
   A fact that only repeats a stage field line (`<field>: <value>`), the value of the field it is on
-  (with or without its `<field>: ` prefix, whatever its case or spacing), or an item of the list
+  (with or without its `<field>: ` prefix, whatever its case or spacing, even on a fact naming no
+  field), or an item of the list
   field it is on (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
   listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
@@ -905,7 +906,8 @@ asked again rather than the stage advancing on it), nor what is open on a field 
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
 only adds items to. The analysis may not ask a clicked question again under another id (on the
 same field, in its shown or first wording), nor confirm a field with a detail still open on it when
-the click writes that field (adding an item, say); a click that leaves it as stored may. Typing only the
+the click writes that field (adding an item, say, even one the analysis leaves out and the chosen
+suggestion adds); a click that leaves it as stored may. Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
@@ -932,9 +934,10 @@ assistant starts the current stage without any user message. It works once per s
 after the pitch that nobody worked on yet; otherwise, or while a review is pending, it returns 409.
 If the session moved to another stage after the request was accepted, the stream ends with an
 `error` of code `conflict` instead of opening that other stage.
-The workspace calls it after each move to a new stage. A message that only copies the proposal
+The workspace calls it after each move to a new stage. A message streamed by the workspace (`POST /sessions/{id}/turns`) that only copies the proposal
 question or its confirmation on such a stage says nothing: the turn opens the stage as this endpoint
-would, and the message is kept in the conversation. The legacy message endpoints and the
+would, and the message is kept in the conversation. The legacy message endpoints and the facade do
+not open it: there, such a message says nothing. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
 - POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,

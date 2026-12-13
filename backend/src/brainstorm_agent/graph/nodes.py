@@ -321,6 +321,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 current_stage_state.question_help,
             )
             _settle_filled(analysis, analysed, current_stage_state, set(values))
+            if clicked is not None:
+                _keep_details_unconfirmed(analysis, current_stage_state)
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             clicked_fields = _clicked_fields(list(values.values()), current_stage_state)
@@ -364,6 +366,28 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         return {"analysis": merged.model_dump(mode="json"), "said_nothing": _says_nothing(state)}
 
     return extract_structured_state
+
+
+def _keep_details_unconfirmed(analysis: AssistantAnalysis, previous: StageState) -> None:
+    """Keep a click that writes a field from confirming the detail still open on it.
+
+    A click that writes a field, such as a suggested answer adding an item, answers its question,
+    not that detail: only one that leaves the value as stored, the chosen answer included, may
+    confirm it.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis, with the chosen answers written; updated in
+            place.
+        previous (StageState): Stored stage.
+    """
+    analysis.confirmed_fields = [
+        name
+        for name in analysis.confirmed_fields
+        if name not in previous.partial_fields
+        or is_proposed(previous.partial_fields[name])
+        or (value := getattr(analysis.extracted_fields, name, None)) is None
+        or _same_value(value, getattr(previous.extracted_fields, name, None))
+    ]
 
 
 def _keep_clicked_proposals(
@@ -489,19 +513,7 @@ def _keep_unclicked(
         for item in analysis.open_questions
         if item.id not in {q.id for q in others} and (item.field, statement_key(item.question)) not in asked
     ]
-    # A click that writes a field with a detail still open on it, such as adding an item, answers
-    # its question, not that detail: only one that leaves the value as stored may confirm it.
-    analysis.confirmed_fields = [
-        name
-        for name in analysis.confirmed_fields
-        if name in fields
-        and (
-            name not in previous.partial_fields
-            or is_proposed(previous.partial_fields[name])
-            or (value := getattr(analysis.extracted_fields, name, None)) is None
-            or _same_value(value, getattr(previous.extracted_fields, name, None))
-        )
-    ]
+    analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in fields]
     # Items of a proposed collection no click answers stay as stored: only a click on it may drop,
     # change or add one, as a conflict choice the items the conflicting statements are about.
     kept = _keep_proposed_items(
