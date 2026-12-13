@@ -562,3 +562,22 @@ ADR impact: ADR 0015 corrected, ADR 0016 added.
       button looks pressed while open.
 - [x] `read_turn` computes once whether a turn says nothing and whether the server applies it; the
       extract node and the node tests are split.
+
+### Lot 26: Server summary after clicks, kept deferred conflicts, honest exports
+
+Validated scope: steps 1 to 5 proposed after the eleventh project-state review. The summary
+follows what a click changed, a deferred conflict waits for its answer, exports flag stale stages,
+the benchmark waits for a running turn, and screen and exports read a document the same way.
+ADR impact: ADR 0015 and ADR 0016 updated.
+
+- [x] A server-applied turn rewrites the summary from the checks it ran (clear fields, then those
+      still to clarify), in the session language.
+- [x] A conflict deferred with "I will explain" stays on later turns, clicked or typed, until the
+      analysis resolves its question.
+- [x] The Markdown export and the archive mark a stage a reopening left stale; a passed check says
+      what holds; the Readiness part no longer repeats the field coverage.
+- [x] The benchmark reads the session only after a turn already running ended, whichever started
+      first.
+- [x] Shared stored-document examples checked by the Python and the TypeScript tests; only the part
+      names a field's items may have are translated; stage headings and the checks total read the
+      same on screen; the frontend CI job fails on a stale generated copy.

@@ -56,7 +56,9 @@ check asks about a short list did not close that check, so the gate asked it aga
 - The parts of a structured item (a risk, a story, a slice) are written `name: value` without
   empty parts; ids stay, generated or not, as a slice refers to a story by its id;
   both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they do field names, in
-  nested items and on the next lines of an item's text too. Versions stored before keep their empty parts.
+  nested items and on the next lines of an item's text too. Only the part names the field's items
+  (and the items they nest) may have are labels (`item_keys()`, generated for the frontend): a
+  story statement saying `goal: win` keeps it as written. Versions stored before keep their empty parts.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
@@ -76,6 +78,16 @@ check asks about a short list did not close that check, so the gate asked it aga
 - One vocabulary (`core/vocabulary.py`: field labels, stage names, French document lines and check
   texts) is the source for both: the backend uses it for exports, and `pnpm generate:api` writes it
   to `frontend/src/lib/backend/generated/vocabulary.ts`, which the i18n dictionaries import.
+  The frontend CI job runs the generator and fails when the committed copy differs.
+- The workspace and the exports write a stored document the same way, stage headings and the
+  checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
+  with their English and French readings; the Python and the TypeScript tests both check it.
+- The Readiness part lists the checks only; the field coverage they already state is no longer
+  repeated under them (older versions keep it and are still read). A passed check says what holds
+  ("No unresolved contradictions.").
+- A stage a reopening left stale is marked in both exports: "(to review)" after its heading in the
+  Markdown export, a banner at the top of its file in the archive. Its document is kept: it is what
+  was written, and the user decides what still holds when the stage is validated again.
 
 ## Alternatives considered
 
@@ -93,7 +105,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   documents is rule-based and leaves unknown lines as they are.
 - Risks: a heading added to the documents without its French line is exported in English; the
   generated vocabulary must be regenerated with `pnpm generate:api` when the backend one changes,
-  as the OpenAPI types must; no check catches a stale copy yet.
+  as the OpenAPI types must; the CI catches a stale copy.
 - Known limit: the gap rule guards against the server's own additions and against an analysis
   that repeats a list unchanged; when the analysis changes a list with typed text, its judgement
   on what stays open is kept, as on a turn of typed text alone. A field a click fills from nothing

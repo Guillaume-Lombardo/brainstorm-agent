@@ -885,7 +885,10 @@ picks no statement: the conflict stays.
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
 missing-field note about that field are dropped. Other questions, even on the same field ("Who
-validates?" next to "Who uses it?"), other fields, facts, conflicts and the summary stay as stored.
+validates?" next to "Who uses it?"), other fields, facts and conflicts stay as stored. The summary
+is rewritten by the server from the checks it just ran: the fields that are clear, then those still
+to clarify, in the session language. A conflict deferred with "I will explain" stays open, on later
+turns too, until the analysis marks its question resolved.
 The confirmation confirms every proposal; what was left open on a proposal stays as its partial
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
 proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
@@ -999,8 +1002,10 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
   named the same way, and the values of yes or no fields in that language; only
   template words are translated (benchmark labels and recommendations included), never what was
-  said, sourced nor quoted as inline code (read as CommonMark reads it). The JSON exports keep the
-  stored English documents.
+  said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
+  of another field's items stays as written. A stage a reopening left stale is marked "(to review)"
+  after its heading in `markdown` and opens with a "To review" banner in the archive. The JSON
+  exports keep the stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.
