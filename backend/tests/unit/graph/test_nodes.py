@@ -3064,6 +3064,94 @@ def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
     assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
 
 
+def test_the_proposal_question_copied_alone_changes_nothing():
+    confirm, previous = _confirm_all()
+    signer = OpenQuestionItem(id="q-s", question="Who signs the quote?", field="constraints")
+    previous.open_questions = [confirm, signer]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance"]),
+            resolved_question_ids=["q-s"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert "q-s" not in analysis.resolved_question_ids
+
+
+def test_the_proposal_question_copied_beside_its_confirming_click_is_answered():
+    confirm, previous = _confirm_all()
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+        answers=[_chosen(confirm, option)],
+    )
+    assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
+
+
+def test_a_conflict_choice_beside_a_confirmation_adds_no_item_it_is_not_about():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US"),
+                _risk("r-ex", "Exports are incomplete"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    _risk("r-us", "Quotes are hosted in the EU"),
+                    _risk("r-dup", "Refunds are paid twice"),
+                ],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [(item["id"], item["description"]) for item in risks] == [
+        ("r-us", "Quotes are hosted in the EU"),
+        ("r-ex", "Exports are incomplete"),
+    ]
+
+
+def test_a_conflict_choice_beside_a_confirmation_may_write_its_statement_on_an_item():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-h", "The hosting region is still to be specified")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[_risk("r-h", "Quotes are hosted in the EU")]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    [risk] = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert risk["description"] == "Quotes are hosted in the EU"
+
+
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
     confirm, previous = _confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]

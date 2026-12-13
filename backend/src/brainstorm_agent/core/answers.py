@@ -18,7 +18,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import gate_check, gate_id, gate_rule, rule_check
+from brainstorm_agent.core.gate_questions import gate_check, is_proposal_question, rule_check
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 from brainstorm_agent.core.quality_rules import concrete
 
@@ -109,7 +109,7 @@ def same_field(first: str | None, second: str | None) -> bool:
     return first is None or second is None or first == second
 
 
-def _stale_proposal(answer_id: str, question_id: str) -> bool:
+def _stale_proposal(answer: QuestionAnswer, question: OpenQuestionItem) -> bool:
     """Tell whether an answer was chosen on a proposal question that proposed something else.
 
     The proposal question keeps its wording whatever it proposes: confirming every proposal
@@ -117,17 +117,18 @@ def _stale_proposal(answer_id: str, question_id: str) -> bool:
     the same way.
 
     Args:
-        answer_id (str): Id of the question the answer was chosen on.
-        question_id (str): Id of the open question with the same wording.
+        answer (QuestionAnswer): Answer, with the id of the question it was chosen on.
+        question (OpenQuestionItem): Open question with the same wording.
 
     Returns:
-        bool: True when either is the proposal question and the other is not that question
-            checked on the same proposals.
+        bool: True when either is the proposal question, under any id, and the other is not that
+            question checked on the same proposals.
     """
-    proposal = gate_rule(gate_id("proposal"))
-    if proposal not in {gate_rule(question_id), gate_rule(answer_id)}:
+    shown = is_proposal_question(answer.question_id, answer.question)
+    now = is_proposal_question(question.id, question.question)
+    if not (shown or now):
         return False
-    return gate_check(answer_id) != gate_check(question_id)
+    return not (shown and now and gate_check(answer.question_id) == gate_check(question.id))
 
 
 def _anchored(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
@@ -307,7 +308,7 @@ def match_answers(
                 if q.question.strip() == answer.question
                 and q.field == answer.field
                 and len(q.question) < QUESTION_TEXT_LIMIT
-                and not _stale_proposal(answer.question_id, q.id)
+                and not _stale_proposal(answer, q)
             ]
             question = same[0] if len(same) == 1 else None
         if question is None or not _offered(question, answer.option, kind):

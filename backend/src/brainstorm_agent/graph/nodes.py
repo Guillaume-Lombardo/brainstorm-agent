@@ -69,6 +69,8 @@ from brainstorm_agent.services.llm_client import StreamingReply
 from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from brainstorm_agent.core.stage_contracts import StageFields
     from brainstorm_agent.graph.state import TurnGraphState
     from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
@@ -156,11 +158,11 @@ def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
     """
     answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
     values = [item for item in answers if item.kind is AnswerKind.VALUE]
-    # Typing only the confirmation of every proposal says nothing more than clicking it.
+    # Typing only the confirmation of every proposal says nothing more than clicking it, and
+    # copying only its question says nothing.
     typed = _typed(state)
-    return (
-        values if values and (not typed or _only_confirms(typed)) and not state.get("comment_text") else None
-    )
+    quiet = not typed or _only_confirms(typed) or _copies_question(typed)
+    return values if values and quiet and not state.get("comment_text") else None
 
 
 def _settles_conflict(clicked: list[ChosenAnswer], previous: StageState) -> bool:
@@ -265,9 +267,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
-        _guard_proposal_question(analysis, state, current_stage_state)
+        _guard_proposal_question(analysis)
         inferred: set[str] = set()
-        if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)):
+        if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)) is not None:
             _answer_typed_confirmation(analysis, values, clicked)
             inferred = _keep_unclicked(analysis, current_stage_state, clicked)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
@@ -313,7 +315,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         elif current_stage_state and confirms_proposals(typed, answers):
             _confirm_proposals(analysis, current_stage_state, clicked)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
-        if current_stage_state and clicked:
+        if current_stage_state and clicked is not None:
             _keep_clicked_proposals(
                 merged,
                 current_stage_state,
@@ -449,18 +451,15 @@ def _keep_unclicked(
         if item.id not in {q.id for q in others} and (item.field, statement_key(item.question)) not in asked
     ]
     analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in fields]
-    # Items of a proposed collection no click answers stay as stored: only a click on it may drop
-    # or change one, as a conflict choice the items the conflicting statements are about.
-    related = _conflict_items(previous) if _settles_conflict(clicked, previous) else set()
-    kept = {
-        item.id
-        for name in proposed_fields(previous.partial_fields) - fields
-        if name in MERGED_COLLECTIONS
-        for item in getattr(previous.extracted_fields, name, None) or []
-        if item.id not in related
-    }
+    # Items of a proposed collection no click answers stay as stored: only a click on it may drop,
+    # change or add one, as a conflict choice the items the conflicting statements are about.
+    kept = _keep_proposed_items(
+        analysis,
+        previous,
+        (proposed_fields(previous.partial_fields) - fields) & set(MERGED_COLLECTIONS),
+        conflict=_settles_conflict(clicked, previous),
+    )
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
-    _restore_items(analysis, previous, kept)
     # Nor can it empty a proposal no click answers.
     emptied = {
         name
@@ -505,32 +504,34 @@ def _confirm_proposals(
         _confirm_as_shown(analysis, previous, clicked)
 
 
-def _guard_proposal_question(
-    analysis: AssistantAnalysis,
-    state: TurnGraphState,
-    previous: StageState | None,
-) -> None:
-    """Keep the confirmation of every proposal to the server and to the user's own answer.
+def _guard_proposal_question(analysis: AssistantAnalysis) -> None:
+    """Keep the confirmation of every proposal to the server.
 
     The analysis may not ask the proposal question itself: a second question worded the same way
-    would confirm, or block, what the server proposed. Typing only that question, without its
-    answer, confirms nothing and answers nothing.
+    would confirm, or block, what the server proposed. Typing only that question is read as no
+    click (`_turn_clicks`).
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
-        state (TurnGraphState): Current graph state.
-        previous (StageState | None): Stored stage.
     """
     wordings = set(PROPOSAL_QUESTION.question.values())
     analysis.open_questions = [
         item for item in analysis.open_questions if item.question.strip() not in wordings
     ]
-    lines = [line.strip() for line in _typed(state).splitlines() if line.strip()]
-    if previous is None or not lines or not all(line in wordings for line in lines):
-        return
-    analysis.confirmed_fields = []
-    proposal = {q.id for q in previous.open_questions if is_proposal_question(q.id, q.question)}
-    analysis.resolved_question_ids = [item for item in analysis.resolved_question_ids if item not in proposal]
+
+
+def _copies_question(typed: str) -> bool:
+    """Tell whether typed text only copies the proposal question, without its answer.
+
+    Args:
+        typed (str): Text the user typed.
+
+    Returns:
+        bool: True when each line is the proposal question.
+    """
+    wordings = set(PROPOSAL_QUESTION.question.values())
+    lines = [line.strip() for line in typed.splitlines() if line.strip()]
+    return bool(lines) and all(line in wordings for line in lines)
 
 
 def _answer_typed_confirmation(
@@ -557,23 +558,30 @@ def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnsw
     """Read the options of a turn of clicks alone; the confirmation typed alone is its click.
 
     Typing only "Yes, confirm them all" says what clicking it says: the turn gets the same
-    protections as a turn of clicks, beside other clicks too.
+    protections as a turn of clicks, beside other clicks too. Copying only the proposal question
+    says nothing: with no click, the turn is a turn of no clicks, which changes nothing.
 
     Args:
         state (TurnGraphState): Current graph state.
         previous (StageState): Stored stage.
 
     Returns:
-        list[ChosenAnswer] | None: The options chosen, or None for a turn that says more.
+        list[ChosenAnswer] | None: The options chosen, none for a turn that says nothing, or None
+            for a turn that says more.
     """
     typed = _typed(state)
     clicked = _clicks_only(state)
     if clicked is None:
         # Help asked on a question beside it changes nothing; any other answer was read above.
-        if state.get("comment_text") or not _only_confirms(typed):
+        if state.get("comment_text"):
+            return None
+        if _copies_question(typed):
+            # The proposal question copied alone says nothing: the turn changes nothing.
+            return []
+        if not _only_confirms(typed):
             return None
         clicked = []
-    elif not typed:
+    elif not typed or _copies_question(typed):
         return clicked
     confirmation = _typed_confirmation(previous)
     if confirmation is None or any(item.question_id == confirmation.question_id for item in clicked):
@@ -778,42 +786,49 @@ def _about_conflict(texts: list[str], keys: list[str]) -> bool:
     return any((key_text := statement_key(text)) and key_text in key for text in texts for key in keys)
 
 
-def _conflict_items(previous: StageState) -> set[str]:
-    """Tell the stored collection items the conflicting statements are about.
+def _keep_proposed_items(
+    analysis: AssistantAnalysis,
+    previous: StageState,
+    names: set[str],
+    *,
+    conflict: bool,
+) -> set[str]:
+    """Keep the items of proposed collections as stored, but those a conflict choice is about.
 
-    Args:
-        previous (StageState): Stored stage, with its conflicting statements.
-
-    Returns:
-        set[str]: Ids of the items a text of which is part of a conflicting statement.
-    """
-    keys = [statement_key(text) for text in previous.contradictions]
-    stored = previous.extracted_fields.model_dump(mode="json")
-    return {
-        item["id"]
-        for name in MERGED_COLLECTIONS
-        for item in stored.get(name) or []
-        if isinstance(item, dict) and _about_conflict(_item_texts(item), keys)
-    }
-
-
-def _restore_items(analysis: AssistantAnalysis, previous: StageState, kept: set[str]) -> None:
-    """Put back as stored each collection item to keep that the analysis returns changed.
+    An item a conflicting statement mentions, in its stored or its new text, may change, go or
+    come with the choice; any other stays as stored and no other is added.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
-        previous (StageState): Stored stage.
-        kept (set[str]): Ids of the items to keep as stored.
+        previous (StageState): Stored stage, with its conflicting statements.
+        names (set[str]): Proposed collections no click answers.
+        conflict (bool): Whether a click of the turn settles the conflict.
+
+    Returns:
+        set[str]: Ids of the stored items kept as stored.
     """
+    keys = [statement_key(text) for text in previous.contradictions] if conflict else []
+
+    def about(item: BaseModel) -> bool:
+        return bool(keys) and _about_conflict(_item_texts(item.model_dump(mode="json")), keys)
+
+    kept: set[str] = set()
     update = {}
-    for name in MERGED_COLLECTIONS:
-        value = getattr(analysis.extracted_fields, name, None)
+    for name in names:
         stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
+        value = getattr(analysis.extracted_fields, name, None)
+        new = {item.id: item for item in value or []}
+        kept |= {
+            key for key, item in stored.items() if not about(item) and not (key in new and about(new[key]))
+        }
         if isinstance(value, list):
             update[name] = [
-                stored[item.id] if item.id in kept and item.id in stored else item for item in value
+                stored[item.id] if item.id in kept else item
+                for item in value
+                if item.id in stored or about(item)
             ]
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
+    return kept
 
 
 def _item_texts(item: object) -> list[str]:

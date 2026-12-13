@@ -864,16 +864,18 @@ The question confirming every proposal is named by the fields it proposes and th
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
 or changed, confirms nothing, nor answers another question worded the same way. The proposal
 question is known by its id: the analysis may not ask it, and another question worded the same way
-neither confirms nor blocks the proposals. The confirmation
+neither confirms nor blocks the proposals, nor takes a confirmation chosen under an older id. The confirmation
 typed beside another option chosen for that question, such as changing some, confirms nothing. A
 turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
 states, even beside a conflict choice (except a field the choice changes as the conflicting
 statements say: a yes or no field, or a collection whose added, removed or resolved items they
-mention, nested texts such as acceptance criteria included; a proposed collection may then lose or
-change only the items they mention, the others stay as stored). The
+mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
+change or gain only the items they mention, in their stored or new text: the others stay as stored
+and no other is added). The
 confirmation typed alone counts as its click, even beside a request for help or other clicks (the
-question copied without its answer confirms and answers nothing, whatever the analysis returns): the turn gets the
+question copied without its answer says nothing: alone, the turn changes nothing, whatever the
+analysis returns; beside clicks, the turn is a turn of those clicks): the turn gets the
 protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
 but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
 stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
