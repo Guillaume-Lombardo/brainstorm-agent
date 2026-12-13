@@ -15,11 +15,16 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 
 import { Workspace } from "./workspace";
 
+/** How the benchmark panel reads the session again after a change or a refusal. */
+const benchmarkPanel = vi.hoisted(() => ({
+  changed: undefined as (() => Promise<boolean>) | undefined,
+}));
 /** A benchmark panel holding what the user picked, as the real one holds its selection. */
 vi.mock("./research-panel", async () => {
   const { useState } = await import("react");
   return {
-    ResearchPanel: () => {
+    ResearchPanel: ({ onChanged }: { onChanged: () => Promise<boolean> }) => {
+      benchmarkPanel.changed = onChanged;
       const [picked, setPicked] = useState(false);
       return (
         <label>
@@ -314,6 +319,27 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
     expect(approve).toBeDisabled();
+  });
+
+  it("unlocks the benchmark only once a session read started meanwhile succeeded", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answerFirst: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession)
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockRejectedValueOnce(new ApiError(503, "backend_unavailable", "Down."));
+    // The benchmark was refused: it reads the session again...
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // ...and the document panel asks for its own read before the first one answers.
+    act(() => documentBehind.aheadNow?.());
+    answerFirst({ session: framing, messages: pitchTurns });
+    // The later read decides what is on screen: it failed, so the benchmark stays locked.
+    await expect(read).resolves.toBe(false);
   });
 
   it("offers no benchmark tab where the deployment does not search the web", async () => {

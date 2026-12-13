@@ -109,7 +109,9 @@ column pushes the other down to its minimum. The conversation always keeps at le
 narrower window shrinks the columns, and a wider one restores the widths the browser remembers.
 The interface is in French or English and has a light and a dark theme: it follows the browser
 language and the system theme until the user picks another one (cookies `lang` and `theme`). The
-conversation keeps the language the user writes in; documents and exports do not change. The browser
+conversation keeps the language the user writes in. Documents are stored in English; the workspace
+shows them, and the Markdown export and archive write them, in the session language, with labels
+for people instead of field names (ADR 0016). The browser
 only calls the Next.js server, which proxies to the
 backend with a short-lived signed JWT per call; passwords are checked through the backend login
 bridge.
@@ -848,7 +850,8 @@ is applied by the server, with no analysis and no conflict check, when every cli
 
 - the confirmation of every proposal, or its "I want to change some: I will say which";
 - "Both, depending on the context: I will explain" on a conflict question, also under an id saved
-  by an older version: the conflict stays until the explanation comes;
+  by an older version: the conflict stays until the explanation comes, also on a turn the analysis
+  reads; only naming one statement settles it;
 - a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
   text-list field: a text field takes it, a list gets it added;
 - an option the analysis offered on a question about a text-list field that it marked
@@ -861,6 +864,12 @@ by the analysis: the server fills nothing in that field and closes neither quest
 analysis tells which one holds or what both say, and which questions that answers; the questions
 it leaves open keep their suggestions. Options the help replaced ("Put it more simply") are never
 items the analysis marked; a simpler wording around the same options keeps them as items.
+
+Such a turn calls no model at all: its reply is written by the server in the session language,
+listing each clicked question with the option chosen, then the help asked, or the stage verdict
+once the stage is clear, or the next open question. A model outage does not lose the click. A
+click on the gap question a stage check asks about a list field ("Name at least two…") closes that
+gap; another question on the same field leaves it open.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
@@ -974,7 +983,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
   exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
   delivery files are left out until the plan is ready. The chat and older versions stay in the
-  JSON export.
+  JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
+  session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
+  summary" instead of `pitch_summary`; the JSON exports keep the stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.

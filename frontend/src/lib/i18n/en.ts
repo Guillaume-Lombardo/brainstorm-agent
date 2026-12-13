@@ -1,15 +1,7 @@
+import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
 import type { Stage } from "@/lib/backend/types";
 
-const stages: Record<Stage, string> = {
-  stage_0_pitch: "Pitch",
-  stage_1_problem_framing: "Problem framing",
-  stage_2_user_story_mapping: "User story mapping",
-  stage_3_event_storming: "Event storming",
-  stage_4_impact_mapping: "Impact mapping",
-  stage_5_risk_storming: "Risk storming",
-  stage_6_backlog_synthesis: "Backlog synthesis",
-  stage_7_delivery_slicing: "Delivery slicing",
-};
+const stages: Record<Stage, string> = VOCABULARY.stages.en;
 
 /** English interface texts: the reference every other language must match. */
 export const en = {
@@ -67,45 +59,7 @@ export const en = {
   },
   stages,
   /** Field labels, written for people rather than generated from the contract names. */
-  fields: {
-    pitch_summary: "Pitch summary",
-    clear_points: "What is clear",
-    ambiguities: "Ambiguities",
-    missing_information: "Missing information",
-    problem_statement: "Problem",
-    users_actors: "Users and stakeholders",
-    measurable_objectives: "Measurable objectives",
-    constraints: "Constraints",
-    non_goals: "Out of scope",
-    hypotheses: "Hypotheses",
-    initial_risks: "Initial risks",
-    five_w_one_h: "Who, what, where, when, why, how",
-    actors_personas: "Actors and personas",
-    user_journeys: "User journeys",
-    capabilities: "Capabilities",
-    mvp_scope: "MVP scope",
-    dependencies: "Dependencies",
-    functional_gaps: "Functional gaps",
-    edge_cases: "Edge cases",
-    event_storming_relevant: "Is event storming useful here?",
-    domain_events: "Domain events",
-    commands: "Commands",
-    actors: "Actors",
-    business_rules: "Business rules",
-    complexity_hotspots: "Complexity hotspots",
-    aggregates: "Aggregates",
-    not_relevant_reason: "Why it is not useful",
-    business_goal: "Business goal",
-    influential_actors: "Influential actors",
-    expected_behaviors: "Expected behaviors",
-    deliverables: "Deliverables",
-    value_hypotheses: "Value hypotheses",
-    risks_by_category: "Risks by category",
-    mvp_user_stories: "MVP user stories",
-    risk_spikes: "Risk spikes",
-    cross_cutting_work: "Cross-cutting work",
-    slices: "Slices",
-  } as Record<string, string>,
+  fields: VOCABULARY.fields.en as Record<string, string>,
   stageStatus: {
     locked: "Locked",
     active: "In progress",

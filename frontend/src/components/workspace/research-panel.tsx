@@ -83,20 +83,27 @@ export function ResearchPanel({
   }, [sessionId]);
   if (!enabled && !error) return null;
   const latest = history.at(-1);
+  /**
+   * Read the benchmark and the session again. When either read fails, what the panel shows may be
+   * stale: nothing is sent until a reload succeeds.
+   */
+  async function resync(keep: boolean) {
+    // Nothing runs that the user should wait for, but nothing may be sent meanwhile.
+    setPending("reloading");
+    let read = true;
+    try {
+      await load(keep);
+    } catch {
+      read = false;
+    }
+    // The document and checks beside the benchmark must be current too before saving again.
+    if (!(await onChanged()) || !read) setStale(true);
+  }
   /** Show why a request failed; a session changed elsewhere is read again. */
   async function fail(caught: unknown, fallback: ResearchError) {
     setError(caught instanceof ApiError ? caught : fallback);
-    if (caught instanceof ApiError && isConflict(caught.code)) {
-      // Another tab may have run a newer benchmark too: show the stored one.
-      let read = true;
-      try {
-        await load(true);
-      } catch {
-        read = false;
-      }
-      // The document and checks beside the benchmark must be current too before saving again.
-      if (!(await onChanged()) || !read) setStale(true);
-    }
+    // Another tab may have run a newer benchmark too: show the stored one, with the user's picks.
+    if (caught instanceof ApiError && isConflict(caught.code)) await resync(true);
   }
   /** Read the benchmark and the session again after a failed reload, keeping the user's picks. */
   async function reload() {
@@ -113,27 +120,26 @@ export function ResearchPanel({
   async function run() {
     setPending("searching");
     setError(null);
+    let failure: unknown = null;
+    let completed = false;
     try {
-      let completed = false;
       for await (const event of api.startResearch(sessionId)) {
         if (event.type === "research.completed") completed = true;
         if (event.type === "error" && event.data.reason) {
           // The session changed meanwhile (archived from another tab): the provider is not at fault.
           const code = codeForConflict(event.data.reason);
-          await fail(new ApiError(409, code, event.data.message), "failed");
-          return;
+          failure = new ApiError(409, code, event.data.message);
+          break;
         }
       }
-      if (!completed) {
-        setError("failed");
-        return;
-      }
-      await load();
-      await onChanged();
     } catch (caught) {
-      // The request is over; reading the session again is not part of it, yet locks the panel.
-      setPending("reloading");
-      await fail(caught, "unavailable");
+      failure = caught;
+    }
+    try {
+      // The search is over: reading the session again is not part of it.
+      if (failure !== null) await fail(failure, "unavailable");
+      else if (completed) await resync(false);
+      else setError("failed");
     } finally {
       setPending(null);
     }
@@ -142,18 +148,22 @@ export function ResearchPanel({
     if (!latest) return;
     setPending("saving");
     setError(null);
+    let saved = false;
+    let failure: unknown = null;
     try {
       // The selection this tab shows as kept: one saved meanwhile by another tab is refused.
       await api.selectFeatures(sessionId, latest.id, {
         selected_ids: selected,
         read_ids: latest.selected_ids ?? [],
       });
-      await load();
-      await onChanged();
+      saved = true;
     } catch (caught) {
-      // The request is over; reading the session again is not part of it, yet locks the panel.
-      setPending("reloading");
-      await fail(caught, "saveFailed");
+      failure = caught;
+    }
+    try {
+      // A failed read after the save does not undo it: the panel tells it is stale instead.
+      if (saved) await resync(false);
+      else await fail(failure, "saveFailed");
     } finally {
       setPending(null);
     }

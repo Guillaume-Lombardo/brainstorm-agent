@@ -1,0 +1,50 @@
+# 0016 - Session-language deliverable and server-written click replies
+
+## Context
+
+ADR 0015 applied the most common clicks on the server, yet their reply was still written by the
+model: a model failure aborted the turn and the click was lost, and the ADR's "no model call" was
+not true. The council also found that the deliverable stayed in English with snake_case field names
+(`pitch_summary`) in the exports, while the workspace translated the same document into the
+interface language, from a vocabulary kept only in the frontend. A conflict deferred with "I will
+explain" could be dropped by the analysis of the same turn, and a click on the question a stage
+check asks about a short list did not close that check, so the gate asked it again.
+
+## Decision
+
+- A turn applied by the server (ADR 0015) gets a reply the server writes in the session language:
+  each clicked question with the option chosen, then the help asked, or the stage verdict once the
+  stage is clear, or the next open question. It calls no model at all, so a model failure cannot
+  lose the click.
+- The graph starts with a `read_turn` node that decides once whether the turn says nothing and
+  whether the server applies it; the other nodes read these flags instead of computing them again.
+- A stored conflict stays while the turn defers it ("I will explain"), whoever reads the turn; only
+  naming one statement settles it.
+- A click on the gap question a stage check asks about a list field closes that gap; another
+  question on the same field leaves it open.
+- Stored stage documents stay canonical English Markdown: their headings are parsed by the
+  workspace and diffed between versions. The Markdown export and the archive's stage files are
+  localized on the server (`services/document_language.py`) into the session language, with labels
+  for people instead of field names. `SessionOverview.language` exposes that language, and the
+  workspace shows the document in it, whatever the interface language.
+- One vocabulary (`core/vocabulary.py`: field labels, stage names, French document lines and check
+  texts) is the source for both: the backend uses it for exports, and `pnpm generate:api` writes it
+  to `frontend/src/lib/backend/generated/vocabulary.ts`, which the i18n dictionaries import.
+
+## Alternatives considered
+
+- Store the documents in the session language: the workspace parsing, the diffs between versions
+  and older sessions would all depend on the language; rejected.
+- Keep a model-written reply with a fixed fallback on failure: the click would survive, but the
+  turn would still wait for a model and cost a call for a text the server already knows.
+- Keep two vocabularies in sync by tests: each new field would still need two edits.
+
+## Consequences
+
+- Positives: server-applied clicks are instant and survive a model outage; the exports read like
+  the workspace; one place names every field.
+- Negatives: the reply to a click is plainer than a model-written one; the French translation of
+  documents is rule-based and leaves unknown lines as they are.
+- Risks: a heading added to the documents without its French line is exported in English; the
+  generated vocabulary must be regenerated with `pnpm generate:api` when the backend one changes,
+  as the OpenAPI types must; no check catches a stale copy yet.

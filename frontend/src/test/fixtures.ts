@@ -54,6 +54,7 @@ export function sessionFixture(overrides: Partial<SessionOverview> = {}): Sessio
     comments: [],
     open_questions: [],
     pending_human_review: null,
+    language: "en",
     ...overrides,
   };
 }

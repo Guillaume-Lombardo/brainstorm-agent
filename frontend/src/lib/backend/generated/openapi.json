@@ -3310,6 +3310,10 @@
             "title": "Document Versions",
             "type": "object"
           },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
           "open_questions": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestionItem"
@@ -3458,6 +3462,10 @@
             },
             "title": "Document Versions",
             "type": "object"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
           },
           "open_questions": {
             "items": {

@@ -124,6 +124,8 @@ describe("OpenQuestions", () => {
     expect(screen.getByTestId("help-actions")).toHaveClass("hidden", "sm:flex");
     await userEvent.click(menu);
     expect(menu).toHaveAttribute("aria-expanded", "true");
+    // Open, it reads as pressed: its style follows the state it announces.
+    expect(menu).toHaveClass("aria-expanded:border-primary", "aria-expanded:bg-accent");
     expect(screen.getByTestId("help-actions")).not.toHaveClass("hidden");
     await userEvent.click(screen.getByRole("button", { name: "Suggest answers: Which goal?" }));
     expect(onAnswer).toHaveBeenCalledWith([question], suggest);
