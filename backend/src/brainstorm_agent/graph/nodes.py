@@ -48,7 +48,6 @@ from brainstorm_agent.core.gate_questions import (
     proposal_detail,
     proposed_fields,
     proposed_reason,
-    rule_action,
     settles_contradictions,
 )
 from brainstorm_agent.core.language import session_language
@@ -157,7 +156,11 @@ def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
     """
     answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
     values = [item for item in answers if item.kind is AnswerKind.VALUE]
-    return values if values and not _typed(state) and not state.get("comment_text") else None
+    # Typing only the confirmation of every proposal says nothing more than clicking it.
+    typed = _typed(state)
+    return (
+        values if values and (not typed or _only_confirms(typed)) and not state.get("comment_text") else None
+    )
 
 
 def _settles_conflict(clicked: list[ChosenAnswer], previous: StageState) -> bool:
@@ -365,7 +368,10 @@ def _keep_clicked_proposals(
         if name not in answered
         and name not in merged.confirmed_fields
         and not is_proposed(reason)
-        and getattr(merged.extracted_fields, name, None) == getattr(previous.extracted_fields, name, None)
+        and _same_value(
+            getattr(merged.extracted_fields, name, None),
+            getattr(previous.extracted_fields, name, None),
+        )
     } | {
         name: detail
         for name in merged.confirmed_fields
@@ -450,30 +456,15 @@ def _keep_unclicked(
         if concrete(getattr(previous.extracted_fields, name, None))
         and not concrete(getattr(analysis.extracted_fields, name, None))
     }
-    # Nor fill a field the user never answered: that would invent it. The action of a rule
-    # question, such as adding MVP items to the capabilities, may write beyond its own field, as
-    # may an answer to a question on no field, which can be about several; confirming every
-    # proposal writes nothing.
+    # Nor fill a field the user never answered: that would invent it, unless a click may write it
+    # (`_beyond_fields`), as adding MVP items to the capabilities writes the capabilities.
     names = type(analysis.extracted_fields).model_fields
-    proposal = gate_rule(gate_id("proposal"))
-    # Known by its wording too: an older id names no rule.
-    confirming = set(PROPOSAL_QUESTION.question.values())
-    unbounded = any(
-        gate_rule(item.question_id) != proposal
-        and item.asked not in confirming
-        and (
-            rule_action(item)
-            # A gate question on no field, even under an older id, is about its rule, not about
-            # several fields.
-            or (not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous))
-        )
-        for item in clicked
-    )
+    beyond = _beyond_fields(clicked, previous)
     invented = set()
-    if not unbounded:
+    if beyond is not None:
         invented = {
             name
-            for name in set(names) - fields
+            for name in set(names) - fields - beyond
             if not concrete(getattr(previous.extracted_fields, name, None))
             and concrete(getattr(analysis.extracted_fields, name, None))
         }
@@ -501,11 +492,69 @@ def _only_confirms(typed: str) -> bool:
     return bool(lines) and all(line in words for line in lines)
 
 
+def _same_value(first: object, second: object) -> bool:
+    """Tell whether two field values are the same, a text up to case, spacing and final punctuation.
+
+    Args:
+        first (object): A field value.
+        second (object): Another value of the field.
+
+    Returns:
+        bool: True for the same value.
+    """
+    if isinstance(first, str) and isinstance(second, str):
+        return statement_key(first) == statement_key(second)
+    return first == second
+
+
+def _not_confirming(clicked: list[ChosenAnswer]) -> list[ChosenAnswer]:
+    """Leave out the confirmation of every proposal, known by its rule or, for an older id, its wording.
+
+    Args:
+        clicked (list[ChosenAnswer]): Options chosen.
+
+    Returns:
+        list[ChosenAnswer]: The other options.
+    """
+    proposal = gate_rule(gate_id("proposal"))
+    confirming = set(PROPOSAL_QUESTION.question.values())
+    return [
+        item for item in clicked if item.asked not in confirming and gate_rule(item.question_id) != proposal
+    ]
+
+
+def _beyond_fields(clicked: list[ChosenAnswer], previous: StageState) -> set[str] | None:
+    """Tell the fields clicks may write beyond the fields of their questions.
+
+    The action of a rule question writes the fields of its rule, such as the capabilities for
+    adding MVP items to them; choosing a conflicting statement, or answering a question on no
+    field, which may be about several, may write any. A gate question on no field, even under an
+    older id, is about its rule, and confirming every proposal writes nothing.
+
+    Args:
+        clicked (list[ChosenAnswer]): Options chosen.
+        previous (StageState): Stored stage, its questions and the help given on them.
+
+    Returns:
+        set[str] | None: Fields written beyond, or None for any field.
+    """
+    beyond: set[str] = set()
+    for item in _not_confirming(clicked):
+        written = action_fields(item)
+        if written is None or (
+            not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous)
+        ):
+            return None
+        beyond |= written
+    return beyond
+
+
 def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
     """Keep each confirmed proposal as it was shown: a bare confirmation changes no value.
 
     A field another option of the turn answers, such as "Support" chosen for "Who else uses
-    it?", takes that answer, as does a field the action of a rule question writes;
+    it?", takes that answer, as does a field the action of a rule question or an answer on no
+    field may write;
     what the analysis stated of a field kept as shown goes.
 
     Args:
@@ -513,17 +562,10 @@ def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked
         previous (StageState): Stored stage.
         clicked (list[ChosenAnswer]): Options chosen this turn.
     """
-    confirming = set(PROPOSAL_QUESTION.question.values())
-    proposal = gate_rule(gate_id("proposal"))
-    others = [
-        item for item in clicked if item.asked not in confirming and gate_rule(item.question_id) != proposal
-    ]
-    # An action, such as adding MVP items to the capabilities, writes the fields of its rule.
-    written = [action_fields(item) for item in others]
-    if None in written:
+    beyond = _beyond_fields(clicked, previous)
+    if beyond is None:
         return
-    confirmed = set(analysis.confirmed_fields) - _clicked_fields(others, previous)
-    confirmed -= {name for fields in written if fields is not None for name in fields}
+    confirmed = set(analysis.confirmed_fields) - _clicked_fields(_not_confirming(clicked), previous) - beyond
     shown = {name: getattr(previous.extracted_fields, name, None) for name in confirmed}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=shown)
     names = type(analysis.extracted_fields).model_fields
@@ -1082,7 +1124,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     unconfirmed = {
         name
         for name in proposed_fields(previous.partial_fields)
-        if name in MERGED_COLLECTIONS or updates.get(name) == fields.get(name)
+        if name in MERGED_COLLECTIONS or _same_value(updates.get(name), fields.get(name))
     }
     partial_fields = {
         **{
@@ -1096,7 +1138,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             key: detail
             for key, reason in previous.partial_fields.items()
             if key in patch.confirmed_fields
-            and updates.get(key, fields.get(key)) == fields.get(key)
+            and _same_value(updates.get(key, fields.get(key)), fields.get(key))
             and (detail := proposal_detail(reason))
         },
         **{

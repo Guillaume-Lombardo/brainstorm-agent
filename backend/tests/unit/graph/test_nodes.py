@@ -2399,6 +2399,138 @@ def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_a
     assert _reasons(analysis)["users_actors"] == "approver to name"
 
 
+def _mvp_action() -> OpenQuestionItem:
+    return OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+
+
+def test_a_rule_action_fills_no_field_beyond_its_rule():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(
+                capabilities=["Create a quote", "Export a quote"],
+                dependencies=["CRM integration"],
+            ),
+            facts=[FactItem(statement="dependencies: CRM integration", field="dependencies")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Add them to the capabilities")],
+    )
+    assert _reasons(analysis)["dependencies"] in PROPOSED_REASON.values()
+    assert "dependencies" not in {fact.field for fact in analysis.facts}
+
+
+def test_removing_items_from_the_mvp_beside_a_confirmation_keeps_the_capabilities_shown():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "capabilities"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Export a quote"],
+        ),
+        partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=[]),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Remove them from the MVP"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["capabilities"] == [
+        "Create a quote",
+        "Send a quote",
+    ]
+
+
+def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[crm],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": "share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost", non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
+def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open_on_it():
+    scope = OpenQuestionItem(id="q-s", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Quotes get lost")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
+def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    hosting = OpenQuestionItem(id="q-h", question="Where must quotes be hosted?", field="constraints")
+    _, previous = _confirm_all()
+    previous.open_questions = [crm, hosting]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Keep the CRM"]),
+            resolved_question_ids=["q-h"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert "q-h" in [q.id for q in analysis.open_questions]
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}

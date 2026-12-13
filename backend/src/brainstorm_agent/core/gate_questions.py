@@ -805,52 +805,38 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     return questions
 
 
-# Fields of its own stage the action of a rule question may write; a rule absent here writes its
-# target, and choosing one of the conflicting statements may change any field.
-ACTION_FIELDS: dict[str, frozenset[str]] = {
-    "mvp_capabilities": frozenset({"capabilities", "mvp_scope"}),
+# Fields of its own stage each action of a rule question may write, in the order of its options;
+# a rule absent here writes its target, and choosing one of the conflicting statements may change
+# any field.
+ACTION_FIELDS: dict[str, tuple[frozenset[str], ...]] = {
+    # Adding MVP items to the capabilities writes both lists; removing them writes the MVP only.
+    "mvp_capabilities": (frozenset({"capabilities", "mvp_scope"}), frozenset({"mvp_scope"})),
 }
 
 
-def _action_rule(answer: ChosenAnswer) -> str | None:
+def _action(answer: ChosenAnswer) -> tuple[str, int] | None:
     """Name the rule whose question offers the chosen option as one of its actions.
 
     Args:
         answer (ChosenAnswer): Option chosen.
 
     Returns:
-        str | None: Rule name, or None for an option that is no action.
+        tuple[str, int] | None: Rule name and option position, or None for no action.
     """
     rule = gate_rule(answer.question_id)
     key = statement_key(answer.option)
     return next(
         (
-            name
+            (name, position)
             for name, wording in RULE_QUESTIONS.items()
             if wording.options is not DEFAULT_OPTIONS and rule == gate_rule(gate_id(name))
             for options in wording.options.values()
             # Putting a conflict off ("Both, depending on the context") answers nothing yet.
-            for option in (options[:2] if name == "contradictions" else options)
+            for position, option in enumerate(options[:2] if name == "contradictions" else options)
             if key == statement_key(option)
         ),
         None,
     )
-
-
-def rule_action(answer: ChosenAnswer) -> bool:
-    """Tell whether a chosen option is one of the actions its rule question offers.
-
-    A rule question such as the MVP capabilities one offers actions ("Add them to the
-    capabilities") that may write beyond its own field; a suggested answer or a help option
-    is no such action.
-
-    Args:
-        answer (ChosenAnswer): Option chosen.
-
-    Returns:
-        bool: True when the option is an action of the rule that raised the question.
-    """
-    return _action_rule(answer) is not None
 
 
 def action_fields(answer: ChosenAnswer) -> frozenset[str] | None:
@@ -862,11 +848,14 @@ def action_fields(answer: ChosenAnswer) -> frozenset[str] | None:
     Returns:
         frozenset[str] | None: Fields it may write, empty for no action, None for any field.
     """
-    name = _action_rule(answer)
-    if name is None:
+    action = _action(answer)
+    if action is None:
         return frozenset()
+    name, position = action
+    if name in ACTION_FIELDS:
+        return ACTION_FIELDS[name][position]
     target = RULE_QUESTIONS[name].target
-    return ACTION_FIELDS.get(name, frozenset({target}) if target else None)
+    return frozenset({target}) if target else None
 
 
 def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> bool:
