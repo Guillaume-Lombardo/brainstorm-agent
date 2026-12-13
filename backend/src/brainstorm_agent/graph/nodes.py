@@ -748,6 +748,24 @@ def _list_field(contract: dict[str, FieldInfo], name: str) -> bool:
     return name in contract and any(get_origin(arg) is list for arg in get_args(contract[name].annotation))
 
 
+def _normal(value: object) -> object:
+    """Normalize every text inside a value, as `statement_key` compares texts.
+
+    Args:
+        value (object): JSON value.
+
+    Returns:
+        object: The value, its texts keyed.
+    """
+    if isinstance(value, str):
+        return statement_key(value)
+    if isinstance(value, list):
+        return [_normal(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _normal(item) for key, item in value.items()}
+    return value
+
+
 def _item_key(item: object) -> str:
     """Key an item of a list by what it says: a structured item by its content, whatever its id.
 
@@ -755,11 +773,26 @@ def _item_key(item: object) -> str:
         item (object): Text or structured item.
 
     Returns:
-        str: Key (`statement_key`) of what the item says.
+        str: Key of what the item says, each text compared up to case, spacing and punctuation.
     """
     if isinstance(item, BaseModel):
-        return statement_key(json.dumps(item.model_dump(mode="json", exclude={"id"}), sort_keys=True))
+        return json.dumps(_normal(item.model_dump(mode="json", exclude={"id"})), sort_keys=True)
     return statement_key(str(item))
+
+
+def _said(item: object) -> set[str]:
+    """Tell the texts an item holds, each keyed apart: a click it came from is one of them.
+
+    Args:
+        item (object): Text or structured item.
+
+    Returns:
+        set[str]: Keys (`statement_key`) of its texts.
+    """
+    if isinstance(item, BaseModel):
+        data = item.model_dump(mode="json", exclude={"id"})
+        return {statement_key(value) for value in data.values() if isinstance(value, str) and value.strip()}
+    return {statement_key(str(item))}
 
 
 def _keep_clicked_gaps(
@@ -772,9 +805,10 @@ def _keep_clicked_gaps(
 
     The merge reads the analysis as the answer, on every list, clicked or not, of texts or of
     structured items. Beside clicks, a gap closes only on a new item chosen on the gate question
-    asking for it and kept in the list, or on a new or changed item the analysis read in the text:
-    neither stored nor clicked for that field. A gap the click answered closes even when the
-    analysis repeats its reason; a new gap the analysis found stays.
+    asking for it and kept in the list (a structured item holding the chosen text), or on a new or
+    changed item the analysis read in the text: neither stored nor made of a click for that field.
+    A gap the click answered closes even when the analysis repeats its reason; a new gap the
+    analysis found stays.
 
     Args:
         merged (AssistantAnalysis): Merged stage; updated in place.
@@ -785,20 +819,39 @@ def _keep_clicked_gaps(
     contract = type(previous.extracted_fields).model_fields
     reasons = {item.field: item.reason for item in merged.partial_fields}
     clicked = _clicked_items(values, previous)
+
+    def new_items(name: str, fields: StageFields) -> list[object]:
+        stored = {_item_key(item) for item in getattr(previous.extracted_fields, name) or []}
+        return [
+            item
+            for item in getattr(fields, name, None) or []
+            if concrete(item) and _item_key(item) not in stored
+        ]
+
     # A clicked item the turn's list left out (the analysis set the list) answered nothing.
     answered = {
         name
         for name, items in _gaps_answered(values, previous).items()
         if items & {statement_key(item) for item in getattr(merged.extracted_fields, name) or []}
     }
+    # A structured list is written by the analysis: a new item holding the text chosen on its gate
+    # question answers that gap.
+    for q in previous.open_questions:
+        field = q.field or ""
+        if (
+            q.id in values
+            and _list_field(contract, field)
+            and contract[field].annotation != (list[str] | None)
+            and gate_check(q.id) == gate_check(gate_id(f"field:{field}"))
+            and any(
+                statement_key(values[q.id].option) in _said(item)
+                for item in new_items(field, merged.extracted_fields)
+            )
+        ):
+            answered.add(field)
 
     def typed_item(name: str) -> bool:
-        known = clicked.get(name, set()) | {
-            _item_key(item) for item in getattr(previous.extracted_fields, name) or []
-        }
-        return any(
-            concrete(item) and _item_key(item) not in known for item in getattr(analysed, name, None) or []
-        )
+        return any(not (_said(item) & clicked.get(name, set())) for item in new_items(name, analysed))
 
     repeated = {
         name

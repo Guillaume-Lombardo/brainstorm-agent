@@ -25,9 +25,11 @@ check asks about a short list did not close that check, so the gate asked it aga
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
   closes it: one neither stored nor clicked for that field. In a turn with clicks this holds for
-  every list, clicked or not, of texts or of structured items (compared by content, whatever their
-  ids): an analysis repeating a list does not close its gap. A gap a click answered closes even
-  when the analysis repeats its reason.
+  every list, clicked or not, of texts or of structured items (compared by content, each text up
+  to case, spacing and punctuation, whatever their ids): an analysis repeating a list does not
+  close its gap, nor does an item made of a click (a structured item holding the clicked text). A
+  structured item holding the text chosen on the gate question answers that gap. A gap a click
+  answered closes even when the analysis repeats its reason.
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, a span closes on a run of its own length and may cover several
@@ -66,3 +68,8 @@ check asks about a short list did not close that check, so the gate asked it aga
 - Risks: a heading added to the documents without its French line is exported in English; the
   generated vocabulary must be regenerated with `pnpm generate:api` when the backend one changes,
   as the OpenAPI types must; no check catches a stale copy yet.
+- Known limit: the gap rule guards against the server's own additions and against an analysis
+  that repeats a list unchanged; when the analysis changes a list with typed text, its judgement
+  on what stays open is kept, as on a turn of typed text alone. A field a click fills from nothing
+  drops the reasons the analysis gave on it (the analysis read it empty), so a new gap told in the
+  same turn is asked again only once the gate checks the stage.

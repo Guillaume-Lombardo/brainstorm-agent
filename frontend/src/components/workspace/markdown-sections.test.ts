@@ -273,6 +273,13 @@ describe("translateDocument", () => {
     );
   });
 
+  it("keeps what looks like a field name on the lines of a value", () => {
+    const said = "### Stage Fields\n\n- constraints: Keep this config:\nusers_actors: support";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "- Contraintes\u00a0: Keep this config:\nusers_actors: support",
+    );
+  });
+
   it("names a missing field by its label", () => {
     const missing =
       "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";

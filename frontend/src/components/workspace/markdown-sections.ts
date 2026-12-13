@@ -291,13 +291,12 @@ export function translateDocument(
         questionLine || (marker === "" && section === "Open Questions")
           ? withoutLegacyHelp(text)
           : text;
-      const shown = assessmentText(
-        section,
+      const body =
         question === undefined
           ? answers
-          : question + withoutOptions(answers.slice(question.length)),
-        messages,
-      );
+          : question + withoutOptions(answers.slice(question.length));
+      // The generator writes its labels on list items: a value's own lines stay as written.
+      const shown = marker === "- " ? assessmentText(section, body, messages) : body;
       return (
         marker +
         rules.reduce(

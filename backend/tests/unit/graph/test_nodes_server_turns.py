@@ -780,34 +780,90 @@ def _risk(item_id: str, category: str) -> RiskField:
     )
 
 
-@pytest.mark.parametrize("supplier", [False, True])
-def test_a_structured_list_the_analysis_repeats_beside_a_click_keeps_its_gap_and_the_stage(
+def _supplier_risk(description: str) -> RiskField:
+    """Build the supplier risk the stage lacks.
+
+    Args:
+        description (str): What the risk says.
+
+    Returns:
+        RiskField: The risk, with a fresh id.
+    """
+    return _risk("r-new", "Supplier").model_copy(update={"description": description})
+
+
+@pytest.mark.parametrize(
+    ("case", "closed"),
+    [
+        # The stored risks given back, one with a final period: nothing new.
+        ("repeated", False),
+        # A risk made of a click on another question: the typed text answered nothing.
+        ("clicked elsewhere", False),
+        # A risk holding the text chosen on the gate question, the old reason repeated.
+        ("gate click", True),
+        # A supplier risk read in the typed text.
+        ("typed", True),
+    ],
+)
+def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(
     mocker: MockerFixture,
-    supplier: bool,  # noqa: FBT001 - parametrized case
+    case: str,
+    closed: bool,  # noqa: FBT001 - parametrized expectation
 ) -> None:
     stored = [_risk("r-1", "Technical"), _risk("r-2", "Business"), _risk("r-3", "Delivery")]
+    reason = "No supplier risk is recorded yet."
     pilot = OpenQuestionItem(id="q-pilot", question="When does the pilot start?", options=["June", "July"])
+    other = OpenQuestionItem(
+        id="q-other",
+        question="What else may delay the pilot?",
+        field="risks_by_category",
+        options=["A network outage may delay the pilot"],
+    )
+    gate = OpenQuestionItem(
+        id=gate_id("field:risks_by_category"),
+        question="Risks are incomplete: which supplier risk?",
+        field="risks_by_category",
+        options=["A supplier may deliver late"],
+    )
     previous = StageState(
         stage=Stage.STAGE_5_RISK_STORMING,
-        open_questions=[pilot],
+        # Only the questions the case clicks: an open question blocks the stage on its own.
+        open_questions=[
+            pilot,
+            *([other] if case == "clicked elsewhere" else []),
+            *([gate] if case == "gate click" else []),
+        ],
         extracted_fields=RiskFields(risks_by_category=stored),
-        partial_fields={"risks_by_category": "No supplier risk is recorded yet."},
+        partial_fields={"risks_by_category": reason},
     )
-    # The analysis gives the stored risks back with fresh ids, and a supplier risk when one is said.
+    # The analysis gives the stored risks back with fresh ids.
     risks = [item.model_copy(update={"id": f"new-{item.id}"}) for item in stored]
+    clicks = [click_on(pilot, "June")]
+    partial: list[PartialField] = []
+    typed = "The sales team takes part."
+    if case == "repeated":
+        risks[0] = risks[0].model_copy(update={"description": f"{risks[0].description}."})
+    elif case == "clicked elsewhere":
+        clicks.append(click_on(other, other.options[0]))
+        risks.append(_supplier_risk(other.options[0]))
+    elif case == "gate click":
+        clicks.append(click_on(gate, gate.options[0]))
+        risks.append(_supplier_risk(gate.options[0]))
+        partial = [PartialField(field="risks_by_category", reason=reason)]
+    else:
+        typed = "A supplier may deliver late."
+        risks.append(_supplier_risk("Our supplier may deliver the devices late"))
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(
         return_value=AssistantAnalysis(
             stage=previous.stage,
             summary="",
             assistant_message="",
-            extracted_fields=RiskFields(
-                risks_by_category=[*risks, *([_risk("r-4", "Supplier")] if supplier else [])],
-            ),
+            extracted_fields=RiskFields(risks_by_category=risks),
+            partial_fields=partial,
         ),
     )
-    typed = "A supplier may deliver late." if supplier else "The sales team takes part."
-    state = _click_turn(previous, [click_on(pilot, "June")])
+    state = _click_turn(previous, clicks)
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
 
     async def run() -> None:
@@ -818,8 +874,8 @@ def test_a_structured_list_the_analysis_repeats_beside_a_click_keeps_its_gap_and
 
     asyncio.run(run())
     reasons = {item["field"] for item in state["analysis"]["partial_fields"]}
-    assert ("risks_by_category" in reasons) is not supplier
-    assert StageValidationResult.model_validate(state["validation"]).stage_is_clear_enough is supplier
+    assert ("risks_by_category" not in reasons) is closed
+    assert StageValidationResult.model_validate(state["validation"]).stage_is_clear_enough is closed
 
 
 def test_a_gap_a_click_answered_closes_though_the_analysis_repeats_its_reason(mocker: MockerFixture) -> None:

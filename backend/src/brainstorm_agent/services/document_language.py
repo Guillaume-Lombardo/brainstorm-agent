@@ -316,7 +316,9 @@ def localize_document(markdown: str, language: Language) -> str:
         if prefix and language is Language.FR and text in DOCUMENT_LINES_FR:
             lines.append(prefix + DOCUMENT_LINES_FR[text] + end)
             continue
-        text = _assessed(section, text, language)
+        # The generator writes its labels on list items: a value's own lines stay as written.
+        if prefix == "- ":
+            text = _assessed(section, text, language)
         if language is Language.FR:
             text = _translated(section, prefix, text)
         lines.append(prefix + text + end)

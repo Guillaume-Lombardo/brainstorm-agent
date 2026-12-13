@@ -203,3 +203,9 @@ def test_a_numbered_line_inside_code_continues_its_paragraph() -> None:
     markdown = "### Assumptions\n\n- Steps `1. Start\n2. Wait (to confirm)\nend` (to confirm)\n"
     localized = localize_document(markdown, Language.FR)
     assert "2. Wait (to confirm)\nend` (à confirmer)" in localized
+
+
+def test_the_lines_of_a_value_keep_what_looks_like_a_field_name() -> None:
+    markdown = "### Stage Fields\n\n- constraints: Keep this config:\nusers_actors: support\n"
+    localized = localize_document(markdown, Language.FR)
+    assert "- Contraintes\u00a0: Keep this config:\nusers_actors: support" in localized
