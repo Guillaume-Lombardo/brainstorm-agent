@@ -527,7 +527,7 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   an answer a current fact on a text field states is not listed again: the fact's text is the
   answer. A list or yes or no field hides no answer, since an item may answer another question.
   A fact that only repeats a stage field line (`<field>: <value>`), or an item of the list field it
-  is on (such as `Sales` for the users), is listed under the fields only.
+  is on (such as `Sales` or `users_actors: Sales` for the users), is listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -866,7 +866,8 @@ confirmation chosen while it proposed something else, as in another tab before a
 or changed, confirms nothing, nor answers another question worded the same way. The proposal
 question is known by its id: the analysis may not ask it, and another question worded the same way
 neither confirms nor blocks the proposals, nor takes a confirmation chosen under an older id; one
-stored earlier leaves at the next turn, even reworded on request. The confirmation
+stored earlier leaves at the next turn, even reworded on request, and a click on it answers
+nothing. The confirmation
 typed beside another option chosen for that question, such as changing some, confirms nothing. A
 turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
@@ -874,12 +875,14 @@ states, even beside a conflict choice (except a field the choice changes as the 
 statements say: a yes or no field, or a collection whose added, removed or resolved items they
 mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
 change or gain only the items they mention, in their stored or new text: the others stay as stored,
-no other is added and what the analysis stated of those, on that collection, goes; each collection
+no other is added and what the analysis stated of those, on that collection, goes unless a kept
+item still states it; each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
 confirmation typed alone counts as its click, even beside a request for help or other clicks (the
-question copied without its answer says nothing: alone, the turn changes, proposes, states, asks and
-settles nothing, whatever the analysis returns; beside clicks, the turn is a turn of those clicks): the turn gets the
+question copied without its answer, as written or as reworded on request, says nothing: alone, the
+turn changes, proposes, states, asks and settles nothing, nor rewrites the summary, whatever the
+analysis returns; beside clicks, the turn is a turn of those clicks): the turn gets the
 protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
 but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
 stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes

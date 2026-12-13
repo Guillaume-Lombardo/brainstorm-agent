@@ -18,7 +18,12 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import gate_check, is_proposal_question, rule_check
+from brainstorm_agent.core.gate_questions import (
+    gate_check,
+    is_proposal_copy,
+    is_proposal_question,
+    rule_check,
+)
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 from brainstorm_agent.core.quality_rules import concrete
 
@@ -311,7 +316,12 @@ def match_answers(
                 and not _stale_proposal(answer, q)
             ]
             question = same[0] if len(same) == 1 else None
-        if question is None or not _offered(question, answer.option, kind):
+        # A copy of the proposal question the analysis once asked answers nothing.
+        if (
+            question is None
+            or is_proposal_copy(question, help_items)
+            or not _offered(question, answer.option, kind)
+        ):
             continue
         given = carried.get(question.id)
         chosen.pop(question.id, None)

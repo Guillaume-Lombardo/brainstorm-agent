@@ -358,6 +358,15 @@ def test_a_confirmation_shown_under_an_older_id_reaches_no_question_worded_the_s
     assert match_answers([_answer(older, wording, confirm, PITCH)], [asked], [], PITCH) == []
 
 
+def test_a_click_on_a_copy_of_the_proposal_question_answers_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    copy = OpenQuestionItem(id="q-c", question="Can you confirm what was prepared?", options=[confirm])
+    # The analysis once asked the proposal question itself; the user had it reworded.
+    reworded = QuestionHelp(asked=wording, question=copy.question, options=[confirm], question_id="q-c")
+    assert match_answers([_answer("q-c", copy.question, confirm, PITCH)], [copy], [reworded], PITCH) == []
+
+
 def test_the_wording_finds_a_question_again_only_for_the_same_field():
     other = OpenQuestionItem(id="q-7", question="Who decides?", options=["The CEO"], field="stakeholders")
     # Same wording, same option, another field: the click answered another question.

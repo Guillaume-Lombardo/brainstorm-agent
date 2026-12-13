@@ -106,11 +106,12 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
         for item in value
         if isinstance(item, str)
     }
+    # The `<field>: <item>` form repeats it too.
     return [
         f"- {item.statement}"
         for item in analysis.facts
         if statement_key(item.statement) not in fields
-        and (item.field, statement_key(item.statement)) not in items
+        and (item.field, statement_key(item.statement.removeprefix(f"{item.field}: "))) not in items
     ]
 
 

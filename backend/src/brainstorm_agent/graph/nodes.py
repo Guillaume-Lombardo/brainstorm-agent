@@ -44,9 +44,11 @@ from brainstorm_agent.core.gate_questions import (
     gate_check,
     gate_questions,
     gate_rule,
+    is_proposal_copy,
     is_proposal_question,
     is_proposed,
     proposal_detail,
+    proposal_wordings,
     proposed_fields,
     proposed_reason,
     settles_contradictions,
@@ -162,7 +164,10 @@ def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
     # Typing only the confirmation of every proposal says nothing more than clicking it, and
     # copying only its question says nothing.
     typed = _typed(state)
-    quiet = not typed or _only_confirms(typed) or _copies_question(typed)
+    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(
+        state["current_stage"],
+    )
+    quiet = not typed or _only_confirms(typed) or _copies_question(typed, previous)
     return values if values and quiet and not state.get("comment_text") else None
 
 
@@ -509,6 +514,7 @@ def _say_nothing(analysis: AssistantAnalysis, previous: StageState) -> None:
     analysis.confirmed_fields = []
     analysis.contradictions = list(previous.contradictions)
     analysis.uncertainties = list(previous.uncertainties)
+    analysis.summary = previous.summary
 
 
 def _confirm_proposals(
@@ -544,16 +550,17 @@ def _guard_proposal_question(analysis: AssistantAnalysis) -> None:
     ]
 
 
-def _copies_question(typed: str) -> bool:
+def _copies_question(typed: str, previous: StageState | None) -> bool:
     """Tell whether typed text only copies the proposal question, without its answer.
 
     Args:
         typed (str): Text the user typed.
+        previous (StageState | None): Stored stage, with the simpler wordings given on request.
 
     Returns:
-        bool: True when each line is the proposal question.
+        bool: True when each line is the proposal question, as written or reworded on request.
     """
-    wordings = set(PROPOSAL_QUESTION.question.values())
+    wordings = proposal_wordings(previous.question_help if previous else [])
     lines = [line.strip() for line in typed.splitlines() if line.strip()]
     return bool(lines) and all(line in wordings for line in lines)
 
@@ -599,13 +606,13 @@ def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnsw
         # Help asked on a question beside it changes nothing; any other answer was read above.
         if state.get("comment_text"):
             return None
-        if _copies_question(typed):
+        if _copies_question(typed, previous):
             # The proposal question copied alone says nothing: the turn changes nothing.
             return []
         if not _only_confirms(typed):
             return None
         clicked = []
-    elif not typed or _copies_question(typed):
+    elif not typed or _copies_question(typed, previous):
         return clicked
     confirmation = _typed_confirmation(previous)
     if confirmation is None or any(item.question_id == confirmation.question_id for item in clicked):
@@ -862,7 +869,7 @@ def _keep_proposed_items(
                 for text in _item_texts(item.model_dump(mode="json"))
             } - {
                 statement_key(text)
-                for item in stored.values()
+                for item in [*stored.values(), *update[name]]
                 for text in _item_texts(item.model_dump(mode="json"))
             }
             gone |= {(name, text) for text in texts}
@@ -1551,12 +1558,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         setattr(patch, collection, list(items.values()))
     # A copy of the proposal question the analysis stored earlier is not the proposal question,
     # even reworded on request: its help keeps the wording it was first asked in.
-    asked = {item.question_id: item.asked for item in previous.question_help}
     patch.open_questions = [
-        q
-        for q in patch.open_questions
-        if not {q.question.strip(), asked.get(q.id, "").strip()} & set(PROPOSAL_QUESTION.question.values())
-        or is_proposal_question(q.id, asked.get(q.id, q.question))
+        q for q in patch.open_questions if not is_proposal_copy(q, previous.question_help)
     ]
     patch.facts = follow_collections(patch.facts, previous.extracted_fields, patch.extracted_fields)
     return drop_repeated_statements(patch, updated, settled)

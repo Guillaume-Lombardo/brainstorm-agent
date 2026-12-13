@@ -3327,6 +3327,59 @@ def test_a_conflict_choice_beside_a_confirmation_drops_a_fact_by_the_collection_
     assert "f-x" not in [fact.id for fact in analysis.facts]
 
 
+def test_the_proposal_question_copied_as_reworded_on_request_changes_nothing():
+    confirm, previous = _confirm_all()
+    previous.question_help = [
+        QuestionHelp(
+            asked=confirm.question,
+            question="Are the proposals OK?",
+            options=[],
+            question_id=confirm.id,
+        ),
+    ]
+    previous.summary = "Sales and Ops quote."
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="Finance quotes.",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance"]),
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        user_text="Are the proposals OK?",
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert analysis.summary == "Sales and Ops quote."
+
+
+def test_a_conflict_choice_keeps_a_fact_a_kept_item_still_states():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-us", "Quotes are hosted in the US")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(
+        update={"mitigation": "Review the EU contract"},
+    )
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Review the EU contract"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu, vendor]),
+            facts=[FactItem(id="f-m", statement="Review the EU contract", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-m" in [fact.id for fact in analysis.facts]
+
+
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
     confirm, previous = _confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]

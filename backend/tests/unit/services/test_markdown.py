@@ -433,3 +433,21 @@ def test_a_fact_that_only_repeats_an_item_of_its_list_field_is_not_listed() -> N
     )
     assert "\n- Sales\n" not in markdown
     assert "- Sales retype every quote." in markdown
+
+
+def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Support"]),
+            facts=[FactItem(statement="users_actors: Support", field="users_actors")],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert "- users_actors: Support" not in markdown

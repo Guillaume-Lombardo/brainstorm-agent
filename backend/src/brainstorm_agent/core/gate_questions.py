@@ -20,7 +20,7 @@ from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, Coverag
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.answers import ChosenAnswer
-    from brainstorm_agent.core.models import StageValidationResult
+    from brainstorm_agent.core.models import QuestionHelp, StageValidationResult
 
 type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
@@ -601,6 +601,38 @@ def is_proposal_question(question_id: str, question: str) -> bool:
         return True
     older = question_id.startswith(GATE_ID_PREFIX) and gate_check(question_id) is None
     return older and question in PROPOSAL_QUESTION.question.values()
+
+
+def proposal_wordings(help_items: list[QuestionHelp]) -> set[str]:
+    """Give each wording the proposal question was shown in: as written, or reworded on request.
+
+    Args:
+        help_items (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        set[str]: Wordings of the proposal question.
+    """
+    wordings = set(PROPOSAL_QUESTION.question.values())
+    return wordings | {item.question.strip() for item in help_items if item.asked.strip() in wordings}
+
+
+def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> bool:
+    """Tell whether a question only copies the proposal question, as the analysis once asked it.
+
+    Args:
+        question (OpenQuestionItem): Open question.
+        help_items (list[QuestionHelp]): Help kept for the stage, with the wording first asked.
+
+    Returns:
+        bool: True for a question worded as the proposal question, even reworded on request, that
+            is not the proposal question.
+    """
+    asked = next((item.asked for item in help_items if item.question_id == question.id), question.question)
+    wordings = set(PROPOSAL_QUESTION.question.values())
+    return bool({question.question.strip(), asked.strip()} & wordings) and not is_proposal_question(
+        question.id,
+        asked,
+    )
 
 
 def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
