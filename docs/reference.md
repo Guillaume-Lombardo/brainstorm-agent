@@ -858,8 +858,9 @@ is applied by the server, with no analysis and no conflict check, when every cli
 
 Two different suggested values chosen for one text field (two queued questions about it) are read
 by the analysis: the server fills nothing in that field and closes neither question itself; the
-analysis tells which one holds or what both say, and which questions that answers. Options the
-help rewrote ("Put it more simply") are never items the analysis marked.
+analysis tells which one holds or what both say, and which questions that answers; the questions
+it leaves open keep their suggestions. Options the help replaced ("Put it more simply") are never
+items the analysis marked; a simpler wording around the same options keeps them as items.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
@@ -869,7 +870,8 @@ The confirmation confirms every proposal; what was left open on a proposal stays
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
 proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
 confirms every proposal, and no fact states it until then, also when the click comes with typed
-text and the analysis leaves the list as it was. Every other click (a conflict choice, the action of a rule question, an
+text and the analysis leaves the list as it was (a gap the analysis finds on it joins what is
+left open on the proposal). Every other click (a conflict choice, the action of a rule question, an
 option offered on a text or structured field or on a question about no field, a suggested answer
 on a structured field or on no field), and any click beside typed text or a section comment, is
 read by the analysis like typed text, and the conflict check runs. A turn that says nothing (help

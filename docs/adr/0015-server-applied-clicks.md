@@ -29,7 +29,7 @@ also called the model and wrote a duplicate document version.
 - Two different suggested values chosen for one text field are read by the analysis, which also
   decides which questions they answer; the server fills nothing in that field. A proposed list a
   click adds to stays to confirm, and no fact states it until it is confirmed, also in a turn the
-  analysis reads. Options the help rewrote lose the marker.
+  analysis reads. Options the help replaced lose the marker.
 - Every other click (conflict choice, rule action, option on a text or structured field, answer on
   no field) is read by the analysis exactly like typed text. The click-only protections are
   removed.

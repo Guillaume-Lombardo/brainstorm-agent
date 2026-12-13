@@ -243,11 +243,12 @@ def _answered_by_click(values: dict[str, ChosenAnswer], previous: StageState | N
     """
     if previous is None:
         return list(values)
-    competing = competing_texts(previous.extracted_fields, list(values.values()), previous.question_help)
+    helps = previous.question_help
+    competing = competing_texts(previous.extracted_fields, list(values.values()), helps)
     return [
         question_id
         for question_id, item in values.items()
-        if answer_field(item, previous.question_help) not in competing
+        if not (is_suggested(item, helps) and answer_field(item, helps) in competing)
     ]
 
 
@@ -544,12 +545,19 @@ def _keep_clicked_proposals(
         if name in contract
         and contract[name].annotation == (list[str] | None)
         and not concrete(getattr(analysed, name, None))
+        and getattr(merged.extracted_fields, name) != getattr(previous.extracted_fields, name)
         and name not in merged.confirmed_fields
     }
     if not kept:
         return
     reasons = {item.field: item.reason for item in merged.partial_fields}
-    reasons.update({name: previous.partial_fields[name] for name in kept})
+    # A gap the analysis found on the list this turn joins what is left open on the proposal.
+    reasons.update({
+        name: _join_proposal(previous.partial_fields[name], found)
+        if (found := reasons.get(name)) and not is_proposed(found)
+        else previous.partial_fields[name]
+        for name in kept
+    })
     merged.partial_fields = [PartialField(field=name, reason=reason) for name, reason in reasons.items()]
     _drop_proposed_facts(merged, previous, kept)
 
@@ -1032,8 +1040,14 @@ def _kept_help(
         list[QuestionHelp]: Help kept, most recent first.
     """
     previous = state["session_state"].get("stage_states", {}).get(state["current_stage"], {})
+    # A clicked question still open, as one of two competing suggestions, keeps its help.
+    still_open = {q.id for q in analysis.open_questions if q.status is OpenQuestionStatus.OPEN}
     resolved = {
-        *(item.question_id for item in answers if item.kind is AnswerKind.VALUE),
+        *(
+            item.question_id
+            for item in answers
+            if item.kind is AnswerKind.VALUE and item.question_id not in still_open
+        ),
         *analysis.resolved_question_ids,
         *(q.id for q in analysis.open_questions if q.status is not OpenQuestionStatus.OPEN),
     }

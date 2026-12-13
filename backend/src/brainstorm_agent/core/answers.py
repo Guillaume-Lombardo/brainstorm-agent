@@ -405,10 +405,13 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
             "options": list(item.options),
             "recommended_option": item.recommended_option,
         })
+        # The analysis marked the options it offered, not others the help wrote in their place.
+        offered = {option.strip() for option in question.options}
+        question.options_are_items = question.options_are_items and all(
+            option.strip() in offered for option in helped.options
+        )
         question.question, question.options = helped.question, helped.options
         question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
-        # The analysis marked the options it offered, not those the help wrote in their place.
-        question.options_are_items = False
         kept.append(item.model_copy(update={"question_id": question.id}))
     return kept
 

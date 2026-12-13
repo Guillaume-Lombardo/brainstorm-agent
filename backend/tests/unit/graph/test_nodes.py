@@ -4509,3 +4509,43 @@ def test_help_asked_beside_the_copied_proposal_question_is_the_reply(mocker: Moc
     assert message.startswith("Put more simply:")
     llm.reply.assert_not_called()
     llm.stream_reply.assert_not_called()
+
+
+def test_competing_suggestions_left_open_keep_their_help():
+    previous, answers = _two_texts()
+    update = _help(
+        previous.open_questions, answers, kept=previous.question_help, language="I answer in English.",
+    )
+    assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
+
+
+def test_an_ordinary_answer_beside_competing_suggestions_still_closes_its_question():
+    previous, answers = _two_texts()
+    when = OpenQuestionItem(id="q-3", question="How often?", field="problem_statement", options=["Daily"])
+    previous.open_questions.append(when)
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[*answers, _chosen(when, "Daily")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
+
+
+def test_a_gap_found_beside_a_clicked_item_stays_open_on_the_proposed_list():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="users_actors", reason="Who validates quotes is unknown")],
+        ),
+        previous=previous,
+        user_text="I still do not know who validates quotes.",
+        answers=[click],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}["users_actors"]
+    assert is_proposed(reason)
+    assert "Who validates quotes is unknown" in reason
