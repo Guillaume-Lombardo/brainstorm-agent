@@ -171,3 +171,29 @@ def test_code_running_onto_a_pipe_line_of_a_risk_stays_as_written() -> None:
     markdown = "### Risks\n\n- Data loss `sample\n  | sample | impact: kept` | impact: high\n"
     localized = localize_document(markdown, Language.FR)
     assert "  | sample | impact: kept` | impact\u00a0: high" in localized
+
+
+def test_the_benchmark_labels_and_recommendations_read_in_french_and_sourced_text_stays() -> None:
+    markdown = (
+        "## Benchmark\n\nVersion: 2\n\n### Facts (sourced snippets)\n"
+        "- [Quotr](<https://quotr.example>): Quotes: fast\n"
+        "  - Evidence: https://quotr.example/a\n"
+        "  - Pricing (as reported): 10 USD\n\n"
+        "### Assumptions (to confirm)\n- Templates: adopt — Evidence: widely used\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "Version\u00a0: 2" in localized
+    assert "  - Source\u00a0: https://quotr.example/a" in localized
+    assert "  - Prix (annoncé)\u00a0: 10 USD" in localized
+    assert "- Templates\u00a0: à reprendre — Evidence: widely used" in localized
+    assert "Quotes: fast" in localized
+
+
+def test_template_words_inside_code_over_two_lines_stay_as_written() -> None:
+    markdown = (
+        "### Assumptions\n\n- Logs `message (to confirm)\n  more` (to confirm)\n\n"
+        "### Risks\n\n- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "`message (to confirm)\n  more` (à confirmer)" in localized
+    assert "| a | b | impact: kept\n| --- |\nend` | impact\u00a0: high" in localized

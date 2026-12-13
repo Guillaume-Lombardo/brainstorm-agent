@@ -1,8 +1,10 @@
 """Keep inline code as written while rules rewrite the template words around it.
 
-Separators inside code spans (`:`, `|`, `?`, `;`) are replaced by private-use characters before
-the rules run and given back afterwards. Private-use characters the document already held are
-escaped first, so only the replaced separators are given back as separators.
+Every character of a code span is moved to a private-use plane (U+F0000 and up) before the rules
+run and moved back afterwards: no rule matches inside code. A span holding a bare name, as the
+template quotes field names (`Required field `name` is still missing.`), stays readable: no rule
+rewrites a name alone. Characters the document already held
+in that plane are escaped first, so only the moved characters are moved back.
 """
 
 from __future__ import annotations
@@ -15,12 +17,15 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
 # The delimiter row under a table's header: each row of the table is a block of its own.
 _DELIMITER = re.compile(r"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
-_SEPARATORS = ":|?;"
+_CELL_PIPE = re.compile(r"(?<!\\)\|")
+_NAME = re.compile(r"[A-Za-z0-9_]+")
 _ESCAPE = "\ue000"
-_GUARDS = "".join(chr(0xE001 + index) for index in range(len(_SEPARATORS)))
-_KEPT = "".join(chr(0xE010 + index) for index in range(len(_GUARDS) + 1))
-_GUARDED = str.maketrans(dict(zip(_SEPARATORS, _GUARDS, strict=True)))
-_RESTORED = str.maketrans(dict(zip(_GUARDS, _SEPARATORS, strict=True)))
+_SHIFT = 0xF0000
+_LAST = 0xFFFD
+_ESCAPED = re.compile(f"[{_ESCAPE}{chr(_SHIFT)}-{chr(_SHIFT + _LAST)}]")
+_RESTORED = re.compile(
+    f"{_ESCAPE}([{_ESCAPE}{chr(_SHIFT)}-{chr(_SHIFT + _LAST)}])|([{chr(_SHIFT)}-{chr(_SHIFT + _LAST)}])",
+)
 
 
 def code_spans(text: str) -> list[tuple[int, int]]:
@@ -63,39 +68,85 @@ def code_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _hidden(code: str) -> str:
+    """Move the characters of a code span where no rule matches them; lines stay lines.
+
+    Args:
+        code (str): Content of a code span, maybe over several lines.
+
+    Returns:
+        str: The content, moved to the private-use plane.
+    """
+    return "".join(
+        chr(_SHIFT + ord(char)) if ord(char) <= _LAST and char not in {"\n", _ESCAPE} else char
+        for char in code
+    )
+
+
 def _guard_block(text: str) -> str:
-    """Replace the separators inside the code spans of one block.
+    """Hide the code spans of one block from the rules.
 
     Args:
         text (str): Text of one block.
 
     Returns:
-        str: The block, its code spans guarded.
+        str: The block, its code spans hidden.
     """
     parts: list[str] = []
     last = 0
     for start, end in code_spans(text):
-        parts.extend([text[last:start], text[start:end].translate(_GUARDED)])
+        code = text[start:end]
+        parts.extend([text[last:start], code if _NAME.fullmatch(code) else _hidden(code)])
         last = end
     parts.append(text[last:])
     return "".join(parts)
 
 
-def guard(markdown: str) -> str:
-    """Guard the separators of every inline code span; fenced blocks are left as they are.
+def _cells(row: str) -> int:
+    """Count the cells of a table row, as GitHub Flavored Markdown splits it.
 
-    The text keeps its lines: each replaced character stands for one character.
+    Args:
+        row (str): Table row or delimiter row.
+
+    Returns:
+        int: Number of cells.
+    """
+    inner = row.strip().removeprefix("|")
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    return len(_CELL_PIPE.split(inner))
+
+
+def _starts_table(line: str, following: str) -> bool:
+    """Tell whether a line is the header of a table: its delimiter row follows, as wide.
+
+    Args:
+        line (str): Line read.
+        following (str): Next line.
+
+    Returns:
+        bool: Whether the line opens a table.
+    """
+    return (
+        "|" in line
+        and "|" in following
+        and _DELIMITER.match(following) is not None
+        and _cells(line) == _cells(following)
+    )
+
+
+def guard(markdown: str) -> str:
+    """Hide every inline code span from the rules; fenced blocks are left as they are.
+
+    The text keeps its lines.
 
     Args:
         markdown (str): Markdown text.
 
     Returns:
-        str: The text, with private-use characters escaped and code separators replaced.
+        str: The text, with private-use characters escaped and code spans hidden.
     """
-    escaped = "".join(
-        f"{_ESCAPE}{_KEPT[ord(char) - 0xE000]}" if _ESCAPE <= char <= _GUARDS[-1] else char
-        for char in markdown
-    )
+    escaped = _ESCAPED.sub(lambda found: _ESCAPE + found.group(0), markdown)
     lines: list[str] = []
     block: list[str] = []
     fence = ""
@@ -120,7 +171,7 @@ def guard(markdown: str) -> str:
             continue
         # A line with a pipe is a table row only under a header followed by its delimiter row.
         following = source[index + 1] if index + 1 < len(source) else ""
-        table = "|" in line and (table or ("|" in following and _DELIMITER.match(following) is not None))
+        table = "|" in line and (table or _starts_table(line, following))
         if not line.strip() or table or _BLOCK_START.match(line):
             flush()
         block.append(line)
@@ -131,7 +182,7 @@ def guard(markdown: str) -> str:
 
 
 def restore(text: str) -> str:
-    """Give back what `guard` replaced: the code separators, then the escaped characters.
+    """Give back what `guard` hid: the code spans, then the escaped characters.
 
     Args:
         text (str): Text guarded, maybe rewritten since.
@@ -139,5 +190,7 @@ def restore(text: str) -> str:
     Returns:
         str: The text with its own characters.
     """
-    restored = text.translate(_RESTORED)
-    return re.sub(f"{_ESCAPE}([{_KEPT}])", lambda found: chr(0xE000 + _KEPT.index(found.group(1))), restored)
+    return _RESTORED.sub(
+        lambda found: found.group(1) or chr(ord(found.group(2)) - _SHIFT),
+        text,
+    )

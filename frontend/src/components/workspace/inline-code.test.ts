@@ -38,4 +38,17 @@ describe("guardCode", () => {
     const table = "| Risk | Note |\n| --- | --- |\n| `a | b: c |\n| d: e` | f |";
     expect(guardCode(table)).toBe(table);
   });
+
+  it("hides all of the code but bare names, and gives back plane characters", () => {
+    const markdown = "- `a (to confirm)\nb` `field_name` \u{F0041} \ue000 `\u{F0042}`";
+    const guarded = guardCode(markdown);
+    expect(guarded).not.toContain("(to confirm)");
+    expect(guarded).toContain("`field_name`");
+    expect(restoreCode(guarded)).toBe(markdown);
+  });
+
+  it("reads lines with pipes as wide as no delimiter row as no table", () => {
+    const item = "- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high";
+    expect(guardCode(item)).not.toContain("impact: kept");
+  });
 });

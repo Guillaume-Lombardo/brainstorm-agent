@@ -41,3 +41,16 @@ def test_a_pipe_line_continues_its_block_unless_it_is_a_table_row() -> None:
     # Each row of a table is a block of its own: no span runs across two rows.
     table = "| Risk | Note |\n| --- | --- |\n| `a | b: c |\n| d: e` | f |"
     assert guard(table) == table
+
+
+def test_guard_hides_all_of_the_code_but_bare_names_and_gives_back_plane_characters() -> None:
+    markdown = "- `a (to confirm)\nb` `field_name` \U000f0041 \ue000 `\U000f0042`"
+    guarded = guard(markdown)
+    assert "(to confirm)" not in guarded
+    assert "`field_name`" in guarded
+    assert restore(guarded) == markdown
+
+
+def test_lines_with_pipes_as_wide_as_no_delimiter_row_are_no_table() -> None:
+    item = "- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high"
+    assert "impact: kept" not in guard(item)

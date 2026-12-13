@@ -13,10 +13,12 @@ import re
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.core.vocabulary import (
+    BENCHMARK_LABELS_FR,
     CHECK_TEXTS_FR,
     COVERAGE_WORDS,
     DOCUMENT_LINES_FR,
     FIELD_LABELS,
+    RECOMMENDATIONS,
     STAGE_NAMES,
     field_label,
 )
@@ -67,6 +69,17 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
     "Consumed contracts": [(r"^None$", "Aucun")],
     "Declared dependencies": [(r"^None$", "Aucune")],
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
+    "Benchmark": [(r"^Version: ", f"{BENCHMARK_LABELS_FR['Version']}\u00a0: ")],
+    "Facts (sourced snippets)": [
+        (rf"^(\s*- ){re.escape(label)}: ", f"\\1{word}\u00a0: ")
+        for label, word in BENCHMARK_LABELS_FR.items()
+        if label != "Version"
+    ],
+    # A feature the benchmark found is followed by its recommendation and its justification.
+    "Assumptions (to confirm)": [
+        (rf"^(.*?): {value} — ", f"\\1\u00a0: {word} — ")
+        for value, word in RECOMMENDATIONS[Language.FR].items()
+    ],
 }
 _YES_NO_FR = {"yes": "oui", "no": "non"}
 # Fields the renderer writes `yes` or `no`: a text field saying "yes" is what was said.

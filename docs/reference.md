@@ -874,7 +874,8 @@ and the reply says the help could not be prepared. A click that adds an item on 
 stage check asks about a list field closes that gap; an item already in the list (up to case,
 spacing and final punctuation, and never added twice), an item the analysis left out of the list
 it set, or another question on the same field, leaves it open, also beside typed text the analysis
-reads, unless that text adds an item neither stored nor clicked for the field. Help asked on the conflict question
+reads, unless that text adds an item neither stored nor clicked for the field. Beside clicks, an
+analysis that repeats any list as it was does not close its gap either. Help asked on the conflict question
 picks no statement: the conflict stays.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
@@ -992,8 +993,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
   session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
   summary" instead of `pitch_summary` and the values of yes or no fields in that language; only
-  template words are translated, never what was said nor inline code (read as CommonMark reads
-  it). The JSON exports keep the stored English documents.
+  template words are translated (benchmark labels and recommendations included), never what was
+  said, sourced nor quoted as inline code (read as CommonMark reads it). The JSON exports keep the
+  stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.

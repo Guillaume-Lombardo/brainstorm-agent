@@ -738,9 +738,9 @@ def _keep_clicked_gaps(
 ) -> None:
     """Keep open what a list lacked when neither the clicks nor the typed text answered it.
 
-    The merge reads a changed list as an answer. Beside typed text, a gap closes only on a new item
-    chosen on the gate question asking for it and kept in the list, or on a new item the analysis
-    read in the text: neither stored nor clicked for that field.
+    The merge reads the analysis as the answer, on every list, clicked or not. Beside clicks, a gap
+    closes only on a new item chosen on the gate question asking for it and kept in the list, or on
+    a new item the analysis read in the text: neither stored nor clicked for that field.
 
     Args:
         merged (AssistantAnalysis): Merged stage; updated in place.
@@ -770,8 +770,7 @@ def _keep_clicked_gaps(
     kept = {
         name: reason
         for name, reason in previous.partial_fields.items()
-        if name in clicked
-        and name not in reasons
+        if name not in reasons
         and name not in answered
         and not is_proposed(reason)
         and name in contract

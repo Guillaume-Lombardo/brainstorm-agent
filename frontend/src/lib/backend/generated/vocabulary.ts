@@ -188,4 +188,13 @@ export const VOCABULARY = {
     en: { clear: "clear", partial: "partial", missing: "missing" },
     fr: { clear: "clair", partial: "partiel", missing: "manquant" },
   },
+  benchmark_labels_fr: {
+    Version: "Version",
+    Evidence: "Source",
+    "Pricing (as reported)": "Prix (annoncé)",
+  },
+  recommendations: {
+    en: { adopt: "adopt", adapt: "adapt", skip: "skip" },
+    fr: { adopt: "à reprendre", adapt: "à adapter", skip: "déconseillé" },
+  },
 } as const;

@@ -203,7 +203,7 @@ export const en = {
     seenIn: (products: string, justification: string) => `${products}: ${justification}`,
     source: "Source",
     choose: "Proposed features",
-    recommendation: { adopt: "adopt", adapt: "adapt", skip: "skip" },
+    recommendation: VOCABULARY.recommendations.en as Record<"adopt" | "adapt" | "skip", string>,
     save: "Keep selected features",
     /** Marks a feature the stored selection keeps, so picks not saved yet stand out. */
     stored: "kept",

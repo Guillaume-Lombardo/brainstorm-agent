@@ -245,6 +245,25 @@ describe("translateDocument", () => {
     );
   });
 
+  it("reads the benchmark labels and recommendations in French, sourced text as written", () => {
+    const said =
+      "## Benchmark\n\nVersion: 2\n\n### Facts (sourced snippets)\n- [Quotr](<https://quotr.example>): Quotes: fast\n  - Evidence: https://quotr.example/a\n  - Pricing (as reported): 10 USD\n\n### Assumptions (to confirm)\n- Templates: adopt — Evidence: widely used";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("Version\u00a0: 2");
+    expect(shown).toContain("  - Source\u00a0: https://quotr.example/a");
+    expect(shown).toContain("  - Prix (annoncé)\u00a0: 10 USD");
+    expect(shown).toContain("- Templates\u00a0: à reprendre — Evidence: widely used");
+    expect(shown).toContain("Quotes: fast");
+  });
+
+  it("keeps template words inside code over two lines as written", () => {
+    const said =
+      "### Assumptions\n\n- Logs `message (to confirm)\n  more` (to confirm)\n\n### Risks\n\n- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("`message (to confirm)\n  more` (à confirmer)");
+    expect(shown).toContain("| a | b | impact: kept\n| --- |\nend` | impact\u00a0: high");
+  });
+
   it("names a missing field by its label", () => {
     const missing =
       "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";

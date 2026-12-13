@@ -1,16 +1,18 @@
 /**
  * Keeps inline code as written while rules rewrite the template words around it, as the backend
- * exports do (`services/inline_code.py`). Separators inside code spans are replaced by private-use
- * characters, given back afterwards; private-use characters the text already held are escaped
- * first, so only the replaced separators come back as separators.
+ * exports do (`services/inline_code.py`). Every character of a code span is moved to a private-use
+ * plane (U+F0000 and up) while the rules run, so no rule matches inside code; characters the text
+ * already held in that plane are escaped first. A span holding a bare name, as the template quotes
+ * field names, stays readable: no rule rewrites a name alone.
  */
 
-const SEPARATORS = ":|?;";
 const ESCAPE = "\ue000";
-const GUARDS = [...SEPARATORS].map((_, index) => String.fromCharCode(0xe001 + index));
-const KEPT = Array.from({ length: GUARDS.length + 1 }, (_, index) =>
-  String.fromCharCode(0xe010 + index),
-);
+const SHIFT = 0xf0000;
+const LAST = 0xfffd;
+const ESCAPED = /[\ue000\u{F0000}-\u{FFFFD}]/gu;
+const RESTORED = /\ue000([\ue000\u{F0000}-\u{FFFFD}])|([\u{F0000}-\u{FFFFD}])/gu;
+const NAME = /^[A-Za-z0-9_]+$/;
+const CELL_PIPE = /(?<!\\)\|/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** A line opening a block of its own: a code span never runs across it. */
 const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)/;
@@ -52,26 +54,48 @@ export function codeSpans(text: string): [number, number][] {
   return spans;
 }
 
+/** Moves the characters of a code span where no rule matches them; lines stay lines. */
+function hidden(code: string): string {
+  return [...code]
+    .map((char) => {
+      const point = char.codePointAt(0) ?? 0;
+      return point <= LAST && char !== "\n" && char !== ESCAPE
+        ? String.fromCodePoint(SHIFT + point)
+        : char;
+    })
+    .join("");
+}
+
 function guardBlock(text: string): string {
   let guarded = "";
   let last = 0;
   for (const [start, end] of codeSpans(text)) {
-    guarded +=
-      text.slice(last, start) +
-      [...text.slice(start, end)]
-        .map((char) => (SEPARATORS.includes(char) ? GUARDS[SEPARATORS.indexOf(char)] : char))
-        .join("");
+    const code = text.slice(start, end);
+    guarded += text.slice(last, start) + (NAME.test(code) ? code : hidden(code));
     last = end;
   }
   return guarded + text.slice(last);
 }
 
-/** Guards the separators of every inline code span; fenced blocks stay as they are. Keeps lines. */
-export function guardCode(markdown: string): string {
-  const escaped = markdown.replace(
-    /[\ue000-\ue004]/g,
-    (char) => ESCAPE + KEPT[char.charCodeAt(0) - 0xe000],
+/** Cells of a table row, as GitHub Flavored Markdown splits it. */
+function cells(row: string): number {
+  let inner = row.trim().replace(/^\|/, "");
+  if (inner.endsWith("|") && !inner.endsWith("\\|")) {
+    inner = inner.slice(0, -1);
+  }
+  return inner.split(CELL_PIPE).length;
+}
+
+/** Whether a line is the header of a table: its delimiter row follows, as wide. */
+function startsTable(line: string, next: string): boolean {
+  return (
+    line.includes("|") && next.includes("|") && DELIMITER.test(next) && cells(line) === cells(next)
   );
+}
+
+/** Hides every inline code span from the rules; fenced blocks stay as they are. Keeps lines. */
+export function guardCode(markdown: string): string {
+  const escaped = markdown.replace(ESCAPED, (char) => ESCAPE + char);
   const lines: string[] = [];
   const block: string[] = [];
   let fence = "";
@@ -98,7 +122,7 @@ export function guardCode(markdown: string): string {
     }
     // A line with a pipe is a table row only under a header followed by its delimiter row.
     const next = source[index + 1] ?? "";
-    table = line.includes("|") && (table || (next.includes("|") && DELIMITER.test(next)));
+    table = line.includes("|") && (table || startsTable(line, next));
     if (!line.trim() || table || BLOCK_START.test(line)) flush();
     block.push(line);
     if (table) flush();
@@ -107,11 +131,11 @@ export function guardCode(markdown: string): string {
   return lines.join("\n");
 }
 
-/** Gives back what `guardCode` replaced: the code separators, then the escaped characters. */
+/** Gives back what `guardCode` hid: the code spans, then the escaped characters. */
 export function restoreCode(text: string): string {
-  return text
-    .replace(/[\ue001-\ue004]/g, (char) => SEPARATORS[GUARDS.indexOf(char)])
-    .replace(/\ue000([\ue010-\ue014])/g, (_, kept: string) =>
-      String.fromCharCode(0xe000 + KEPT.indexOf(kept)),
-    );
+  return text.replace(
+    RESTORED,
+    (_, kept: string | undefined, moved: string | undefined) =>
+      kept ?? String.fromCodePoint((moved?.codePointAt(0) ?? SHIFT) - SHIFT),
+  );
 }

@@ -13,6 +13,12 @@ const QUESTION_RULES: readonly (readonly [RegExp, string])[] = [
   [/ \| Recommended: /, " | Recommandé\u00a0: "],
 ];
 
+/** A text matched as it is written. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Labels of the benchmark lines; what follows them was sourced. */
+const { Version: VERSION, ...SOURCED } = VOCABULARY.benchmark_labels_fr;
+
 /** French interface texts. */
 export const fr: Messages = {
   brand: {
@@ -189,6 +195,15 @@ export const fr: Messages = {
         [/^Stage clear enough: yes$/, "Étape assez claire\u00a0: oui"],
         [/^Stage clear enough: no$/, "Étape assez claire\u00a0: non"],
       ],
+      Benchmark: [[/^Version: /, `${VERSION}\u00a0: `]],
+      "Facts (sourced snippets)": Object.entries(SOURCED).map(
+        ([label, word]) =>
+          [new RegExp(`^(\\s*- )${literal(label)}: `), `$1${word}\u00a0: `] as const,
+      ),
+      // A feature the benchmark found is followed by its recommendation and its justification.
+      "Assumptions (to confirm)": Object.entries(VOCABULARY.recommendations.fr).map(
+        ([value, word]) => [new RegExp(`^(.*?): ${value} — `), `$1\u00a0: ${word} — `] as const,
+      ),
       "Delivery waves": [
         [/^Wave (\d+): /, "Vague $1\u00a0: "],
         [/^Unavailable: /, "Indisponible\u00a0: "],
@@ -243,7 +258,7 @@ export const fr: Messages = {
     seenIn: (products, justification) => `${products}\u00a0: ${justification}`,
     source: "Source",
     choose: "Fonctionnalités proposées",
-    recommendation: { adopt: "à reprendre", adapt: "à adapter", skip: "déconseillé" },
+    recommendation: VOCABULARY.recommendations.fr,
     save: "Retenir la sélection",
     stored: "retenue",
   },

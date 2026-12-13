@@ -212,6 +212,19 @@ COVERAGE_WORDS: dict[Language, dict[str, str]] = {
     Language.FR: {"clear": "clair", "partial": "partiel", "missing": "manquant"},
 }
 
+# Labels of the lines of the benchmark section, in French; what follows them was sourced.
+BENCHMARK_LABELS_FR: dict[str, str] = {
+    "Version": "Version",
+    "Evidence": "Source",
+    "Pricing (as reported)": "Prix (annoncé)",
+}
+
+# What the benchmark recommends for a feature, in each language (`core.research.Recommendation`).
+RECOMMENDATIONS: dict[Language, dict[str, str]] = {
+    Language.EN: {"adopt": "adopt", "adapt": "adapt", "skip": "skip"},
+    Language.FR: {"adopt": "à reprendre", "adapt": "à adapter", "skip": "déconseillé"},
+}
+
 
 def field_label(name: str, language: Language) -> str:
     """Give the label of a stage field for people.
@@ -230,7 +243,8 @@ def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
     Returns:
-        dict[str, object]: Field labels and stage names by language, French document lines and checks.
+        dict[str, object]: Field labels, stage names, coverage and recommendation words by language,
+            French document lines, checks and benchmark labels.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -241,4 +255,6 @@ def vocabulary_export() -> dict[str, object]:
         "document_lines_fr": DOCUMENT_LINES_FR,
         "checks_fr": CHECK_TEXTS_FR,
         "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
+        "benchmark_labels_fr": BENCHMARK_LABELS_FR,
+        "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
     }

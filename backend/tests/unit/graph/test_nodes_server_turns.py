@@ -519,6 +519,8 @@ def test_an_item_listed_already_up_to_case_adds_nothing_and_keeps_the_gap(
         ("support team.", "users_actors", "Finance validates the quotes.", ["Support team", "Finance"], True),
         # A new item on the gap the analysis left out of the list it set: the gap stays.
         ("Finance", None, "The pilot starts in June.", ["Support team"], False),
+        # A click on another field beside unrelated text, the list read as it was: the gap stays.
+        (None, "constraints", "The pilot starts in June.", ["Support team"], False),
         # The same item clicked for another field does not hide the one typed for this one.
         ("support team.", "constraints", "Finance validates the quotes.", ["Support team", "Finance"], True),
     ],
