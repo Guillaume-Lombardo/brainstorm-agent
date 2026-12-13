@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES } from "@/lib/i18n";
@@ -8,6 +11,17 @@ import {
   splitSections,
   translateDocument,
 } from "./markdown-sections";
+
+/** Stored documents as the exports write them: the backend tests read the same examples. */
+const LOCALIZED = (
+  JSON.parse(
+    readFileSync(
+      // Vitest runs from the frontend folder.
+      resolve("../backend/tests/fixtures/localized_documents.json"),
+      "utf8",
+    ),
+  ) as { cases: { name: string; markdown: string; en: string; fr: string }[] }
+).cases;
 
 describe("splitSections", () => {
   it("splits on level-2 headings and keeps the preamble", () => {
@@ -524,5 +538,12 @@ Alors it is saved`);
     expect(translateDocument(stories, MESSAGES.fr)).toContain(
       "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent",
     );
+  });
+});
+
+describe("the examples shared with the backend", () => {
+  it.each(LOCALIZED)("matches the exports: $name", ({ markdown, en, fr }) => {
+    expect(translateDocument(markdown, MESSAGES.en)).toBe(en);
+    expect(translateDocument(markdown, MESSAGES.fr)).toBe(fr);
   });
 });

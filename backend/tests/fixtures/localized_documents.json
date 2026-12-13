@@ -1,0 +1,41 @@
+{
+  "description": "Stored stage documents and how the exports (Python) and the interface (TypeScript) both write them for people. Both test suites read this file: change it, not one side.",
+  "cases": [
+    {
+      "name": "a word only another field's items have stays as written",
+      "markdown": "## Stage 1 - Problem Framing and 5W1H\n\n### Structured Summary\n\nSellers lose quotes.\n\n### Facts\n\n- problem_statement: Sellers lose quotes\n\n### Assumptions\n\n- None explicitly recorded.\n\n### Stage Fields\n\n- problem_statement: Sellers lose quotes\n- mvp_user_stories: statement: As a seller, goal: win more, I send a quote, definition_of_done: Sent\n\n### Open Questions and Uncertainties\n\n- Required field `users_actors` is still missing.\n* Who signs quotes?\n\n### Readiness\n\n- [x] blocking: No blocking question remains open.\n- [ ] field:users_actors: Required field users_actors: missing\n- 1/2 passed/total\n",
+      "en": "## Stage 1 - Problem framing\n\n### Structured Summary\n\nSellers lose quotes.\n\n### Facts\n\n- Problem: Sellers lose quotes\n\n### Assumptions\n\n- None explicitly recorded.\n\n### Stage Fields\n\n- Problem: Sellers lose quotes\n- MVP user stories: Statement: As a seller, goal: win more, I send a quote, Definition of done: Sent\n\n### Open Questions and Uncertainties\n\n- Still missing: Users and stakeholders\n* Who signs quotes?\n\n### Readiness\n\n- [x] No blocking question remains open.\n- [ ] Users and stakeholders (missing)\n- 1/2 checks passed\n",
+      "fr": "## Étape 1 - Cadrage du problème\n\n### Synthèse\n\nSellers lose quotes.\n\n### Faits\n\n- Problème : Sellers lose quotes\n\n### Hypothèses\n\n- Aucune hypothèse notée.\n\n### Champs\n\n- Problème : Sellers lose quotes\n- User stories du MVP : Énoncé : As a seller, goal: win more, I send a quote, Définition de terminé : Sent\n\n### Questions ouvertes et incertitudes\n\n- Encore manquant : Utilisateurs et acteurs\n* Who signs quotes?\n\n### Contrôles\n\n- [x] Aucune question bloquante ne reste ouverte.\n- [ ] Utilisateurs et acteurs (manquant)\n- 1/2 contrôles validés\n"
+    },
+    {
+      "name": "nested items read by their labels",
+      "markdown": "## Stage 7 - Delivery Slicing\n\n### Stage Fields\n\n- slices: id: slice-0, goal: Walk, provided_contracts: id: quote-api, specification: POST /quotes, integration_scenarios: given: a quote, when: sent, then: logged\n",
+      "en": "## Stage 7 - Delivery slicing\n\n### Stage Fields\n\n- Slices: ID: slice-0, Goal: Walk, Provided contracts: ID: quote-api, Specification: POST /quotes, Integration scenarios: Given: a quote, When: sent, Then: logged\n",
+      "fr": "## Étape 7 - Découpage en lots\n\n### Champs\n\n- Lots : Identifiant : slice-0, But : Walk, Contrats fournis : Identifiant : quote-api, Spécification : POST /quotes, Scénarios d'intégration : Étant donné : a quote, Quand : sent, Alors : logged\n"
+    },
+    {
+      "name": "the next lines of an item",
+      "markdown": "### Stage Fields\n\n- mvp_user_stories: statement: As a seller,\n  I send a quote, objective: Win, definition_of_done: Sent\n- problem_statement: Sellers lose quotes,\n  objective: none\n",
+      "en": "### Stage Fields\n\n- MVP user stories: Statement: As a seller,\n  I send a quote, Objective: Win, Definition of done: Sent\n- Problem: Sellers lose quotes,\n  objective: none\n",
+      "fr": "### Champs\n\n- User stories du MVP : Énoncé : As a seller,\n  I send a quote, Objectif : Win, Définition de terminé : Sent\n- Problème : Sellers lose quotes,\n  objective: none\n"
+    },
+    {
+      "name": "quoted code stays as written",
+      "markdown": "### Facts\n\n- problem_statement: see `users_actors: x`\n- ```yaml\n  users_actors: support\n  ```\n\n### Stage Fields\n\n- pitch_summary: A quote tool\n\n### Readiness\n\n- 0/0 passed/total\n",
+      "en": "### Facts\n\n- Problem: see `users_actors: x`\n- ```yaml\n  users_actors: support\n  ```\n\n### Stage Fields\n\n- Pitch summary: A quote tool\n\n### Readiness\n\n- 0/0 checks passed\n",
+      "fr": "### Faits\n\n- Problème : see `users_actors: x`\n- ```yaml\n  users_actors: support\n  ```\n\n### Champs\n\n- Résumé du pitch : A quote tool\n\n### Contrôles\n\n- 0/0 contrôles validés\n"
+    },
+    {
+      "name": "an older document listing the coverage",
+      "markdown": "### Readiness\n\n- [ ] contradictions: Unresolved contradictions: users differ\n- pitch_summary: clear\n- users_actors: partial\n- 0/1 passed/total\n",
+      "en": "### Readiness\n\n- [ ] Unresolved contradictions: users differ\n- Pitch summary (clear)\n- Users and stakeholders (partial)\n- 0/1 checks passed\n",
+      "fr": "### Contrôles\n\n- [ ] Contradictions non résolues : users differ\n- Résumé du pitch (clair)\n- Utilisateurs et acteurs (partiel)\n- 0/1 contrôles validés\n"
+    },
+    {
+      "name": "risks and assumptions",
+      "markdown": "### Assumptions\n\n- Sellers use email (to confirm)\n\n### Risks\n\n- Adoption | impact: high | probability: low | mitigation: pilot | action: call\n\n### Transition Decision\n\n- Stage clear enough: no\n",
+      "en": "### Assumptions\n\n- Sellers use email (to confirm)\n\n### Risks\n\n- Adoption | impact: high | probability: low | mitigation: pilot | action: call\n\n### Transition Decision\n\n- Stage clear enough: no\n",
+      "fr": "### Hypothèses\n\n- Sellers use email (à confirmer)\n\n### Risques\n\n- Adoption | impact : high | probabilité : low | parade : pilot | action : call\n\n### Décision de passage\n\n- Étape assez claire : non\n"
+    }
+  ]
+}

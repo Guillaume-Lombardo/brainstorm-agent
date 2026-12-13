@@ -176,6 +176,7 @@ export const fr: Messages = {
     pending: "(utilisé à la prochaine réponse)",
     lines: VOCABULARY.document_lines_fr as Record<string, string>,
     slice: "Lot ",
+    stage: "Étape ",
     sections: {
       "Open Questions": QUESTION_RULES,
       // Since the gaps and the questions share one section.

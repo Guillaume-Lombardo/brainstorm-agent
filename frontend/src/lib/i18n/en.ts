@@ -166,7 +166,11 @@ export const en = {
     lines: {} as Record<string, string>,
     /** The same for the heading of a slice and for words inside the lines of one section. */
     slice: "Slice ",
-    sections: {} as Record<
+    /** Heading of a stage of the template, as the exports write it. */
+    stage: "Stage ",
+    sections: {
+      Readiness: [[/ passed\/total$/, " checks passed"]],
+    } as Record<
       string,
       readonly (readonly [RegExp, string | ((found: string, ...groups: string[]) => string)])[]
     >,

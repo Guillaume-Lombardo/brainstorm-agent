@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from brainstorm_agent.core.delivery import DeliveryContract, DeliverySlice, IntegrationScenario
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import (
@@ -23,6 +28,11 @@ from brainstorm_agent.core.stage_contracts import (
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
+
+# The interface tests read the same examples: both sides write a document the same way.
+LOCALIZED = json.loads((Path(__file__).parents[2] / "fixtures" / "localized_documents.json").read_text())[
+    "cases"
+]
 
 
 def _document() -> str:
@@ -492,3 +502,9 @@ def test_a_list_opening_with_a_code_block_names_its_field_and_keeps_the_block() 
     )
     french = localize_document(markdown, Language.FR)
     assert "- Contraintes\u00a0:\n  ```yaml\n  id: quote\n  ```\n  ; On premises" in french
+
+
+@pytest.mark.parametrize("case", LOCALIZED, ids=[case["name"] for case in LOCALIZED])
+def test_the_exports_write_the_shared_examples_as_the_interface_does(case: dict[str, str]) -> None:
+    assert localize_document(case["markdown"], Language.EN) == case["en"]
+    assert localize_document(case["markdown"], Language.FR) == case["fr"]

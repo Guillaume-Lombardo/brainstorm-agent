@@ -6,7 +6,12 @@ The backend is their only source: the exports use them, and the interface reads 
 
 from __future__ import annotations
 
+from typing import get_args
+
+from pydantic import BaseModel
+
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -364,6 +369,53 @@ def covered_summary(stage: Stage, covered: list[str], missing: list[str], langua
     return f"{head} {rest}"
 
 
+def _item_models(annotation: object) -> list[type[BaseModel]]:
+    """Find the item models a field annotation lists, as `list[RiskItem] | None`.
+
+    Args:
+        annotation (object): Field annotation.
+
+    Returns:
+        list[type[BaseModel]]: The models found, outermost first.
+    """
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [model for arg in get_args(annotation) for model in _item_models(arg)]
+
+
+def _model_keys(model: type[BaseModel]) -> set[str]:
+    """Give the part names of an item model and of the items it nests.
+
+    Args:
+        model (type[BaseModel]): Item model.
+
+    Returns:
+        set[str]: Its field names and those of its nested items.
+    """
+    keys = set(model.model_fields)
+    for info in model.model_fields.values():
+        for nested in _item_models(info.annotation):
+            keys |= _model_keys(nested)
+    return keys
+
+
+def item_keys() -> dict[str, list[str]]:
+    """Give, for each field listing structured items, the part names its items may have.
+
+    Only these are labels in its value: the same word elsewhere is what the user wrote.
+
+    Returns:
+        dict[str, list[str]]: Labelled part names by field, the longest first so `ears_criteria`
+            is never read as `ears`.
+    """
+    found: dict[str, set[str]] = {}
+    for model in STAGE_MODELS.values():
+        for name, info in model.model_fields.items():
+            for item in _item_models(info.annotation):
+                found.setdefault(name, set()).update(_model_keys(item) & set(ITEM_FIELD_LABELS[Language.EN]))
+    return {name: sorted(keys, key=lambda key: (-len(key), key)) for name, keys in sorted(found.items())}
+
+
 def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
@@ -384,5 +436,6 @@ def vocabulary_export() -> dict[str, object]:
         "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
         "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
+        "item_keys": item_keys(),
         "wave_issues_fr": WAVE_ISSUES_FR,
     }
