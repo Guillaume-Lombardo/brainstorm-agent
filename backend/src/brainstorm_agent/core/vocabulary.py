@@ -383,8 +383,8 @@ TO_FIX_SUMMARY: dict[Language, str] = {
     Language.FR: "À corriger\u00a0: {checks}",
 }
 BLOCKED_SUMMARY: dict[Language, str] = {
-    Language.EN: "A blocking question stays open: it is asked below.",
-    Language.FR: "Une question bloquante reste ouverte\u00a0: elle est posée ci-dessous.",
+    Language.EN: "A blocking question stays open.",
+    Language.FR: "Une question bloquante reste ouverte.",
 }
 ALL_COVERED_SUMMARY: dict[Language, str] = {
     Language.EN: "Every required field is clear.",

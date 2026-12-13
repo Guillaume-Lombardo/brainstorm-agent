@@ -60,8 +60,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   (and the items they nest) may have are labels (`item_keys()`, generated for the frontend): a
   story statement saying `goal: win` keeps it as written. A part name of that field written inside
   an item's text (`objective: is the CSV header`) gets a backslash before its colon from the
-  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. A backslash
-  the user wrote there gets one too, and a diff removes only the renderer's, in the stage fields. Versions
+  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. Backslashes
+  the user wrote before that colon are doubled first, so a diff reads every text back as written;
+  it decodes only the fields holding items, where the renderer escapes. Versions
   stored before keep their empty parts.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
@@ -73,7 +74,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   once that change answered: the change answers with the session from before the benchmark. A
   turn sent while the benchmark reads the session counts as work still running: the benchmark
   unlocks once the turn's final read shows the stored session. A turn whose reply hangs can be
-  stopped from the composer; the session is then read again and the benchmark can read it too. A
+  stopped from the composer; the session is then read again (that read can be stopped too, and a
+  text the backend kept is not given back to the composer) and the benchmark can read it too. A
   read replaced by a newer read or change shows no error when it fails.
 - Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
   four. An archive is read from one settled snapshot of the session or refused (409).

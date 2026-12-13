@@ -930,7 +930,7 @@ def test_the_summary_after_a_click_names_the_checks_that_still_fail(mocker: Mock
     assert "Every required field is clear." not in output.summary
     assert output.summary.endswith(
         "To fix: Every objective needs an explicit numeric target or metric value. "
-        "A blocking question stays open: it is asked below.",
+        "A blocking question stays open.",
     )
     # The server asks about the objective: no check says no blocking question is open beside it.
     assert any(item.blocking for item in output.open_questions)
@@ -964,7 +964,7 @@ def test_the_summary_after_a_click_never_says_all_is_clear_beside_a_blocking_que
     assert not output.stage_clear_enough
     assert "Who approves exceptions?" in [item.question for item in output.open_questions]
     assert "Every required field is clear." not in output.summary
-    assert output.summary.endswith("A blocking question stays open: it is asked below.")
+    assert output.summary.endswith("A blocking question stays open.")
 
 
 def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(

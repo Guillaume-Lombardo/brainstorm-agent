@@ -516,6 +516,48 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
+  it("stops waiting for the read that follows a refused turn when it hangs", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    // Another tab archived the session: the turn is refused before its stream starts.
+    vi.spyOn(api, "sendMessage").mockImplementation(() => {
+      throw new ApiError(409, "conflict", "The session is archived.");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    await send("More details");
+    expect(benchmarkPanel.disabled).toBe(true);
+    vi.mocked(api.getSession).mockResolvedValue({ session: framing, messages: pitchTurns });
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    await waitFor(() => expect(benchmarkPanel.disabled).toBe(false));
+  });
+
+  it("keeps out of the composer a message the backend stored before the user stopped waiting", async () => {
+    stored({ session: framing, messages: pitchTurns });
+    // The backend announced and stored the turn, then the reply hangs.
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* (_id, _body, signal) {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PROBLEM } as const;
+      await new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+      );
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("More details");
+    vi.mocked(api.getSession).mockResolvedValue({
+      session: framing,
+      messages: [...pitchTurns, turnFixture({ id: "t-kept", content: "More details" })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Stop waiting for the reply" }),
+      ).not.toBeInTheDocument(),
+    );
+    // Sent again, it would be stored twice.
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  });
+
   it("shows no error for a read that a turn replaced and that failed after the turn ended", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });

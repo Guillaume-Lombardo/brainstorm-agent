@@ -112,8 +112,8 @@ language and the system theme until the user picks another one (cookies `lang` a
 conversation keeps the language the user writes in. Documents are stored in English; the workspace
 shows them, and the Markdown export and archive write them, in the session language, with labels
 for people instead of field names (ADR 0016). While a turn runs, a stop button next to the send
-button stops waiting for its reply (one that hangs): the stored session is read again and a text
-the backend did not keep goes back to the composer. The browser
+button stops waiting for its reply (one that hangs): the stored session is read again (pressed
+again, it stops that read too) and a text the backend did not keep goes back to the composer. The browser
 only calls the Next.js server, which proxies to the
 backend with a short-lived signed JWT per call; passwords are checked through the backend login
 bridge.
@@ -1011,8 +1011,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
   of another field's items stays as written, and the renderer escapes the colon of one written in the
   prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped
-  in the stage fields' prose only; a backslash the user wrote there is escaped too, so the diff
-  shows it.
+  in the prose of fields holding items only; backslashes the user wrote before such a colon are
+  doubled, so the diff shows them as written.
   Both exports, the backlog and the slice specifications are written from one reading of the
   session; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner

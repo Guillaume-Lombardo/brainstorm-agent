@@ -394,6 +394,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         }
       }
     };
+    /**
+     * Reads the stored session once the reply ended or was stopped. The read has a stop of its
+     * own: a stop pressed during the reply does not skip it, and one pressed during it ends it.
+     */
+    const readStored = <T,>(read: () => Promise<T>): Promise<T | null> => {
+      const reading = new AbortController();
+      abortRef.current = reading;
+      return unlessStopped(read(), reading.signal);
+    };
     let terminal: "completed" | "failed" | null = null;
     /** Id the backend stores the user message under, announced when the turn starts. */
     let turnId: string | null = null;
@@ -436,7 +445,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           const conflict = isConflict(error.code);
           const refused =
             "opening" in input || input.answers.length > 0 || conflict
-              ? await refresh()
+              ? await readStored(refresh)
               : undefined;
           keepAnswers(refused);
           return null;
@@ -444,9 +453,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         terminal = "failed";
       }
     }
-    // Questions, completed stages and message ids are only final in the stored state. The user may
-    // stop waiting for that read too, when it hangs after the reply ended.
-    const stored = await unlessStopped(reload(terminal === "completed"), controller.signal);
+    // Questions, completed stages and message ids are only final in the stored state: a turn the
+    // user stopped may still have been kept, which only this read tells.
+    const stored = await readStored(() => reload(terminal === "completed"));
     if (terminal === "completed") {
       return controller.signal.aborted ? null : (stored?.session ?? null);
     }
