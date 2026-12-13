@@ -569,6 +569,48 @@ def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # noqa: PLR0913, PL
     assert ("users_actors" not in reasons) is closed
 
 
+def test_an_item_the_typed_text_removes_beside_a_click_elsewhere_closes_the_gap(
+    mocker: MockerFixture,
+) -> None:
+    gap = OpenQuestionItem(
+        id=gate_id("field:users_actors"),
+        question="Users and stakeholders are incomplete: does Finance take part?",
+        field="users_actors",
+    )
+    other = OpenQuestionItem(
+        id="q-login",
+        question="How do users sign in?",
+        field="constraints",
+        options=["SSO"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[gap, other],
+        extracted_fields=ProblemFields(users_actors=["Support team", "Finance"]),
+        partial_fields={"users_actors": "Whether Finance takes part is unclear."},
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    # The analysis reads the typed text as dropping Finance, and finds no gap left.
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Support team"]),
+        ),
+    )
+    typed = "Only the Support team is concerned."
+    state = _click_turn(previous, [click_on(other, "SSO")])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    analysis = asyncio.run(run())
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Support team"]
+    assert "users_actors" not in {item.field for item in analysis.partial_fields}
+
+
 def _apply_rules(state: TurnGraphState) -> None:
     """Run the stage rules on a turn, keeping their analysis and validation in its state.
 
