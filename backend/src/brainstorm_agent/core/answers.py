@@ -18,7 +18,12 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import gate_check, rule_check
+from brainstorm_agent.core.gate_questions import (
+    gate_check,
+    is_proposal_copy,
+    is_proposal_question,
+    rule_check,
+)
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 from brainstorm_agent.core.quality_rules import concrete
 
@@ -107,6 +112,28 @@ def same_field(first: str | None, second: str | None) -> bool:
         bool: False only for two different known fields.
     """
     return first is None or second is None or first == second
+
+
+def _stale_proposal(answer: QuestionAnswer, question: OpenQuestionItem) -> bool:
+    """Tell whether an answer was chosen on a proposal question that proposed something else.
+
+    The proposal question keeps its wording whatever it proposes: confirming every proposal
+    shown in another tab must not confirm one added since, nor reach another question worded
+    the same way.
+
+    Args:
+        answer (QuestionAnswer): Answer, with the id of the question it was chosen on.
+        question (OpenQuestionItem): Open question with the same wording.
+
+    Returns:
+        bool: True when either is the proposal question, under any id, and the other is not that
+            question checked on the same proposals.
+    """
+    shown = is_proposal_question(answer.question_id, answer.question)
+    now = is_proposal_question(question.id, question.question)
+    if not (shown or now):
+        return False
+    return not (shown and now and gate_check(answer.question_id) == gate_check(question.id))
 
 
 def _anchored(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
@@ -286,9 +313,15 @@ def match_answers(
                 if q.question.strip() == answer.question
                 and q.field == answer.field
                 and len(q.question) < QUESTION_TEXT_LIMIT
+                and not _stale_proposal(answer, q)
             ]
             question = same[0] if len(same) == 1 else None
-        if question is None or not _offered(question, answer.option, kind):
+        # A copy of the proposal question the analysis once asked answers nothing.
+        if (
+            question is None
+            or is_proposal_copy(question, help_items)
+            or not _offered(question, answer.option, kind)
+        ):
             continue
         given = carried.get(question.id)
         chosen.pop(question.id, None)
@@ -517,6 +550,33 @@ def _suggestion_help(answer: ChosenAnswer, helps: list[QuestionHelp]) -> Questio
     return None
 
 
+def answer_field(answer: ChosenAnswer, helps: list[QuestionHelp]) -> str | None:
+    """Tell the field a clicked suggested answer is a value of.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        str | None: The answer's own field, else that of the help that suggested it, else None.
+    """
+    found = _suggestion_help(answer, helps)
+    return answer.field or (found.field if found else None)
+
+
+def is_suggested(answer: ChosenAnswer, helps: list[QuestionHelp]) -> bool:
+    """Tell whether a clicked option is one of the answers suggested for its question.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        bool: True when a help on the question suggested the option.
+    """
+    return _suggestion_help(answer, helps) is not None
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,
@@ -543,9 +603,13 @@ def suggested_fields(
     set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
     updates: dict[str, object] = {}
     for answer in answers:
-        found = _suggestion_help(answer, helps)
-        name = answer.field or (found.field if found else None)
-        if found is None or name is None or name in set_by_turn or name not in contract:
+        name = answer_field(answer, helps)
+        if (
+            _suggestion_help(answer, helps) is None
+            or name is None
+            or name in set_by_turn
+            or name not in contract
+        ):
             continue
         annotation = contract[name].annotation
         if annotation == (str | None):

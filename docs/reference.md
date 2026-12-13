@@ -522,7 +522,16 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   Questions and Uncertainties` (the gaps, then the questions with their business options); parts
   with nothing to say (facts, assumptions, decisions, risks, fields, clarifications, that section)
   are left out, while the readiness checks and the transition decision are always there.
-  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date.
+  Clarifications read `- Q: <question> / A: <answer>`, once each, without a date. A clarification
+  names the field of its question (`field`, null for a question on no field or one saved before);
+  an answer a current fact on a text or list field states is not listed again: the fact's text is
+  the answer. An answer that is an item of the list, or a yes or no field, is still listed, since
+  the item may answer another question.
+  A fact that only repeats a stage field line (`<field>: <value>`), the value of the field it is on
+  (with or without its `<field>: ` prefix, whatever its case or spacing, even on a fact naming no
+  field; a fact naming no field that is word for word a field value or a list item too), or an item of the list
+  field it is on, a structured item (a risk, a story) as its field line writes it included (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
+  listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
   its request has saved its work, so a process killed mid-turn (a redeployment) blocks its session
@@ -837,9 +846,85 @@ characters each. Text in the form
 A suggested answer the user picks (one of the candidates "Suggest a few answers" gave the question)
 is a value of the question's field: when the turn leaves that field empty, a text field takes it
 and a list of texts gets it added. The other options of a question, such as actions, fill nothing.
-A field filled that way is answered: the questions the turn's analysis asked about it and its
-missing-field note are dropped, the stored questions about it are resolved, and its fact states the
-new value.
+A field filled that way is answered: the questions the turn's analysis asked about it (it saw the
+field empty) and its missing-field note are dropped, and its fact states the new value. Only the
+question the user answered is resolved: another stored question on the same field asks something
+else ("Who validates?" next to "Who uses it?") and stays open until it is answered. A turn of
+clicks with no typed text and no section comment for the analysis answers the clicked questions
+only; a comment read beside clicks answers like typed text, joined to it when both are given. The analysis can neither resolve nor
+restate another stored question, whatever it extracted, nor ask it again under another id (same
+field, its own or the one its help names, and its shown or first wording). It confirms only the fields the clicks answer (the
+confirmation of every proposal is added by its own option). A proposed field the turn changes, as
+an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
+confirmation or a suggested answer chosen for that proposed text settles it, when the text now
+differs, however the analysis words it, or is the one chosen; an answer that leaves it as it was
+(up to case, spacing and final punctuation) settles nothing. An item of a proposed collection leaves only on a click about that
+collection, and such a turn never empties a proposal. A field no click answers that the analysis
+fills from nothing is only proposed: it is kept to confirm, even an optional field, with no fact;
+what the analysis left open on it follows the proposal reason (`<proposal reason>: <reason>`). An
+action a rule question offers, such as adding MVP items to the capabilities, and the answer to a
+question on no field, which may be about several, fill fields as said; a suggested answer to a rule
+question, putting a conflict off and confirming every proposal, under any id, do not.
+The question confirming every proposal is named by the fields it proposes and their values: a
+confirmation chosen while it proposed something else, as in another tab before a proposal was added
+or changed, confirms nothing, nor answers another question worded the same way. The proposal
+question is known by its id: the analysis may not ask it, as written or as reworded on request, and another question worded the same way
+neither confirms nor blocks the proposals, nor takes a confirmation chosen under an older id; one
+stored earlier leaves at the next turn, even reworded on request, and a click on it answers
+nothing. The confirmation
+typed beside another option chosen for that question, such as changing some, or beside help asked on
+it, confirms nothing and is not recorded as its answer. A
+turn that only confirms (clicks, or the confirmation typed alone,
+with no section comment) keeps each proposed value as shown, whatever the analysis returns or
+states, even beside a conflict choice (except a field the choice changes as the conflicting
+statements say: a yes or no field, or a collection whose added, removed or resolved items they
+mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
+change or gain only the items they mention, in their stored or new text: the others stay as stored,
+no other is added and what the analysis stated of those, on that collection, goes unless an item
+the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
+as does what it stated of any version of an item, stored or returned, the collection no longer
+holds (a resolved item, or the old text of an item the choice revises), as does a stored fact
+stating a stored item that leaves (an item a shared id keeps in place does not leave);
+each collection
+keeps its own items, whatever ids another holds; an item kept under an id another
+stored item shares keeps the conflict open). The
+confirmation typed alone counts as its click, even beside a request for help or other clicks (the
+question copied without its answer, as written or as reworded on request, says nothing: alone, the
+turn changes, proposes, states, asks and settles nothing, nor rewrites the summary or writes a
+field, even one holding a placeholder, and the conflict check does not run, whatever the analysis
+returns, nor moves the session on, even a reopened stage, which keeps its stored verdict (an older
+rewording no longer stored is typed text, read by the analysis); beside clicks, the turn is a turn
+of those clicks; with no proposal question open, the confirmation typed alone says nothing either,
+even on a stage never analysed; a stage left stale by a reopening stays stale after such a turn): the turn gets the
+protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
+but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
+stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
+(adding MVP items to the capabilities writes the capabilities and the MVP scope, removing them
+from the MVP writes the MVP scope only; choosing a conflicting statement, or answering a question on
+no field, may write any field), and these are the only fields beyond its own a click may fill or
+change: another field with a value stays as stored, even written otherwise, and the turn neither
+states nor drops anything of it; what was still open on a proposal stays as its partial
+reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
+click answers its own question only, so it never settles that, even on the same field (the gap is
+asked again rather than the stage advancing on it), nor what is open on a field it does not answer
+and the turn leaves as it was (a text, or each list item, up to case, spacing and final
+punctuation), or on a list it only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
+its place. The analysis may not ask a clicked question again under another id (on the
+same field, in its shown or first wording), nor confirm the detail still open on a field, nor a proposal when the click writes that field
+(adding an item, say, even one the analysis leaves out and the chosen suggestion adds): only a click
+that leaves a proposal as stored, or makes it the option chosen, may confirm it. When a chosen
+suggestion fills a field that held values, the gap the analysis found on it stays, joined to what
+was open on it (a proposal stays to confirm, with that gap as what is left open on it, also when
+the turn is saved). A fact naming no field that a dropped item stated goes only when no
+collection still holds that text. Typing only the
+confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
+an older id, never counts as an answer about several fields. The conflicting statements stay unless a
+click names the correct one: one of the first two options, or a suggested answer that repeats one
+of the conflicting statements (a proposed text the choice changes is settled too) ("Both, depending on the context: I will explain" waits for the
+explanation, wherever and however it is offered); a conflict question saved by an older version is
+recognized by its wording. A
+clicked suggestion's clarification names the field its help fills. When typed text settles another
+question on a field a click answered, its clarification is the typed text, not the clicked value.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn
@@ -858,7 +943,11 @@ assistant starts the current stage without any user message. It works once per s
 after the pitch that nobody worked on yet; otherwise, or while a review is pending, it returns 409.
 If the session moved to another stage after the request was accepted, the stream ends with an
 `error` of code `conflict` instead of opening that other stage.
-The workspace calls it after each move to a new stage. The legacy message endpoints and the
+The workspace calls it after each move to a new stage. A message streamed by the workspace (`POST /sessions/{id}/turns`) that only copies the proposal
+question or its confirmation on such a stage says nothing: the turn opens the stage as this endpoint
+would, and the message is kept in the conversation, unless a section comment is pending: the turn
+is then analysed with it. The legacy message endpoints and the facade do not open it: there, such a
+message says nothing. The legacy message endpoints and the
 OpenAI-compatible facade do not: there, a new stage starts with the next user message.
 
 - POST `/sessions/{id}/stages/{stage}/reopen`: earlier visited stage; downstream state becomes stale,
@@ -889,6 +978,17 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   send it whole. Either way their facts give way only when a stored item changes or leaves, not when
   an item is added.
   Only the active stage is editable; validation and a new document version follow every edit.
+  A field an edit fills with a usable value, where it held none or a placeholder such as `TBD`, is
+  answered as a turn would answer it: the open questions on it (by their own field or the one their
+  help names), its missing-field note and the facts
+  the stage held on it while it had no value go. A partly covered field the edit rewrites with a
+  usable value no longer needs its open questions either. A
+  field an edit changes loses its partial-coverage reason and, when its value is usable, gets a
+  fact `<field>: <value>` stating it; a fact in that form with another value, or on a field left
+  with no usable value, gives way, and one stating it in other words is kept instead. A collection
+  an edit or a turn only adds to keeps the facts on its items, and the fact stating its whole
+  former value follows the new one (an edit states it when no fact on it remains); an empty
+  collection states nothing.
 - PATCH `/sessions/{id}/stages/{stage}/fields/{field}`: `{"value": ...}`.
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
   that only asks for help on questions is not analysed and leaves them pending). A comment on a
@@ -945,6 +1045,7 @@ while running, such as the session archived meanwhile, gives its own message), a
 in OpenAPI as the `ResearchEvent` union; `PATCH /research/{benchmark_id}/selection`
 replaces `selected_ids`. The optional `read_ids` is the selection the client showed as kept: when
 the stored one differs, another tab saved meanwhile and the save is refused with a 409 of reason
-`selection_changed`; the client reads it again before saving over it. Saving the same set again changes nothing: no framing version, no stale
-stage. A new selection versions the framing and makes later stages stale, dropping a review pending
+`selection_changed`; the client reads it again before saving over it. Saving the set already
+stored changes nothing and is never refused, even when another tab saved it first: no framing
+version, no stale stage. A new selection versions the framing and makes later stages stale, dropping a review pending
 on one of them. Empty results are valid. No search result page is downloaded.

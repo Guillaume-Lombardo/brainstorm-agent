@@ -136,6 +136,21 @@ def test_a_selection_saved_by_another_tab_is_not_overwritten_silently(tmp_path: 
     assert again.json()["selected_ids"] == selected[1:]
 
 
+def test_saving_the_selection_another_tab_already_saved_is_not_a_conflict(tmp_path: Path) -> None:
+    """Two tabs that save the same selection agree: the second save is a no-op, not a 409."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    url, selected = _selected(client, base)
+    versions = client.get(base + f"/stages/{FRAMING.value}/documents").json()
+
+    assert client.patch(url, json={"selected_ids": selected[:1], "read_ids": selected}).status_code == 200
+    same = client.patch(url, json={"selected_ids": selected[:1], "read_ids": selected})
+
+    assert same.status_code == 200
+    assert same.json()["selected_ids"] == selected[:1]
+    assert len(client.get(base + f"/stages/{FRAMING.value}/documents").json()) == len(versions) + 1
+
+
 def test_a_benchmark_drops_the_review_of_a_stage_it_makes_stale(tmp_path: Path) -> None:
     """A review shown before the framing changed cannot move the session past a stale stage."""
     client = _client(tmp_path)

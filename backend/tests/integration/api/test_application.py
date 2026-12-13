@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response  # noqa: TC002
+from pytest_mock import MockerFixture  # noqa: TC002
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
@@ -18,6 +19,7 @@ from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
     MISSING_WHY,
+    PROPOSAL_QUESTION,
     PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
@@ -217,10 +219,34 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     )
     assert result.status_code == 200
     edited = result.json()["stage_states"][STAGE]
-    assert not edited["stage_is_clear_enough"]
+    # The fields written by hand answer the questions asked for them: nothing blocks the stage.
+    assert edited["stage_is_clear_enough"]
     assert client.patch(base + f"/stages/{STAGE}", json={"items": {"open_questions": []}}).status_code == 409
-    assert all(check["passed"] for check in edited["readiness"] if check["id"] != "blocking_questions")
+    assert all(check["passed"] for check in edited["readiness"])
     assert not any(question["id"].startswith("gate:") for question in edited["open_questions"])
+
+
+def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: Path) -> None:
+    """A field written by hand is no longer asked or missing, and a fact states its value."""
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    before = client.get(base).json()["stage_states"][STAGE]
+    assert [item for item in before["open_questions"] if item["field"] == "clear_points"]
+    assert "Required field `clear_points` is still missing." in before["uncertainties"]
+
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"clear_points": ["Guided framing"]}})
+
+    assert edited.status_code == 200
+    stage = edited.json()["stage_states"][STAGE]
+    assert not [item for item in stage["open_questions"] if item["field"] == "clear_points"]
+    assert "Required field `clear_points` is still missing." not in stage["uncertainties"]
+    assert "Required field `ambiguities` is still missing." in stage["uncertainties"]
+    assert ("clear_points", "clear_points: Guided framing") in {
+        (item["field"], item["statement"]) for item in stage["facts"]
+    }
+    assert "Which points of the idea are already settled?" not in stage["latest_markdown"]
 
 
 def test_edit_rebuilds_pending_review(tmp_path: Path) -> None:
@@ -426,6 +452,81 @@ def test_stage_opening_streams_one_assistant_turn_without_user_message(tmp_path:
     assert client.post(base + "/messages", json={"content": "problem: slow framing"}).status_code == 200
 
 
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_nobody_worked_on_opens_it(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    opened, quiet = (client.post("/api/v1/sessions").json()["session_id"] for _ in range(2))
+    for sid in (opened, quiet):
+        assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+    assert client.post(f"/api/v1/sessions/{opened}/stages/stage_1_problem_framing/opening").status_code == 200
+    before = client.get(f"/api/v1/sessions/{quiet}/messages").json()["items"]
+
+    assert client.post(f"/api/v1/sessions/{quiet}/turns", json={"content": said}).status_code == 200
+
+    # In the workspace, the stage opens as its opening would, and the message is kept.
+    stages = [
+        client.get(f"/api/v1/sessions/{sid}").json()["stage_states"]["stage_1_problem_framing"]
+        for sid in (opened, quiet)
+    ]
+    for key in ("extracted_fields", "partial_fields", "summary"):
+        assert stages[0][key] == stages[1][key]
+    added = client.get(f"/api/v1/sessions/{quiet}/messages").json()["items"][len(before) :]
+    assert [(item["role"], item["content"]) for item in added] == [
+        ("user", said),
+        ("assistant", stages[1]["assistant_message"]),
+    ]
+
+
+def test_a_streamed_message_that_says_nothing_beside_a_comment_is_analysed_with_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Only Sales use it"})
+    payloads: list[dict[str, object]] = []
+    invoke = SessionService._invoke_graph
+
+    async def spy(self: SessionService, payload: dict[str, object]) -> dict[str, object]:
+        payloads.append(payload)
+        return await invoke(self, payload)
+
+    monkeypatch.setattr(SessionService, "_invoke_graph", spy)
+
+    said = PROPOSAL_QUESTION.options[Language.EN][0]
+    assert client.post(base + "/turns", json={"content": said}).status_code == 200
+
+    # The comment says something: the turn is analysed with it rather than opening the stage.
+    assert [(item["opening"], item["typed_text"]) for item in payloads] == [(False, said)]
+    assert "Only Sales use it" in str(payloads[0]["comment_text"])
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_legacy_message_that_says_nothing_never_opens_a_stage(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+
+    assert client.post(base + "/messages", json={"content": said}).status_code == 200
+
+    stage = client.get(base).json()["stage_states"]["stage_1_problem_framing"]
+    # Nothing was said and nothing opened the stage: no summary of it, no field, no proposal.
+    assert not stage["summary"]
+    assert not any(stage["extracted_fields"].values())
+    assert stage["partial_fields"] == {}
+
+
 def test_stage_opening_is_refused_while_a_review_is_pending(tmp_path: Path) -> None:
     client = TestClient(
         create_app(
@@ -568,6 +669,26 @@ def test_a_turn_that_only_asks_for_help_leaves_the_comments_for_the_next_analysi
     assert client.get(base).json()["comments"][0]["consumed"]
 
 
+def test_a_click_turn_hands_the_comments_it_consumes_to_the_analysis(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Check adoption"})
+    first, *_ = _open_questions(client, sid)
+    client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
+    helped = next(item for item in _open_questions(client, sid) if item["id"] == first["id"])
+    graph = mocker.spy(SessionService, "_invoke_graph")
+
+    client.post(base + "/messages", json={"answers": [_answer(helped, "Réponse proposée 1")]})
+
+    assert graph.call_args.args[1]["comment_text"] == "Check adoption"
+    assert client.get(base).json()["comments"][0]["consumed"]
+
+
 def test_a_turn_needs_text_or_a_question_still_open(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
@@ -636,6 +757,29 @@ def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_pa
     assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
 
 
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_left_stale_keeps_it_stale(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": PITCH})
+    client.post(base + "/messages", json={"content": "problem: Teams need framing."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": PITCH})
+    framing = client.get(base).json()["stage_states"]["stage_1_problem_framing"]
+    assert framing["stale"]
+    assert not any(
+        item["question"] == PROPOSAL_QUESTION.question[Language.EN] for item in framing["open_questions"]
+    )
+    client.post(base + "/messages", json={"content": said})
+    # The proposal question copied, or its confirmation with nothing to confirm, analyses nothing.
+    assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
+
+
 def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(tmp_path: Path) -> None:
     """Facts sent back as read do not bring back the fact of the field the same edit changes."""
     client = client_for(tmp_path)
@@ -652,8 +796,11 @@ def test_an_edit_that_sends_the_facts_back_drops_the_fact_of_the_changed_field(t
     )
     assert edited.status_code == 200
     kept = edited.json()["stage_states"][STAGE]["facts"]
-    assert not [item for item in kept if item["field"] == "pitch_summary"]
-    assert len(kept) == len(facts) - 1
+    # The old fact goes; the fact of the field states the value the edit wrote.
+    assert [item["statement"] for item in kept if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A coach for project framing.",
+    ]
+    assert len(kept) == len(facts)
 
 
 def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_path: Path) -> None:
@@ -688,7 +835,11 @@ def test_an_edit_that_sends_the_facts_back_keeps_those_of_unchanged_fields(tmp_p
     )
 
     assert edited.status_code == 200
-    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == others
+    # The old fact of the changed field goes; a new one states the value written.
+    assert [item["statement"] for item in edited.json()["stage_states"][STAGE]["facts"]] == [
+        *others,
+        "pitch_summary: A coach for project framing.",
+    ]
 
 
 def test_a_document_saved_before_facts_named_their_field_serves_them_bound(tmp_path: Path) -> None:
@@ -787,7 +938,11 @@ def test_an_edit_drops_the_old_fact_of_its_field_by_field_and_words(tmp_path: Pa
     )
     assert edited.status_code == 200
     facts = edited.json()["stage_states"][framing]["facts"]
-    assert [(item["id"], item["field"]) for item in facts] == [("f1", "constraints")]
+    assert facts[0]["id"] == "f1"
+    assert [(item["field"], item["statement"]) for item in facts] == [
+        ("constraints", "Ops only"),
+        ("users_actors", "users_actors: Ops"),
+    ]
 
 
 def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(tmp_path: Path) -> None:
@@ -805,7 +960,9 @@ def test_an_edit_keeps_the_fact_bound_to_its_field_over_the_same_words_unbound(t
 
     assert [item["id"] for item in bound.json()["stage_states"][framing]["facts"]] == ["b"]
     changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
-    assert changed.json()["stage_states"][framing]["facts"] == []
+    assert [item["statement"] for item in changed.json()["stage_states"][framing]["facts"]] == [
+        "users_actors: Sales",
+    ]
 
 
 @pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool."])
@@ -828,9 +985,15 @@ def test_an_edit_that_sends_a_fact_back_without_its_field_keeps_it_bound(
 
     edited = client.patch(url, json={"fields": {"constraints": ["Time"]}, "items": {"facts": sent}})
 
-    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == ["users_actors"]
+    assert [item["field"] for item in edited.json()["stage_states"][framing]["facts"]] == [
+        "users_actors",
+        "constraints",
+    ]
     changed = client.patch(url, json={"fields": {"users_actors": ["Sales"]}})
-    assert changed.json()["stage_states"][framing]["facts"] == []
+    assert [item["statement"] for item in changed.json()["stage_states"][framing]["facts"]] == [
+        "constraints: Time",
+        "users_actors: Sales",
+    ]
 
 
 @pytest.mark.parametrize("sent_statement", ["Operations use the tool", "operations use the tool"])
@@ -1017,7 +1180,9 @@ def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     )
     assert edited.status_code == 200
     facts = edited.json()["stage_states"][STAGE]["facts"]
-    assert not [item for item in facts if item["field"] == "pitch_summary"]
+    assert [item["statement"] for item in facts if item["field"] == "pitch_summary"] == [
+        "pitch_summary: A framing coach for teams.",
+    ]
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
     assert "pitch_summary: A tool for teams to frame projects." in versions[0]["markdown"]
     assert "pitch_summary: A tool for teams" not in versions[-1]["markdown"]

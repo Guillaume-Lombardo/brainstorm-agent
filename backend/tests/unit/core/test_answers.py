@@ -20,6 +20,7 @@ from brainstorm_agent.core.answers import (
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
+    PROPOSAL_QUESTION,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
     gate_check,
@@ -317,6 +318,65 @@ def test_a_shown_question_is_short_enough_to_be_answered():
     assert len(question.question) <= 2000
     assert question.question.endswith("…")
     QuestionAnswer(question_id=question.id, question=question.question, option=question.options[0])
+
+
+def test_confirming_every_proposal_shown_before_another_one_came_confirms_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    shown = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    # Another tab added a proposal since: the same wording now proposes more than was shown.
+    now = OpenQuestionItem(
+        id=gate_id("proposal", "constraints,users_actors"),
+        question=wording,
+        options=[confirm],
+    )
+    assert match_answers([_answer(shown.id, wording, confirm, PITCH)], [now], [], PITCH) == []
+    again = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    [found] = match_answers([_answer(shown.id, wording, confirm, PITCH)], [again], [], PITCH)
+    assert found.question_id == again.id
+
+
+def test_confirming_every_proposal_never_reaches_another_question_worded_the_same():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    shown = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    now = OpenQuestionItem(
+        id=gate_id("proposal", "constraints,users_actors"),
+        question=wording,
+        options=[confirm],
+    )
+    # The analysis asked the same question: it is not the one the click confirmed either.
+    asked = OpenQuestionItem(id="q-9", question=wording, options=[confirm])
+    assert match_answers([_answer(shown.id, wording, confirm, PITCH)], [now, asked], [], PITCH) == []
+
+
+def test_a_confirmation_shown_under_an_older_id_reaches_no_question_worded_the_same():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    older = "gate:" + "a" * 31
+    asked = OpenQuestionItem(id="q-9", question=wording, options=[confirm])
+    assert match_answers([_answer(older, wording, confirm, PITCH)], [asked], [], PITCH) == []
+
+
+def test_a_click_on_a_copy_of_the_proposal_question_answers_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    copy = OpenQuestionItem(id="q-c", question="Can you confirm what was prepared?", options=[confirm])
+    # The analysis once asked the proposal question itself; the user had it reworded.
+    reworded = QuestionHelp(asked=wording, question=copy.question, options=[confirm], question_id="q-c")
+    assert match_answers([_answer("q-c", copy.question, confirm, PITCH)], [copy], [reworded], PITCH) == []
+
+
+def test_a_click_on_a_copy_of_the_reworded_proposal_question_answers_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    real = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    copy = OpenQuestionItem(id="q-c", question="Are the proposals OK?", options=[confirm])
+    # The user had the real question reworded; the analysis then asked it again as shown.
+    reworded = QuestionHelp(asked=wording, question=copy.question, options=[confirm], question_id=real.id)
+    assert (
+        match_answers([_answer("q-c", copy.question, confirm, PITCH)], [real, copy], [reworded], PITCH) == []
+    )
 
 
 def test_the_wording_finds_a_question_again_only_for_the_same_field():

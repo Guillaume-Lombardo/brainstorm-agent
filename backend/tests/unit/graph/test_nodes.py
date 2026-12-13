@@ -16,13 +16,17 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
+    gate_check,
     gate_id,
+    is_proposed,
+    proposal_detail,
 )
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     AssumptionItem,
     BrainstormSessionState,
+    Clarification,
     DecisionItem,
     FactItem,
     OpenQuestionItem,
@@ -38,6 +42,7 @@ from brainstorm_agent.core.stage_contracts import (
     EventFields,
     PitchFields,
     ProblemFields,
+    RiskField,
     RiskFields,
     StoryMapFields,
 )
@@ -54,6 +59,7 @@ from brainstorm_agent.graph.nodes import (
 from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
+from brainstorm_agent.services.markdown import format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
@@ -866,6 +872,33 @@ def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture)
     llm.challenge.assert_not_called()
 
 
+def test_the_proposal_question_copied_alone_is_not_challenged(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    _, previous = _confirm_all()
+    node = make_challenge_node(llm)
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": previous.stage.value,
+            "user_message": wording,
+            "typed_text": wording,
+            "answers": [],
+            "session_state": BrainstormSessionState(
+                session_id="s",
+                current_stage=previous.stage,
+                stage_states={previous.stage.value: previous},
+            ).model_dump(mode="json"),
+            "analysis": AssistantAnalysis(stage=previous.stage, summary="", assistant_message="").model_dump(
+                mode="json",
+            ),
+        })
+
+    assert asyncio.run(run()) == {}
+    llm.challenge.assert_not_called()
+
+
 def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) -> None:
 
     delivered = []
@@ -907,13 +940,14 @@ PROPOSED = PROPOSED_REASON[Language.FR]
 TODAY = "Nous voulons réduire le temps de qualification des prospects."
 
 
-def _extract(
+def _extract(  # noqa: PLR0913 - one argument per turn input
     patch: AssistantAnalysis,
     *,
     previous: StageState | None = None,
     user_text: str = "",
     opening: bool = False,
     answers: list[ChosenAnswer] | None = None,
+    comment: str = "",
 ) -> AssistantAnalysis:
     """Run the extract node on a scripted provider answer.
 
@@ -923,6 +957,7 @@ def _extract(
         user_text (str): What the user typed.
         opening (bool): Whether the assistant opens the stage.
         answers (list[ChosenAnswer] | None): Options the user chose.
+        comment (str): Section comments the analysis reads this turn.
 
     Returns:
         AssistantAnalysis: Merged analysis.
@@ -947,6 +982,7 @@ def _extract(
             "user_text": user_text,
             "typed_text": user_text,
             "answers": [item.model_dump(mode="json") for item in answers or []],
+            "comment_text": comment,
             "opening": opening,
         })
 
@@ -1059,7 +1095,7 @@ def test_proposals_wait_for_the_user(patch: dict[str, object], user_text: str, r
 def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
     budget = OpenQuestionItem(id="q-1", question="Le budget ?")
     confirm = OpenQuestionItem(
-        id="q-2",
+        id=gate_id("proposal", "problem_statement"),
         question=PROPOSAL_QUESTION.question[Language.FR],
         options=list(PROPOSAL_QUESTION.options[Language.FR]),
     )
@@ -1074,6 +1110,33 @@ def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
         ],
     )
     assert analysis.partial_fields == []
+
+
+def _proposal_check(**fields: object) -> str | None:
+    state = _proposed_state(**fields)
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": state.stage.value,
+        "user_message": TODAY,
+        "session_state": {},
+        "analysis": _user_patch(
+            extracted_fields=state.extracted_fields,
+            partial_fields=[
+                PartialField(field=key, reason=reason) for key, reason in state.partial_fields.items()
+            ],
+        ).model_dump(mode="json"),
+    })
+    questions = AssistantAnalysis.model_validate(result["analysis"]).open_questions
+    return next(gate_check(q.id) for q in questions if q.question == PROPOSAL_QUESTION.question[Language.FR])
+
+
+def test_the_proposal_question_is_named_by_what_it_proposes():
+    # A confirmation chosen before another proposal came must not find the new question again.
+    one = _proposal_check(problem_statement="Slow", users_actors=["Sales"])
+    assert one == _proposal_check(problem_statement="Slow", users_actors=["Sales"])
+    assert one != _proposal_check(problem_statement="Slow", users_actors=["Sales"], constraints=["EU only"])
+    # Nor before a proposed value changed.
+    assert one != _proposal_check(problem_statement="Quotes take three days", users_actors=["Sales"])
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -1593,14 +1656,15 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         question="Put simply: what goes wrong?",
         field="problem_statement",
     )
-    again = OpenQuestionItem(id="q-2", question="Which problem, in one sentence?", field="problem_statement")
+    # Another question on the same field asks something else: answering the first does not answer it.
+    since = OpenQuestionItem(id="q-2", question="Since when does it happen?", field="problem_statement")
     who = OpenQuestionItem(id="q-3", question="Who uses it?", field="users_actors")
     help_given = _suggested(what, "Leads wait days.").model_copy(
         update={"asked": "What is the problem?", "question": what.question},
     )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[what, again, who],
+        open_questions=[what, since, who],
         question_help=[help_given],
         facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
         extracted_fields=ProblemFields(users_actors=["Ops"]),
@@ -1615,7 +1679,11 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
             open_questions=[
                 OpenQuestionItem(question="What is the problem?", field="problem_statement"),
                 OpenQuestionItem(question="Which goals?", field="business_objectives"),
+                # The model restates the other question on the field, no longer blocking...
+                since.model_copy(update={"blocking": False}),
             ],
+            # ...and settles it, though the user only clicked an answer to the first one.
+            resolved_question_ids=["q-2"],
             uncertainties=[
                 "Required field `problem_statement` is still missing.",
                 "Required field `business_objectives` is still missing.",
@@ -1628,9 +1696,13 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         answers=[click],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Leads wait days."
+    # The model's question on the field it saw empty goes; the stored question not answered stays
+    # as it was stored.
     assert [(q.id, q.field) for q in analysis.open_questions if q.field != "business_objectives"] == [
+        ("q-2", "problem_statement"),
         ("q-3", "users_actors"),
     ]
+    assert next(q for q in analysis.open_questions if q.id == "q-2").blocking
     assert analysis.uncertainties == ["Required field `business_objectives` is still missing."]
     assert analysis.partial_fields == []
     assert {(fact.field, fact.statement) for fact in analysis.facts} == {
@@ -1641,6 +1713,2381 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
     assert [(item.question, item.answer) for item in analysis.clarifications] == [
         ("What is the problem?", "Leads wait days."),
     ]
+
+
+def _users_questions() -> tuple[OpenQuestionItem, OpenQuestionItem, StageState]:
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    validates = OpenQuestionItem(id="q-2", question="Who validates?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who, validates],
+        question_help=[_suggested(who, "Ops", "Sales")],
+    )
+    return who, validates, previous
+
+
+def test_a_click_alone_never_settles_another_question_whatever_the_model_extracted():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        # The model set the field itself, so the server fills nothing, and settles both questions.
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+            resolved_item_ids=["q-2"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-2"]
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [("q-1", "Ops")]
+
+
+def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.open_questions == []
+    # The click filled the field after the model read the text: it is not the second answer.
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
+
+
+def test_a_click_alone_keeps_the_conflict_the_proposals_and_the_other_questions_as_stored():
+    who, validates, previous = _users_questions()
+    previous.contradictions = ["Ops pay vs Sales pay"]
+    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            # The model drops the conflict, confirms the proposal and asks "Who validates?" again.
+            contradictions=[],
+            confirmed_fields=["problem_statement"],
+            open_questions=[OpenQuestionItem(question="Who validates?", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+    assert "problem_statement" in {item.field for item in analysis.partial_fields}
+    assert [q.id for q in analysis.open_questions] == [validates.id]
+
+
+def test_a_click_on_the_conflict_question_lets_the_model_settle_the_conflict():
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "Ops pay vs Sales pay"),
+        question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        contradictions=["Ops pay vs Sales pay"],
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "The most recent statement")],
+    )
+    assert analysis.contradictions == []
+
+
+def _conflict(question_id: str) -> tuple[OpenQuestionItem, StageState]:
+    conflict = OpenQuestionItem(
+        id=question_id,
+        question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        contradictions=["Ops pay vs Sales pay"],
+    )
+    return conflict, previous
+
+
+def test_a_promise_to_explain_the_conflict_fills_no_other_field():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Keep data 30 days"]),
+            facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+    assert "constraints" not in {fact.field for fact in analysis.facts}
+
+
+def test_a_promise_to_explain_an_older_conflict_question_fills_no_other_field():
+    conflict, previous = _conflict("gate:" + "b" * 31)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Keep data 30 days"]),
+            facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+    assert "constraints" not in {fact.field for fact in analysis.facts}
+
+
+def test_a_promise_to_explain_the_conflict_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_an_answer_to_a_conflict_question_saved_by_an_older_version_settles_it():
+    conflict, previous = _conflict("gate:contradictions")
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "The most recent statement")],
+    )
+    assert analysis.contradictions == []
+
+
+def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewritten():
+    who, _, previous = _users_questions()
+    previous.extracted_fields = ProblemFields(problem_statement="Leads wait.")
+    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Leads wait for days."),
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert {item.field: item.reason for item in analysis.partial_fields}["problem_statement"] == (
+        PROPOSED_REASON[Language.EN]
+    )
+
+
+def _proposed_users() -> tuple[OpenQuestionItem, StageState]:
+    who, _, previous = _users_questions()
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    return who, previous
+
+
+def _reasons(analysis: AssistantAnalysis) -> dict[str, str]:
+    return {item.field: item.reason for item in analysis.partial_fields}
+
+
+def test_a_click_alone_never_drops_an_item_of_a_proposal_it_does_not_answer():
+    owner = OpenQuestionItem(id="q-r", question="Who owns the backups?")
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        open_questions=[owner],
+        extracted_fields=RiskFields.model_validate({"risks_by_category": [RISK]}),
+        partial_fields={"risks_by_category": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["risk-1"],
+        ),
+        previous=previous,
+        answers=[_chosen(owner, "Ops")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert [item["id"] for item in fields["risks_by_category"]] == ["risk-1"]
+
+
+def test_a_suggested_answer_added_to_a_proposed_list_keeps_it_to_confirm():
+    who, previous = _proposed_users()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, "Sales")],
+    )
+    assert "Sales" in analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_replacing_a_proposed_text_settles_it():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Quotes get lost"
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_an_action_click_changes_a_proposed_field_and_leaves_it_to_confirm():
+    add = OpenQuestionItem(
+        id="q-a",
+        question="Sales also uses it. Add them?",
+        options=["Add them to the users"],
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [add]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops", "Sales"]),
+        ),
+        previous=previous,
+        answers=[_chosen(add, "Add them to the users")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops", "Sales"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_click_confirming_every_proposal_settles_them_all():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "users_actors"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_an_answer_to_another_question_saved_by_an_older_version_leaves_the_conflict():
+    legacy = OpenQuestionItem(id="gate:legacy", question="Which version counts?")
+    _, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.open_questions = [*previous.open_questions, legacy]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(legacy, "The most recent statement")],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_clicked_suggestion_names_the_field_its_help_fills():
+    who = OpenQuestionItem(id="q-w", question="Who uses it?")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        question_help=[_suggested(who, "Ops").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert [(item.field, item.answer) for item in analysis.clarifications] == [("users_actors", "Ops")]
+
+
+def test_a_click_alone_never_empties_a_proposal_it_does_not_answer():
+    audit = OpenQuestionItem(id="q-o", question="Who owns the audit?")
+    _, previous = _proposed_users()
+    previous.open_questions = [audit]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=[]),
+        ),
+        previous=previous,
+        answers=[_chosen(audit, "Ops")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops"]
+    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_naming_one_of_the_conflicting_statements_settles_them():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.question_help = [_suggested(conflict, "Sales pay", "Ops pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, "Sales pay")],
+    )
+    assert analysis.contradictions == []
+
+
+def test_putting_the_conflict_off_among_suggested_answers_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "Both, depending on the context: I will explain"
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_putting_the_conflict_off_in_other_words_leaves_it_standing():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "both, depending on the context: I will explain."
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_suggested_answer_for_another_field_never_settles_a_proposed_text():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem manual validation?",
+        field="problem_statement",
+        options=["Yes", "I would rather check"],
+    )
+    who = OpenQuestionItem(id="q-1", question="What stays out of scope?", field="non_goals")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm, who],
+        question_help=[_suggested(who, "Manual validation")],
+        extracted_fields=ProblemFields(problem_statement="Manual validation"),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, "I would rather check"), _chosen(who, "Manual validation")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_suggested_answer_naming_no_conflicting_statement_leaves_the_conflict():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    later = "Les deux, selon le contexte: je précise."
+    previous.question_help = [_suggested(conflict, later, "Sales pay")]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
+        previous=previous,
+        answers=[_chosen(conflict, later)],
+    )
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+        comment="Legal validates every request.",
+    )
+    assert analysis.open_questions == []
+    assert ("q-2", "Legal validates every request.") in {
+        (item.question_id, item.answer) for item in analysis.clarifications
+    }
+
+
+def test_a_click_alone_only_proposes_a_field_the_user_left_unanswered():
+    out = OpenQuestionItem(id="q-n", question="What stays out of scope?", field="non_goals")
+    hypotheses = OpenQuestionItem(id="q-h", question="Which hypotheses hold?", field="hypotheses")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[out, hypotheses])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Leave the CRM intact"], hypotheses=["The CRM stays"]),
+            facts=[FactItem(statement="hypotheses: The CRM stays", field="hypotheses")],
+        ),
+        previous=previous,
+        answers=[_chosen(out, "Leave the CRM intact")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["non_goals"] == ["Leave the CRM intact"]
+    assert fields["hypotheses"] == ["The CRM stays"]
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
+    assert "hypotheses" not in {fact.field for fact in analysis.facts}
+
+
+def test_confirming_every_proposal_only_proposes_a_field_the_user_left_unanswered():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
+    assert "users_actors" not in _reasons(analysis)
+
+
+def _confirm_all() -> tuple[OpenQuestionItem, StageState]:
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "users_actors"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields={"users_actors": PROPOSED_REASON[Language.EN]},
+    )
+    return confirm, previous
+
+
+@pytest.mark.parametrize("how", ["clicked", "typed"])
+def test_confirming_every_proposal_keeps_each_value_as_it_was_shown(how: str):
+    typed = how == "typed"
+    confirm, previous = _confirm_all()
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales"]),
+        ),
+        previous=previous,
+        user_text=option if typed else "",
+        answers=[] if typed else [_chosen(confirm, option)],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answer():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions.append(other)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
+        "Sales",
+        "Ops",
+        "Support",
+    ]
+
+
+def test_a_typed_confirmation_next_to_a_comment_keeps_what_the_comment_adds():
+    _, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        comment="Support uses it too.",
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
+        "Sales",
+        "Ops",
+        "Support",
+    ]
+
+
+def test_a_bare_confirmation_states_nothing_but_the_value_shown():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales"]),
+            facts=[FactItem(statement="users_actors: Sales", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors: Sales" not in {fact.statement for fact in analysis.facts}
+
+
+def test_a_confirmation_that_also_settles_what_was_open_leaves_nothing_open():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Legal"]),
+        ),
+        previous=previous,
+        user_text="Legal validates each request.",
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
+    scope = OpenQuestionItem(id="q-s", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Quotes get lost.")],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Quotes get lost.")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
+def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_wrote():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "capabilities"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+        partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote", "Export a quote"]),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Add them to the capabilities"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["capabilities"] == [
+        "Create a quote",
+        "Export a quote",
+    ]
+
+
+def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions.append(other)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
+
+
+def test_confirming_every_proposal_next_to_a_rule_action_keeps_another_proposal_as_shown():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "actors_personas"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(
+            actors_personas=["Sales", "Ops"],
+            capabilities=["Create a quote"],
+            mvp_scope=["Export a quote"],
+        ),
+        partial_fields={"actors_personas": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(
+                actors_personas=["Sales"],
+                capabilities=["Create a quote", "Export a quote"],
+            ),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Add them to the capabilities"),
+        ],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["actors_personas"] == ["Sales", "Ops"]
+    assert fields["capabilities"] == ["Create a quote", "Export a quote"]
+
+
+def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_as_it_was():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[crm],
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields={"users_actors": "approver to name"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops"], non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
+
+
+def _mvp_action() -> OpenQuestionItem:
+    return OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+
+
+def test_a_rule_action_fills_no_field_beyond_its_rule():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(
+                capabilities=["Create a quote", "Export a quote"],
+                dependencies=["CRM integration"],
+            ),
+            facts=[FactItem(statement="dependencies: CRM integration", field="dependencies")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Add them to the capabilities")],
+    )
+    assert _reasons(analysis)["dependencies"] in PROPOSED_REASON.values()
+    assert "dependencies" not in {fact.field for fact in analysis.facts}
+
+
+def test_removing_items_from_the_mvp_beside_a_confirmation_keeps_the_capabilities_shown():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "capabilities"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Export a quote"],
+        ),
+        partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=[]),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Remove them from the MVP"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["capabilities"] == [
+        "Create a quote",
+        "Send a quote",
+    ]
+
+
+def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[crm],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": "share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost", non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
+def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open_on_it():
+    scope = OpenQuestionItem(id="q-s", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Quotes get lost")],
+    )
+    assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
+
+
+def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    hosting = OpenQuestionItem(id="q-h", question="Where must quotes be hosted?", field="constraints")
+    _, previous = _confirm_all()
+    previous.open_questions = [crm, hosting]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Keep the CRM"]),
+            resolved_question_ids=["q-h"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert "q-h" in [q.id for q in analysis.open_questions]
+
+
+def test_removing_items_from_the_mvp_keeps_the_capabilities_as_they_were():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Create a quote", "Export a quote"],
+        ),
+        facts=[
+            FactItem(id="f-c", statement="capabilities: Create a quote; Send a quote", field="capabilities"),
+        ],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Create a quote"]),
+            facts=[FactItem(statement="capabilities: Create a quote", field="capabilities")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["capabilities"] == ["Create a quote", "Send a quote"]
+    assert fields["mvp_scope"] == ["Create a quote"]
+    assert [fact.statement for fact in analysis.facts if fact.field == "capabilities"] == [
+        "capabilities: Create a quote; Send a quote",
+    ]
+
+
+@pytest.mark.parametrize("how", ["suggested", "older"])
+def test_settling_a_conflict_states_what_it_settles(how: str):
+    if how == "suggested":
+        conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+        previous.question_help = [_suggested(conflict, "Ops pay")]
+        option = "Ops pay"
+    else:
+        conflict, previous = _conflict("gate:" + "c" * 31)
+        option = "The most recent statement"
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Ops pay for the tool"]),
+            facts=[FactItem(statement="constraints: Ops pay for the tool", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, option)],
+    )
+    assert "constraints" not in _reasons(analysis)
+    assert "constraints" in {fact.field for fact in analysis.facts}
+
+
+def test_a_typed_confirmation_with_a_blank_line_beside_a_click_confirms_every_proposal():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    _, previous = _confirm_all()
+    previous.open_questions.append(crm)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        user_text=f"{PROPOSAL_QUESTION.question[Language.EN]}\n\n{PROPOSAL_QUESTION.options[Language.EN][0]}",
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_a_typed_confirmation_alone_confirms_only_the_proposals():
+    _, previous = _confirm_all()
+    previous.extracted_fields = ProblemFields(
+        users_actors=["Sales", "Ops"],
+        problem_statement="Quotes get lost.",
+    )
+    previous.partial_fields = {
+        "users_actors": PROPOSED_REASON[Language.EN],
+        "problem_statement": "share of quotes to measure",
+    }
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors", "problem_statement"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert _reasons(analysis) == {"problem_statement": "share of quotes to measure"}
+
+
+def test_confirming_every_proposal_beside_a_conflict_choice_keeps_them_as_shown():
+    confirm, previous = _confirm_all()
+    # The conflict is about hosting, not about who uses the tool.
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "hosting"),
+        question="These statements conflict: Quotes are hosted in the EU vs Quotes are hosted in the US. "
+        "Which one is correct?",
+    )
+    previous.open_questions.append(conflict)
+    previous.contradictions = ["Quotes are hosted in the EU vs Quotes are hosted in the US"]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(
+                users_actors=["Sales"],
+                constraints=["Quotes are hosted in the US"],
+            ),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(conflict, "The most recent statement"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+
+
+def test_removing_items_from_the_mvp_states_nothing_new_of_the_capabilities():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Create a quote", "Export a quote"],
+        ),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(mvp_scope=["Create a quote"]),
+            facts=[FactItem(statement="One can only create a quote", field="capabilities")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    assert "One can only create a quote" not in {fact.statement for fact in analysis.facts}
+
+
+def test_choosing_a_conflicting_statement_settles_the_proposed_text_it_changes():
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "transfer"),
+        question="These statements conflict: Quotes vanish before the transfer vs Quotes vanish after the "
+        "transfer. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        question_help=[_suggested(conflict, "Quotes vanish after the transfer")],
+        contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
+        extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes vanish after the transfer."),
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Quotes vanish after the transfer")],
+    )
+    assert analysis.contradictions == []
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_confirming_every_proposal_beside_the_conflict_choice_on_one_keeps_the_choice():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "problem_statement"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "transfer"),
+        question="These statements conflict: Quotes vanish before the transfer vs Quotes vanish after the "
+        "transfer. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm, conflict],
+        question_help=[_suggested(conflict, "Quotes vanish after the transfer")],
+        contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
+        extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes vanish after the transfer."),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(conflict, "Quotes vanish after the transfer"),
+        ],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["problem_statement"] == "Quotes vanish after the transfer."
+    assert analysis.contradictions == []
+
+
+def test_a_typed_confirmation_alone_settles_no_other_question():
+    confirm, previous = _confirm_all()
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous.open_questions = [confirm, who]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-1"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert "q-1" in [q.id for q in analysis.open_questions]
+    assert "q-1" not in {item.question_id for item in analysis.clarifications}
+
+
+def test_a_typed_confirmation_beside_a_click_confirms_the_proposals_but_no_detail_left_open():
+    confirm, previous = _confirm_all()
+    scope = OpenQuestionItem(
+        id="q-s",
+        question="Is the problem as stated?",
+        field="problem_statement",
+        options=["Yes", "No"],
+    )
+    previous.open_questions = [confirm, scope]
+    previous.extracted_fields = ProblemFields(
+        users_actors=["Sales", "Ops"],
+        problem_statement="Quotes get lost.",
+    )
+    previous.partial_fields = {
+        "users_actors": PROPOSED_REASON[Language.EN],
+        "problem_statement": "scope to confirm",
+    }
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["problem_statement"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(scope, "Yes")],
+    )
+    # The proposals are confirmed; the click answers its question, not the detail open on its field.
+    assert _reasons(analysis) == {"problem_statement": "scope to confirm"}
+
+
+def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors", options=["Ops"])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+        facts=[
+            FactItem(
+                id="f-p",
+                statement="Quotes get lost at the handoff to Sales",
+                field="problem_statement",
+            ),
+        ],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], problem_statement="Quotes get lost"),
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert "f-p" in {fact.id for fact in analysis.facts}
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Quotes get lost."
+
+
+def test_removing_items_from_the_mvp_drops_no_stored_fact_on_the_capabilities():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+        facts=[FactItem(id="f-c", statement="Quotes are created in the tool", field="capabilities")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(mvp_scope=[]),
+            resolved_item_ids=["f-c"],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    assert "f-c" in {fact.id for fact in analysis.facts}
+
+
+def _confirm_with_conflict(
+    stage_fields: object,
+    proposed: str,
+    conflict_text: str,
+    chosen: str,
+    stage: Stage | None = None,
+) -> tuple[list[ChosenAnswer], StageState]:
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", proposed),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", conflict_text),
+        question=f"These statements conflict: {conflict_text}. Which one is correct?",
+    )
+    previous = StageState.model_validate({
+        "stage": stage
+        or (
+            Stage.STAGE_3_EVENT_STORMING
+            if isinstance(stage_fields, EventFields)
+            else Stage.STAGE_1_PROBLEM_FRAMING
+        ),
+        "open_questions": [confirm, conflict],
+        "question_help": [_suggested(conflict, chosen)],
+        "contradictions": [conflict_text],
+        "extracted_fields": stage_fields,
+        "partial_fields": {proposed: PROPOSED_REASON[Language.EN]},
+    })
+    return [_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(conflict, chosen)], previous
+
+
+def test_a_conflict_choice_on_a_yes_or_no_field_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        EventFields(event_storming_relevant=True),
+        "event_storming_relevant",
+        "Event storming is relevant vs Event storming is not relevant",
+        "Event storming is not relevant",
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=EventFields(event_storming_relevant=False),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["event_storming_relevant"] is False
+
+
+def test_a_conflict_choice_that_drops_an_item_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        ProblemFields(users_actors=["Sales", "Ops"]),
+        "users_actors",
+        "Sales and Ops use the tool vs Only Ops uses the tool",
+        "Only Ops uses the tool",
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops"]
+
+
+def test_a_typed_confirmation_beside_a_help_request_settles_no_other_question():
+    confirm, previous = _confirm_all()
+    out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
+    approver = OpenQuestionItem(id="q-a", question="Who approves the quote?", field="constraints")
+    previous.open_questions = [confirm, out, approver]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-a"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(out, SUGGEST_OPTION[Language.EN])],
+    )
+    assert "q-a" in [q.id for q in analysis.open_questions]
+
+
+def test_a_click_never_rewrites_a_stored_fact_on_a_field_it_does_not_write():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+        facts=[FactItem(id="f-c", statement="Quotes are created in the tool", field="capabilities")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(mvp_scope=[]),
+            facts=[FactItem(id="f-c", statement="Nothing is exported", field="mvp_scope")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-c"] == "Quotes are created in the tool"
+
+
+def test_a_typed_confirmation_alone_is_kept_as_the_answer_to_its_question():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
+        (confirm.id, PROPOSAL_QUESTION.options[Language.EN][0]),
+    ]
+
+
+def _risk(item_id: str, description: str) -> RiskField:
+    return RiskField(
+        id=item_id,
+        category="Compliance",
+        description=description,
+        impact="High",
+        probability="Low",
+        mitigation="Review the hosting contract",
+        action="Ask legal",
+    )
+
+
+def test_a_conflict_choice_that_resolves_a_structured_item_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-eu", "Quotes are hosted in the EU"),
+                _risk("r-us", "Quotes are hosted in the US"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", resolved_item_ids=["r-us"]),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [item["id"] for item in risks] == ["r-eu"]
+
+
+def test_a_typed_confirmation_beside_a_change_request_confirms_nothing():
+    confirm, previous = _confirm_all()
+    options = PROPOSAL_QUESTION.options[Language.EN]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        user_text=options[0],
+        answers=[_chosen(confirm, options[1])],
+    )
+    assert "users_actors" not in analysis.confirmed_fields
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_a_conflict_choice_beside_a_confirmation_never_rewrites_a_fact_on_a_kept_proposal():
+    answers, previous = _confirm_with_conflict(
+        ProblemFields(users_actors=["Sales", "Ops"], constraints=["Quotes are hosted in the US"]),
+        "users_actors",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+    )
+    previous.facts = [FactItem(id="f-u", statement="Sales and Ops use the tool", field="users_actors")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Quotes are hosted in the EU"]),
+            facts=[FactItem(id="f-u", statement="Quotes are hosted in the EU", field="constraints")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-u"] == "Sales and Ops use the tool"
+
+
+def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors"],
+            resolved_question_ids=[confirm.id],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert confirm.id not in [item.question_id for item in analysis.clarifications]
+    assert confirm.id not in analysis.resolved_question_ids
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_the_proposal_question_copied_alone_changes_nothing():
+    confirm, previous = _confirm_all()
+    signer = OpenQuestionItem(id="q-s", question="Who signs the quote?", field="constraints")
+    previous.open_questions = [confirm, signer]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance"]),
+            resolved_question_ids=["q-s"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert "q-s" not in analysis.resolved_question_ids
+
+
+def test_the_proposal_question_copied_beside_its_confirming_click_is_answered():
+    confirm, previous = _confirm_all()
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+        answers=[_chosen(confirm, option)],
+    )
+    assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
+
+
+def test_a_conflict_choice_beside_a_confirmation_adds_no_item_it_is_not_about():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US"),
+                _risk("r-ex", "Exports are incomplete"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    _risk("r-us", "Quotes are hosted in the EU"),
+                    _risk("r-dup", "Refunds are paid twice"),
+                ],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [(item["id"], item["description"]) for item in risks] == [
+        ("r-us", "Quotes are hosted in the EU"),
+        ("r-ex", "Exports are incomplete"),
+    ]
+
+
+def test_a_conflict_choice_beside_a_confirmation_may_write_its_statement_on_an_item():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-h", "The hosting region is still to be specified")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[_risk("r-h", "Quotes are hosted in the EU")]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    [risk] = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert risk["description"] == "Quotes are hosted in the EU"
+
+
+def test_the_proposal_question_copied_alone_proposes_nothing():
+    _, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Answer within 24 hours"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert "constraints" not in analysis.extracted_fields.model_dump(exclude_none=True)
+    assert "constraints" not in {item.field for item in analysis.partial_fields}
+
+
+def test_a_stored_copy_of_the_proposal_question_leaves_with_the_confirmation():
+    confirm, previous = _confirm_all()
+    copy = OpenQuestionItem(id="q-c", question=confirm.question, options=list(confirm.options))
+    previous.open_questions = [confirm, copy]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "q-c" not in [q.id for q in analysis.open_questions]
+
+
+def test_a_conflict_choice_beside_a_confirmation_states_nothing_of_an_item_it_does_not_keep():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-us", "Quotes are hosted in the US")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    _risk("r-us", "Quotes are hosted in the EU"),
+                    _risk("r-dup", "Refunds are paid twice"),
+                ],
+            ),
+            facts=[FactItem(id="f-d", statement="Refunds are paid twice", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-d" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_conflict_choice_blocked_by_a_shared_item_id_keeps_the_conflict_open():
+    conflict = "Quotes are hosted in the EU vs Quotes are hosted in the US"
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+        ),
+        "risk_spikes",
+        conflict,
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="2", statement="Quotes are hosted in the EU")],
+            ),
+            resolved_item_ids=["1"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert conflict in analysis.contradictions
+
+
+def test_the_proposal_question_copied_alone_states_and_asks_nothing():
+    _, previous = _confirm_all()
+    previous.facts = [FactItem(id="f-b", statement="The budget is 15k")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            facts=[FactItem(id="f-b", statement="The budget is 30k")],
+            open_questions=[
+                OpenQuestionItem(id="q-p", question="Who pays the invoice?", field="constraints"),
+            ],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-b"] == "The budget is 15k"
+    assert "q-p" not in [q.id for q in analysis.open_questions]
+
+
+def test_a_reworded_copy_of_the_proposal_question_leaves_with_the_confirmation():
+    confirm, previous = _confirm_all()
+    copy = OpenQuestionItem(id="q-c", question="Can you confirm what was prepared?")
+    previous.open_questions = [confirm, copy]
+    previous.question_help = [
+        QuestionHelp(asked=confirm.question, question=copy.question, options=[], question_id="q-c"),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "q-c" not in [q.id for q in analysis.open_questions]
+
+
+def _backlog_conflict() -> tuple[list[ChosenAnswer], StageState]:
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+            cross_cutting_work=[
+                BacklogItem(id="c-1", statement="Log every export"),
+                BacklogItem(id="c-h", statement="Quotes are hosted in the US"),
+            ],
+        ),
+        "risk_spikes",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.partial_fields["cross_cutting_work"] = PROPOSED_REASON[Language.EN]
+    return answers, previous
+
+
+def test_a_conflict_choice_beside_a_confirmation_keeps_each_collection_by_its_own_ids():
+    answers, previous = _backlog_conflict()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                cross_cutting_work=[BacklogItem(id="1", statement="Quotes are hosted in the EU")],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    fields = analysis.extracted_fields.model_dump()
+    assert [item["statement"] for item in fields["risk_spikes"]] == ["Try the PDF export"]
+
+
+def test_a_conflict_choice_beside_a_confirmation_drops_a_fact_by_the_collection_it_is_on():
+    answers, previous = _backlog_conflict()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                cross_cutting_work=[
+                    BacklogItem(id="c-h", statement="Quotes are hosted in the EU"),
+                    BacklogItem(id="c-2", statement="Try the PDF export"),
+                ],
+            ),
+            facts=[FactItem(id="f-x", statement="Try the PDF export", field="cross_cutting_work")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-x" not in [fact.id for fact in analysis.facts]
+
+
+def test_the_proposal_question_copied_as_reworded_on_request_changes_nothing():
+    confirm, previous = _confirm_all()
+    previous.question_help = [
+        QuestionHelp(
+            asked=confirm.question,
+            question="Are the proposals OK?",
+            options=[],
+            question_id=confirm.id,
+        ),
+    ]
+    previous.summary = "Sales and Ops quote."
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="Finance quotes.",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance"]),
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        user_text="Are the proposals OK?",
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert analysis.summary == "Sales and Ops quote."
+
+
+def test_a_conflict_choice_keeps_a_fact_a_kept_item_still_states():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-us", "Quotes are hosted in the US")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(
+        update={"mitigation": "Review the EU contract"},
+    )
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Review the EU contract"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu, vendor]),
+            facts=[FactItem(id="f-m", statement="Review the EU contract", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-m" in [fact.id for fact in analysis.facts]
+
+
+def test_the_proposal_question_copied_alone_writes_no_partial_list():
+    _, previous = _confirm_all()
+    previous.extracted_fields = ProblemFields(users_actors=["Sales", "TBD"])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance", "TBD"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "TBD"]
+
+
+def test_the_analysis_may_not_ask_the_proposal_question_as_reworded_on_request():
+    confirm, previous = _confirm_all()
+    previous.question_help = [
+        QuestionHelp(
+            asked=confirm.question,
+            question="Are the proposals OK?",
+            options=[],
+            question_id=confirm.id,
+        ),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[OpenQuestionItem(id="q-n", question="Are the proposals OK?")],
+        ),
+        previous=previous,
+        user_text="Sales teams quote every day",
+    )
+    assert "Are the proposals OK?" not in [q.question for q in analysis.open_questions]
+
+
+def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it():
+    metric = OpenQuestionItem(
+        id="q-m",
+        question="Which metric to display?",
+        field="measurable_objectives",
+        options=["Turnaround time", "Quote count"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[metric],
+        extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
+        partial_fields={"measurable_objectives": "The peak-time target is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
+        ),
+        previous=previous,
+        answers=[_chosen(metric, "Turnaround time")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("measurable_objectives") == "The peak-time target is unknown."
+
+
+def test_a_conflict_choice_drops_a_fact_only_a_resolved_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Replicate the US database"})
+    us = _risk("r-us", "Quotes are hosted in the US").model_copy(
+        update={"mitigation": "Replicate the US database"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[us, vendor],
+            ),
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
+    confirm, previous = _confirm_all()
+    options = PROPOSAL_QUESTION.options[Language.EN]
+    twin = OpenQuestionItem(id="q-m", question=confirm.question, options=list(options))
+    previous.open_questions = [confirm, twin]
+    clicked = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", open_questions=[twin]),
+        previous=previous,
+        answers=[_chosen(twin, options[0])],
+    )
+    assert is_proposed({item.field: item.reason for item in clicked.partial_fields}.get("users_actors"))
+    # The analysis may not ask the proposal question itself.
+    assert [q.id for q in clicked.open_questions].count("q-m") == 0
+    typed = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=options[0],
+        answers=[_chosen(twin, options[1])],
+    )
+    assert "users_actors" not in {item.field for item in typed.partial_fields}
+
+
+def test_a_conflict_choice_beside_a_confirmation_drops_only_the_items_it_is_about():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-eu", "Quotes are hosted in the EU"),
+                _risk("r-us", "Quotes are hosted in the US"),
+                _risk("r-ex", "Exports are incomplete"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    changed = _risk("r-ex", "Exports never fail")
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[changed]),
+            resolved_item_ids=["r-us", "r-ex"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [(item["id"], item["description"]) for item in risks] == [
+        ("r-eu", "Quotes are hosted in the EU"),
+        ("r-ex", "Exports are incomplete"),
+    ]
+
+
+def test_a_conflict_choice_beside_a_confirmation_settles_a_nested_acceptance_criterion():
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    id="s-1",
+                    statement="Approve a quote",
+                    ears_criteria=["The quote is approved automatically"],
+                ),
+            ],
+        ),
+        "mvp_user_stories",
+        "A manager approves the quote vs The quote is approved automatically",
+        "A manager approves the quote",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[
+                    BacklogItem(
+                        id="s-1",
+                        statement="Approve a quote",
+                        ears_criteria=["A manager approves the quote"],
+                    ),
+                ],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    [story] = analysis.extracted_fields.model_dump()["mvp_user_stories"]
+    assert story["ears_criteria"] == ["A manager approves the quote"]
+
+
+def test_a_typed_confirmation_beside_another_click_is_kept_as_the_answer_to_its_question():
+    confirm, previous = _confirm_all()
+    out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
+    previous.open_questions = [confirm, out]
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=option,
+        answers=[_chosen(out, "The CRM")],
+    )
+    assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
+
+
+def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
+
+
+def test_confirming_every_proposal_from_an_older_question_only_proposes_an_unanswered_field():
+    confirm = OpenQuestionItem(
+        id="gate:" + "a" * 31,
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    _, previous = _proposed_users()
+    previous.open_questions = [confirm]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_a_suggested_answer_that_leaves_the_proposed_text_as_it_was_keeps_it_to_confirm():
+    scope = OpenQuestionItem(id="q-s", question="Does it cover renewals too?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Only new quotes")],
+        extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Only new quotes")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_text_back_without_its_final_period_settles_no_proposal():
+    scope = OpenQuestionItem(id="q-s", question="Does it cover renewals too?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Only new quotes")],
+        extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Sales retype new quotes"),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Only new quotes")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_an_answer_beyond_the_field_of_its_question_is_kept_to_confirm():
+    pilot = OpenQuestionItem(
+        id="q-x",
+        question="Who runs it, and where must data stay?",
+        field="users_actors",
+    )
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Data stays in France"]),
+        ),
+        previous=previous,
+        answers=[_chosen(pilot, "Ops runs it and data stays in France")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["constraints"] == ["Data stays in France"]
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+
+
+def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
+    figures = OpenQuestionItem(
+        id=gate_id("measurable_objectives", "objectives"),
+        question="Which figure or target value makes each objective measurable?",
+        field="measurable_objectives",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[figures],
+        question_help=[_suggested(figures, "Halve the quote time")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(
+                measurable_objectives=["Halve the quote time"],
+                initial_risks=["Sales ignore the tool"],
+            ),
+            facts=[FactItem(statement="initial_risks: Sales ignore the tool", field="initial_risks")],
+        ),
+        previous=previous,
+        answers=[_chosen(figures, "Halve the quote time")],
+    )
+    assert _reasons(analysis)["initial_risks"] in PROPOSED_REASON.values()
+    assert "initial_risks" not in {fact.field for fact in analysis.facts}
+
+
+def test_a_field_a_click_fills_unasked_stays_a_proposal_with_the_reason_the_model_gave_it():
+    who, previous = _proposed_users()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Keep data for a while"]),
+            partial_fields=[PartialField(field="constraints", reason="retention duration to set")],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert _reasons(analysis)["constraints"] == f"{PROPOSED}: retention duration to set"
+
+
+def test_an_optional_field_a_click_fills_unasked_keeps_its_stage_open():
+    relevant = OpenQuestionItem(
+        id="q-e",
+        question="Is event storming relevant here?",
+        field="event_storming_relevant",
+        options=["Yes", "No"],
+    )
+    previous = StageState(stage=Stage.STAGE_3_EVENT_STORMING, open_questions=[relevant])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=EventFields(event_storming_relevant=True, commands=["Approve the quote"]),
+            partial_fields=[PartialField(field="commands", reason="approver to set")],
+        ),
+        previous=previous,
+        answers=[_chosen(relevant, "Yes")],
+    )
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": previous.stage.value,
+        "user_message": TODAY,
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    validation = StageValidationResult.model_validate(result["validation"])
+    assert not next(item for item in validation.readiness if item.id == "field:commands").passed
+
+
+def test_an_answer_to_a_question_on_several_fields_fills_them():
+    pilot = OpenQuestionItem(id="q-x", question="Who runs the pilot, and where is its data hosted?")
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["EU hosting only"]),
+        ),
+        previous=previous,
+        answers=[_chosen(pilot, "Ops, EU hosting only")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["users_actors"] == ["Ops"]
+    assert fields["constraints"] == ["EU hosting only"]
+
+
+def test_a_suggested_answer_the_model_rewords_still_replaces_the_proposed_text():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="The team loses track of quotes"),
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_a_comment_and_typed_text_beside_a_click_both_answer():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Keep an audit log.",
+        answers=[_chosen(who, "Ops")],
+        comment="Legal validates every request.",
+    )
+    [answer] = [item.answer for item in analysis.clarifications if item.question_id == "q-2"]
+    assert "Legal validates every request." in answer
+
+
+def test_the_fact_on_a_whole_collection_follows_an_item_a_turn_adds():
+    plan = {**RISK, "id": "risk-1"}
+    launch = {**RISK, "id": "risk-2", "description": "Outage"}
+    summary = f"risks_by_category: {format_field_value([plan])}"
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        extracted_fields=RiskFields.model_validate({"risks_by_category": [plan]}),
+        facts=[FactItem(statement=summary, field="risks_by_category")],
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields.model_validate({"risks_by_category": [launch]}),
+        ),
+    )
+    assert [fact.statement for fact in merged.facts] == [
+        f"risks_by_category: {format_field_value([plan, launch])}",
+    ]
+
+
+def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
+    what = OpenQuestionItem(id="q-p", question="Which problem should we keep?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Leads wait.", "Quotes get lost")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait.")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_a_suggested_answer_the_model_writes_without_its_final_period_still_replaces_the_proposal():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what],
+        question_help=[_suggested(what, "Quotes get lost.")],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Quotes get lost.")],
+    )
+    assert "problem_statement" not in _reasons(analysis)
+
+
+def test_no_to_a_proposal_copied_into_its_field_leaves_it_to_confirm():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem that leads wait?",
+        field="problem_statement",
+        options=["Yes", "No"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="No"),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, "No")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_a_click_alone_never_asks_again_a_question_whose_field_only_its_help_knows():
+    what = OpenQuestionItem(id="q-p", question="What is the problem?", field="problem_statement")
+    approves = OpenQuestionItem(id="q-3", question="Who approves requests?")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, approves],
+        question_help=[_suggested(approves, "Legal").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[OpenQuestionItem(question="Who approves requests?", field="users_actors")],
+        ),
+        previous=previous,
+        answers=[_chosen(what, "Leads wait")],
+    )
+    assert [q.id for q in analysis.open_questions] == ["q-3"]
+
+
+def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
+    confirm = OpenQuestionItem(
+        id="q-9",
+        question="Is the problem that leads wait?",
+        field="problem_statement",
+        options=["Yes", "No"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(problem_statement="Leads wait."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["problem_statement", "users_actors"],
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, "Yes")],
+    )
+    assert "problem_statement" not in {item.field for item in analysis.partial_fields}
+
+
+def test_a_click_alone_drops_a_question_asked_again_on_its_field_only():
+    who, validates, previous = _users_questions()
+    previous.question_help = [
+        *previous.question_help,
+        QuestionHelp(
+            question_id=validates.id,
+            asked="Which people approve each request?",
+            question=validates.question,
+            options=[SIMPLER_OPTION[Language.EN]],
+            field="users_actors",
+        ),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[
+                # The first wording of the question, under a new id: a repeat.
+                OpenQuestionItem(question="Which people approve each request?", field="users_actors"),
+                # The same words on another field ask something else.
+                OpenQuestionItem(question="Who validates?", field="constraints"),
+            ],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert sorted((q.field, q.question) for q in analysis.open_questions) == [
+        ("constraints", "Who validates?"),
+        ("users_actors", "Who validates?"),
+    ]
+
+
+def test_text_beside_a_click_whose_field_comes_from_its_help_answers_the_other_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?")
+    validates = OpenQuestionItem(id="q-2", question="Who validates?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who, validates],
+        question_help=[_suggested(who, "Ops", "Sales").model_copy(update={"field": "users_actors"})],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
+
+
+def test_a_click_alone_leaves_the_conflict_for_the_challenge_too(mocker: MockerFixture) -> None:
+    question = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.challenge = mocker.AsyncMock(return_value=AssistantAnalysis(summary="", assistant_message=""))
+    node = make_challenge_node(llm)
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": Stage.STAGE_0_PITCH.value,
+            "user_message": "",
+            "typed_text": "",
+            "answers": [_chosen(question, "Ops").model_dump(mode="json")],
+            "session_state": BrainstormSessionState(session_id="s").model_dump(mode="json"),
+            "analysis": AssistantAnalysis(
+                summary="",
+                assistant_message="",
+                contradictions=["Ops pay vs Sales pay"],
+            ).model_dump(mode="json"),
+        })
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
+
+
+def test_a_question_typed_text_settles_on_the_clicked_field_is_answered_by_the_text():
+    who, _, previous = _users_questions()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            # The model read the clicked option in the message and set it in the field.
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            resolved_question_ids=["q-2"],
+        ),
+        previous=previous,
+        user_text="Legal validates every request.",
+        answers=[_chosen(who, "Ops")],
+    )
+    assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
+        ("q-1", "Ops"),
+        ("q-2", "Legal validates every request."),
+    }
 
 
 def test_an_action_option_of_a_question_fills_no_field():
@@ -2170,3 +4617,661 @@ def test_stage_rules_read_only_earlier_stages_that_still_hold(stage_states: dict
     })
     reasons = StageValidationResult.model_validate(result["validation"]).blocking_reasons
     assert ("Impact actors must exist in stage 1 users/actors." not in reasons) is consistent
+
+
+def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_typed_confirmation_with_no_proposal_open_settles_no_question():
+    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[who],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost.", users_actors=["Sales"]),
+            resolved_question_ids=["q-1"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert "q-1" in [q.id for q in analysis.open_questions]
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("users_actors") is None
+
+
+def _copied_question_state(previous: StageState) -> TurnGraphState:
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    previous.stage_is_clear_enough = False
+    previous.transition_decision_reason = "Reopened."
+    return {
+        "session_id": "s",
+        "current_stage": previous.stage.value,
+        "user_message": wording,
+        "typed_text": wording,
+        "answers": [],
+        "session_state": BrainstormSessionState(
+            session_id="s",
+            current_stage=previous.stage,
+            stage_states={previous.stage.value: previous},
+        ).model_dump(mode="json"),
+        "analysis": AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            stage_is_clear_enough=True,
+        ).model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    }
+
+
+def test_the_proposal_question_copied_alone_never_moves_a_reopened_stage_on():
+    _, previous = _confirm_all()
+    output = AssistantTurnOutput.model_validate(
+        decide_transition(_copied_question_state(previous))["assistant_output"],
+    )
+    assert (output.next_stage, output.current_stage) == (None, previous.stage)
+
+
+def test_the_proposal_question_copied_alone_keeps_the_stage_verdict():
+    _, previous = _confirm_all()
+    update = apply_stage_rules(_copied_question_state(previous))
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (False, "Reopened.")
+
+
+def test_a_conflict_choice_drops_a_fact_only_the_replaced_version_of_an_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Replicate the US database"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu, vendor]),
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") or []
+    assert [item["description"] for item in risks] == ["Quotes are hosted in the EU"]
+    assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_never_analysed_writes_nothing(said: str):
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="A pitch.",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="Quote tool"),
+            facts=[FactItem(statement="Quote tool", field="pitch_summary")],
+            clarifications=[Clarification(question_id="q", question="What is it?", answer="Quote tool")],
+        ),
+        user_text=said,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
+    assert analysis.facts == []
+    assert analysis.clarifications == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_never_analysed_never_moves_on(said: str):
+    output = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "user_message": said,
+        "typed_text": said,
+        "answers": [],
+        "session_state": {},
+        "analysis": AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="",
+            assistant_message="",
+            stage_is_clear_enough=True,
+        ).model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    result = AssistantTurnOutput.model_validate(output)
+    assert (result.next_stage, result.current_stage) == (None, Stage.STAGE_0_PITCH)
+
+
+def test_a_conflict_choice_drops_a_fact_a_resolved_item_left_out_of_the_list_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_click_is_not_asked_again_under_another_id():
+    owner = OpenQuestionItem(
+        id="q-o",
+        question="Who owns the process?",
+        field="users_actors",
+        options=["Sales team", "Ops team"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[owner],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost.", users_actors=["Sales team"]),
+            open_questions=[
+                OpenQuestionItem(id="q-new", question="Who owns the process?", field="users_actors"),
+            ],
+        ),
+        previous=previous,
+        answers=[_chosen(owner, "Sales team")],
+    )
+    assert "Who owns the process?" not in [q.question for q in analysis.open_questions]
+
+
+def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_conflict_choice_drops_a_fact_a_revised_resolved_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    revised = _risk("r-us", "Quotes are hosted in the US").model_copy(
+        update={"mitigation": "Mirror the US database daily"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[revised]),
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Mirror the US database daily", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still_open_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed", SIMPLER_OPTION[Language.EN]],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        question_help=[_suggested(clear, "Quotes are emailed")],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    assert "Quotes are emailed" in (analysis.extracted_fields.model_dump().get("clear_points") or [])
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_click_adds_a_gap_found_on_its_field_to_what_was_still_open_on_it():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+            partial_fields=[PartialField(field="clear_points", reason="The email template is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("clear_points") or ""
+    assert "Who signs the quotes is unknown." in reason
+    assert "The email template is unknown." in reason
+
+
+def test_a_conflict_choice_drops_a_fact_only_the_old_version_of_a_revised_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu]),
+            facts=[
+                FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category"),
+                FactItem(id="f-eu", statement="Use the EU region", field="risks_by_category"),
+            ],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert [fact.id for fact in analysis.facts if fact.id in {"f-r", "f-eu"}] == ["f-eu"]
+
+
+def test_a_typed_confirmation_beside_help_on_the_proposal_question_is_not_recorded():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(confirm, SUGGEST_OPTION[Language.EN])],
+    )
+    assert confirm.id not in {item.question_id for item in analysis.clarifications}
+
+
+def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions = [confirm, other]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        answers=[_chosen(other, "Support")],
+    )
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_a_suggestion_the_server_adds_keeps_the_gap_the_analysis_found_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed", SIMPLER_OPTION[Language.EN]],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        question_help=[_suggested(clear, "Quotes are emailed")],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="clear_points", reason="The email template is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("clear_points") or ""
+    assert "Who signs the quotes is unknown." in reason
+    assert "The email template is unknown." in reason
+
+
+def test_a_conflict_choice_drops_a_stored_fact_naming_no_field_that_a_dropped_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    previous.facts = [
+        FactItem(id="f-r", statement="Replicate the US database"),
+        FactItem(id="f-k", statement="Sales retype every quote."),
+    ]
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert [fact.id for fact in analysis.facts] == ["f-k"]
+
+
+def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it():
+    team = OpenQuestionItem(
+        id="q-t",
+        question="Which team uses it?",
+        field="clear_points",
+        options=["Sales use it"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[team],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(team, "Sales use it")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_suggestion_added_to_a_proposed_list_keeps_the_gap_found_on_it():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support", SIMPLER_OPTION[Language.EN]],
+    )
+    previous.open_questions = [confirm, other]
+    previous.question_help = [_suggested(other, "Support")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="users_actors", reason="What Support does is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(other, "Support")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("users_actors")
+    assert "Support" in (analysis.extracted_fields.model_dump().get("users_actors") or [])
+    assert is_proposed(reason)
+    assert proposal_detail(reason) == "What Support does is unknown."
+
+
+def test_a_conflict_choice_blocked_by_a_shared_id_keeps_a_fact_the_item_left_in_place_states():
+    conflict = "Quotes are hosted in the EU vs Quotes are hosted in the US"
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+        ),
+        "risk_spikes",
+        conflict,
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.partial_fields["mvp_user_stories"] = PROPOSED_REASON[Language.EN]
+    previous.facts = [FactItem(id="f-us", statement="Quotes are hosted in the US")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="2", statement="Quotes are hosted in the EU")],
+            ),
+            resolved_item_ids=["1"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert conflict in analysis.contradictions
+    assert "f-us" in [fact.id for fact in analysis.facts]
+
+
+def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_detail_open_on_it():
+    team = OpenQuestionItem(
+        id="q-t",
+        question="Which team uses it?",
+        field="clear_points",
+        options=["Sales use it"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[team],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(clear_points=["sales use it."]),
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(team, "Sales use it")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
+    _, previous = _confirm_all()
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields=[PartialField(field="users_actors", reason="What Ops does is unknown.")],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
+    assert is_proposed(reason)
+    assert proposal_detail(reason) == "What Ops does is unknown."
+
+
+def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
+    _, previous = _confirm_all()
+    previous.partial_fields["users_actors"] = f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown."
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        partial_fields=[
+            PartialField(
+                field="users_actors",
+                reason=f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown. What Ops does is unknown.",
+            ),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
+    assert proposal_detail(reason) == "Who signs is unknown. What Ops does is unknown."
+
+
+def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_still_states():
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="s-1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="p-1", statement="Quotes are hosted in the US")],
+        ),
+        "mvp_user_stories",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.facts = [FactItem(id="f-us", statement="Quotes are hosted in the US")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="s-1", statement="Quotes are hosted in the EU")],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    spikes = analysis.extracted_fields.model_dump().get("risk_spikes") or []
+    assert [item["statement"] for item in spikes] == ["Quotes are hosted in the US"]
+    assert "f-us" not in analysis.resolved_item_ids
+    assert "f-us" in [fact.id for fact in analysis.facts]

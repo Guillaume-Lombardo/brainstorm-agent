@@ -109,6 +109,9 @@ class Clarification(BaseModel):
     question_id: str
     question: str
     answer: str
+    # Field of the question answered; None for a question on no field or a clarification saved
+    # before clarifications named it.
+    field: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 

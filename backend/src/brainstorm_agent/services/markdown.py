@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.services.delivery import render_delivery
@@ -15,7 +16,7 @@ MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
-    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, StageValidationResult
+    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, FactItem, StageValidationResult
     from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
@@ -57,22 +58,122 @@ def _indented(text: str) -> str:
     return "\n  ".join(text.splitlines())
 
 
-def _clarification_lines(clarifications: list[Clarification]) -> list[str]:
-    """List each answer once, after the questions it answered.
+def _clarification_lines(
+    clarifications: list[Clarification],
+    facts: list[FactItem],
+    fields: dict[str, object],
+) -> list[str]:
+    """List each answer once, after the questions it answered, unless a fact already states it.
 
     When a question was answered tells the reader nothing, and a message that answered several
-    questions is read once.
+    questions is read once. An answer a current fact on the question's field states, whole or as
+    one item of a list field, is read in that fact: listing it again would say it twice. A
+    clarification that names no field is always listed.
 
     Args:
         clarifications (list[Clarification]): Clarifications of the stage, oldest first.
+        facts (list[FactItem]): Current facts of the stage.
+        fields (dict[str, object]): Current field values, as JSON.
 
     Returns:
-        list[str]: One line per distinct answer, in the order answers were first given.
+        list[str]: One line per distinct answer no fact states, in the order answers were first
+            given.
     """
     questions: dict[str, dict[str, None]] = {}
     for item in clarifications:
+        if item.field is not None and _stated_by(item.answer, item.field, facts, fields.get(item.field)):
+            continue
         questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
     return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
+
+
+def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
+    """List the facts, without one that only repeats a stage field line or item word for word.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis.
+
+    Returns:
+        list[str]: Fact lines.
+    """
+    values = analysis.extracted_fields.model_dump(exclude_none=True)
+    fields = {statement_key(f"{name}: {format_field_value(value)}") for name, value in values.items()}
+    # A fact on a list field that is one of its items, such as "Sales" for the users, repeats it.
+    # A structured item, such as a risk, read as the field line writes it.
+    items = {
+        (name, statement_key(format_field_value(item)))
+        for name, value in values.items()
+        if isinstance(value, list)
+        for item in value
+    }
+    # The `<field>: <item>` form repeats it too, as does the field value with or without its
+    # prefix, whatever its case or spacing.
+    texts = {name: statement_key(format_field_value(value)) for name, value in values.items()}
+    lines = []
+    for item in analysis.facts:
+        # A fact naming no field may still start with one: `Pitch_summary : ...`.
+        field = item.field or next(
+            (name for name in values if _without_field(item.statement, name) != item.statement),
+            None,
+        )
+        stated = statement_key(_without_field(item.statement, field))
+        if (
+            statement_key(item.statement) in fields
+            or stated == texts.get(field or "")
+            or (field, stated) in items
+        ):
+            continue
+        # A fact naming no field that is word for word a field value or a list item repeats it.
+        if field is None and (stated in texts.values() or stated in {key for _, key in items}):
+            continue
+        lines.append(f"- {item.statement}")
+    return lines
+
+
+def _without_field(statement: str, field: str | None) -> str:
+    """Take the `<field>: ` prefix off a statement, whatever its case or spacing.
+
+    Args:
+        statement (str): Statement of a fact.
+        field (str | None): Field the fact is on.
+
+    Returns:
+        str: The statement without the prefix.
+    """
+    if not field:
+        return statement
+    return re.sub(rf"^\s*{re.escape(field)}\s*:\s*", "", statement, flags=re.IGNORECASE)
+
+
+def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
+    """Tell whether a current fact on a field says an answer given to a question on it.
+
+    A fact on a text or list field says an answer when its text, without the `<field>: ` prefix,
+    is that answer. An item of a list states no answer: chosen in answer to another question on
+    the list, such as who validates among its users, it is a distinct answer. Nor does a yes or no
+    field.
+
+    Args:
+        answer (str): Answer of a clarification.
+        field (str): Field of the question answered.
+        facts (list[FactItem]): Current facts of the stage.
+        value (object): Current value of the field, as JSON.
+
+    Returns:
+        bool: True when a fact on the field states the answer, whatever its case, spacing or final
+            punctuation.
+    """
+    key = statement_key(_one_line(answer))
+    if isinstance(value, list):
+        # An item of a list may answer several questions on it: the field line does not say which.
+        if key in {statement_key(format_field_value(item)) for item in value}:
+            return False
+    elif not isinstance(value, str):
+        # A yes or no field reads "Yes" or "No" by chance.
+        return False
+    return any(
+        fact.field == field and statement_key(_without_field(fact.statement, field)) == key for fact in facts
+    )
 
 
 def _one_line(text: str) -> str:
@@ -195,7 +296,7 @@ class MarkdownRenderer:
             "",
             f"## {stage.label}",
             "",
-            *self._part("### Facts", [f"- {item.statement}" for item in analysis.facts]),
+            *self._part("### Facts", _fact_lines(analysis)),
             *self._part(
                 "### Assumptions",
                 [
@@ -229,7 +330,14 @@ class MarkdownRenderer:
             ],
             *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
-            *self._part("### Clarifications", _clarification_lines(analysis.clarifications)),
+            *self._part(
+                "### Clarifications",
+                _clarification_lines(
+                    analysis.clarifications,
+                    analysis.facts,
+                    analysis.extracted_fields.model_dump(mode="json"),
+                ),
+            ),
             "### Transition Decision",
             "",
             f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",

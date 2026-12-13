@@ -17,6 +17,8 @@ class TurnGraphState(TypedDict):
     user_text: NotRequired[str]
     # What the user typed, without the options chosen in the interface.
     typed_text: NotRequired[str]
+    # Owner section comments the analysis reads this turn, one per line.
+    comment_text: NotRequired[str]
     # Options chosen in the interface, matched with their questions (`ChosenAnswer` dumps).
     answers: NotRequired[list[dict[str, Any]]]
     # Help given to the open questions, kept on the stage state (`QuestionHelp` dumps).
@@ -26,6 +28,8 @@ class TurnGraphState(TypedDict):
     # The assistant opens the stage: there is no user message.
     opening: NotRequired[bool]
     analysis: NotRequired[dict[str, Any]]
+    # The turn says nothing of the project, as the proposal question copied alone.
+    said_nothing: NotRequired[bool]
     validation: NotRequired[dict[str, Any]]
     markdown: NotRequired[str]
     assistant_output: NotRequired[dict[str, Any]]

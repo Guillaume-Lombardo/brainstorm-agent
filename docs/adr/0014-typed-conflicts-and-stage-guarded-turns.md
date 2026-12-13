@@ -34,6 +34,7 @@ the interface. Two tabs on one session then broke in ways the user could not see
   stored one means another tab saved meanwhile: the save is refused with `selection_changed`. The
   tab reads the benchmark again, marks the features the saved selection keeps ("kept") and keeps
   the user's picks, so a second save is a deliberate override. The tab tells a save ("Saving…") from a search ("Searching…").
+  Saving the selection already stored is a no-op checked first: two tabs that agree never conflict.
 
 ## Alternatives considered
 

@@ -11,7 +11,13 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import PitchFields
+from brainstorm_agent.core.stage_contracts import (
+    EventFields,
+    PitchFields,
+    ProblemFields,
+    RiskField,
+    RiskFields,
+)
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -215,6 +221,135 @@ def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
     ) in markdown
 
 
+def test_only_an_answer_a_fact_states_whole_is_not_listed_again_as_a_clarification() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(
+                problem_statement="Leads wait days; quotes get lost.",
+                users_actors=["Ops; after legal review", "Sales"],
+                measurable_objectives=["Grow"],
+            ),
+            facts=[
+                FactItem(
+                    statement="problem_statement: Leads wait days; quotes get lost.",
+                    field="problem_statement",
+                ),
+                FactItem(statement="users_actors: Ops; after legal review; Sales", field="users_actors"),
+                FactItem(statement="event_storming_relevant: yes", field="event_storming_relevant"),
+            ],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="What is the problem?",
+                    answer="Leads wait days; quotes get lost",
+                    field="problem_statement",
+                ),
+                # A fact on a whole list states none of its items alone: which one first, say.
+                Clarification(
+                    question_id="r",
+                    question="Who uses it?",
+                    answer="Ops; after legal review",
+                    field="users_actors",
+                ),
+                Clarification(
+                    question_id="w",
+                    question="Who else uses it?",
+                    answer="Sales",
+                    field="users_actors",
+                ),
+                # A part of one item, or of a text field, is not its value.
+                Clarification(question_id="x", question="Who first?", answer="Ops", field="users_actors"),
+                Clarification(
+                    question_id="t",
+                    question="Since when?",
+                    answer="Quotes get lost",
+                    field="problem_statement",
+                ),
+                # The same words as a fact on another field, or on no field, say something else.
+                Clarification(question_id="s", question="Keep a history?", answer="Yes", field="constraints"),
+                Clarification(question_id="u", question="Who pays?", answer="Ops"),
+                # The field holds it, but no fact on the field says it.
+                Clarification(
+                    question_id="v",
+                    question="Which goal?",
+                    answer="Grow",
+                    field="business_objectives",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert (
+        "### Clarifications\n\n"
+        "- Q: Who uses it? / A: Ops; after legal review\n"
+        "- Q: Who else uses it? / A: Sales\n"
+        "- Q: Who first? / Who pays? / A: Ops\n"
+        "- Q: Since when? / A: Quotes get lost\n"
+        "- Q: Keep a history? / A: Yes\n"
+        "- Q: Which goal? / A: Grow\n\n"
+    ) in markdown
+
+
+def test_the_fact_on_a_one_item_list_never_hides_an_answer_to_another_question_on_it() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+            facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Who validates requests?",
+                    answer="Ops",
+                    field="users_actors",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+
+    assert "- Q: Who validates requests? / A: Ops\n" in markdown
+
+
+def test_a_yes_or_no_field_never_hides_an_answer_that_reads_yes_or_no() -> None:
+    events = Stage.STAGE_3_EVENT_STORMING
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=events,
+        analysis=AssistantAnalysis(
+            stage=events,
+            summary="Events.",
+            assistant_message="Thanks.",
+            extracted_fields=EventFields(event_storming_relevant=False),
+            facts=[FactItem(statement="event_storming_relevant: no", field="event_storming_relevant")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Should we reconsider skipping event storming?",
+                    answer="No",
+                    field="event_storming_relevant",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=events, transition_decision_reason="Open."),
+    )
+
+    assert "- Q: Should we reconsider skipping event storming? / A: No\n" in markdown
+
+
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -263,3 +398,197 @@ def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> 
 
     # The interface hides the options of a shown question on its line: they stay on it.
     assert "* How often? (blocking): It sets the load. And the cost. | Options: Daily; Weekly\n" in markdown
+
+
+def test_a_fact_that_only_repeats_a_stage_field_line_is_not_listed_twice() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="Quote tool for Sales"),
+            facts=[
+                FactItem(statement="pitch_summary: Quote tool for Sales", field="pitch_summary"),
+                FactItem(statement="Sales retype every quote.", field="pitch_summary"),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert markdown.count("- pitch_summary: Quote tool for Sales") == 1
+    assert "- Sales retype every quote." in markdown
+
+
+def test_a_fact_that_only_repeats_an_item_of_its_list_field_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Sales"]),
+            facts=[
+                FactItem(statement="Sales", field="users_actors"),
+                FactItem(statement="Sales retype every quote.", field="users_actors"),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert "\n- Sales\n" not in markdown
+    assert "- Sales retype every quote." in markdown
+
+
+def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Support"]),
+            facts=[
+                FactItem(statement="users_actors: Support", field="users_actors"),
+                FactItem(statement="Users_actors : Support.", field="users_actors"),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert "- users_actors: Support" not in markdown
+    assert "- Users_actors : Support." not in markdown
+
+
+def test_a_fact_stating_a_text_field_with_a_prefix_written_otherwise_is_not_listed_twice() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="A project framing tool"),
+            facts=[FactItem(statement="Pitch_summary : a project framing tool.", field="pitch_summary")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="What is it?",
+                    answer="A project framing tool",
+                    field="pitch_summary",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "Pitch_summary : a project framing tool." not in markdown
+    assert "A: A project framing tool" not in markdown
+    assert markdown.count("A project framing tool") == 1
+
+
+def test_a_fact_naming_no_field_that_states_one_with_a_prefix_written_otherwise_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="A project framing tool"),
+            facts=[FactItem(statement="Pitch_summary : A project framing tool.")],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert "Pitch_summary : A project framing tool." not in markdown
+
+
+def test_a_fact_naming_no_field_that_is_a_field_value_or_item_word_for_word_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(
+                problem_statement="Quotes get lost",
+                users_actors=["Sales", "Support"],
+            ),
+            facts=[
+                FactItem(statement="Quotes get lost."),
+                FactItem(statement="Sales"),
+                FactItem(statement="Sales retype every quote."),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert "- Quotes get lost." not in markdown
+    assert "\n- Sales\n" not in markdown
+    assert "- Sales retype every quote." in markdown
+
+
+def test_a_fact_on_a_list_field_stating_an_answer_word_for_word_is_not_repeated_as_a_clarification() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Legal"]),
+            facts=[FactItem(statement="Legal validates before publishing.", field="users_actors")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Who validates the quotes?",
+                    answer="Legal validates before publishing",
+                    field="users_actors",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert markdown.lower().count("legal validates before publishing") == 1
+
+
+def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
+    risk = RiskField(
+        id="r-1",
+        category="Compliance",
+        description="Quotes are hosted in the US",
+        impact="High",
+        probability="Low",
+        mitigation="Review the hosting contract",
+        action="Ask legal",
+    )
+    statement = format_field_value(risk.model_dump(mode="json"))
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_5_RISK_STORMING,
+            summary="Risks.",
+            assistant_message="Thanks.",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    risk,
+                    risk.model_copy(
+                        update={"id": "r-2", "description": "Sales leave", "mitigation": "Train"},
+                    ),
+                ],
+            ),
+            facts=[
+                FactItem(statement=statement, field="risks_by_category"),
+                FactItem(statement=statement),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_5_RISK_STORMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert markdown.count("Review the hosting contract") == 1

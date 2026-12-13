@@ -9,18 +9,18 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from brainstorm_agent.core.answers import ChosenAnswer
-    from brainstorm_agent.core.models import StageValidationResult
+    from brainstorm_agent.core.models import QuestionHelp, StageValidationResult
 
 type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
@@ -541,7 +541,117 @@ def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
     Returns:
         set[str]: Proposed field names.
     """
-    return {name for name, reason in partial_fields.items() if reason in PROPOSED_REASON.values()}
+    return {name for name, reason in partial_fields.items() if is_proposed(reason)}
+
+
+def is_proposed(reason: str | None) -> bool:
+    """Tell whether a partial-coverage reason marks a proposal, alone or with what is still open.
+
+    Args:
+        reason (str | None): Partial coverage reason.
+
+    Returns:
+        bool: True for a proposal still to confirm.
+    """
+    return reason is not None and any(
+        reason == text or reason.startswith(f"{text}: ") for text in PROPOSED_REASON.values()
+    )
+
+
+def proposal_detail(reason: str | None) -> str | None:
+    """Read what is still open on a proposal, once the proposal itself is confirmed.
+
+    Args:
+        reason (str | None): Partial coverage reason of a proposal.
+
+    Returns:
+        str | None: What the analysis left open on it, or None.
+    """
+    for text in PROPOSED_REASON.values():
+        if reason and reason.startswith(f"{text}: "):
+            return reason.removeprefix(f"{text}: ").strip() or None
+    return None
+
+
+def proposed_reason(language: Language, detail: str | None = None) -> str:
+    """Give the reason marking a proposal, with what the analysis left open on it if anything.
+
+    Args:
+        language (Language): Turn language.
+        detail (str | None): Reason the analysis gave for the field.
+
+    Returns:
+        str: Partial coverage reason of a proposal.
+    """
+    text = PROPOSED_REASON[language]
+    return f"{text}: {detail}" if detail and not is_proposed(detail) else text
+
+
+def is_proposal_question(question_id: str, question: str) -> bool:
+    """Tell whether a question is the one confirming every proposal, not one worded the same way.
+
+    Args:
+        question_id (str): Question id.
+        question (str): Question wording.
+
+    Returns:
+        bool: True for the proposal question, or an older gate question with its wording.
+    """
+    if gate_rule(question_id) == gate_rule(gate_id("proposal")):
+        return True
+    older = question_id.startswith(GATE_ID_PREFIX) and gate_check(question_id) is None
+    return older and question in PROPOSAL_QUESTION.question.values()
+
+
+def proposal_wordings(help_items: list[QuestionHelp]) -> set[str]:
+    """Give each wording the proposal question was shown in: as written, or reworded on request.
+
+    Args:
+        help_items (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        set[str]: Wordings of the proposal question.
+    """
+    wordings = set(PROPOSAL_QUESTION.question.values())
+    return wordings | {item.question.strip() for item in help_items if item.asked.strip() in wordings}
+
+
+def only_proposal_words(typed: str) -> bool:
+    """Tell whether typed text only copies the proposal question or its confirmation, as written.
+
+    On a stage with no proposal open, such a text says nothing: there is nothing to confirm.
+
+    Args:
+        typed (str): Text the user typed.
+
+    Returns:
+        bool: True when each line is the proposal question or its confirming option.
+    """
+    words = {
+        *PROPOSAL_QUESTION.question.values(),
+        *(options[0] for options in PROPOSAL_QUESTION.options.values()),
+    }
+    lines = [line.strip() for line in typed.splitlines() if line.strip()]
+    return bool(lines) and all(line in words for line in lines)
+
+
+def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> bool:
+    """Tell whether a question only copies the proposal question, as the analysis once asked it.
+
+    Args:
+        question (OpenQuestionItem): Open question.
+        help_items (list[QuestionHelp]): Help kept for the stage, with the wording first asked.
+
+    Returns:
+        bool: True for a question worded as the proposal question, even reworded on request, that
+            is not the proposal question.
+    """
+    asked = next((item.asked for item in help_items if item.question_id == question.id), question.question)
+    wordings = proposal_wordings(help_items)
+    return bool({question.question.strip(), asked.strip()} & wordings) and not is_proposal_question(
+        question.id,
+        asked,
+    )
 
 
 def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
@@ -555,19 +665,23 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
 
     Returns:
         bool: True when the confirming option was chosen for its open question, is the whole
-            text, or directly follows its question in the text.
+            text, or directly follows its question in the text, and no other option was chosen
+            for the question (known by its id, see `is_proposal_question`).
     """
-    lines = [line.strip() for line in typed.strip().splitlines()]
+    # Blank lines say nothing, as `_only_confirms` reads them.
+    lines = [line.strip() for line in typed.strip().splitlines() if line.strip()]
     typed_confirmation = any(
         lines == [options[0]]
         or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
         for language, options in PROPOSAL_QUESTION.options.items()
     )
     confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
-    asked = set(PROPOSAL_QUESTION.question.values())
-    return typed_confirmation or any(
-        answer.option in confirming and answer.asked in asked for answer in answers
-    )
+    # Only the proposal question itself counts, not another question worded the same way.
+    proposal = [answer for answer in answers if is_proposal_question(answer.question_id, answer.asked)]
+    # Another option chosen on the proposal question, such as changing some, says otherwise.
+    if any(answer.option not in confirming for answer in proposal):
+        return False
+    return typed_confirmation or any(answer.option in confirming for answer in proposal)
 
 
 def _digest(text: str, length: int) -> str:
@@ -664,6 +778,21 @@ def field_question(name: str, *, language: Language, partial_reason: str | None 
     return _question(wording, language=language, why=why, target=name)
 
 
+def _proposed_values(proposed: set[str], checked_on: Mapping[str, object] | None) -> str:
+    """Name what a proposal question proposes: each proposed field with its value.
+
+    Args:
+        proposed (set[str]): Proposed fields.
+        checked_on (Mapping[str, object] | None): Fields the gate was checked on.
+
+    Returns:
+        str: Stable text of the proposed values.
+    """
+    fields = (checked_on or {}).get("fields")
+    values = cast("Mapping[str, object]", fields) if isinstance(fields, Mapping) else {}
+    return json.dumps({name: values.get(name) for name in sorted(proposed)}, sort_keys=True, default=str)
+
+
 def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
@@ -714,7 +843,9 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
                 language=language,
                 why=PROPOSAL_QUESTION.why[language],
                 target=None,
-            ).model_copy(update={"id": gate_id("proposal")}),
+                # Named by what it proposes: a confirmation shown before another proposal came finds
+                # this question no more and confirms nothing it never showed.
+            ).model_copy(update={"id": gate_id("proposal", _proposed_values(proposed, checked_on))}),
         )
     for item in failed:
         if item.id.startswith("field:"):
@@ -743,3 +874,91 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
         on = "" if item.id.startswith("field:") else checked
         questions.append(question.model_copy(update={"id": gate_id(item.id, on)}))
     return questions
+
+
+# Fields of its own stage each action of a rule question may write, in the order of its options;
+# a rule absent here writes its target, and choosing one of the conflicting statements may change
+# any field.
+ACTION_FIELDS: dict[str, tuple[frozenset[str], ...]] = {
+    # Adding MVP items to the capabilities writes both lists; removing them writes the MVP only.
+    "mvp_capabilities": (frozenset({"capabilities", "mvp_scope"}), frozenset({"mvp_scope"})),
+}
+
+
+def _action(answer: ChosenAnswer) -> tuple[str, int] | None:
+    """Name the rule whose question offers the chosen option as one of its actions.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+
+    Returns:
+        tuple[str, int] | None: Rule name and option position, or None for no action.
+    """
+    rule = gate_rule(answer.question_id)
+    key = statement_key(answer.option)
+    return next(
+        (
+            (name, position)
+            for name, wording in RULE_QUESTIONS.items()
+            if wording.options is not DEFAULT_OPTIONS and rule == gate_rule(gate_id(name))
+            for options in wording.options.values()
+            # Putting a conflict off ("Both, depending on the context") answers nothing yet.
+            for position, option in enumerate(options[:2] if name == "contradictions" else options)
+            if key == statement_key(option)
+        ),
+        None,
+    )
+
+
+def action_fields(answer: ChosenAnswer) -> frozenset[str] | None:
+    """Tell the fields of its stage the action of a rule question may write.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+
+    Returns:
+        frozenset[str] | None: Fields it may write, empty for no action, None for any field.
+    """
+    action = _action(answer)
+    if action is None:
+        return frozenset()
+    name, position = action
+    if name in ACTION_FIELDS:
+        return ACTION_FIELDS[name][position]
+    target = RULE_QUESTIONS[name].target
+    return frozenset({target}) if target else None
+
+
+def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> bool:
+    """Tell whether a chosen option settles the conflicting statements the gate asked about.
+
+    Only naming the correct statement settles them: "Both, depending on the context: I will
+    explain" waits for the explanation. A suggested answer to the question, such as one of the
+    statements, names it too. A question saved by an older version, whose `gate:` id names no
+    check, is recognized by the wording it was asked in.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+        suggested (bool): Whether the option is an answer suggested for the question.
+
+    Returns:
+        bool: True when the option picks one of the conflicting statements.
+    """
+    wording = RULE_QUESTIONS["contradictions"]
+    rule = gate_rule(answer.question_id)
+    if rule is None:
+        # An older id names no check: the question asked must be the conflict one.
+        heads = (text.partition("{items}")[0] for text in wording.question.values())
+        if not answer.question_id.startswith(GATE_ID_PREFIX) or not any(
+            answer.asked.startswith(head) for head in heads
+        ):
+            return False
+    elif rule != gate_rule(gate_id("contradictions")):
+        return False
+    key = statement_key(answer.option)
+    if any(key == statement_key(option) for options in wording.options.values() for option in options[2:]):
+        # Putting the choice off is no choice, whichever list offered it, however it is written.
+        return False
+    return suggested or any(
+        key == statement_key(option) for options in wording.options.values() for option in options[:2]
+    )
