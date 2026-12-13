@@ -484,14 +484,31 @@ def _keep_unclicked(
         }
         _keep_unwritten(analysis, previous, set(names) - fields - beyond)
     if not clicked:
-        # A turn that says nothing proposes nothing either.
+        # A turn that says nothing proposes, states, asks and settles nothing either.
         emptied |= invented
         invented = set()
+        _say_nothing(analysis, previous)
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in invented]
     if not _settles_conflict(clicked, previous) or blocked:
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
     return invented
+
+
+def _say_nothing(analysis: AssistantAnalysis, previous: StageState) -> None:
+    """Leave the stage as stored after a turn that says nothing, whatever the analysis returns.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+    """
+    for name in ("facts", "assumptions", "decisions", "risks", "open_questions", "partial_fields"):
+        setattr(analysis, name, [])
+    analysis.resolved_item_ids = []
+    analysis.resolved_question_ids = []
+    analysis.confirmed_fields = []
+    analysis.contradictions = list(previous.contradictions)
+    analysis.uncertainties = list(previous.uncertainties)
 
 
 def _confirm_proposals(
@@ -821,35 +838,45 @@ def _keep_proposed_items(
 
     kept: set[str] = set()
     update = {}
-    left: list[str] = []
+    gone: set[tuple[str, str]] = set()
     for name in names:
         stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
         value = getattr(analysis.extracted_fields, name, None)
         new = {item.id: item for item in value or []}
-        kept |= {
+        # Each collection keeps its own items: another one may hold the same id.
+        here = {
             key for key, item in stored.items() if not about(item) and not (key in new and about(new[key]))
         }
+        kept |= here
         if isinstance(value, list):
             update[name] = [
-                stored[item.id] if item.id in kept else item
+                stored[item.id] if item.id in here else item
                 for item in value
                 if item.id in stored or about(item)
             ]
             # What the analysis wrote of an item it may not write goes, with what it stated of it.
-            left += [
-                text
+            texts = {
+                statement_key(text)
                 for item in value
-                if item.id in kept or (item.id not in stored and not about(item))
+                if item.id in here or (item.id not in stored and not about(item))
                 for text in _item_texts(item.model_dump(mode="json"))
-            ]
+            } - {
+                statement_key(text)
+                for item in stored.values()
+                for text in _item_texts(item.model_dump(mode="json"))
+            }
+            gone |= {(name, text) for text in texts}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
-    gone = {statement_key(text) for text in left} - {
-        statement_key(text)
-        for name in names
-        for item in getattr(previous.extracted_fields, name, None) or []
-        for text in _item_texts(item.model_dump(mode="json"))
-    }
-    analysis.facts = [fact for fact in analysis.facts if statement_key(fact.statement) not in gone]
+    fields = type(analysis.extracted_fields).model_fields
+    analysis.facts = [
+        fact
+        for fact in analysis.facts
+        if (fact.bound_to(fields).field, statement_key(fact.statement)) not in gone
+        and not (
+            fact.bound_to(fields).field is None
+            and statement_key(fact.statement) in {text for _, text in gone}
+        )
+    ]
     return kept
 
 
@@ -1522,12 +1549,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
-    # A copy of the proposal question the analysis stored earlier is not the proposal question.
+    # A copy of the proposal question the analysis stored earlier is not the proposal question,
+    # even reworded on request: its help keeps the wording it was first asked in.
+    asked = {item.question_id: item.asked for item in previous.question_help}
     patch.open_questions = [
         q
         for q in patch.open_questions
-        if q.question.strip() not in PROPOSAL_QUESTION.question.values()
-        or is_proposal_question(q.id, q.question)
+        if not {q.question.strip(), asked.get(q.id, "").strip()} & set(PROPOSAL_QUESTION.question.values())
+        or is_proposal_question(q.id, asked.get(q.id, q.question))
     ]
     patch.facts = follow_collections(patch.facts, previous.extracted_fields, patch.extracted_fields)
     return drop_repeated_statements(patch, updated, settled)

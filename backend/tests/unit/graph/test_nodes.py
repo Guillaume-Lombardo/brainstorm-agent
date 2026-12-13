@@ -3235,6 +3235,98 @@ def test_a_conflict_choice_blocked_by_a_shared_item_id_keeps_the_conflict_open()
     assert conflict in analysis.contradictions
 
 
+def test_the_proposal_question_copied_alone_states_and_asks_nothing():
+    _, previous = _confirm_all()
+    previous.facts = [FactItem(id="f-b", statement="The budget is 15k")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            facts=[FactItem(id="f-b", statement="The budget is 30k")],
+            open_questions=[
+                OpenQuestionItem(id="q-p", question="Who pays the invoice?", field="constraints"),
+            ],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-b"] == "The budget is 15k"
+    assert "q-p" not in [q.id for q in analysis.open_questions]
+
+
+def test_a_reworded_copy_of_the_proposal_question_leaves_with_the_confirmation():
+    confirm, previous = _confirm_all()
+    copy = OpenQuestionItem(id="q-c", question="Can you confirm what was prepared?")
+    previous.open_questions = [confirm, copy]
+    previous.question_help = [
+        QuestionHelp(asked=confirm.question, question=copy.question, options=[], question_id="q-c"),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "q-c" not in [q.id for q in analysis.open_questions]
+
+
+def _backlog_conflict() -> tuple[list[ChosenAnswer], StageState]:
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+            cross_cutting_work=[
+                BacklogItem(id="c-1", statement="Log every export"),
+                BacklogItem(id="c-h", statement="Quotes are hosted in the US"),
+            ],
+        ),
+        "risk_spikes",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.partial_fields["cross_cutting_work"] = PROPOSED_REASON[Language.EN]
+    return answers, previous
+
+
+def test_a_conflict_choice_beside_a_confirmation_keeps_each_collection_by_its_own_ids():
+    answers, previous = _backlog_conflict()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                cross_cutting_work=[BacklogItem(id="1", statement="Quotes are hosted in the EU")],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    fields = analysis.extracted_fields.model_dump()
+    assert [item["statement"] for item in fields["risk_spikes"]] == ["Try the PDF export"]
+
+
+def test_a_conflict_choice_beside_a_confirmation_drops_a_fact_by_the_collection_it_is_on():
+    answers, previous = _backlog_conflict()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                cross_cutting_work=[
+                    BacklogItem(id="c-h", statement="Quotes are hosted in the EU"),
+                    BacklogItem(id="c-2", statement="Try the PDF export"),
+                ],
+            ),
+            facts=[FactItem(id="f-x", statement="Try the PDF export", field="cross_cutting_work")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-x" not in [fact.id for fact in analysis.facts]
+
+
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
     confirm, previous = _confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]
