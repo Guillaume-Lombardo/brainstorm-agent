@@ -30,6 +30,8 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.stage_contracts import (
+    BacklogFields,
+    BacklogItem,
     ProblemFields,
     RiskField,
     RiskFields,
@@ -876,6 +878,61 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
     reasons = {item["field"] for item in state["analysis"]["partial_fields"]}
     assert ("risks_by_category" not in reasons) is closed
     assert StageValidationResult.model_validate(state["validation"]).stage_is_clear_enough is closed
+
+
+@pytest.mark.parametrize(
+    ("on_gate", "closed"),
+    [
+        # The text chosen on another question, read into a story's criteria: nothing typed answered.
+        (False, False),
+        # The text chosen on the gate question, read into a story's criteria, the reason repeated.
+        (True, True),
+    ],
+)
+def test_a_choice_nested_in_a_structured_item_counts_as_that_click(
+    mocker: MockerFixture,
+    on_gate: bool,  # noqa: FBT001 - parametrized expectation
+    closed: bool,  # noqa: FBT001 - parametrized expectation
+) -> None:
+    stored = BacklogItem(id="s-1", statement="As a seller, I send a quote")
+    reason = "No story covers the quote audit yet."
+    criterion = "WHEN a quote is sent THE SYSTEM SHALL log it"
+    asked = OpenQuestionItem(
+        id=gate_id("field:mvp_user_stories") if on_gate else "q-audit",
+        question="Which audit story is missing?",
+        field="mvp_user_stories",
+        options=[criterion],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        open_questions=[asked],
+        extracted_fields=BacklogFields(mvp_user_stories=[stored]),
+        partial_fields={"mvp_user_stories": reason},
+    )
+    story = BacklogItem(id="s-new", statement="As an auditor, I review quotes", ears_criteria=[criterion])
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(mvp_user_stories=[stored, story]),
+            partial_fields=[PartialField(field="mvp_user_stories", reason=reason)] if on_gate else [],
+        ),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [click_on(asked, criterion)])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> None:
+        state["analysis"] = AssistantAnalysis.model_validate(
+            (await make_extract_node(llm)(state))["analysis"],
+        ).model_dump(mode="json")
+        _apply_rules(state)
+
+    asyncio.run(run())
+    reasons = {item["field"] for item in state["analysis"]["partial_fields"]}
+    assert ("mvp_user_stories" not in reasons) is closed
 
 
 def test_a_gap_a_click_answered_closes_though_the_analysis_repeats_its_reason(mocker: MockerFixture) -> None:

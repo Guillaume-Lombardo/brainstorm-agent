@@ -781,7 +781,9 @@ def _item_key(item: object) -> str:
 
 
 def _said(item: object) -> set[str]:
-    """Tell the texts an item holds, each keyed apart: a click it came from is one of them.
+    """Tell the texts an item holds, nested ones included, each keyed apart.
+
+    A click it came from is one of them, even read into a nested list; ids are not texts.
 
     Args:
         item (object): Text or structured item.
@@ -790,9 +792,14 @@ def _said(item: object) -> set[str]:
         set[str]: Keys (`statement_key`) of its texts.
     """
     if isinstance(item, BaseModel):
-        data = item.model_dump(mode="json", exclude={"id"})
-        return {statement_key(value) for value in data.values() if isinstance(value, str) and value.strip()}
-    return {statement_key(str(item))}
+        return _said(item.model_dump(mode="json"))
+    if isinstance(item, dict):
+        return {key for name, value in item.items() if name != "id" for key in _said(value)}
+    if isinstance(item, list):
+        return {key for value in item for key in _said(value)}
+    if isinstance(item, str):
+        return {statement_key(item)} if item.strip() else set()
+    return set()
 
 
 def _keep_clicked_gaps(

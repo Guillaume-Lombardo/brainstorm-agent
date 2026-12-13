@@ -28,11 +28,13 @@ check asks about a short list did not close that check, so the gate asked it aga
   every list, clicked or not, of texts or of structured items (compared by content, each text up
   to case, spacing and punctuation, whatever their ids): an analysis repeating a list does not
   close its gap, nor does an item made of a click (a structured item holding the clicked text). A
-  structured item holding the text chosen on the gate question answers that gap. A gap a click
-  answered closes even when the analysis repeats its reason.
+  structured item holding the text chosen on the gate question answers that gap, nested texts
+  (such as acceptance criteria) included. A gap a click answered closes even when the analysis
+  repeats its reason.
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
-  escaped backtick opens no code, a span closes on a run of its own length and may cover several
+  escaped backtick opens no code, three backticks followed by another backtick on their line open
+  no fenced block, a span closes on a run of its own length and may cover several
   lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
   under a header and a delimiter row as wide; an ordered item interrupts a paragraph only when
   numbered 1, as in CommonMark). The whole content of a span is moved to a
@@ -42,6 +44,10 @@ check asks about a short list did not close that check, so the gate asked it aga
   what was sourced stays as written, and only the first recommendation of a line is the
   template's. Separators inside code are swapped for private-use characters while the
   rules run; private-use characters already in the text are escaped first.
+- The renderer indents the next lines of a value under its bullet, so a line of a value that looks
+  like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
+- A benchmark saved while a change (a comment, a decision) is still running reads the session only
+  once that change answered: the change answers with the session from before the benchmark.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, with labels

@@ -59,4 +59,11 @@ describe("guardCode", () => {
       expect(guardCode(markdown)).toBe(markdown);
     }
   });
+
+  it("reads three backticks closed on their line as inline code, not a fence", () => {
+    const markdown = "```deploy --dry-run```\n\nRun `make all` first.";
+    const guarded = guardCode(markdown);
+    expect(guarded).not.toContain("make all");
+    expect(restoreCode(guarded)).toBe(markdown);
+  });
 });

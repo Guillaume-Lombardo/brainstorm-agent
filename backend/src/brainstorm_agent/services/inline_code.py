@@ -12,7 +12,8 @@ from __future__ import annotations
 import re
 import string
 
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# A backtick fence has no backtick after it on its line: ```a``` is inline code (CommonMark).
+FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 # A line opening a block of its own: a code span never runs across it.
 _BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s)")
 # An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph.
@@ -186,7 +187,7 @@ def guard(markdown: str) -> str:
     source = escaped.split("\n")
     table = False
     for index, line in enumerate(source):
-        marker = found.group(1) if (found := _FENCE.match(line)) else None
+        marker = found.group(1) if (found := FENCE.match(line)) else None
         if fence or marker:
             flush()
             table = False

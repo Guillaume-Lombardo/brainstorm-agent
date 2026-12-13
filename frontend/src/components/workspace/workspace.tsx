@@ -236,14 +236,20 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     added.current.resolve();
     added.current = deferred();
   }, []);
+  /** Changes still running: each answers with the session as it was when it was stored. */
+  const changes = useRef(new Set<Promise<void>>());
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
    * Reads the session again; true once that read, a read started meanwhile (the document
    * panel's) or a change put the stored session on screen. False once nothing still running can:
-   * the reads failed or were replaced, a change failed, or a turn started.
+   * the reads failed or were replaced, a change failed, or a turn started. A change already
+   * running is waited for first: it may answer with the session from before what changed.
    */
   async function refreshed(): Promise<boolean> {
+    while (changes.current.size > 0) {
+      await Promise.all(changes.current);
+    }
     void reload();
     while (shownRead.current !== sessionReads.current) {
       // A read replaced by a newer read or change cannot show its session any more.
@@ -436,6 +442,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     sessionReads.current += 1;
     const done = deferred();
     started(done.promise, () => true);
+    changes.current.add(done.promise);
     setActing(true);
     try {
       const changed = await run();
@@ -458,6 +465,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       }
       return false;
     } finally {
+      changes.current.delete(done.promise);
       done.resolve();
       setActing(false);
     }

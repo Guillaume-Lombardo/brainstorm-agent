@@ -61,3 +61,10 @@ def test_an_ordered_item_interrupts_a_paragraph_only_from_one_or_in_its_list() -
     # Numbered 1, or after a blank line, an item starts its own block: no span runs into it.
     for markdown in ("Steps `a\n1. Wait (to confirm)`", "1. a `b\n2. Wait (to confirm)`"):
         assert guard(markdown) == markdown
+
+
+def test_three_backticks_closed_on_their_line_are_inline_code_not_a_fence() -> None:
+    markdown = "```deploy --dry-run```\n\nRun `make all` first."
+    guarded = guard(markdown)
+    assert "make all" not in guarded
+    assert restore(guarded) == markdown

@@ -421,4 +421,9 @@ Alors it is saved`);
       "- Who pays? (blocking): It changes the scope.\n",
     );
   });
+
+  it("opens no code block on a line of inline code between three backticks", () => {
+    const markdown = "### Assumptions\n\n```deploy --dry-run```\n\n- Sales sign (to confirm)\n";
+    expect(translateDocument(markdown, MESSAGES.fr)).toContain("- Sales sign (à confirmer)");
+  });
 });

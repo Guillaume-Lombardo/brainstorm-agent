@@ -209,3 +209,34 @@ def test_the_lines_of_a_value_keep_what_looks_like_a_field_name() -> None:
     markdown = "### Stage Fields\n\n- constraints: Keep this config:\nusers_actors: support\n"
     localized = localize_document(markdown, Language.FR)
     assert "- Contraintes\u00a0: Keep this config:\nusers_actors: support" in localized
+
+
+def test_a_bullet_on_the_next_line_of_a_rendered_value_stays_inside_it() -> None:
+    example = "Accept this YAML:\n- clear_points: support"
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary=example),
+            facts=[FactItem(statement=f"Stated: {example}")],
+            assumptions=[AssumptionItem(statement=example, to_confirm=True)],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+    assert "\n- clear_points: support" not in markdown
+    localized = localize_document(markdown, Language.FR)
+    assert "\n  - clear_points: support" in localized
+    assert "Points clairs" not in localized
+
+
+def test_a_line_of_inline_code_between_three_backticks_opens_no_block() -> None:
+    markdown = "### Assumptions\n\n```deploy --dry-run```\n\n- Sales sign (to confirm)\n"
+    localized = localize_document(markdown, Language.FR)
+    assert "```deploy --dry-run```" in localized
+    assert "- Sales sign (à confirmer)" in localized

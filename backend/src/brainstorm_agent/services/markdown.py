@@ -126,7 +126,7 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
         # A fact naming no field that is word for word a field value or a list item repeats it.
         if field is None and (stated in texts.values() or stated in {key for _, key in items}):
             continue
-        lines.append(f"- {item.statement}")
+        lines.append(f"- {_indented(item.statement)}")
     return lines
 
 
@@ -202,9 +202,9 @@ class MarkdownRenderer:
     @staticmethod
     def _risk_lines(analysis: AssistantAnalysis) -> list[str]:
         return [
-            (
+            _indented(
                 f"- [{item.category}] {item.description} | impact: {item.impact} | "
-                f"probability: {item.probability} | mitigation: {item.mitigation} | action: {item.action}"
+                f"probability: {item.probability} | mitigation: {item.mitigation} | action: {item.action}",
             )
             for item in analysis.risks
         ]
@@ -300,14 +300,14 @@ class MarkdownRenderer:
             *self._part(
                 "### Assumptions",
                 [
-                    f"- {item.statement}{' (to confirm)' if item.to_confirm else ''}"
+                    f"- {_indented(item.statement)}{' (to confirm)' if item.to_confirm else ''}"
                     for item in analysis.assumptions
                 ],
             ),
             *self._part(
                 "### Decisions",
                 [
-                    f"- {item.statement}{f' ({item.rationale})' if item.rationale else ''}"
+                    f"- {_indented(item.statement)}{f' ({_indented(item.rationale)})' if item.rationale else ''}"
                     for item in analysis.decisions
                 ],
             ),
@@ -315,7 +315,7 @@ class MarkdownRenderer:
             *self._part(
                 "### Stage Fields",
                 [
-                    f"- {name}: {text}"
+                    f"- {name}: {_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
                     if (text := format_field_value(value)).strip()

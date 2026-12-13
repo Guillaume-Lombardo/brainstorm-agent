@@ -3,7 +3,7 @@ import { STAGES, type CoverageStatus, type Stage } from "@/lib/backend/types";
 import { serverText, type Messages } from "@/lib/i18n";
 
 import { HELP_OPTIONS } from "./help-options";
-import { guardCode, restoreCode } from "./inline-code";
+import { FENCE, guardCode, restoreCode } from "./inline-code";
 
 export interface MarkdownSection {
   /** `null` for the text under a `#` heading, before its first `##` heading. */
@@ -20,7 +20,7 @@ interface Line {
 function markdownLines(markdown: string): Line[] {
   let fence = "";
   return markdown.split("\n").map((text) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+    const marker = FENCE.exec(text)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && text.trim() === marker) {
         fence = "";

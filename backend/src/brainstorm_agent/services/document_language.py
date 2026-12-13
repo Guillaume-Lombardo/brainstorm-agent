@@ -23,7 +23,7 @@ from brainstorm_agent.core.vocabulary import (
     STAGE_NAMES,
     field_label,
 )
-from brainstorm_agent.services.inline_code import guard, restore
+from brainstorm_agent.services.inline_code import FENCE, guard, restore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,7 +41,6 @@ _CHECK_LINE = re.compile(r"^(\[[ x]\]) [\w:.-]+: (.+)$")
 _COVERAGE_LINE = re.compile(r"^(\w+): (clear|partial|missing)$")
 _TOTAL_LINE = re.compile(r"^(\d+/\d+) passed/total$")
 _LINE = re.compile(r"^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _STAGES = {stage.label: stage for stage in Stage}
 
 # French wording of the template words inside the lines of a part, by part.
@@ -293,7 +292,7 @@ def localize_document(markdown: str, language: Language) -> str:
     lines: list[str] = []
     # Code quoted in the document stays as written, whatever the rules rewrite around it.
     for line in guard(markdown).split("\n"):
-        marker = found.group(1) if (found := _FENCE.match(line)) else None
+        marker = found.group(1) if (found := FENCE.match(line)) else None
         if fence:
             # Inside a fenced block nothing is a heading or a list item.
             if marker and marker.startswith(fence) and line.strip() == marker:
