@@ -426,4 +426,14 @@ Alors it is saved`);
     const markdown = "### Assumptions\n\n```deploy --dry-run```\n\n- Sales sign (to confirm)\n";
     expect(translateDocument(markdown, MESSAGES.fr)).toContain("- Sales sign (à confirmer)");
   });
+
+  it("ends a code block opening a bullet where it closes", () => {
+    const rendered =
+      "### Facts\n\n- ```yaml\n  users_actors: support\n  ```\n\n### Stage Fields\n\n- pitch_summary: A quote tool\n\n### Readiness\n\n- 0/0 passed/total\n";
+    const shown = translateDocument(rendered, MESSAGES.fr);
+    expect(shown).toContain("- ```yaml\n  users_actors: support\n  ```");
+    expect(shown).toContain("### Champs\n\n- Résumé du pitch\u00a0: A quote tool");
+    expect(shown).toContain("### Contrôles");
+    expect(readableDocument(rendered).record).toContain("### Readiness");
+  });
 });

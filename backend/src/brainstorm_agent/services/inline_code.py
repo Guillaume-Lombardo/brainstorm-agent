@@ -12,8 +12,9 @@ from __future__ import annotations
 import re
 import string
 
-# A backtick fence has no backtick after it on its line: ```a``` is inline code (CommonMark).
-FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+# A fence may open a list item; a backtick fence has no backtick after it on its line: ```a```
+# is inline code (CommonMark).
+FENCE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?=[^`]*$)|~{3,})")
 # A line opening a block of its own: a code span never runs across it.
 _BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s)")
 # An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph.

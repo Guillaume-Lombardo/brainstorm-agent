@@ -530,7 +530,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _settle_clicked(merged, current_stage_state, analysis, values)
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
-            _keep_clicked_gaps(merged, current_stage_state, analysed, values)
+            _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=bool(said))
         if current_stage_state and _keeps_conflict(state, current_stage_state):
             merged.contradictions = list(
                 dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
@@ -807,6 +807,8 @@ def _keep_clicked_gaps(
     previous: StageState,
     analysed: StageFields,
     values: dict[str, ChosenAnswer],
+    *,
+    said: bool,
 ) -> None:
     """Keep open what a list lacked when neither the clicks nor the typed text answered it.
 
@@ -814,6 +816,7 @@ def _keep_clicked_gaps(
     structured items. Beside clicks, a gap closes only on a new item chosen on the gate question
     asking for it and kept in the list (a structured item holding the chosen text), or on a new or
     changed item the analysis read in the text: neither stored nor made of a click for that field.
+    Clicks alone type nothing: an item the analysis wrote from them, reworded, answers no gap.
     A gap the click answered closes even when the analysis repeats its reason; a new gap the
     analysis found stays.
 
@@ -822,6 +825,7 @@ def _keep_clicked_gaps(
         previous (StageState): Stored stage.
         analysed (StageFields): Fields as the model set them, before the clicks filled them.
         values (dict[str, ChosenAnswer]): Options chosen by question id.
+        said (bool): Whether the turn holds typed text or a section comment for the analysis.
     """
     contract = type(previous.extracted_fields).model_fields
     reasons = {item.field: item.reason for item in merged.partial_fields}
@@ -858,7 +862,9 @@ def _keep_clicked_gaps(
             answered.add(field)
 
     def typed_item(name: str) -> bool:
-        return any(not (_said(item) & clicked.get(name, set())) for item in new_items(name, analysed))
+        return said and any(
+            not (_said(item) & clicked.get(name, set())) for item in new_items(name, analysed)
+        )
 
     repeated = {
         name

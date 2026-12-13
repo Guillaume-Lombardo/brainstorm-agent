@@ -240,3 +240,26 @@ def test_a_line_of_inline_code_between_three_backticks_opens_no_block() -> None:
     localized = localize_document(markdown, Language.FR)
     assert "```deploy --dry-run```" in localized
     assert "- Sales sign (à confirmer)" in localized
+
+
+def test_a_code_block_opening_a_bullet_ends_where_it_closes() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="A quote tool"),
+            facts=[FactItem(statement="```yaml\nusers_actors: support\n```")],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            stage_is_clear_enough=False,
+            transition_decision_reason="",
+        ),
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "- ```yaml\n  users_actors: support\n  ```" in localized
+    assert "### Champs" in localized
+    assert "- Résumé du pitch\u00a0: A quote tool" in localized
+    assert "### Contrôles" in localized

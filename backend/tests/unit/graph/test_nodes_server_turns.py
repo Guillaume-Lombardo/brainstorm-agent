@@ -801,6 +801,8 @@ def _supplier_risk(description: str) -> RiskField:
         ("repeated", False),
         # A risk made of a click on another question: the typed text answered nothing.
         ("clicked elsewhere", False),
+        # Clicks alone, the click on another question reworded into a risk: nothing was typed.
+        ("reworded click", False),
         # A risk holding the text chosen on the gate question, the old reason repeated.
         ("gate click", True),
         # A supplier risk read in the typed text.
@@ -832,7 +834,7 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         # Only the questions the case clicks: an open question blocks the stage on its own.
         open_questions=[
             pilot,
-            *([other] if case == "clicked elsewhere" else []),
+            *([other] if case in {"clicked elsewhere", "reworded click"} else []),
             *([gate] if case == "gate click" else []),
         ],
         extracted_fields=RiskFields(risks_by_category=stored),
@@ -848,6 +850,14 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
     elif case == "clicked elsewhere":
         clicks.append(click_on(other, other.options[0]))
         risks.append(_supplier_risk(other.options[0]))
+    elif case == "reworded click":
+        clicks.append(click_on(other, other.options[0]))
+        typed = ""
+        risks.append(
+            _risk("r-net", "Network").model_copy(
+                update={"description": "Network outage", "mitigation": "Keep a backup link"},
+            ),
+        )
     elif case == "gate click":
         clicks.append(click_on(gate, gate.options[0]))
         risks.append(_supplier_risk(gate.options[0]))
