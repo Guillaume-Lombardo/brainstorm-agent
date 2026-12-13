@@ -27,6 +27,9 @@ EXPORT_WORDS = {
         "questions": "Open questions",
         "yes": "yes",
         "no": "no",
+        "stale_tag": "to review",
+        "stale": "To review: written before an earlier stage was reopened. Do not rely on it until this "
+        "stage is validated again.",
     },
     Language.FR: {
         "session": "Session",
@@ -37,6 +40,9 @@ EXPORT_WORDS = {
         "questions": "Questions ouvertes",
         "yes": "oui",
         "no": "non",
+        "stale_tag": "à revoir",
+        "stale": "À revoir\u00a0: rédigée avant la réouverture d'une étape précédente. Ne pas s'y fier "
+        "avant qu'elle soit de nouveau validée.",
     },
 }
 
@@ -68,6 +74,33 @@ class ExportService:
         latest = {item.stage: item for item in self.session.list_documents(session_id)}
         return [latest[stage] for stage in Stage.ordered() if stage in latest]
 
+    def _stale_stages(self, session_id: str) -> set[Stage]:
+        """Return the stages a reopening left stale: written on an earlier stage that changed since.
+
+        Args:
+            session_id (str): Owned session.
+
+        Returns:
+            set[Stage]: Stages waiting to be validated again.
+        """
+        state = self.session.sessions.to_state(self.session.require_owned(session_id))
+        return {Stage(key) for key, item in state.stage_states.items() if item.stale}
+
+    @staticmethod
+    def _stage_document(document: StepDocument, language: Language, *, stale: bool) -> str:
+        """Write a stage document for people, marked when a reopening left its stage stale.
+
+        Args:
+            document (StepDocument): Latest document of the stage.
+            language (Language): Session language.
+            stale (bool): Whether the stage waits to be validated again.
+
+        Returns:
+            str: The document in the session language, opening with a warning when stale.
+        """
+        text = localize_document(document.markdown.strip(), language)
+        return f"> {EXPORT_WORDS[language]['stale']}\n\n{text}" if stale else text
+
     def export_markdown(self, session_id: str) -> str:
         """Export the latest session documents into one Markdown artifact, in the session language.
 
@@ -95,12 +128,15 @@ class ExportService:
             f"- {words['questions']}{colon} {len(overview.open_questions)}",
             "",
         ]
+        stale = self._stale_stages(session_id)
         for document in self._latest_documents(session_id):
+            # A stage written on an earlier stage reopened since is marked, never shown as current.
+            tag = f" ({words['stale_tag']})" if document.stage in stale else ""
             sections.extend(
                 [
-                    f"## {stage_heading(document.stage, language)}",
+                    f"## {stage_heading(document.stage, language)}{tag}",
                     "",
-                    localize_document(document.markdown.strip(), language),
+                    self._stage_document(document, language, stale=document.stage in stale),
                     "",
                 ],
             )
@@ -252,9 +288,10 @@ class ExportService:
         """
         files = {"framing.md": self.export_markdown(session_id)}
         language = self.session.get_session(session_id).language
+        stale = self._stale_stages(session_id)
         for document in self._latest_documents(session_id):
             files[f"stages/{document.stage.value}.md"] = (
-                localize_document(document.markdown.strip(), language) + "\n"
+                self._stage_document(document, language, stale=document.stage in stale) + "\n"
             )
         with suppress(ConflictError):
             backlog = self.export_backlog(session_id)

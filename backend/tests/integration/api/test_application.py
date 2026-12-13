@@ -113,6 +113,28 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     assert client.get(base + "/export/markdown").status_code == 200
 
 
+def test_exports_mark_a_stage_a_reopening_left_stale(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert (
+        client.post(base + "/messages", json={"content": "problem: Teams need framing."}).status_code == 200
+    )
+    assert client.post(base + f"/stages/{STAGE}/reopen").json()["stage_states"]["stage_1_problem_framing"][
+        "stale"
+    ]
+    markdown = client.get(base + "/export/markdown").json()["markdown"]
+    # The pitch holds; the problem framing written on the old pitch is marked, not shown as current.
+    pitch, _, framing = markdown.partition("## Stage 1 - Problem framing (to review)")
+    assert framing.lstrip().startswith("> To review: ")
+    assert "(to review)" not in pitch
+    assert "> To review: " not in pitch
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        assert archive.read("stages/stage_1_problem_framing.md").decode().startswith("> To review: ")
+        assert not archive.read(f"stages/{STAGE}.md").decode().startswith("> To review: ")
+
+
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [

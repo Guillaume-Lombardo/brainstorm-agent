@@ -77,16 +77,20 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         )
         for rule in STAGE_RULES.get(stage, ())
     )
+    blocked = any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions)
+    # A passed check says what holds: its failure wording would read as a problem beside its tick.
     checklist.extend([
         ReadinessItem(
             id="blocking_questions",
-            passed=not any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions),
-            message="Blocking questions remain open.",
+            passed=not blocked,
+            message="Blocking questions remain open." if blocked else "No blocking question remains open.",
         ),
         ReadinessItem(
             id="contradictions",
             passed=not contradictions,
-            message="Unresolved contradictions: " + "; ".join(contradictions or []),
+            message="Unresolved contradictions: " + "; ".join(contradictions)
+            if contradictions
+            else "No unresolved contradictions.",
         ),
     ])
     reasons = [item.message for item in checklist if not item.passed]

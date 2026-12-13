@@ -379,7 +379,6 @@ class MarkdownRenderer:
                 f"- [{'x' if item.passed else ' '}] {item.id}: {item.message}"
                 for item in validation.readiness
             ],
-            *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
             "",
             *self._part(
                 "### Clarifications",

@@ -31,3 +31,23 @@ def test_stage_with_blocking_open_questions_stays_blocked() -> None:
 
     assert result.stage_is_clear_enough is False
     assert "Blocking questions remain open." in result.blocking_reasons
+
+
+def test_a_passed_check_says_what_holds() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={"problem_statement": "Lead qualification is too manual."},
+        open_questions=[],
+    )
+    messages = {item.id: (item.passed, item.message) for item in result.readiness}
+
+    # Beside a tick, the failure wording would read as a problem the stage still has.
+    assert messages["blocking_questions"] == (True, "No blocking question remains open.")
+    assert messages["contradictions"] == (True, "No unresolved contradictions.")
+    failed = validate_stage(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={},
+        open_questions=[],
+        contradictions=["A vs B"],
+    )
+    assert "Unresolved contradictions: A vs B" in failed.blocking_reasons

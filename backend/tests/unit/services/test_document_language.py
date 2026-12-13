@@ -90,13 +90,14 @@ def test_a_french_export_reads_in_french_with_labels_for_people() -> None:
         "- 0/2 contrôles validés",
         "- [ ] Ambiguïtés (manquant)",
         "- [ ] Des questions bloquantes restent ouvertes.",
-        "- Résumé du pitch (clair)",
         "### Précisions",
         "- Q\u00a0: Pour qui ? / R\u00a0: Les PME",
         "- Étape assez claire\u00a0: non",
         "- Raison\u00a0: Ambiguïtés (manquant); Contradictions non résolues\u00a0: A vs B; C vs D",
     ]:
         assert line in localized.splitlines(), line
+    # The checks name each required field once: no coverage list repeats them below.
+    assert "- Résumé du pitch (clair)" not in localized.splitlines()
     # No contract name is left for the reader; what the user said stays as it was.
     assert "pitch_summary" not in localized
     assert "Un outil de devis." in localized

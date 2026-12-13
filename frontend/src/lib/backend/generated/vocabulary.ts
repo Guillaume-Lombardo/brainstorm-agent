@@ -149,6 +149,8 @@ export const VOCABULARY = {
   checks_fr: {
     "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
     "Unresolved contradictions": "Contradictions non résolues",
+    "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
+    "No unresolved contradictions.": "Aucune contradiction non résolue.",
     "All coded stage requirements are satisfied and no blocking questions remain.":
       "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste.",
     "Pitch must describe the idea in at least five words.":
