@@ -238,18 +238,20 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }, []);
   /** Changes still running: each answers with the session as it was when it was stored. */
   const changes = useRef(new Set<Promise<void>>());
+  /** Turns still running, with the turns chained after them: the session changes until they end. */
+  const turns = useRef(new Set<Promise<void>>());
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
    * Reads the session again; true once that read, a read started meanwhile (the document
    * panel's), a change or a turn ending put the stored session on screen. False once nothing
    * still running can: the reads failed or were replaced, a change failed, or a turn ended
-   * without reading the session. A change already running is waited for first: it may answer
-   * with the session from before what changed.
+   * without reading the session. A change or a turn already running is waited for first: a read
+   * meanwhile would hold the session from before what it stores, and replace the turn's message.
    */
   async function refreshed(): Promise<boolean> {
-    while (changes.current.size > 0) {
-      await Promise.all(changes.current);
+    while (changes.current.size > 0 || turns.current.size > 0) {
+      await Promise.all([...changes.current, ...turns.current]);
     }
     void reload();
     while (shownRead.current !== sessionReads.current) {
@@ -392,6 +394,23 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function runTurns(input: TurnInput) {
     runningRef.current = true;
     setRunning(true);
+    const whole = deferred();
+    turns.current.add(whole.promise);
+    try {
+      await chainTurns(input);
+    } finally {
+      // A failed turn, a review or a stage change leaves the queue to the user.
+      hold();
+      setAnsweringIds([]);
+      runningRef.current = false;
+      setRunning(false);
+      turns.current.delete(whole.promise);
+      whole.resolve();
+    }
+  }
+
+  /** Runs a turn, then the turns chained after it, until none may follow. */
+  async function chainTurns(input: TurnInput) {
     let next: TurnInput | null = input;
     while (next !== null) {
       setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
@@ -414,11 +433,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         }
       }
     }
-    // A failed turn, a review or a stage change leaves the queue to the user.
-    hold();
-    setAnsweringIds([]);
-    runningRef.current = false;
-    setRunning(false);
   }
 
   /** Send a message written while `stage` was shown; the backend refuses it once the session left it. */

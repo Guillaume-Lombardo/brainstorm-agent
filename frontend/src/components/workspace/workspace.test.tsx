@@ -417,6 +417,55 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
+  it.each([
+    ["unlocks it once its read shows the stored session", true],
+    ["keeps it locked when its read fails", false],
+  ])(
+    "reads the session for the benchmark only after a turn already running ended, and %s",
+    async (_name, readable) => {
+      vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+      stored({ session: framing, messages: pitchTurns });
+      let finish: () => void = () => undefined;
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+        await finished;
+        yield* turn(PROBLEM, PROBLEM, "Noted");
+      });
+      render(<Workspace sessionId={pitching.session_id} />);
+      await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+      // The turn is sent first and runs while the benchmark is saved.
+      await send("More details");
+      const reads = vi.mocked(api.getSession).mock.calls.length;
+      // The stage the turn reached is open already: no opening follows the turn.
+      vi.mocked(api.getSession).mockResolvedValueOnce({ session: opened, messages: pitchTurns });
+      if (readable) {
+        vi.mocked(api.getSession).mockResolvedValueOnce({ session: opened, messages: pitchTurns });
+      } else {
+        vi.mocked(api.getSession).mockRejectedValueOnce(
+          new ApiError(503, "backend_unavailable", "Down."),
+        );
+      }
+      let shown: boolean | undefined;
+      act(() => {
+        void benchmarkPanel.changed?.().then((value) => (shown = value));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // A read now would hold the session from before the turn, and replace its message.
+      expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads);
+      expect(shown).toBeUndefined();
+      expect(screen.getByText("More details")).toBeInTheDocument();
+      await act(async () => {
+        finish();
+        await finished;
+      });
+      // The turn reads the stored session, then the benchmark reads it again.
+      await waitFor(() => expect(shown).toBe(readable));
+      expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 2);
+    },
+  );
+
   it("unlocks the benchmark once a change shows the session, its session read still unanswered", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });
