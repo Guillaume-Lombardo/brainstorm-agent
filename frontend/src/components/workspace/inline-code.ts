@@ -166,13 +166,13 @@ function expandedIndent(line: string): string {
  * Reads one line against the fenced block and the list item open before it: what is open after
  * the line, and whether the line is a fence or inside a block. A block opened in a list item
  * (`- ```yaml`, or a fence under its text) ends with the item: a line indented less than the
- * item's text closes it, as in CommonMark; one opened in a quote ends with the quote. Elsewhere only
+ * item's text closes it, as in CommonMark; one opened in a quote (`> ```yaml`, or `- > ```yaml` in a list item) ends with the quote. Elsewhere only
  * its closing fence ends a block. After a
  * blank line, a line indented four spaces past the item's text is indented code.
  */
 export function fenced(text: string, { block: opened, item, before }: Fence): [Fence, boolean] {
   // A block opened in a quote takes as many markers off its lines; one opened outside, none.
-  const [line, depth] = unquoted(expandedIndent(text), item, opened ? opened.quote : null);
+  let [line, depth] = unquoted(expandedIndent(text), item, opened ? opened.quote : null);
   const lead = line.length - line.replace(/^ +/, "").length;
   // The quote the block opened in ended: the block with it.
   const block = opened && depth >= opened.quote ? opened : null;
@@ -200,6 +200,10 @@ export function fenced(text: string, { block: opened, item, before }: Fence): [F
   const bullet = ITEM.exec(line);
   if (bullet) {
     open = bullet[0].length;
+    // A quote may open the item's text (`- > ```yaml`): its blocks are read past its markers.
+    const [rest, more] = unquoted(line.slice(open), 0, null);
+    line = line.slice(0, open) + rest;
+    depth += more;
   } else if (line.trim() && lead < open) {
     open = 0;
   }

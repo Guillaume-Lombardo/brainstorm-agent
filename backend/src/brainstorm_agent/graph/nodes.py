@@ -366,6 +366,25 @@ def _conflict_choices(state: TurnGraphState) -> tuple[list[ChosenAnswer], list[C
     return [item for item in answers if item.kind is AnswerKind.VALUE], answers
 
 
+def _conflict_stands(state: TurnGraphState, answers: list[ChosenAnswer]) -> bool:
+    """Tell whether the turn leaves a stored conflict standing, whatever the analysis says.
+
+    Help asked on the conflict question, or a turn of clicks alone, explains nothing: the
+    analysis omitting the conflict or resolving its question then is no settlement.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        answers (list[ChosenAnswer]): Every answer of the turn.
+
+    Returns:
+        bool: True when no analysis of the turn may settle the conflict.
+    """
+    return (
+        any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers)
+        or _clicks_only(state) is not None
+    )
+
+
 def _deferred_conflicts(
     state: TurnGraphState,
     previous: StageState | None,
@@ -375,7 +394,7 @@ def _deferred_conflicts(
 
     A deferral puts off the statements stored when it is chosen, and only those: a conflict found
     later is the analysis's to keep or drop. They wait until an option names a statement or the
-    analysis resolves the conflict question, the explanation they waited for.
+    analysis of a turn that may explain them resolves the conflict question (`_conflict_stands`).
 
     Args:
         state (TurnGraphState): Current graph state.
@@ -387,7 +406,7 @@ def _deferred_conflicts(
     """
     if previous is None:
         return []
-    chosen, _ = _conflict_choices(state)
+    chosen, answers = _conflict_choices(state)
     if any(settles_conflict(item) for item in chosen):
         return []
     if any(defers_contradictions(item) for item in chosen):
@@ -405,7 +424,7 @@ def _deferred_conflicts(
             ),
         )
     }
-    if asked & set(resolved):
+    if asked & set(resolved) and not _conflict_stands(state, answers):
         return []
     return [item for item in previous.contradictions if item in _put_off(previous, asked)]
 
@@ -474,11 +493,7 @@ def _kept_conflicts(
         return []
     # Putting the choice off, or asking for help on the conflict question, says the conflict
     # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
-    if (
-        any(defers_contradictions(item) for item in chosen)
-        or any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers)
-        or _clicks_only(state) is not None
-    ):
+    if any(defers_contradictions(item) for item in chosen) or _conflict_stands(state, answers):
         return list(previous.contradictions)
     return _deferred_conflicts(state, previous, resolved)
 

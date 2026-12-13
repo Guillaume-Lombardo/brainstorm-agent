@@ -172,9 +172,6 @@ def check_text(message: str, language: Language) -> str:
         label, colon, rest = message.partition(": ")
         if colon and label in CHECK_TEXTS_FR:
             return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {rest}"
-        # A passed check that lists nothing ends with its colon.
-        if message.endswith(":") and message[:-1] in CHECK_TEXTS_FR:
-            return f"{CHECK_TEXTS_FR[message[:-1]]}{COLON[language]}"
     return message
 
 
@@ -262,7 +259,7 @@ def _readiness_line(text: str, language: Language) -> str:
         message = check.group(2)
         if check.group(1) == "[x]":
             # An older document wrote a passed check with its failure message.
-            message = LEGACY_PASSED_CHECKS.get(message, message)
+            message = LEGACY_PASSED_CHECKS.get(message.rstrip(), message)
         return f"{check.group(1)} {check_text(message, language)}"
     if (coverage := _COVERAGE_LINE.match(text)) is not None:
         name, status = coverage.groups()

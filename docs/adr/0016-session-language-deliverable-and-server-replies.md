@@ -21,6 +21,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   whether the server applies it; the other nodes read these flags instead of computing them again.
 - A stored conflict stays while the turn defers it ("I will explain") or asks for help on its
   question, whoever reads the turn and whatever is typed beside it; naming one statement settles it.
+  What was put off follows the same rule: a turn of clicks alone or help on the conflict question
+  keeps it, even when the analysis marks the conflict question resolved.
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
@@ -78,11 +80,14 @@ check asks about a short list did not close that check, so the gate asked it aga
   turn sent while the benchmark reads the session counts as work still running: the benchmark
   unlocks once the turn's final read shows the stored session. A turn whose reply hangs can be
   stopped from the composer; the session is then read again (that read can be stopped too, and a
-  text the backend kept is not given back to the composer) and the benchmark can read it too. A
+  text the backend kept is not given back to the composer; one given back because nothing told
+  leaves the composer when a later read shows it stored, what was typed beside it kept) and the
+  benchmark can read it too. A
   read replaced by a newer read or change shows no error when it fails.
 - A passed check that an older document wrote with its failure message reads as what holds (or
   "Check passed." when the rule may not have applied), on screen and in the exports; the stored
-  versions stay as written (`legacy_passed_checks()`, generated for the frontend).
+  versions stay as written (`legacy_passed_checks()`, generated for the frontend), the passed
+  contradictions check (`Unresolved contradictions:`) included.
 - Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
   four. An archive is read from one settled snapshot of the session or refused (409).
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
@@ -97,8 +102,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   The frontend CI job runs the generator and fails when the committed copy differs.
 - A part name the user wrote in the prose of an item's text has its colon escaped by the renderer
   (`objective\: `), its code (inline, fenced or indented, read where the document holds the text)
-  is left as written, as the localizers read it. Code in a quote (`> ```yaml`) is code too: the
-  block ends with the quote, in both readers.
+  is left as written, as the localizers read it. Code in a quote (`> ```yaml`, or `- > ```yaml`
+  opening a list item) is code too: the block ends with the quote, in both readers.
 - The workspace and the exports write a stored document the same way, stage headings and the
   checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
   with their English and French readings; the Python and the TypeScript tests both check it.

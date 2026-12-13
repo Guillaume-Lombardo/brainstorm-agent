@@ -471,7 +471,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       // The backend kept nothing, or could not say so: do not lose the text nor the clicks.
       // A turn that failed before it was announced already gave the text back to the composer.
       if ((terminal === null || turnId !== null) && input.message) {
-        dispatch({ type: "draft.restored", content: input.message });
+        dispatch({ type: "draft.restored", content: input.message, turnId });
       }
       keepAnswers(stored?.session);
     }

@@ -255,6 +255,9 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         return (None, item, "code"), True
     if (bullet := _ITEM.match(line)) is not None:
         item = bullet.end()
+        # A quote may open the item's text (`- > ```yaml`): its blocks are read past its markers.
+        rest, more = _unquoted(line[item:], 0, None)
+        line, depth = line[:item] + rest, depth + more
     elif line.strip() and lead < item:
         item = 0
     shift = item if item and lead >= item else 0

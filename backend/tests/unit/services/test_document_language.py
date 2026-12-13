@@ -154,7 +154,7 @@ def test_code_quoted_after_an_escaped_backtick_or_in_a_reason_stays_as_written()
     assert "`a; b: c`" in localized
 
 
-def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
+def test_yes_no_fields_and_an_older_passed_conflict_check_read_in_french() -> None:
     markdown = (
         "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n"
         "### Readiness\n\n- [x] contradictions: Unresolved contradictions:\n"
@@ -163,7 +163,8 @@ def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
     assert "\u00a0: non" in localized
     # A text field saying "yes" keeps what was said.
     assert "Résumé du pitch\u00a0: yes" in localized
-    assert "- [x] Contradictions non résolues\u00a0:" in localized
+    # An older document wrote the passed check with its failure label: it says what holds.
+    assert "- [x] Aucune contradiction non résolue." in localized
     assert "Unresolved" not in localized
 
 
@@ -497,19 +498,30 @@ def test_a_code_block_indented_with_tabs_is_code_in_the_document() -> None:
     assert "\tCSV, objective: raw" in localize_document(markdown, Language.FR)
 
 
-def test_a_code_block_in_a_quote_is_code_in_the_document() -> None:
+@pytest.mark.parametrize(
+    ("statement", "code"),
+    [
+        (
+            "Import:\n> ~~~yaml\n> CSV, objective: raw\n> ~~~\nThen, objective: x",
+            "\n  > CSV, objective: raw\n",
+        ),
+        # A quote opening a list item (`- > ~~~yaml`) holds the block as well.
+        (
+            "Import:\n- > ~~~yaml\n  > CSV, objective: raw\n  > ~~~\nThen, objective: x",
+            "\n    > CSV, objective: raw\n",
+        ),
+    ],
+    ids=["quote", "quote-in-a-list-item"],
+)
+def test_a_code_block_in_a_quote_is_code_in_the_document(statement: str, code: str) -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,
-        BacklogFields(
-            mvp_user_stories=[
-                BacklogItem(statement="Import:\n> ~~~yaml\n> CSV, objective: raw\n> ~~~\nThen, objective: x"),
-            ],
-        ),
+        BacklogFields(mvp_user_stories=[BacklogItem(statement=statement)]),
     )
     # The block ends with the quote: what follows is prose again.
-    assert "\n  > CSV, objective: raw\n" in markdown
+    assert code in markdown
     assert "\n  Then, objective\\: x" in markdown
-    assert "\n  > CSV, objective: raw\n" in localize_document(markdown, Language.FR)
+    assert code in localize_document(markdown, Language.FR)
 
 
 def test_no_two_texts_before_a_part_name_are_stored_alike() -> None:

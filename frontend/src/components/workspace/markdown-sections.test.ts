@@ -288,14 +288,15 @@ describe("translateDocument", () => {
     expect(shown).toContain("`a |\nOptions: b`");
   });
 
-  it("reads yes and no fields and a passed conflict check in French", () => {
+  it("reads yes and no fields and an older passed conflict check in French", () => {
     const said =
       "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
     const shown = translateDocument(said, MESSAGES.fr);
     expect(shown).toContain("\u00a0: non");
     // A text field saying "yes" keeps what was said.
     expect(shown).toContain("Résumé du pitch\u00a0: yes");
-    expect(shown).toContain("- [x] Contradictions non résolues\u00a0:");
+    // An older document wrote the passed check with its failure label: it says what holds.
+    expect(shown).toContain("- [x] Aucune contradiction non résolue.");
     expect(shown).not.toContain("Unresolved");
   });
 

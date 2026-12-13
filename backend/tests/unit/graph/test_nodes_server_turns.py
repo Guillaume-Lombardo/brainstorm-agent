@@ -500,6 +500,35 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
     llm.analyze.assert_awaited_once()
 
 
+def test_a_click_on_another_question_keeps_what_was_put_off_whatever_the_analysis_resolves(
+    mocker: MockerFixture,
+) -> None:
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    other = OpenQuestionItem(id="q-1", question="Is the pilot in June?", options=["Yes", "No"])
+    previous.open_questions.append(other)
+    previous.deferred_contradictions = ["Ops pay vs Sales pay"]
+    # The analysis reads the click and marks the conflict question resolved: a click on another
+    # question is no explanation, so the conflict and its deferral both stay.
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_question_ids=[conflict.id],
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=patch)
+    llm.challenge = mocker.AsyncMock(return_value=patch.model_copy())
+    state = _click_turn(previous, [click_on(other, "Yes")])
+
+    async def run() -> dict[str, object]:
+        return await make_extract_node(llm)(state)
+
+    update = asyncio.run(run())
+    llm.analyze.assert_awaited_once()
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
+    assert update["deferred_contradictions"] == ["Ops pay vs Sales pay"]
+
+
 @pytest.mark.parametrize(
     ("answer", "kept"),
     [

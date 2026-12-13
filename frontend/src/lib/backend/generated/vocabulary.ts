@@ -392,5 +392,6 @@ export const VOCABULARY = {
     "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
       "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.",
     "Blocking questions remain open.": "No blocking question remains open.",
+    "Unresolved contradictions:": "No unresolved contradictions.",
   },
 } as const;

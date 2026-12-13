@@ -47,6 +47,11 @@ export interface WorkspaceState {
    * is about the stage on screen when it is sent.
    */
   draftStage: Stage | null;
+  /**
+   * Message of an announced turn given back to the composer while nothing told whether the
+   * backend kept it: a later read showing it stored takes it back out of the composer.
+   */
+  restored: { turnId: string; content: string } | null;
 }
 
 export type WorkspaceAction =
@@ -63,7 +68,12 @@ export type WorkspaceAction =
   | { type: "turn.failed"; error: TurnFailure }
   | { type: "turn.closed" }
   | { type: "draft.changed"; draft: string }
-  | { type: "draft.restored"; content: string };
+  | {
+      type: "draft.restored";
+      content: string;
+      /** Turn the backend announced for it: the message may still prove stored. */
+      turnId?: string | null;
+    };
 
 export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState {
   return {
@@ -76,12 +86,33 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     pushedDocuments: [],
     draft: "",
     draftStage: null,
+    restored: null,
   };
 }
 
 /** The unsent message comes back before the text typed while its turn ran. */
 function restoredDraft(content: string | undefined, draft: string): string {
   return [content, draft].filter(Boolean).join("\n\n");
+}
+
+/**
+ * Takes out of the composer a message given back while nothing told whether the backend kept it,
+ * once the snapshot shows it stored: what was typed beside it stays, and so does an edited text.
+ */
+function withoutStored(state: WorkspaceState, snapshot: SessionSnapshot): Partial<WorkspaceState> {
+  const { restored } = state;
+  if (!restored) return {};
+  const kept = snapshot.messages.some(
+    (message) => message.role === "user" && message.id === restored.turnId,
+  );
+  if (!kept) return {};
+  const draft =
+    state.draft === restored.content
+      ? ""
+      : state.draft.startsWith(`${restored.content}\n\n`)
+        ? state.draft.slice(restored.content.length + 2)
+        : state.draft;
+  return { draft, draftStage: draft ? state.draftStage : null, restored: null };
 }
 
 /**
@@ -189,6 +220,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         session: action.snapshot.session,
         messages: chatMessages(action.snapshot.messages),
         ...(action.documentsKnown ? {} : documentsChanged(state)),
+        ...withoutStored(state, action.snapshot),
       };
     case "session.updated":
       return { ...state, session: action.session, ...documentsChanged(state) };
@@ -198,6 +230,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         messages: [...state.messages, { ...action.message, local: true }],
         streaming: { turnId: null, text: "", status: "sending" },
         turnError: null,
+        // The given-back text is sent again or set aside: no read takes it out any more.
+        restored: null,
       };
     case "opening.started":
       return {
@@ -229,6 +263,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
       };
     case "draft.restored":
-      return { ...state, draft: restoredDraft(action.content, state.draft), draftStage: null };
+      return {
+        ...state,
+        draft: restoredDraft(action.content, state.draft),
+        draftStage: null,
+        restored: action.turnId ? { turnId: action.turnId, content: action.content } : null,
+      };
   }
 }

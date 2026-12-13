@@ -246,4 +246,6 @@ def legacy_passed_checks() -> dict[str, str]:
         for rule in rules
     }
     passed["Blocking questions remain open."] = "No blocking question remains open."
+    # A passed contradictions check listed nothing after its label.
+    passed["Unresolved contradictions:"] = "No unresolved contradictions."
     return passed

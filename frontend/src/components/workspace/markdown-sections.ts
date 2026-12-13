@@ -228,7 +228,8 @@ function checkText(message: string, messages: Messages): string {
 /** What a passed check says: an older document wrote it with its failure message. */
 function passedCheck(message: string): string {
   const passed: Record<string, string> = VOCABULARY.legacy_passed_checks;
-  return Object.hasOwn(passed, message) ? passed[message] : message;
+  const written = message.trimEnd();
+  return Object.hasOwn(passed, written) ? passed[written] : message;
 }
 
 /** A list item of the assessment parts, in the interface language. */

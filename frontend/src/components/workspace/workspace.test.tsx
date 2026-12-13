@@ -558,6 +558,37 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
   });
 
+  it("takes back out of the composer a message a later read shows stored", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    // The backend announced the turn, then the reply hangs.
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* (_id, _body, signal) {
+      yield { type: "turn.started", turn_id: "t-kept", stage: PROBLEM } as const;
+      await new Promise((_resolve, reject) =>
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+      );
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await send("More details");
+    // The read after the reply hangs too: the user stops waiting for it as well.
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    // Nothing tells yet whether the backend kept it: the text is given back.
+    await waitFor(() => expect(composer).toHaveValue("More details"));
+    vi.mocked(api.getSession).mockResolvedValue({
+      session: framing,
+      messages: [...pitchTurns, turnFixture({ id: "t-kept", content: "More details" })],
+    });
+    await act(async () => {
+      await benchmarkPanel.changed?.();
+    });
+    // The next read shows it stored: sent again, it would be stored twice.
+    expect(composer).toHaveValue("");
+  });
+
   it("reads the session at once for a benchmark waiting on a turn whose stopped read hung", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });
