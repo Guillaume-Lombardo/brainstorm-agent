@@ -42,7 +42,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, three backticks followed by another backtick on their line open
   no fenced block, a fenced block in a list item ends with it, on a line indented less than the
-  item's text (elsewhere only its closing fence ends it), a span closes on a run of its own length and may cover several
+  item's text (elsewhere only its closing fence ends it), its fences indented from that text, a span closes on a run of its own length and may cover several
   lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
   under a header and a delimiter row as wide; an ordered item interrupts a paragraph only when
   numbered 1, as in CommonMark). The whole content of a span is moved to a

@@ -90,3 +90,14 @@ def test_a_code_block_indented_inside_a_bullet_ends_with_the_bullet_text() -> No
     guarded = guard(markdown)
     assert "action: `a b`" in guarded
     assert "make all" not in guarded
+
+
+def test_a_code_block_opened_under_a_bullet_text_is_read_from_that_text() -> None:
+    markdown = (
+        "- Stubs: config\n  \n    ```yaml\n    id: `a b`\n  \n    action: `c d`\n    ```\n- Run `make all`."
+    )
+    guarded = guard(markdown)
+    assert "id: `a b`" in guarded
+    assert "action: `c d`" in guarded
+    assert "make all" not in guarded
+    assert restore(guarded) == markdown

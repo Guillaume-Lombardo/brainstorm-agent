@@ -187,11 +187,12 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         fence or inside a block.
     """
     fence, item = state
-    found = _FENCE.match(line)
     lead = len(line) - len(line.lstrip(" "))
     if fence is not None:
         marker, indent = fence
         if not line.strip() or lead >= indent:
+            # A fence in a list item is indented from the item's text.
+            found = _FENCE.match(line[indent:])
             closes = (
                 found is not None and found.group(1).startswith(marker) and line.strip() == found.group(1)
             )
@@ -202,10 +203,12 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         item = bullet.end()
     elif line.strip() and lead < item:
         item = 0
+    shift = item if item and lead >= item else 0
+    found = _FENCE.match(line[shift:])
     if found is None:
         return (None, item), False
     # In a list item the block lasts while lines keep the indent of the item's text.
-    return ((found.group(1), item if item and found.start(1) >= item else 0), item), True
+    return ((found.group(1), item if item and shift + found.start(1) >= item else 0), item), True
 
 
 def guard(markdown: str) -> str:

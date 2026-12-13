@@ -432,3 +432,14 @@ def test_why_the_delivery_waves_are_unavailable_reads_in_french() -> None:
     assert localize_document(document, Language.FR) == (
         "### Vagues de livraison\n\n- Indisponible\u00a0: Un lot dépend d'un lot inconnu.\n"
     )
+
+
+def test_a_code_block_in_a_slice_stub_keeps_its_keys() -> None:
+    stub = "Stub config:\n\n  ```yaml\n  id: quote\n\n  action: send\n  ```"
+    markdown = _fields_document(
+        Stage.STAGE_7_DELIVERY_SLICING,
+        DeliveryFields(slices=[DeliverySlice(id="slice-0", goal="Base", stubs=[stub])]),
+    )
+    french = localize_document(markdown, Language.FR)
+    assert "    ```yaml\n    id: quote\n  \n    action: send\n    ```" in french
+    assert "Identifiant\u00a0: slice-0" in french

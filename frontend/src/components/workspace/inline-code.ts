@@ -135,11 +135,12 @@ const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/;
  * item's text closes it, as in CommonMark. Elsewhere only its closing fence ends a block.
  */
 export function fenced(line: string, { block, item }: Fence): [Fence, boolean] {
-  const found = FENCE.exec(line);
   const lead = line.length - line.trimStart().length;
   let open = item;
   if (block) {
     if (!line.trim() || lead >= block.indent) {
+      // A fence in a list item is indented from the item's text.
+      const found = FENCE.exec(line.slice(block.indent));
       const closes =
         found !== null && found[1].startsWith(block.marker) && line.trim() === found[1];
       return [{ block: closes ? null : block, item }, true];
@@ -153,11 +154,13 @@ export function fenced(line: string, { block, item }: Fence): [Fence, boolean] {
   } else if (line.trim() && lead < open) {
     open = 0;
   }
+  const shift = open > 0 && lead >= open ? open : 0;
+  const found = FENCE.exec(line.slice(shift));
   if (!found) {
     return [{ block: null, item: open }, false];
   }
   // In a list item the block lasts while lines keep the indent of the item's text.
-  const inItem = open > 0 && found[0].length - found[1].length >= open;
+  const inItem = open > 0 && shift + found[0].length - found[1].length >= open;
   return [{ block: { marker: found[1], indent: inItem ? open : 0 }, item: open }, true];
 }
 
