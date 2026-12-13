@@ -267,6 +267,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         inferred: set[str] = set()
         if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)):
+            _answer_typed_confirmation(analysis, values, clicked)
             inferred = _keep_unclicked(analysis, current_stage_state, clicked)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
@@ -499,6 +500,26 @@ def _confirm_proposals(
         _confirm_as_shown(analysis, previous, clicked)
 
 
+def _answer_typed_confirmation(
+    analysis: AssistantAnalysis,
+    values: dict[str, ChosenAnswer],
+    clicked: list[ChosenAnswer],
+) -> None:
+    """Answer the proposal question with the confirmation typed alone, as its click would.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        values (dict[str, ChosenAnswer]): Options chosen by question id; updated in place.
+        clicked (list[ChosenAnswer]): Options of the turn, the typed confirmation among them.
+    """
+    for item in clicked:
+        if item.question_id not in values:
+            values[item.question_id] = item
+            analysis.resolved_question_ids = [
+                *dict.fromkeys([*analysis.resolved_question_ids, item.question_id]),
+            ]
+
+
 def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnswer] | None:
     """Read the options of a turn of clicks alone; the confirmation typed alone is its click.
 
@@ -515,7 +536,8 @@ def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnsw
     if (clicked := _clicks_only(state)) is not None:
         return clicked
     typed = _typed(state)
-    if state.get("comment_text") or state.get("answers") or not _only_confirms(typed):
+    # Help asked on a question beside it changes nothing; any other answer was read above.
+    if state.get("comment_text") or not _only_confirms(typed):
         return None
     proposal = gate_rule(gate_id("proposal"))
     for question in previous.open_questions:
@@ -571,14 +593,19 @@ def _keep_unwritten(analysis: AssistantAnalysis, previous: StageState, unwritten
     }
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(kept))
     names = type(analysis.extracted_fields).model_fields
-    # Nor does the turn state anything of them.
-    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in unwritten]
+    # Nor does the turn state anything of them, even a stored fact on them it rebinds elsewhere.
+    stored = {fact.id for fact in previous.facts if fact.bound_to(names).field in unwritten}
+    analysis.facts = [
+        fact
+        for fact in analysis.facts
+        if fact.bound_to(names).field not in unwritten and fact.id not in stored
+    ]
     # Nor drops an item of them, or a stored fact on them.
     items = {
         item["id"]
         for name in unwritten & set(MERGED_COLLECTIONS)
         for item in previous.extracted_fields.model_dump(mode="json").get(name) or []
-    } | {fact.id for fact in previous.facts if fact.bound_to(names).field in unwritten}
+    } | stored
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in items]
 
 
@@ -652,14 +679,17 @@ def _beyond_fields(
 
 
 def _conflict_changed(analysis: AssistantAnalysis, previous: StageState) -> set[str]:
-    """Tell the fields the turn changed to one of the conflicting statements.
+    """Tell the fields the turn changed that the conflicting statements are about.
+
+    A text is about a conflict when its stored or new text is part of a conflicting statement, a
+    list when an item the turn added or removed is; any other value the turn changed may be.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis.
         previous (StageState): Stored stage, with its conflicting statements.
 
     Returns:
-        set[str]: Fields whose new text, or a new item, is part of a conflicting statement.
+        set[str]: Fields the conflict choice may have changed.
     """
     keys = [statement_key(text) for text in previous.contradictions]
     changed = set()
@@ -668,11 +698,16 @@ def _conflict_changed(analysis: AssistantAnalysis, previous: StageState) -> set[
         stored = getattr(previous.extracted_fields, name, None)
         if value is None or _same_value(value, stored):
             continue
-        texts = (
-            [value] if isinstance(value, str) else [str(item) for item in value if item not in (stored or [])]
-        )
-        if isinstance(value, (str, list)) and any(
-            statement_key(text) and statement_key(text) in key for text in texts for key in keys
+        # A list is about it through the items the turn added or removed.
+        if isinstance(value, list):
+            before = stored if isinstance(stored, list) else []
+            texts = [str(item) for item in value if item not in before] + [
+                str(item) for item in before if item not in value
+            ]
+        else:
+            texts = [str(value), str(stored or "")]
+        if not isinstance(value, (str, list)) or any(
+            (key_text := statement_key(text)) and key_text in key for text in texts for key in keys
         ):
             changed.add(name)
     return changed

@@ -2630,15 +2630,23 @@ def test_a_typed_confirmation_alone_confirms_only_the_proposals():
 
 def test_confirming_every_proposal_beside_a_conflict_choice_keeps_them_as_shown():
     confirm, previous = _confirm_all()
-    conflict, conflicted = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    # The conflict is about hosting, not about who uses the tool.
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "hosting"),
+        question="These statements conflict: Quotes are hosted in the EU vs Quotes are hosted in the US. "
+        "Which one is correct?",
+    )
     previous.open_questions.append(conflict)
-    previous.contradictions = conflicted.contradictions
+    previous.contradictions = ["Quotes are hosted in the EU vs Quotes are hosted in the US"]
     analysis = _extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
             assistant_message="",
-            extracted_fields=ProblemFields(users_actors=["Sales"], constraints=["Ops pay"]),
+            extracted_fields=ProblemFields(
+                users_actors=["Sales"],
+                constraints=["Quotes are hosted in the US"],
+            ),
         ),
         previous=previous,
         answers=[
@@ -2835,6 +2843,127 @@ def test_removing_items_from_the_mvp_drops_no_stored_fact_on_the_capabilities():
         answers=[_chosen(action, "Remove them from the MVP")],
     )
     assert "f-c" in {fact.id for fact in analysis.facts}
+
+
+def _confirm_with_conflict(
+    stage_fields: object,
+    proposed: str,
+    conflict_text: str,
+    chosen: str,
+) -> tuple[list[ChosenAnswer], StageState]:
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", proposed),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", conflict_text),
+        question=f"These statements conflict: {conflict_text}. Which one is correct?",
+    )
+    previous = StageState.model_validate({
+        "stage": Stage.STAGE_3_EVENT_STORMING
+        if isinstance(stage_fields, EventFields)
+        else Stage.STAGE_1_PROBLEM_FRAMING,
+        "open_questions": [confirm, conflict],
+        "question_help": [_suggested(conflict, chosen)],
+        "contradictions": [conflict_text],
+        "extracted_fields": stage_fields,
+        "partial_fields": {proposed: PROPOSED_REASON[Language.EN]},
+    })
+    return [_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(conflict, chosen)], previous
+
+
+def test_a_conflict_choice_on_a_yes_or_no_field_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        EventFields(event_storming_relevant=True),
+        "event_storming_relevant",
+        "Event storming is relevant vs Event storming is not relevant",
+        "Event storming is not relevant",
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=EventFields(event_storming_relevant=False),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["event_storming_relevant"] is False
+
+
+def test_a_conflict_choice_that_drops_an_item_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        ProblemFields(users_actors=["Sales", "Ops"]),
+        "users_actors",
+        "Sales and Ops use the tool vs Only Ops uses the tool",
+        "Only Ops uses the tool",
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Ops"]
+
+
+def test_a_typed_confirmation_beside_a_help_request_settles_no_other_question():
+    confirm, previous = _confirm_all()
+    out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
+    approver = OpenQuestionItem(id="q-a", question="Who approves the quote?", field="constraints")
+    previous.open_questions = [confirm, out, approver]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_question_ids=["q-a"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(out, SUGGEST_OPTION[Language.EN])],
+    )
+    assert "q-a" in [q.id for q in analysis.open_questions]
+
+
+def test_a_click_never_rewrites_a_stored_fact_on_a_field_it_does_not_write():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+        facts=[FactItem(id="f-c", statement="Quotes are created in the tool", field="capabilities")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(mvp_scope=[]),
+            facts=[FactItem(id="f-c", statement="Nothing is exported", field="mvp_scope")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-c"] == "Quotes are created in the tool"
+
+
+def test_a_typed_confirmation_alone_is_kept_as_the_answer_to_its_question():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
+        (confirm.id, PROPOSAL_QUESTION.options[Language.EN][0]),
+    ]
 
 
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
