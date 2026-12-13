@@ -233,6 +233,16 @@ function isQuestionLine(marker: string, section: string): boolean {
 }
 
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
+const CODE_SPAN = /(`+)(?!`).+?(?<!`)\1(?!`)/g;
+const SET_ASIDE = /`\ue000(\d+)\ue000`/g;
+
+/** Rewrites a line, leaving the code it quotes as written, as the backend exports do. */
+function outsideCode(text: string, rewrite: (plain: string) => string): string {
+  const quoted: string[] = [];
+  const plain = text.replace(CODE_SPAN, (span) => `\`\ue000${quoted.push(span) - 1}\ue000\``);
+  return rewrite(plain).replace(SET_ASIDE, (_, index: string) => quoted[Number(index)]);
+}
+
 export function translateDocument(
   markdown: string,
   messages: Messages,
@@ -282,9 +292,8 @@ export function translateDocument(
           : question + withoutOptions(answers.slice(question.length)),
         messages,
       );
-      const translated = rules.reduce(
-        (result, [source, word]) => result.replace(source, word),
-        shown,
+      const translated = outsideCode(shown, (plain) =>
+        rules.reduce((result, [source, word]) => result.replace(source, word), plain),
       );
       return marker + translated + end;
     })

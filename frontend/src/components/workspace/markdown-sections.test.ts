@@ -197,6 +197,14 @@ describe("translateDocument", () => {
     );
   });
 
+  it("leaves the code a question quotes as written", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format? (blocking): It reads `source | Options: raw`. | Options: CSV; JSON";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "* Which format? (bloquante)\u00a0: It reads `source | Options: raw`. | Options\u00a0: CSV; JSON",
+    );
+  });
+
   it("names a missing field by its label", () => {
     const missing =
       "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";

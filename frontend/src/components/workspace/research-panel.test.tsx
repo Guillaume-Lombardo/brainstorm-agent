@@ -353,3 +353,21 @@ it("stops telling a search runs once the session changed, while it is read again
     expect(screen.getByRole("button", { name: "Find similar products" })).toBeEnabled(),
   );
 });
+
+it("reads a benchmark stored before the stream was cut", async () => {
+  vi.mocked(api.getResearch)
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [] })
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [benchmark([])] });
+  vi.mocked(api.startResearch).mockImplementation(
+    async function* (): AsyncGenerator<ResearchEvent> {
+      yield { type: "research.completed", data: benchmark([]) };
+      throw new TypeError("network error");
+    },
+  );
+  const changed = vi.fn().mockResolvedValue(true);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  expect(await screen.findByText("Spliit")).toBeVisible();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

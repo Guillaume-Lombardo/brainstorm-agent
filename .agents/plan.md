@@ -548,9 +548,11 @@ applies call no model, the deliverable and the exports follow the session langua
 benchmark tells a failed save from a failed reload.
 ADR impact: ADR 0015 corrected, ADR 0016 added.
 
-- [x] A conflict deferred with "I will explain" stays, also on a turn the analysis reads.
+- [x] A conflict deferred with "I will explain" stays, also on a turn the analysis reads and
+      beside typed text.
 - [x] Server-applied clicks get a server-written reply: no model call, and the click survives a
-      model failure. A click on a list field's gap question closes that gap.
+      model failure, also when help asked beside it fails. A click that adds an item on a list
+      field's gap question closes that gap.
 - [x] Markdown export and archive in the session language, with labels for people; the workspace
       shows the document in the session language; one backend vocabulary generated for the
       frontend; `SessionOverview.language`.

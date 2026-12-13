@@ -524,6 +524,13 @@ NOTHING_OPEN_REPLY = {
     Language.FR: "Plus rien n'est ouvert sur cette étape.",
 }
 
+HELP_FAILED_REPLY = {
+    Language.EN: "The help could not be prepared this time: your answers are saved. Ask for it again.",
+    Language.FR: (
+        "L'aide n'a pas pu être préparée cette fois : vos réponses sont enregistrées. Redemandez-la."
+    ),
+}
+
 NO_HELP_REPLY = {
     Language.EN: (
         "No help could be prepared for that question: it may have changed since it was shown. "

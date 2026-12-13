@@ -342,6 +342,28 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(false);
   });
 
+  it("keeps the benchmark locked when a failed change replaced its session read", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    vi.spyOn(api, "addComment").mockRejectedValue(
+      new ApiError(503, "backend_unavailable", "Down."),
+    );
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // A comment sent meanwhile makes that read out of date, then fails: no session is shown.
+    await act(async () => {
+      await documentBehind.comment?.("Facts", "Check this");
+    });
+    answer({ session: framing, messages: pitchTurns });
+    await expect(read).resolves.toBe(false);
+  });
+
   it("offers no benchmark tab where the deployment does not search the web", async () => {
     const research = vi
       .spyOn(api, "getResearch")

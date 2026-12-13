@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 
-from brainstorm_agent.core.answers import CLICK_REPLY, NOTHING_SAID_REPLY, ChosenAnswer
+from brainstorm_agent.core.answers import CLICK_REPLY, HELP_FAILED_REPLY, NOTHING_SAID_REPLY, ChosenAnswer
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
@@ -18,6 +18,7 @@ from brainstorm_agent.core.gate_questions import (
     is_proposed,
 )
 from brainstorm_agent.core.models import (
+    SUGGEST_OPTION,
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
@@ -404,10 +405,12 @@ def _defer_beside(option: str) -> tuple[StageState, list[ChosenAnswer]]:
         ("The most recent statement", []),
     ],
 )
+@pytest.mark.parametrize("typed", ["", "The pilot starts in June."])
 def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads(
     mocker: MockerFixture,
     option: str,
     kept: list[str],
+    typed: str,
 ) -> None:
     previous, answers = _defer_beside(option)
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
@@ -419,6 +422,8 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
     )
     state = _click_turn(previous, answers)
+    # Text typed beside the deferral does not settle the conflict when the analysis omits it.
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
 
     async def run() -> AssistantAnalysis:
         update = await make_extract_node(llm)(state)
@@ -485,6 +490,30 @@ def test_a_click_the_server_applies_is_recorded_even_when_the_model_is_down(
     assert output.assistant_message.startswith(CLICK_REPLY[Language.EN])
     assert f"- {click.asked} **{click.option}**" in output.assistant_message
     assert "".join(delivered) == output.assistant_message
+
+
+def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(
+    mocker: MockerFixture,
+) -> None:
+    previous, click = _server_click("offered")
+    other = OpenQuestionItem(id="q-2", question="Who pays?", field="constraints")
+    previous.open_questions.append(other)
+    llm = _failing_llm(mocker)
+    llm.help_questions = mocker.AsyncMock(side_effect=RuntimeError("model down"))
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+    turn = _click_turn(previous, [click, click_on(other, SUGGEST_OPTION[Language.EN])])
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(turn)
+
+    result = asyncio.run(run())
+    llm.help_questions.assert_awaited_once()
+    output = AssistantTurnOutput.model_validate(result["assistant_output"])
+    # The click is told and kept; the help is said to have failed, not to be out of date.
+    assert f"- {click.asked} **{click.option}**" in output.assistant_message
+    assert output.assistant_message.endswith(HELP_FAILED_REPLY[Language.EN])
+    stage = AssistantAnalysis.model_validate(result["analysis"])
+    assert stage.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales"]
 
 
 def test_the_reply_to_a_server_click_names_the_next_question(mocker: MockerFixture) -> None:
@@ -556,6 +585,35 @@ def test_a_click_on_the_gate_question_for_what_a_list_lacks_answers_that_gap(moc
     questions = AssistantAnalysis.model_validate(apply_stage_rules(state)["analysis"]).open_questions
     # The gate does not ask the same question again.
     assert "users_actors" not in {item.field for item in questions}
+
+
+def test_an_item_already_in_the_list_leaves_its_gap_open(mocker: MockerFixture) -> None:
+    gap = OpenQuestionItem(
+        id=gate_id("field:users_actors"),
+        question="Users and stakeholders are incomplete: who validates the quotes?",
+        field="users_actors",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[gap],
+        extracted_fields=ProblemFields(users_actors=["Sales"]),
+        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        question_help=[suggested_help(gap, "Sales")],
+    )
+    state = _click_turn(previous, [click_on(gap, "Sales")])
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate(
+            (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
+        )
+
+    analysis = asyncio.run(run())
+    # The list is as it was: the click said nothing the stage lacked.
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons["users_actors"] == "Who validates the quotes is unknown."
+    state["analysis"] = analysis.model_dump(mode="json")
+    validation = StageValidationResult.model_validate(apply_stage_rules(state)["validation"])
+    assert not validation.stage_is_clear_enough
 
 
 def test_a_click_on_another_question_of_an_incomplete_list_leaves_its_gap_open(mocker: MockerFixture) -> None:

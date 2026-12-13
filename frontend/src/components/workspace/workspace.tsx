@@ -198,6 +198,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       (snapshot) => {
         // A later read or a change made meanwhile holds a newer session than this one.
         if (read === sessionReads.current) {
+          shownRead.current = read;
           dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
         }
         return snapshot;
@@ -207,24 +208,28 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
-    latestRead.current = reading;
+    latestRead.current = { read, reading };
     return reading;
   }
 
-  /** The last session read started, by a change or by the document panel. */
-  const latestRead = useRef<Promise<SessionSnapshot | null> | null>(null);
+  /** The last session read started, by a change or by the document panel, with its number. */
+  const latestRead = useRef<{ read: number; reading: Promise<unknown> } | null>(null);
+  /** The `sessionReads` count whose session is on screen, read or answered by a change. */
+  const shownRead = useRef(0);
   /**
-   * Reads the session again; true once the session shown is the stored one. A read started
-   * meanwhile (the document panel's) replaces this one on screen, so its outcome decides.
+   * Reads the session again; true once that read, or a read started meanwhile (the document
+   * panel's), put the stored session on screen. A change that replaced the read and showed no
+   * session of its own, failed or still running, leaves what is shown unknown: false.
    */
   async function refreshed(): Promise<boolean> {
-    let reading = reload();
-    let snapshot = await reading;
-    while (latestRead.current && latestRead.current !== reading) {
-      reading = latestRead.current;
-      snapshot = await reading;
+    void reload();
+    let latest = latestRead.current;
+    while (latest) {
+      await latest.reading;
+      if (latestRead.current === latest) break;
+      latest = latestRead.current;
     }
-    return snapshot !== null;
+    return latest !== null && shownRead.current === sessionReads.current;
   }
 
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
@@ -232,9 +237,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /** Reads the stored session again when the document panel shows a version it does not know. */
   const reloadSession = useCallback(() => {
     const read = ++sessionReads.current;
-    latestRead.current = api.getSession(sessionId).then(
+    const reading = api.getSession(sessionId).then(
       (snapshot) => {
         if (read === sessionReads.current) {
+          shownRead.current = read;
           dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
         } else {
           // A change answered meanwhile, maybe with a session older than the version on screen.
@@ -247,6 +253,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
+    latestRead.current = { read, reading };
   }, [sessionId]);
 
   async function refresh(): Promise<SessionOverview | null> {
@@ -408,6 +415,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       const changed = await run();
       // A read started while the change ran may have read the session from before it.
       sessionReads.current += 1;
+      shownRead.current = sessionReads.current;
       dispatch({ type: "session.updated", session: changed });
       setActionError(null);
       if (resetSelection) {

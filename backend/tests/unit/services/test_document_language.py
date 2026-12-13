@@ -112,6 +112,18 @@ def test_a_fenced_block_and_a_fact_opening_with_any_word_stay_as_written() -> No
     assert localized == "### Faits\n\n- Note: keep it\n\n```\n# Facts\n- pitch_summary: raw\n```\n"
 
 
+def test_code_quoted_in_a_question_stays_as_written() -> None:
+    markdown = (
+        "## Open Questions and Uncertainties\n\n"
+        "* Which format? (blocking): It reads `source | Options: raw`. | Options: CSV; JSON\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert (
+        "* Which format? (bloquante)\u00a0: It reads `source | Options: raw`. | Options\u00a0: CSV; JSON"
+        in localized
+    )
+
+
 def test_stage_headings_and_checks_follow_the_session_language() -> None:
     assert stage_heading(Stage.STAGE_7_DELIVERY_SLICING, Language.FR) == "Étape 7 - Découpage en lots"
     assert check_text("Required field users_actors: partial (Who signs?)", Language.EN) == (

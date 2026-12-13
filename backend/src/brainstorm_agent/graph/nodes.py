@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from brainstorm_agent.core.answers import (
+    HELP_FAILED_REPLY,
     NOTHING_SAID_REPLY,
     AnswerKind,
     ChosenAnswer,
@@ -344,9 +345,9 @@ def _server_applied(state: TurnGraphState) -> bool:
 def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
     """Tell whether the stored conflicting statements stay, whatever the analysis says.
 
-    In a turn of clicks alone, only an option of the conflict question naming a statement settles
-    the conflict (`settles_conflict`): "I will explain", or a click on another question, leaves it
-    standing even when the analysis reads the turn and omits it.
+    Only an option of the conflict question naming a statement settles the conflict
+    (`settles_conflict`). "I will explain" leaves it standing, also beside typed text, and so does
+    a turn of clicks alone on other questions, even when the analysis reads the turn and omits it.
 
     Args:
         state (TurnGraphState): Current graph state.
@@ -357,8 +358,14 @@ def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
     """
     if previous is None or not previous.contradictions:
         return False
-    clicked = _clicks_only(state)
-    return clicked is not None and not any(settles_conflict(item) for item in clicked)
+    chosen = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    if any(settles_conflict(item) for item in chosen):
+        return False
+    # Putting the choice off says the conflict holds, whatever is typed beside it: the analysis
+    # omitting the conflict then is no settlement.
+    if any(defers_contradictions(item) for item in chosen):
+        return True
+    return _clicks_only(state) is not None
 
 
 def _as_stored(previous: StageState) -> AssistantAnalysis:
@@ -553,20 +560,35 @@ def _changed_fields(analysis: AssistantAnalysis, previous: StageState) -> set[st
     }
 
 
-def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> set[str]:
-    """Tell the fields whose gap a click answered: an option of the gate question asking for it.
+def _gaps_answered(
+    values: dict[str, ChosenAnswer],
+    previous: StageState,
+    analysis: AssistantAnalysis,
+) -> set[str]:
+    """Tell the list fields whose gap a click answered: an item it added on the gate's question.
+
+    A click that leaves the list as it was, such as an item already in it, answers nothing: the
+    gap stays, as on a text field, where the gate question asks what the value lacks.
 
     Args:
         values (dict[str, ChosenAnswer]): Options chosen by question id.
         previous (StageState): Stored stage, with its questions.
+        analysis (AssistantAnalysis): Turn patch, with the values the clicks wrote.
 
     Returns:
-        set[str]: Fields whose own gate question, asked for what is still open on them, got a click.
+        set[str]: List fields whose own gate question, asked for what is still open on them, got a
+            click that changed them.
     """
+    contract = type(previous.extracted_fields).model_fields
+    changed = _changed_fields(analysis, previous)
     return {
         q.field
         for q in previous.open_questions
-        if q.id in values and q.field and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
+        if q.id in values
+        and q.field in changed
+        and q.field in contract
+        and contract[q.field].annotation == (list[str] | None)
+        and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
     }
 
 
@@ -635,7 +657,7 @@ def _settle_clicked(
         previous,
         analysis,
         _clicked_fields(list(values.values()), previous),
-        _gaps_answered(values, previous),
+        _gaps_answered(values, previous, analysis),
     )
     _drop_proposed_facts(
         merged,
@@ -1234,6 +1256,43 @@ def _new_help(
     )
 
 
+async def _prepared_help(
+    llm: BrainstormLLM,
+    state: TurnGraphState,
+    analysis: AssistantAnalysis,
+    requests: list[ChosenAnswer],
+) -> dict[str, HelpItem] | None:
+    """Ask the model for the help requested, by question id.
+
+    Args:
+        llm (BrainstormLLM): Adapter preparing the help.
+        state (TurnGraphState): Current graph state.
+        analysis (AssistantAnalysis): Analysis grounding the help.
+        requests (list[ChosenAnswer]): Help requests, rebased on the questions shown.
+
+    Returns:
+        dict[str, HelpItem] | None: Help by question id, or None when the model failed on a turn
+            whose clicks the server applied. On any other turn the model's failure propagates:
+            nothing else of the turn would be saved.
+    """
+    stage = Stage(state["current_stage"])
+    try:
+        items = await llm.help_questions(
+            stage=stage,
+            requests=requests,
+            analysis=analysis,
+            language=turn_language(state),
+            previous_stages=_earlier_stages(state, stage),
+        )
+    except Exception:
+        # Clicks the server applied are kept without the help: no model call stands in the way
+        # of saving them. A turn of help alone fails, to be retried.
+        if not _server_applied(state) or _said_nothing(state):
+            raise
+        return None
+    return {item.question_id: item for item in items}
+
+
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
     """Create the node giving the open questions the help the user asked for.
 
@@ -1246,7 +1305,6 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
 
     async def help_questions(state: TurnGraphState) -> dict[str, object]:
         analysis = AssistantAnalysis.model_validate(state["analysis"])
-        stage = Stage(state["current_stage"])
         language = turn_language(state)
         answers = [ChosenAnswer.model_validate(raw) for raw in state.get("answers", [])]
         given = _kept_help(state, analysis, answers)
@@ -1260,26 +1318,13 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         requests = [
             _rebased(item, targets[item.question_id]) for item in answers if item.question_id in targets
         ]
-        prepared = (
-            {
-                item.question_id: item
-                for item in await llm.help_questions(
-                    stage=stage,
-                    requests=requests,
-                    analysis=analysis,
-                    language=language,
-                    previous_stages=_earlier_stages(state, stage),
-                )
-            }
-            if requests
-            else {}
-        )
+        prepared = await _prepared_help(llm, state, analysis, requests) if requests else {}
         fresh: list[QuestionHelp] = []
         given_now: list[dict[str, str]] = []
         for request in requests:
             question = targets[request.question_id]
             known = carried.get(question.id)
-            item = prepared.get(request.question_id)
+            item = (prepared or {}).get(request.question_id)
             if item is not None and (new := _new_help(request, item, question, known, language)) is not None:
                 fresh.append(new)
                 given_now.append({"question_id": question.id, "kind": request.kind.value})
@@ -1297,6 +1342,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             "analysis": analysis.model_dump(mode="json"),
             "question_help": [item.model_dump(mode="json") for item in kept],
             "help_given": given_now,
+            "help_failed": prepared is None,
         }
 
     return help_questions
@@ -1364,12 +1410,14 @@ def _composed_reply(
     previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
         state["current_stage"]
     ]
+    language = turn_language(state)
     given = _given_help(state, analysis)
+    help_text = help_reply(language, given) if given else None
     return click_reply(
-        turn_language(state),
+        language,
         # The confirmation typed alone is told as the click it stands for.
         _turn_clicks(state, previous) or [],
-        help_text=help_reply(turn_language(state), given) if given else None,
+        help_text=HELP_FAILED_REPLY[language] if state.get("help_failed") else help_text,
         next_question=shown.open_questions[0].question if shown.open_questions else None,
         clear=analysis.stage_is_clear_enough,
     )

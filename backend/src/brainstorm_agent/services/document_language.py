@@ -67,6 +67,7 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
 }
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
+_CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)")
 
 
 def stage_heading(stage: Stage, language: Language) -> str:
@@ -233,9 +234,17 @@ def _translated(section: str, marker: str, text: str) -> str:
         if section in _QUESTION_PARTS
         else _RULES_FR.get(section, [])
     )
+    # Code quoted in the line stays as written: its text is set aside while the rules run.
+    quoted: list[str] = []
+
+    def aside(found: re.Match[str]) -> str:
+        quoted.append(found.group(0))
+        return f"`\ue000{len(quoted) - 1}\ue000`"
+
+    text = _CODE_SPAN.sub(aside, text)
     for source, word in rules:
         text = re.sub(source, word, text)
-    return text
+    return re.sub(r"`\ue000(\d+)\ue000`", lambda found: quoted[int(found.group(1))], text)
 
 
 def localize_document(markdown: str, language: Language) -> str:

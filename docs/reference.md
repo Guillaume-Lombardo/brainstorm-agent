@@ -851,7 +851,8 @@ is applied by the server, with no analysis and no conflict check, when every cli
 - the confirmation of every proposal, or its "I want to change some: I will say which";
 - "Both, depending on the context: I will explain" on a conflict question, also under an id saved
   by an older version: the conflict stays until the explanation comes, also on a turn the analysis
-  reads; only naming one statement settles it;
+  reads and beside typed text; only naming one statement, or a later turn the analysis reads
+  without that option, settles it;
 - a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
   text-list field: a text field takes it, a list gets it added;
 - an option the analysis offered on a question about a text-list field that it marked
@@ -865,11 +866,13 @@ analysis tells which one holds or what both say, and which questions that answer
 it leaves open keep their suggestions. Options the help replaced ("Put it more simply") are never
 items the analysis marked; a simpler wording around the same options keeps them as items.
 
-Such a turn calls no model at all: its reply is written by the server in the session language,
-listing each clicked question with the option chosen, then the help asked, or the stage verdict
-once the stage is clear, or the next open question. A model outage does not lose the click. A
-click on the gap question a stage check asks about a list field ("Name at least two…") closes that
-gap; another question on the same field leaves it open.
+Such a turn calls no model for its analysis or its reply: the server writes the reply in the
+session language, listing each clicked question with the option chosen, then the help asked, or
+the stage verdict once the stage is clear, or the next open question. A model outage does not lose
+the click. Help asked beside the clicks still asks the model; if that fails, the clicks are kept
+and the reply says the help could not be prepared. A click that adds an item on the gap question a
+stage check asks about a list field closes that gap; an item already in the list, or another
+question on the same field, leaves it open.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the

@@ -14,14 +14,16 @@ check asks about a short list did not close that check, so the gate asked it aga
 
 - A turn applied by the server (ADR 0015) gets a reply the server writes in the session language:
   each clicked question with the option chosen, then the help asked, or the stage verdict once the
-  stage is clear, or the next open question. It calls no model at all, so a model failure cannot
-  lose the click.
+  stage is clear, or the next open question. It calls no model for its analysis or its reply, so
+  a model failure cannot lose the click. Help asked in the same turn still asks the model; when
+  that call fails, the clicks are saved and the reply says the help could not be prepared.
 - The graph starts with a `read_turn` node that decides once whether the turn says nothing and
   whether the server applies it; the other nodes read these flags instead of computing them again.
-- A stored conflict stays while the turn defers it ("I will explain"), whoever reads the turn; only
-  naming one statement settles it.
-- A click on the gap question a stage check asks about a list field closes that gap; another
-  question on the same field leaves it open.
+- A stored conflict stays while the turn defers it ("I will explain"), whoever reads the turn and
+  whatever is typed beside it; naming one statement settles it.
+- A click that adds an item on the gap question a stage check asks about a list field closes that
+  gap; an item already in the list, or another question on the same field, leaves it open.
+- French exports and the workspace translate template words only outside inline code.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, with labels

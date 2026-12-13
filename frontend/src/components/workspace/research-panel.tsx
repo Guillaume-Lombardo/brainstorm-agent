@@ -133,7 +133,8 @@ export function ResearchPanel({
         }
       }
     } catch (caught) {
-      failure = caught;
+      // Once the benchmark is stored, a stream cut before its end loses nothing: read it.
+      if (!completed) failure = caught;
     }
     try {
       // The search is over: reading the session again is not part of it.
