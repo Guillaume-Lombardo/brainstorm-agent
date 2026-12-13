@@ -221,14 +221,18 @@ class ExportService:
             session_id (str): Owned session.
 
         Returns:
-            SliceSpecsExport: Slice filename to specification mapping.
+            SliceSpecsExport: Slice filename to specification mapping, each in the session language.
 
         Raises:
             ConflictError: The delivery plan fails its deterministic checks.
         """
         fields, previous = self._delivery_context(session_id)
+        language = self.session.get_session(session_id).language
         try:
-            return SliceSpecsExport(specs=export_slice_specs(fields, previous))
+            specs = export_slice_specs(fields, previous)
+            return SliceSpecsExport(
+                specs={name: localize_document(content, language) for name, content in specs.items()},
+            )
         except ValueError as exc:
             message = "Delivery plan is not ready for export."
             raise ConflictError(message) from exc

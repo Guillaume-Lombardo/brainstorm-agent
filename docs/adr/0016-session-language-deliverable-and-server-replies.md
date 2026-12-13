@@ -61,7 +61,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
   its label ending the line before, and the slice sheets indent stubs and contract specifications
-  under their bullet, a fenced specification starting on the line after its contract id: the block opens and closes on its own lines and keeps what it says.
+  under their bullet, a fenced specification starting on the line after its contract id (the
+  sheets, exported alone or in the archive, read in the session language too): the block opens and closes on its own lines and keeps what it says.
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only
   once that change answered: the change answers with the session from before the benchmark.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the

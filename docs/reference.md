@@ -994,8 +994,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
   exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
   delivery files are left out until the plan is ready. The chat and older versions stay in the
-  JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
-  session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
+  JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
+  `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
   summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
   named the same way, and the values of yes or no fields in that language; only
   template words are translated (benchmark labels and recommendations included), never what was

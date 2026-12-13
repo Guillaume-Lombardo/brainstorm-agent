@@ -81,6 +81,7 @@ _RULES_FR: dict[str, list[tuple[str, str | Callable[[re.Match[str]], str]]]] = {
     "Owned domain": [(r"^Cross-cutting foundation$", "Socle transverse")],
     "Consumed contracts": [(r"^None$", "Aucun")],
     "Declared dependencies": [(r"^None$", "Aucune")],
+    "Effective dependencies": [(r"^None$", "Aucune")],
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
     "Benchmark": [(r"^Version: ", f"{BENCHMARK_LABELS_FR['Version']}\u00a0: ")],
     "Facts (sourced snippets)": [

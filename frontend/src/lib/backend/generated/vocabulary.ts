@@ -127,6 +127,8 @@ export const VOCABULARY = {
     "Declared dependencies": "Dépendances déclarées",
     "Integration scenarios": "Scénarios d'intégration",
     "Required stubs": "Bouchons requis",
+    "Effective dependencies": "Dépendances effectives",
+    Wave: "Vague",
     "Facts (sourced snippets)": "Faits (extraits sourcés)",
     "Assumptions (to confirm)": "Hypothèses (à confirmer)",
     "Decisions (owner selected)": "Décisions (choisies par vous)",
