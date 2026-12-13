@@ -864,10 +864,13 @@ The question confirming every proposal is named by the fields it proposes and th
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
 or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
-states, except a field another option of the turn answers, and every field when an option is the
-action of a rule question; what was still open on a proposal stays as its partial reason once it is
-confirmed or its proposed text chosen, unless typed text changes the value (a click answers its own
-question only, so it never settles that). A gate question on no field, even under
+states, except a field another option of the turn answers or the action of a rule question writes
+(adding MVP items to the capabilities writes the capabilities and the MVP scope; choosing a
+conflicting statement may write any field); what was still open on a proposal stays as its partial
+reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
+click answers its own question only, so it never settles that, even on the same field (the gap is
+asked again rather than the stage advancing on it), nor what is open on a field it does not answer
+and the turn leaves as it was. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the

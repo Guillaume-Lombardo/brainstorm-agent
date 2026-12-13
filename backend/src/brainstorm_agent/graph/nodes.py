@@ -38,6 +38,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
     PROPOSED_REASON,
     SIMPLER_OPTION,
+    action_fields,
     confirms_proposals,
     gate_check,
     gate_id,
@@ -355,8 +356,17 @@ def _keep_clicked_proposals(
         )
     }
     _keep_proposed(merged, previous, replaced=texts)
-    # A click answers its own question only: what was still open on a confirmed proposal stays.
+    # A click answers its own question only: what was still open on a confirmed proposal stays,
+    # as does what is open on a field no click answers and the turn left as it was.
+    answered = _clicked_fields(clicked, previous) | {item.field for item in merged.partial_fields}
     open_details = {
+        name: reason
+        for name, reason in previous.partial_fields.items()
+        if name not in answered
+        and name not in merged.confirmed_fields
+        and not is_proposed(reason)
+        and getattr(merged.extracted_fields, name, None) == getattr(previous.extracted_fields, name, None)
+    } | {
         name: detail
         for name in merged.confirmed_fields
         if (detail := proposal_detail(previous.partial_fields.get(name)))
@@ -495,7 +505,7 @@ def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked
     """Keep each confirmed proposal as it was shown: a bare confirmation changes no value.
 
     A field another option of the turn answers, such as "Support" chosen for "Who else uses
-    it?", takes that answer, and an action of a rule question leaves every field to the turn;
+    it?", takes that answer, as does a field the action of a rule question writes;
     what the analysis stated of a field kept as shown goes.
 
     Args:
@@ -508,10 +518,12 @@ def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked
     others = [
         item for item in clicked if item.asked not in confirming and gate_rule(item.question_id) != proposal
     ]
-    if any(rule_action(item) for item in others):
-        # An action, such as adding MVP items to the capabilities, may change any field.
+    # An action, such as adding MVP items to the capabilities, writes the fields of its rule.
+    written = [action_fields(item) for item in others]
+    if None in written:
         return
     confirmed = set(analysis.confirmed_fields) - _clicked_fields(others, previous)
+    confirmed -= {name for fields in written if fields is not None for name in fields}
     shown = {name: getattr(previous.extracted_fields, name, None) for name in confirmed}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=shown)
     names = type(analysis.extracted_fields).model_fields

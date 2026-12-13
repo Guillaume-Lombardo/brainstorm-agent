@@ -2335,6 +2335,70 @@ def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
     assert _reasons(analysis)["users_actors"] == "approver to name"
 
 
+def test_confirming_every_proposal_next_to_a_rule_action_keeps_another_proposal_as_shown():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "actors_personas"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(
+            actors_personas=["Sales", "Ops"],
+            capabilities=["Create a quote"],
+            mvp_scope=["Export a quote"],
+        ),
+        partial_fields={"actors_personas": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(
+                actors_personas=["Sales"],
+                capabilities=["Create a quote", "Export a quote"],
+            ),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Add them to the capabilities"),
+        ],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["actors_personas"] == ["Sales", "Ops"]
+    assert fields["capabilities"] == ["Create a quote", "Export a quote"]
+
+
+def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_as_it_was():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[crm],
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields={"users_actors": "approver to name"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops"], non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
