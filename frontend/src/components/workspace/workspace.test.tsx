@@ -381,6 +381,25 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(false);
   });
 
+  it("unlocks the benchmark once a change shows the session, its session read still unanswered", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    // The benchmark's read never answers.
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    vi.spyOn(api, "addComment").mockResolvedValue(framing);
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // A comment sent meanwhile answers with the stored session: it is on screen.
+    await act(async () => {
+      await documentBehind.comment?.("Facts", "Check this");
+    });
+    await expect(read).resolves.toBe(true);
+  });
+
   it("offers no benchmark tab where the deployment does not search the web", async () => {
     const research = vi
       .spyOn(api, "getResearch")

@@ -135,6 +135,28 @@ def test_code_quoted_after_an_escaped_backtick_or_in_a_reason_stays_as_written()
     assert "`a; b: c`" in localized
 
 
+def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
+    markdown = (
+        "### Stage Fields\n\n- event_storming_relevant: no\n\n"
+        "### Readiness\n\n- [x] contradictions: Unresolved contradictions:\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "\u00a0: non" in localized
+    assert "- [x] Contradictions non résolues\u00a0:" in localized
+    assert "Unresolved" not in localized
+
+
+def test_code_after_two_backslashes_over_two_lines_and_private_characters_stay_as_written() -> None:
+    markdown = (
+        "## Open Questions and Uncertainties\n\n"
+        "* Which format?: A \\\\`source | Options: raw` sign \ue001. | Options: CSV\n"
+        "- It reads `a |\nOptions: b` today\n"
+    )
+    localized = localize_document(markdown, Language.FR)
+    assert "\\\\`source | Options: raw` sign \ue001. | Options\u00a0: CSV" in localized
+    assert "`a |\nOptions: b`" in localized
+
+
 def test_stage_headings_and_checks_follow_the_session_language() -> None:
     assert stage_heading(Stage.STAGE_7_DELIVERY_SLICING, Language.FR) == "Étape 7 - Découpage en lots"
     assert check_text("Required field users_actors: partial (Who signs?)", Language.EN) == (

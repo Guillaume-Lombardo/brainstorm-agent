@@ -3,6 +3,7 @@ import { STAGES, type CoverageStatus, type Stage } from "@/lib/backend/types";
 import { serverText, type Messages } from "@/lib/i18n";
 
 import { HELP_OPTIONS } from "./help-options";
+import { guardCode, restoreCode } from "./inline-code";
 
 export interface MarkdownSection {
   /** `null` for the text under a `#` heading, before its first `##` heading. */
@@ -233,26 +234,6 @@ function isQuestionLine(marker: string, section: string): boolean {
 }
 
 /** Translates what the template wrote; what the user or the model wrote stays as it is. */
-/** An inline code span, as Markdown reads it: a backtick escaped by a backslash opens none. */
-const CODE_SPAN = /(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)/g;
-const GUARDED: Record<string, string> = {
-  ":": "\ue001",
-  "|": "\ue002",
-  "?": "\ue003",
-  ";": "\ue004",
-};
-const RESTORED = Object.fromEntries(Object.entries(GUARDED).map(([from, to]) => [to, from]));
-
-/** Hides the separators of the code a line quotes, so no rule reads them as the template's. */
-function guarded(text: string): string {
-  return text.replace(CODE_SPAN, (span) => span.replace(/[:|?;]/g, (sign) => GUARDED[sign]));
-}
-
-/** Gives back the separators `guarded` hid. */
-function restored(text: string): string {
-  return text.replace(/[\ue001-\ue004]/g, (sign) => RESTORED[sign]);
-}
-
 export function translateDocument(
   markdown: string,
   messages: Messages,
@@ -261,15 +242,14 @@ export function translateDocument(
 ): string {
   const words = messages.document;
   let section = "";
-  return markdownLines(markdown)
+  // Code quoted in the document stays as written, whatever the rules rewrite around it.
+  const translated = markdownLines(guardCode(markdown))
     .map(({ text: line, code }) => {
       const match = code ? null : /^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$/.exec(line);
       if (!match) {
         return line;
       }
-      const [, marker, written, end] = match;
-      // Code quoted in the line stays as written, whatever the rules rewrite around it.
-      const text = marker.startsWith("#") ? written : guarded(written);
+      const [, marker, text, end] = match;
       if (marker.startsWith("#")) {
         section = text;
       }
@@ -289,7 +269,7 @@ export function translateDocument(
       // The options of the current questions are in the questions panel.
       const question = questionLine
         ? hideOptionsOf
-            .map((asked) => guarded(oneLine(asked)))
+            .map((asked) => guardCode(oneLine(asked)))
             .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
       // Older versions put the options of a reason on several lines on its last line.
@@ -304,11 +284,10 @@ export function translateDocument(
           : question + withoutOptions(answers.slice(question.length)),
         messages,
       );
-      const translated = rules.reduce(
-        (result, [source, word]) => result.replace(source, word),
-        shown,
+      return (
+        marker + rules.reduce((result, [source, word]) => result.replace(source, word), shown) + end
       );
-      return marker + restored(translated) + end;
     })
     .join("\n");
+  return restoreCode(translated);
 }

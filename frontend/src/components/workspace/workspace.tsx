@@ -208,35 +208,43 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
-    readStarted(reading);
+    started(reading, () => read === sessionReads.current);
     return reading;
   }
 
-  /** The last session read started, by a change or by the document panel. */
-  const latestRead = useRef<Promise<unknown> | null>(null);
-  /** Settles when the next session read starts: a wait follows the newest read at once. */
-  const nextRead = useRef(Promise.withResolvers<void>());
-  /** Records a session read just started as the latest one. */
-  const readStarted = useCallback((reading: Promise<unknown>) => {
-    latestRead.current = reading;
-    nextRead.current.resolve();
-    nextRead.current = Promise.withResolvers<void>();
+  /** Reads and changes still running, each with whether it may still put a session on screen. */
+  const pending = useRef(new Set<{ settled: Promise<void>; live: () => boolean }>());
+  /** Settles when a read or a change starts: a wait follows it at once. */
+  const added = useRef(Promise.withResolvers<void>());
+  /** Records a session read or change just started until it settles. */
+  const started = useCallback((work: Promise<unknown>, live: () => boolean) => {
+    const entry = { settled: Promise.resolve(), live };
+    entry.settled = work.then(
+      () => void pending.current.delete(entry),
+      () => void pending.current.delete(entry),
+    );
+    pending.current.add(entry);
+    added.current.resolve();
+    added.current = Promise.withResolvers<void>();
   }, []);
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
-   * Reads the session again; true once that read, or a read started meanwhile (the document
-   * panel's), put the stored session on screen. A change that replaced the read and showed no
-   * session of its own, failed or still running, leaves what is shown unknown: false.
+   * Reads the session again; true once that read, a read started meanwhile (the document
+   * panel's) or a change put the stored session on screen. False once nothing still running can:
+   * the reads failed or were replaced, a change failed, or a turn started.
    */
   async function refreshed(): Promise<boolean> {
     void reload();
-    // A slower earlier read cannot hold the answer once a newer one has started.
-    for (let latest = latestRead.current; latest; latest = latestRead.current) {
-      await Promise.race([latest, nextRead.current.promise]);
-      if (latestRead.current === latest) break;
+    while (shownRead.current !== sessionReads.current) {
+      // A read replaced by a newer read or change cannot show its session any more.
+      const live = [...pending.current].filter((entry) => entry.live());
+      if (live.length === 0) {
+        return false;
+      }
+      await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
     }
-    return shownRead.current === sessionReads.current;
+    return true;
   }
 
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
@@ -260,8 +268,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return null;
       },
     );
-    readStarted(reading);
-  }, [sessionId, readStarted]);
+    started(reading, () => read === sessionReads.current);
+  }, [sessionId, started]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;
@@ -417,6 +425,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
     // A read already running may answer after this change, with a session from before it.
     sessionReads.current += 1;
+    const done = Promise.withResolvers<void>();
+    started(done.promise, () => true);
     setActing(true);
     try {
       const changed = await run();
@@ -439,6 +449,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       }
       return false;
     } finally {
+      done.resolve();
       setActing(false);
     }
   }

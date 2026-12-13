@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import pytest
+
+from brainstorm_agent.services.inline_code import code_spans, guard, restore
+
+
+@pytest.mark.parametrize(
+    ("text", "spans"),
+    [
+        ("a `b: c` d", ["b: c"]),
+        # An escaped backtick opens nothing; an escaped backslash leaves the backtick open.
+        ("a \\` b `c|d`", ["c|d"]),
+        ("a \\\\`c|d`", ["c|d"]),
+        # A run closes only on a run of its own length.
+        ("``a ` b`` and `c`", ["a ` b", "c"]),
+        ("an ` alone", []),
+    ],
+)
+def test_code_spans_follow_commonmark(text: str, spans: list[str]) -> None:
+    assert [text[start:end] for start, end in code_spans(text)] == spans
+
+
+def test_guard_keeps_lines_and_code_and_gives_back_private_characters() -> None:
+    markdown = "* Why?: `a |\nOptions: b`  kept\n- `x\n\n- y: z`\n```\n`k: v`\n```"
+    guarded = guard(markdown)
+    assert guarded.count("\n") == markdown.count("\n")
+    # The span over two lines of one item is guarded; a backtick left open at a block end is not.
+    lines = guarded.split("\n")
+    assert ":" not in lines[1].split("`")[0]
+    assert lines[4] == "- y: z`"
+    # Fenced code is left as it is.
+    assert lines[6] == "`k: v`"
+    assert restore(guarded) == markdown

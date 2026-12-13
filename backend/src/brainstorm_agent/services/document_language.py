@@ -19,6 +19,7 @@ from brainstorm_agent.core.vocabulary import (
     STAGE_NAMES,
     field_label,
 )
+from brainstorm_agent.services.inline_code import guard, restore
 
 # The colon of a label, as each language writes it.
 COLON = {Language.EN: ":", Language.FR: "\u00a0:"}
@@ -66,11 +67,8 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
     "Declared dependencies": [(r"^None$", "Aucune")],
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
 }
+_YES_NO_FR = {"yes": "oui", "no": "non"}
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
-# An inline code span, as Markdown reads it: a backtick escaped by a backslash opens none.
-_CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)")
-_GUARDED = str.maketrans({":": "\ue001", "|": "\ue002", "?": "\ue003", ";": "\ue004"})
-_RESTORED = str.maketrans({"\ue001": ":", "\ue002": "|", "\ue003": "?", "\ue004": ";"})
 
 
 def stage_heading(stage: Stage, language: Language) -> str:
@@ -105,6 +103,9 @@ def check_text(message: str, language: Language) -> str:
         label, colon, rest = message.partition(": ")
         if colon and label in CHECK_TEXTS_FR:
             return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {rest}"
+        # A passed check that lists nothing ends with its colon.
+        if message.endswith(":") and message[:-1] in CHECK_TEXTS_FR:
+            return f"{CHECK_TEXTS_FR[message[:-1]]}{COLON[language]}"
     return message
 
 
@@ -168,7 +169,14 @@ def _labelled(text: str, language: Language, *, known_only: bool = False) -> str
             return match.group(0)
         return f"{field_label(name, language)}{COLON[language]} "
 
-    return _FIELD_LINE.sub(label, text, count=1)
+    labelled = _FIELD_LINE.sub(label, text, count=1)
+    if known_only or language is Language.EN or labelled == text:
+        return labelled
+    # A yes or no field is written `yes` or `no` by the renderer.
+    head, _, value = labelled.rpartition(" ")
+    return (
+        f"{head} {_YES_NO_FR[value]}" if value in _YES_NO_FR and head.endswith(COLON[language]) else labelled
+    )
 
 
 def _readiness_line(text: str, language: Language) -> str:
@@ -242,18 +250,6 @@ def _translated(section: str, marker: str, text: str) -> str:
     return text
 
 
-def _guarded(text: str) -> str:
-    """Hide the separators of the code a line quotes, so no rule reads them as the template's.
-
-    Args:
-        text (str): Line text.
-
-    Returns:
-        str: The text, its inline code spans with their separators replaced; `_RESTORED` undoes it.
-    """
-    return _CODE_SPAN.sub(lambda found: found.group(0).translate(_GUARDED), text)
-
-
 def localize_document(markdown: str, language: Language) -> str:
     """Write a stored stage document in the session language, with labels for people.
 
@@ -267,7 +263,8 @@ def localize_document(markdown: str, language: Language) -> str:
     fence = ""
     section = ""
     lines: list[str] = []
-    for line in markdown.split("\n"):
+    # Code quoted in the document stays as written, whatever the rules rewrite around it.
+    for line in guard(markdown).split("\n"):
         marker = found.group(1) if (found := _FENCE.match(line)) else None
         if fence:
             # Inside a fenced block nothing is a heading or a list item.
@@ -291,9 +288,8 @@ def localize_document(markdown: str, language: Language) -> str:
         if prefix and language is Language.FR and text in DOCUMENT_LINES_FR:
             lines.append(prefix + DOCUMENT_LINES_FR[text] + end)
             continue
-        # Code quoted in the line stays as written, whatever the rules rewrite around it.
-        text = _assessed(section, _guarded(text), language)
+        text = _assessed(section, text, language)
         if language is Language.FR:
             text = _translated(section, prefix, text)
-        lines.append(prefix + text.translate(_RESTORED) + end)
-    return "\n".join(lines)
+        lines.append(prefix + text + end)
+    return restore("\n".join(lines))

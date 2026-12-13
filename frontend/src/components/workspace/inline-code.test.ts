@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+
+import { codeSpans, guardCode, restoreCode } from "./inline-code";
+
+describe("codeSpans", () => {
+  it.each([
+    ["a `b: c` d", ["b: c"]],
+    // An escaped backtick opens nothing; an escaped backslash leaves the backtick open.
+    ["a \\` b `c|d`", ["c|d"]],
+    ["a \\\\`c|d`", ["c|d"]],
+    // A run closes only on a run of its own length.
+    ["``a ` b`` and `c`", ["a ` b", "c"]],
+    ["an ` alone", []],
+  ])("reads %j as CommonMark does", (text, spans) => {
+    expect(codeSpans(text).map(([start, end]) => text.slice(start, end))).toEqual(spans);
+  });
+});
+
+describe("guardCode", () => {
+  it("keeps lines and code, and gives back private characters", () => {
+    const markdown = "* Why?: `a |\nOptions: b`  kept \n- `x\n\n- y: z`\n```\n`k: v`\n```";
+    const guarded = guardCode(markdown);
+    const lines = guarded.split("\n");
+    expect(lines).toHaveLength(markdown.split("\n").length);
+    // The span over two lines of one item is guarded; a backtick left open at a block end is not.
+    expect(lines[1].split("`")[0]).not.toContain(":");
+    expect(lines[4]).toBe("- y: z`");
+    // Fenced code is left as it is.
+    expect(lines[6]).toBe("`k: v`");
+    expect(restoreCode(guarded)).toBe(markdown);
+  });
+});

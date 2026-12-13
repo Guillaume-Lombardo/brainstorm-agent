@@ -169,6 +169,11 @@ export const fr: Messages = {
     lines: VOCABULARY.document_lines_fr as Record<string, string>,
     slice: "Lot ",
     sections: {
+      // A yes or no field is written `yes` or `no` by the renderer.
+      "Stage Fields": [
+        [/(\u00a0: )yes$/, "$1oui"],
+        [/(\u00a0: )no$/, "$1non"],
+      ],
       "Open Questions": QUESTION_RULES,
       // Since the gaps and the questions share one section.
       "Open Questions and Uncertainties": QUESTION_RULES,

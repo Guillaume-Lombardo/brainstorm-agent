@@ -219,6 +219,23 @@ describe("translateDocument", () => {
     );
   });
 
+  it("keeps code after two backslashes, over two lines, and private characters as written", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format?: A \\\\`source | Options: raw` sign \ue001. | Options: CSV\n- It reads `a |\nOptions: b` today";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("\\\\`source | Options: raw` sign \ue001. | Options\u00a0: CSV");
+    expect(shown).toContain("`a |\nOptions: b`");
+  });
+
+  it("reads yes and no fields and a passed conflict check in French", () => {
+    const said =
+      "### Stage Fields\n\n- event_storming_relevant: no\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("\u00a0: non");
+    expect(shown).toContain("- [x] Contradictions non résolues\u00a0:");
+    expect(shown).not.toContain("Unresolved");
+  });
+
   it("names a missing field by its label", () => {
     const missing =
       "# Open Questions and Uncertainties\n\n- Required field `clear_points` is still missing.\n- Keep `toString` and `not_a_field`.";

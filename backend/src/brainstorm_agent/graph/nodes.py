@@ -52,6 +52,7 @@ from brainstorm_agent.core.gate_questions import (
     is_proposal_copy,
     is_proposal_question,
     is_proposed,
+    on_conflict_question,
     only_proposal_words,
     proposal_detail,
     proposal_wordings,
@@ -358,17 +359,15 @@ def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
     """
     if previous is None or not previous.contradictions:
         return False
-    # Help asked on the conflict question ("Put it more simply") picks no statement.
-    chosen = [
-        answer
-        for item in state.get("answers", [])
-        if (answer := ChosenAnswer.model_validate(item)).kind is AnswerKind.VALUE
-    ]
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    chosen = [item for item in answers if item.kind is AnswerKind.VALUE]
     if any(settles_conflict(item) for item in chosen):
         return False
-    # Putting the choice off says the conflict holds, whatever is typed beside it: the analysis
-    # omitting the conflict then is no settlement.
-    if any(defers_contradictions(item) for item in chosen):
+    # Putting the choice off, or asking for help on the conflict question, says the conflict
+    # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
+    if any(defers_contradictions(item) for item in chosen) or any(
+        item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers
+    ):
         return True
     return _clicks_only(state) is not None
 
@@ -526,7 +525,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _settle_clicked(merged, current_stage_state, analysis, values)
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
-            _keep_clicked_gaps(merged, current_stage_state, values)
+            _keep_clicked_gaps(merged, current_stage_state, analysed, values)
         if current_stage_state and _keeps_conflict(state, current_stage_state):
             merged.contradictions = list(
                 dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
@@ -566,35 +565,31 @@ def _changed_fields(analysis: AssistantAnalysis, previous: StageState) -> set[st
     }
 
 
-def _gaps_answered(
-    values: dict[str, ChosenAnswer],
-    previous: StageState,
-    analysis: AssistantAnalysis,
-) -> set[str]:
-    """Tell the list fields whose gap a click answered: an item it added on the gate's question.
+def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> set[str]:
+    """Tell the list fields whose gap a click answered: a new item chosen on the gate's question.
 
-    A click that leaves the list as it was, such as an item already in it, answers nothing: the
-    gap stays, as on a text field, where the gate question asks what the value lacks.
+    Each item counts for the question it was clicked on: an item already listed (up to case,
+    spacing and final punctuation) answers nothing, and an item added from another question of the
+    field does not answer the gap.
 
     Args:
         values (dict[str, ChosenAnswer]): Options chosen by question id.
         previous (StageState): Stored stage, with its questions.
-        analysis (AssistantAnalysis): Turn patch, with the values the clicks wrote.
 
     Returns:
         set[str]: List fields whose own gate question, asked for what is still open on them, got a
-            click that changed them.
+            click on an item the list did not hold.
     """
     contract = type(previous.extracted_fields).model_fields
-    changed = _changed_fields(analysis, previous)
     return {
         q.field
         for q in previous.open_questions
         if q.id in values
-        and q.field in changed
         and q.field in contract
         and contract[q.field].annotation == (list[str] | None)
         and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
+        and statement_key(values[q.id].option)
+        not in {statement_key(item) for item in getattr(previous.extracted_fields, q.field) or []}
     }
 
 
@@ -663,7 +658,7 @@ def _settle_clicked(
         previous,
         analysis,
         _clicked_fields(list(values.values()), previous),
-        _gaps_answered(values, previous, analysis),
+        _gaps_answered(values, previous),
     )
     _drop_proposed_facts(
         merged,
@@ -717,28 +712,42 @@ def _keep_clicked_proposals(
 def _keep_clicked_gaps(
     merged: AssistantAnalysis,
     previous: StageState,
+    analysed: StageFields,
     values: dict[str, ChosenAnswer],
 ) -> None:
-    """Keep open what a list lacked when a click beside typed text left the list as it was.
+    """Keep open what a list lacked when neither the clicks nor the typed text answered it.
 
-    An item already listed adds nothing: the gap stays, as in a turn of clicks alone.
+    The merge reads a changed list as an answer. Beside typed text, a gap closes only on a new item
+    chosen on the gate question asking for it, or on a new item the analysis read in the text.
 
     Args:
         merged (AssistantAnalysis): Merged stage; updated in place.
         previous (StageState): Stored stage.
+        analysed (StageFields): Fields as the model set them, before the clicks filled them.
         values (dict[str, ChosenAnswer]): Options chosen by question id.
     """
     contract = type(previous.extracted_fields).model_fields
     reasons = {item.field: item.reason for item in merged.partial_fields}
+    answered = _gaps_answered(values, previous)
+    clicked = {statement_key(item.option) for item in values.values()}
+
+    def typed_item(name: str) -> bool:
+        known = clicked | {statement_key(item) for item in getattr(previous.extracted_fields, name) or []}
+        return any(
+            concrete(item) and statement_key(item) not in known
+            for item in getattr(analysed, name, None) or []
+        )
+
     kept = {
         name: reason
         for name, reason in previous.partial_fields.items()
         if name in _clicked_fields(list(values.values()), previous)
         and name not in reasons
+        and name not in answered
         and not is_proposed(reason)
         and name in contract
         and contract[name].annotation == (list[str] | None)
-        and _same_value(getattr(merged.extracted_fields, name), getattr(previous.extracted_fields, name))
+        and not typed_item(name)
     }
     if kept:
         merged.partial_fields = [

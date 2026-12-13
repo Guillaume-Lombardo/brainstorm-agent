@@ -866,8 +866,7 @@ def settles_conflict(answer: ChosenAnswer) -> bool:
     """Tell whether a chosen option picks one of the conflicting statements the gate asked about.
 
     Any option of the conflict question but the one putting the choice off names a statement, as
-    a suggested answer to it does. A question saved by an older version, whose `gate:` id names no
-    check, is recognized by the wording it was asked in.
+    a suggested answer to it does (`on_conflict_question`).
 
     Args:
         answer (ChosenAnswer): Option chosen.
@@ -875,15 +874,28 @@ def settles_conflict(answer: ChosenAnswer) -> bool:
     Returns:
         bool: True when the option answers the conflict question without deferring it.
     """
+    return on_conflict_question(answer) and not defers_contradictions(answer)
+
+
+def on_conflict_question(answer: ChosenAnswer) -> bool:
+    """Tell whether an answer, an option or a help request, is about the conflict question.
+
+    A question saved by an older version, whose `gate:` id names no check, is recognized by the
+    wording it was asked in.
+
+    Args:
+        answer (ChosenAnswer): Option chosen or help asked.
+
+    Returns:
+        bool: True when the answer is about the gate question on conflicting statements.
+    """
     rule = gate_rule(answer.question_id)
     if rule is None:
         heads = [text.partition("{items}")[0] for text in RULE_QUESTIONS["contradictions"].question.values()]
-        on_conflict = answer.question_id.startswith(GATE_ID_PREFIX) and any(
+        return answer.question_id.startswith(GATE_ID_PREFIX) and any(
             answer.asked.startswith(head) for head in heads
         )
-    else:
-        on_conflict = rule == gate_rule(gate_id("contradictions"))
-    return on_conflict and not defers_contradictions(answer)
+    return rule == gate_rule(gate_id("contradictions"))
 
 
 def defers_contradictions(answer: ChosenAnswer) -> bool:

@@ -439,7 +439,11 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
     assert not validation.stage_is_clear_enough
 
 
-def test_help_asked_on_a_conflict_beside_another_click_does_not_settle_it(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize("typed", ["", "The pilot starts in June."])
+def test_help_asked_on_a_conflict_beside_another_click_does_not_settle_it(
+    mocker: MockerFixture,
+    typed: str,
+) -> None:
     previous, answers = _defer_beside(SIMPLER_OPTION[Language.EN])
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     # The analysis reads the turn and leaves the conflict out.
@@ -447,6 +451,7 @@ def test_help_asked_on_a_conflict_beside_another_click_does_not_settle_it(mocker
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
     )
     state = _click_turn(previous, answers)
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
 
     async def run() -> AssistantAnalysis:
         return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
@@ -501,6 +506,53 @@ def test_an_item_listed_already_up_to_case_adds_nothing_and_keeps_the_gap(
     assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Support team"]
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons["users_actors"] == "Who validates the quotes is unknown."
+
+
+@pytest.mark.parametrize(
+    ("on_gap", "typed", "model_items", "closed"),
+    [
+        # An item listed already on the gap, a new one on another question: the gap stays.
+        ("support team.", "", None, False),
+        # A new item on another question beside unrelated text: the gap stays.
+        (None, "The pilot starts in June.", None, False),
+        # An item listed already on the gap, the missing one typed: the text answers the gap.
+        ("support team.", "Finance validates the quotes.", ["Support team", "Finance"], True),
+    ],
+)
+def test_a_list_gap_closes_only_on_an_item_that_answers_it(
+    mocker: MockerFixture,
+    on_gap: str | None,
+    typed: str,
+    model_items: list[str] | None,
+    closed: bool,  # noqa: FBT001 - parametrized expectation
+) -> None:
+    previous, click = _support_gap(on_gap or "Support team")
+    who = OpenQuestionItem(
+        id="q-who",
+        question="Who else uses the tool?",
+        field="users_actors",
+        options=["Sales", "Ops"],
+        options_are_items=True,
+    )
+    previous.open_questions.append(who)
+    clicks = [click_on(who, "Sales"), *([click] if on_gap else [])]
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=model_items),
+        ),
+    )
+    state = _click_turn(previous, clicks)
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    reasons = {item.field: item.reason for item in asyncio.run(run()).partial_fields}
+    assert ("users_actors" not in reasons) is closed
 
 
 def _apply_rules(state: TurnGraphState) -> None:

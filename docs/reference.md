@@ -990,7 +990,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   delivery files are left out until the plan is ready. The chat and older versions stay in the
   JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
   session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
-  summary" instead of `pitch_summary`; the JSON exports keep the stored English documents.
+  summary" instead of `pitch_summary` and yes or no values in that language; only template words
+  are translated, never what was said nor inline code (read as CommonMark reads it). The JSON
+  exports keep the stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.
