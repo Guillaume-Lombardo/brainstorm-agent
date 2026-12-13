@@ -28,6 +28,7 @@ from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.models import DocumentRecord
 from brainstorm_agent.persistence.repositories import SessionRepository
+from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
@@ -339,8 +340,10 @@ def test_archive_holds_the_latest_document_of_every_visited_stage(tmp_path: Path
     latest = client.get(base + f"/stages/{STAGE}/documents").json()[-1]
     assert latest["version"] == 2
     assert set(files) == {"framing.md", f"stages/{STAGE}.md"}
-    assert files[f"stages/{STAGE}.md"] == latest["markdown"].strip() + "\n"
-    assert "Projet révisé" in files[f"stages/{STAGE}.md"]
+    # The stored document, read in the session language with labels for people.
+    assert files[f"stages/{STAGE}.md"] == localize_document(latest["markdown"].strip(), Language.EN) + "\n"
+    assert "- Pitch summary: Projet révisé" in files[f"stages/{STAGE}.md"]
+    assert "pitch_summary" not in files[f"stages/{STAGE}.md"]
     assert files["framing.md"] == client.get(base + "/export/markdown").json()["markdown"]
 
 

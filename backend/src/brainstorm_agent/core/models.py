@@ -598,6 +598,8 @@ class SessionOverview(BaseModel):
     open_questions: list[OpenQuestionItem] = Field(default_factory=list)
     completed_stages: list[Stage] = Field(default_factory=list)
     pending_human_review: PendingHumanReview | None = None
+    # Language the session is held in, as its transcript tells: its documents are read in it.
+    language: Language = Language.EN
     # Latest document version of each stage, by stage key; filled when one session is read, so a
     # client can tell a version it has not read, even one whose Markdown repeats the previous one.
     document_versions: dict[str, int] = Field(default_factory=dict)

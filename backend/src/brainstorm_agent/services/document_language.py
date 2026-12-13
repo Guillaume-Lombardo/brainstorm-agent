@@ -1,0 +1,282 @@
+"""Stage documents as their reader gets them: in the session language, with labels for people.
+
+A stage document is stored as the renderer writes it, in English with contract field names: the
+interface finds its parts by those words. An export gives the reader the same document in the
+session language, field names replaced by their labels; what the user or the model wrote stays as
+it is.
+"""
+
+from __future__ import annotations
+
+import re
+
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.vocabulary import (
+    CHECK_TEXTS_FR,
+    COVERAGE_WORDS,
+    DOCUMENT_LINES_FR,
+    FIELD_LABELS,
+    STAGE_NAMES,
+    field_label,
+)
+
+# The colon of a label, as each language writes it.
+COLON = {Language.EN: ":", Language.FR: "\u00a0:"}
+STAGE_WORD = {Language.EN: "Stage", Language.FR: "Étape"}
+STILL_MISSING = {Language.EN: "Still missing", Language.FR: "Encore manquant"}
+CHECKS_PASSED = {Language.EN: "checks passed", Language.FR: "contrôles validés"}
+
+_FIELD_CHECK = re.compile(r"^Required field (\w+): (clear|partial|missing)(.*)$")
+_MISSING = re.compile(r"^Required field `(\w+)` is still missing\.$")
+_FIELD_LINE = re.compile(r"^(\w+): ")
+_CHECK_LINE = re.compile(r"^(\[[ x]\]) [\w:.-]+: (.+)$")
+_COVERAGE_LINE = re.compile(r"^(\w+): (clear|partial|missing)$")
+_TOTAL_LINE = re.compile(r"^(\d+/\d+) passed/total$")
+_LINE = re.compile(r"^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_STAGES = {stage.label: stage for stage in Stage}
+
+# French wording of the template words inside the lines of a part, by part.
+_RULES_FR: dict[str, list[tuple[str, str]]] = {
+    "question": [
+        (r" \(blocking\): ", " (bloquante)\u00a0: "),
+        (r" \(blocking\)(?= \| Options: |$)", " (bloquante)"),
+        (r"^([^?`]*\?): ", "\\1\u00a0: "),
+        (r" \| Options: none \| Recommended: none$", ""),
+        (r" \| Options: ", " | Options\u00a0: "),
+        (r" \| Recommended: none$", ""),
+        (r" \| Recommended: ", " | Recommandé\u00a0: "),
+    ],
+    "Assumptions": [(r" \(to confirm\)$", " (à confirmer)")],
+    "Risks": [
+        (r" \| impact: ", " | impact\u00a0: "),
+        (r" \| probability: ", " | probabilité\u00a0: "),
+        (r" \| mitigation: ", " | parade\u00a0: "),
+        (r" \| action: ", " | action\u00a0: "),
+    ],
+    "Clarifications": [(r"^Q: ", "Q\u00a0: "), (r" / A: ", " / R\u00a0: ")],
+    "Transition Decision": [
+        (r"^Stage clear enough: yes$", "Étape assez claire\u00a0: oui"),
+        (r"^Stage clear enough: no$", "Étape assez claire\u00a0: non"),
+    ],
+    "Delivery waves": [(r"^Wave (\d+): ", "Vague \\1\u00a0: "), (r"^Unavailable: ", "Indisponible\u00a0: ")],
+    "Backlog items": [(r"^None$", "Aucun")],
+    "Owned domain": [(r"^Cross-cutting foundation$", "Socle transverse")],
+    "Consumed contracts": [(r"^None$", "Aucun")],
+    "Declared dependencies": [(r"^None$", "Aucune")],
+    "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
+}
+_QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
+
+
+def stage_heading(stage: Stage, language: Language) -> str:
+    """Name a stage for a heading of an export.
+
+    Args:
+        stage (Stage): Stage named.
+        language (Language): Session language.
+
+    Returns:
+        str: Its number and short name, such as `Étape 1 - Cadrage du problème`.
+    """
+    return f"{STAGE_WORD[language]} {Stage.ordered().index(stage)} - {STAGE_NAMES[language][stage]}"
+
+
+def check_text(message: str, language: Language) -> str:
+    """Write a check of the stage rules, or a reason made of them, for people.
+
+    Args:
+        message (str): Check message, or checks joined by `; ` as a transition reason.
+        language (Language): Session language.
+
+    Returns:
+        str: The check with field labels, in the session language when it has a wording.
+    """
+    if (field := _FIELD_CHECK.match(message)) is not None:
+        name, status, rest = field.groups()
+        return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]}){rest}"
+    if language is Language.FR:
+        if message in CHECK_TEXTS_FR:
+            return CHECK_TEXTS_FR[message]
+        label, colon, rest = message.partition(": ")
+        if colon and label in CHECK_TEXTS_FR:
+            return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {rest}"
+    return message
+
+
+def _reason(text: str, language: Language) -> str:
+    """Write a transition reason, made of failed checks, for people.
+
+    Args:
+        text (str): Reason as the rules wrote it.
+        language (Language): Session language.
+
+    Returns:
+        str: Each check of the reason written for people.
+    """
+    # A contradiction check lists its statements after the colon, joined by `; ` too.
+    parts: list[str] = []
+    for part in text.split("; "):
+        if parts and not (
+            _FIELD_CHECK.match(part) or part in CHECK_TEXTS_FR or part.partition(": ")[0] in CHECK_TEXTS_FR
+        ):
+            parts[-1] = f"{parts[-1]}; {part}"
+        else:
+            parts.append(part)
+    return "; ".join(check_text(part, language) for part in parts)
+
+
+def _heading(text: str, language: Language) -> str:
+    """Write a heading of a stage document in the session language.
+
+    Args:
+        text (str): Heading text, without its `#` marks.
+        language (Language): Session language.
+
+    Returns:
+        str: The heading for people.
+    """
+    if text in _STAGES:
+        return stage_heading(_STAGES[text], language)
+    if language is Language.FR:
+        if text in DOCUMENT_LINES_FR:
+            return DOCUMENT_LINES_FR[text]
+        return re.sub(r"^Slice (?=\S+$)", "Lot ", text)
+    return text
+
+
+def _labelled(text: str, language: Language, *, known_only: bool = False) -> str:
+    """Replace the field name opening a line with its label.
+
+    Args:
+        text (str): Line text.
+        language (Language): Session language.
+        known_only (bool): Whether only a name of a stage field is replaced, as a fact may open
+            with any word followed by a colon.
+
+    Returns:
+        str: The line with the label of its field.
+    """
+
+    def label(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if known_only and name not in FIELD_LABELS[language]:
+            return match.group(0)
+        return f"{field_label(name, language)}{COLON[language]} "
+
+    return _FIELD_LINE.sub(label, text, count=1)
+
+
+def _readiness_line(text: str, language: Language) -> str:
+    """Write a line of the readiness part for people: a check, a field coverage or the total.
+
+    Args:
+        text (str): Line text, without its list marker.
+        language (Language): Session language.
+
+    Returns:
+        str: The line for people.
+    """
+    if (check := _CHECK_LINE.match(text)) is not None:
+        return f"{check.group(1)} {check_text(check.group(2), language)}"
+    if (coverage := _COVERAGE_LINE.match(text)) is not None:
+        name, status = coverage.groups()
+        return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]})"
+    if (total := _TOTAL_LINE.match(text)) is not None:
+        return f"{total.group(1)} {CHECKS_PASSED[language]}"
+    return text
+
+
+def _assessed(section: str, text: str, language: Language) -> str:
+    """Write a line of the parts telling how the stage was assessed for people.
+
+    Args:
+        section (str): Heading of the part the line is in.
+        text (str): Line text, without its list marker.
+        language (Language): Session language.
+
+    Returns:
+        str: The line with field labels and checks for people.
+    """
+    written = text
+    if section in {"Stage Fields", "Facts"}:
+        written = _labelled(text, language, known_only=section == "Facts")
+    elif section in _QUESTION_PARTS and (missing := _MISSING.match(text)) is not None:
+        written = f"{STILL_MISSING[language]}{COLON[language]} {field_label(missing.group(1), language)}"
+    elif section == "Readiness":
+        written = _readiness_line(text, language)
+    elif section == "Transition Decision" and text.startswith("Reason: "):
+        word = "Raison" if language is Language.FR else "Reason"
+        written = f"{word}{COLON[language]} {_reason(text.removeprefix('Reason: '), language)}"
+    return written
+
+
+def _translated(section: str, marker: str, text: str) -> str:
+    """Write the template words of a line in French.
+
+    Args:
+        section (str): Heading of the part the line is in.
+        marker (str): List marker of the line, empty for a plain line.
+        text (str): Line text, without its list marker.
+
+    Returns:
+        str: The line with its template words in French.
+    """
+    # Only a question line ends with options: an uncertainty may quote ` | Options: ` itself.
+    question = section in _QUESTION_PARTS and (
+        marker == "* " or (marker == "- " and section == "Open Questions")
+    )
+    rules = (
+        _RULES_FR["question"]
+        if question
+        else []
+        if section in _QUESTION_PARTS
+        else _RULES_FR.get(section, [])
+    )
+    for source, word in rules:
+        text = re.sub(source, word, text)
+    return text
+
+
+def localize_document(markdown: str, language: Language) -> str:
+    """Write a stored stage document in the session language, with labels for people.
+
+    Args:
+        markdown (str): Stage document as stored.
+        language (Language): Session language.
+
+    Returns:
+        str: The document for its reader; text the user or the model wrote stays as it is.
+    """
+    fence = ""
+    section = ""
+    lines: list[str] = []
+    for line in markdown.split("\n"):
+        marker = found.group(1) if (found := _FENCE.match(line)) else None
+        if fence:
+            # Inside a fenced block nothing is a heading or a list item.
+            if marker and marker.startswith(fence) and line.strip() == marker:
+                fence = ""
+            lines.append(line)
+            continue
+        if marker:
+            fence = marker
+            lines.append(line)
+            continue
+        match = _LINE.match(line)
+        if match is None:
+            lines.append(line)
+            continue
+        prefix, text, end = match.groups()
+        if prefix.startswith("#"):
+            section = text
+            lines.append(prefix + _heading(text, language) + end)
+            continue
+        if prefix and language is Language.FR and text in DOCUMENT_LINES_FR:
+            lines.append(prefix + DOCUMENT_LINES_FR[text] + end)
+            continue
+        text = _assessed(section, text, language)
+        if language is Language.FR:
+            text = _translated(section, prefix, text)
+        lines.append(prefix + text + end)
+    return "\n".join(lines)

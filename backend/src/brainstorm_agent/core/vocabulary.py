@@ -1,0 +1,244 @@
+"""Words of the stage documents for people, in each session language.
+
+The backend is their only source: the exports use them, and the interface reads the copy
+`frontend/scripts/generate-api.mjs` generates from them.
+"""
+
+from __future__ import annotations
+
+from brainstorm_agent.core.enums import Language, Stage
+
+# Field labels written for people rather than generated from the contract names.
+FIELD_LABELS: dict[Language, dict[str, str]] = {
+    Language.EN: {
+        "pitch_summary": "Pitch summary",
+        "clear_points": "What is clear",
+        "ambiguities": "Ambiguities",
+        "missing_information": "Missing information",
+        "problem_statement": "Problem",
+        "users_actors": "Users and stakeholders",
+        "measurable_objectives": "Measurable objectives",
+        "constraints": "Constraints",
+        "non_goals": "Out of scope",
+        "hypotheses": "Hypotheses",
+        "initial_risks": "Initial risks",
+        "five_w_one_h": "Who, what, where, when, why, how",
+        "actors_personas": "Actors and personas",
+        "user_journeys": "User journeys",
+        "capabilities": "Capabilities",
+        "mvp_scope": "MVP scope",
+        "dependencies": "Dependencies",
+        "functional_gaps": "Functional gaps",
+        "edge_cases": "Edge cases",
+        "event_storming_relevant": "Is event storming useful here?",
+        "domain_events": "Domain events",
+        "commands": "Commands",
+        "actors": "Actors",
+        "business_rules": "Business rules",
+        "complexity_hotspots": "Complexity hotspots",
+        "aggregates": "Aggregates",
+        "not_relevant_reason": "Why it is not useful",
+        "business_goal": "Business goal",
+        "influential_actors": "Influential actors",
+        "expected_behaviors": "Expected behaviors",
+        "deliverables": "Deliverables",
+        "value_hypotheses": "Value hypotheses",
+        "risks_by_category": "Risks by category",
+        "mvp_user_stories": "MVP user stories",
+        "risk_spikes": "Risk spikes",
+        "cross_cutting_work": "Cross-cutting work",
+        "slices": "Slices",
+    },
+    Language.FR: {
+        "pitch_summary": "Résumé du pitch",
+        "clear_points": "Points clairs",
+        "ambiguities": "Ambiguïtés",
+        "missing_information": "Informations manquantes",
+        "problem_statement": "Problème",
+        "users_actors": "Utilisateurs et acteurs",
+        "measurable_objectives": "Objectifs mesurables",
+        "constraints": "Contraintes",
+        "non_goals": "Hors périmètre",
+        "hypotheses": "Hypothèses",
+        "initial_risks": "Risques initiaux",
+        "five_w_one_h": "Qui, quoi, où, quand, pourquoi, comment",
+        "actors_personas": "Acteurs et personas",
+        "user_journeys": "Parcours utilisateurs",
+        "capabilities": "Fonctionnalités",
+        "mvp_scope": "Périmètre du MVP",
+        "dependencies": "Dépendances",
+        "functional_gaps": "Manques fonctionnels",
+        "edge_cases": "Cas limites",
+        "event_storming_relevant": "L'event storming est-il utile ici\u00a0?",
+        "domain_events": "Événements métier",
+        "commands": "Commandes",
+        "actors": "Acteurs",
+        "business_rules": "Règles métier",
+        "complexity_hotspots": "Points de complexité",
+        "aggregates": "Agrégats",
+        "not_relevant_reason": "Pourquoi il n'est pas utile",
+        "business_goal": "Objectif métier",
+        "influential_actors": "Acteurs influents",
+        "expected_behaviors": "Comportements attendus",
+        "deliverables": "Livrables",
+        "value_hypotheses": "Hypothèses de valeur",
+        "risks_by_category": "Risques par catégorie",
+        "mvp_user_stories": "User stories du MVP",
+        "risk_spikes": "Spikes de risque",
+        "cross_cutting_work": "Travaux transverses",
+        "slices": "Lots",
+    },
+}
+
+# Short stage names, as the interface shows them.
+STAGE_NAMES: dict[Language, dict[Stage, str]] = {
+    Language.EN: {
+        Stage.STAGE_0_PITCH: "Pitch",
+        Stage.STAGE_1_PROBLEM_FRAMING: "Problem framing",
+        Stage.STAGE_2_USER_STORY_MAPPING: "User story mapping",
+        Stage.STAGE_3_EVENT_STORMING: "Event storming",
+        Stage.STAGE_4_IMPACT_MAPPING: "Impact mapping",
+        Stage.STAGE_5_RISK_STORMING: "Risk storming",
+        Stage.STAGE_6_BACKLOG_SYNTHESIS: "Backlog synthesis",
+        Stage.STAGE_7_DELIVERY_SLICING: "Delivery slicing",
+    },
+    Language.FR: {
+        Stage.STAGE_0_PITCH: "Pitch",
+        Stage.STAGE_1_PROBLEM_FRAMING: "Cadrage du problème",
+        Stage.STAGE_2_USER_STORY_MAPPING: "User story mapping",
+        Stage.STAGE_3_EVENT_STORMING: "Event storming",
+        Stage.STAGE_4_IMPACT_MAPPING: "Impact mapping",
+        Stage.STAGE_5_RISK_STORMING: "Risk storming",
+        Stage.STAGE_6_BACKLOG_SYNTHESIS: "Synthèse du backlog",
+        Stage.STAGE_7_DELIVERY_SLICING: "Découpage en lots",
+    },
+}
+
+# Headings and fixed lines the renderer writes in English, in French.
+DOCUMENT_LINES_FR: dict[str, str] = {
+    "Structured Summary": "Synthèse",
+    "Open Questions and Uncertainties": "Questions ouvertes et incertitudes",
+    "Stage Deliverable": "Livrable de l'étape",
+    "Facts": "Faits",
+    "Assumptions": "Hypothèses",
+    "Decisions": "Décisions",
+    "Risks": "Risques",
+    "Clarifications": "Précisions",
+    "Stage Fields": "Champs",
+    "Readiness": "Contrôles",
+    "Transition Decision": "Décision de passage",
+    "Delivery slices": "Lots de livraison",
+    "Delivery waves": "Vagues de livraison",
+    "Contract matrix": "Matrice des contrats",
+    "Goal": "Objectif",
+    "Backlog items": "Éléments du backlog",
+    "Owned domain": "Domaine porté",
+    "Provided contracts": "Contrats fournis",
+    "Consumed contracts": "Contrats consommés",
+    "Declared dependencies": "Dépendances déclarées",
+    "Integration scenarios": "Scénarios d'intégration",
+    "Required stubs": "Bouchons requis",
+    "Facts (sourced snippets)": "Faits (extraits sourcés)",
+    "Assumptions (to confirm)": "Hypothèses (à confirmer)",
+    "Decisions (owner selected)": "Décisions (choisies par vous)",
+    # Lines of documents written by older versions.
+    "Open Questions": "Questions ouvertes",
+    "Open questions": "Questions ouvertes",
+    "Questions to Continue": "Questions pour continuer",
+    "None explicitly confirmed yet.": "Aucun fait confirmé.",
+    "None explicitly recorded.": "Aucune hypothèse notée.",
+    "None taken yet.": "Aucune décision prise.",
+    "No explicit risks recorded yet.": "Aucun risque noté.",
+    "None currently identified.": "Aucune incertitude identifiée.",
+    "No further question required to complete this stage.": "Plus de question pour cette étape.",
+    "None.": "Aucune.",
+    "Slice | Goal | Backlog |": "Lot | Objectif | Backlog |",
+    "Contract | Owner | Consumers | Specification |": "Contrat | Porteur | Consommateurs | Spécification |",
+}
+
+# Checks of the stage rules, in French; a check with details after a colon keeps them.
+CHECK_TEXTS_FR: dict[str, str] = {
+    "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
+    "Unresolved contradictions": "Contradictions non résolues",
+    "All coded stage requirements are satisfied and no blocking questions remain.": (
+        "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste."
+    ),
+    "Pitch must describe the idea in at least five words.": "Le pitch doit décrire l'idée en au moins cinq mots.",
+    "Every objective needs an explicit numeric target or metric value.": (
+        "Chaque objectif doit avoir une cible chiffrée."
+    ),
+    "MVP scope items must exist in capabilities.": "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
+    "Event storming irrelevance must be justified explicitly.": (
+        "Justifiez pourquoi l'event storming n'est pas pertinent."
+    ),
+    "Relevant event storming requires domain events.": "Un event storming pertinent demande des événements métier.",
+    "Impact actors must exist in stage 1 users/actors.": "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
+    "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.": (
+        "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions."
+    ),
+    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.": (
+        "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, "
+        "un risque ou une hypothèse, et des critères EARS valides s'il en a."
+    ),
+    "Every MVP backlog capability must exist in stage 2 MVP scope.": (
+        "Chaque fonctionnalité du backlog MVP doit figurer dans le périmètre de l'étape 2."
+    ),
+    "Include exactly one slice-0 walking skeleton with shared contracts.": (
+        "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés."
+    ),
+    "Assign every MVP backlog item to exactly one slice.": "Affectez chaque élément du backlog MVP à un seul lot.",
+    "Slice backlog references must exist in stage 6.": "Les éléments cités par les lots doivent exister à l'étape 6.",
+    "Dependencies must reference existing slices and form an acyclic graph.": (
+        "Les dépendances doivent viser des lots existants, sans cycle."
+    ),
+    "Every contract needs one owner; every consumed contract must exist.": (
+        "Chaque contrat a un seul porteur et tout contrat consommé doit exister."
+    ),
+    "Every slice needs at least one complete GWT or EARS integration scenario.": (
+        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS)."
+    ),
+    "Assign all cross-cutting backlog work exactly once to slice-0.": (
+        "Affectez tous les travaux transverses une seule fois, à slice-0."
+    ),
+    "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.": (
+        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 "
+        "si elle n'est pas pertinente."
+    ),
+}
+
+# How complete a required field is, in each language.
+COVERAGE_WORDS: dict[Language, dict[str, str]] = {
+    Language.EN: {"clear": "clear", "partial": "partial", "missing": "missing"},
+    Language.FR: {"clear": "clair", "partial": "partiel", "missing": "manquant"},
+}
+
+
+def field_label(name: str, language: Language) -> str:
+    """Give the label of a stage field for people.
+
+    Args:
+        name (str): Field name in the stage contract.
+        language (Language): Language of the label.
+
+    Returns:
+        str: Its label, or the name itself for a field with none.
+    """
+    return FIELD_LABELS[language].get(name, name)
+
+
+def vocabulary_export() -> dict[str, object]:
+    """Give the words the interface generates its copy from.
+
+    Returns:
+        dict[str, object]: Field labels and stage names by language, French document lines and checks.
+    """
+    return {
+        "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
+        "stages": {
+            language.value: {stage.value: name for stage, name in names.items()}
+            for language, names in STAGE_NAMES.items()
+        },
+        "document_lines_fr": DOCUMENT_LINES_FR,
+        "checks_fr": CHECK_TEXTS_FR,
+        "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
+    }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
@@ -433,6 +434,17 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
     assert not validation.stage_is_clear_enough
 
 
+def _apply_rules(state: TurnGraphState) -> None:
+    """Run the stage rules on a turn, keeping their analysis and validation in its state.
+
+    Args:
+        state (TurnGraphState): Graph state after the extract node; updated in place.
+    """
+    update = apply_stage_rules(state)
+    state["analysis"] = cast("dict[str, Any]", update["analysis"])
+    state["validation"] = cast("dict[str, Any]", update["validation"])
+
+
 def _failing_llm(mocker: MockerFixture) -> OpenAICompatibleBrainstormLLM:
     """Build a model client whose every call fails.
 
@@ -484,7 +496,7 @@ def test_the_reply_to_a_server_click_names_the_next_question(mocker: MockerFixtu
         state["analysis"] = AssistantAnalysis.model_validate(
             (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
         ).model_dump(mode="json")
-        state.update(apply_stage_rules(state))
+        _apply_rules(state)
         renderer = mocker.Mock()
         renderer.render.return_value = "# Document"
         rendered = await make_render_node(renderer, _failing_llm(mocker))(state)
@@ -498,7 +510,8 @@ def test_the_reply_to_a_server_click_names_the_next_question(mocker: MockerFixtu
 def test_the_confirmation_typed_alone_is_told_as_its_click(mocker: MockerFixture) -> None:
     _, previous = confirm_all()
     typed = PROPOSAL_QUESTION.options[Language.EN][0]
-    state = {**_click_turn(previous, []), "user_message": typed, "user_text": typed, "typed_text": typed}
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
     renderer = mocker.Mock()
     renderer.render.return_value = "# Document"
 
@@ -506,7 +519,7 @@ def test_the_confirmation_typed_alone_is_told_as_its_click(mocker: MockerFixture
         state["analysis"] = AssistantAnalysis.model_validate(
             (await make_extract_node(_failing_llm(mocker))(state))["analysis"],
         ).model_dump(mode="json")
-        state.update(apply_stage_rules(state))
+        _apply_rules(state)
         rendered = await make_render_node(renderer, _failing_llm(mocker))(state)
         return AssistantAnalysis.model_validate(rendered["analysis"])
 

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    AssumptionItem,
+    Clarification,
+    CoverageStatus,
+    FactItem,
+    OpenQuestionItem,
+    ReadinessItem,
+    StageValidationResult,
+)
+from brainstorm_agent.core.stage_contracts import PitchFields
+from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
+from brainstorm_agent.services.markdown import MarkdownRenderer
+from brainstorm_agent.services.prompt_loader import PromptLoader
+
+
+def _document() -> str:
+    """Render a pitch document with every part the renderer writes words in.
+
+    Returns:
+        str: Stored stage document.
+    """
+    return MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Un outil de devis.",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="Un outil de devis", clear_points=["Ventes"]),
+            facts=[FactItem(statement="clear_points: Ventes", field="clear_points")],
+            assumptions=[AssumptionItem(statement="Les ventes signent", to_confirm=True)],
+            uncertainties=["Required field `ambiguities` is still missing."],
+            open_questions=[
+                OpenQuestionItem(
+                    question="Qui signe les devis ?",
+                    blocking=True,
+                    why_it_matters="Il valide.",
+                    options=["Ventes", "Finance"],
+                ),
+            ],
+            clarifications=[Clarification(question_id="q", question="Pour qui ?", answer="Les PME")],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_0_PITCH,
+            stage_is_clear_enough=False,
+            transition_decision_reason=(
+                "Required field ambiguities: missing; Unresolved contradictions: A vs B; C vs D"
+            ),
+            readiness=[
+                ReadinessItem(
+                    id="field:ambiguities",
+                    passed=False,
+                    message="Required field ambiguities: missing",
+                ),
+                ReadinessItem(
+                    id="blocking_questions",
+                    passed=False,
+                    message="Blocking questions remain open.",
+                ),
+            ],
+            coverage={"pitch_summary": CoverageStatus.CLEAR},
+        ),
+    )
+
+
+def test_a_french_export_reads_in_french_with_labels_for_people() -> None:
+    localized = localize_document(_document(), Language.FR)
+    for line in [
+        "# Synthèse",
+        "## Étape 0 - Pitch",
+        "## Questions ouvertes et incertitudes",
+        "- Encore manquant\u00a0: Ambiguïtés",
+        "* Qui signe les devis ? (bloquante)\u00a0: Il valide. | Options\u00a0: Ventes; Finance",
+        "# Livrable de l'étape",
+        "- Points clairs\u00a0: Ventes",
+        "- Les ventes signent (à confirmer)",
+        "### Champs",
+        "- Résumé du pitch\u00a0: Un outil de devis",
+        "- 0/2 contrôles validés",
+        "- [ ] Ambiguïtés (manquant)",
+        "- [ ] Des questions bloquantes restent ouvertes.",
+        "- Résumé du pitch (clair)",
+        "### Précisions",
+        "- Q\u00a0: Pour qui ? / R\u00a0: Les PME",
+        "- Étape assez claire\u00a0: non",
+        "- Raison\u00a0: Ambiguïtés (manquant); Contradictions non résolues\u00a0: A vs B; C vs D",
+    ]:
+        assert line in localized.splitlines(), line
+    # No contract name is left for the reader; what the user said stays as it was.
+    assert "pitch_summary" not in localized
+    assert "Un outil de devis." in localized
+
+
+def test_an_english_export_keeps_its_words_and_names_fields_by_their_labels() -> None:
+    localized = localize_document(_document(), Language.EN)
+    lines = localized.splitlines()
+    assert "# Structured Summary" in lines
+    assert "- Pitch summary: Un outil de devis" in lines
+    assert "- Still missing: Ambiguities" in lines
+    assert "- 0/2 checks passed" in lines
+    assert "- [ ] Ambiguities (missing)" in lines
+    assert "* Qui signe les devis ? (blocking): Il valide. | Options: Ventes; Finance" in lines
+    assert "pitch_summary" not in localized
+
+
+def test_a_fenced_block_and_a_fact_opening_with_any_word_stay_as_written() -> None:
+    markdown = "### Facts\n\n- Note: keep it\n\n```\n# Facts\n- pitch_summary: raw\n```\n"
+    localized = localize_document(markdown, Language.FR)
+    assert localized == "### Faits\n\n- Note: keep it\n\n```\n# Facts\n- pitch_summary: raw\n```\n"
+
+
+def test_stage_headings_and_checks_follow_the_session_language() -> None:
+    assert stage_heading(Stage.STAGE_7_DELIVERY_SLICING, Language.FR) == "Étape 7 - Découpage en lots"
+    assert check_text("Required field users_actors: partial (Who signs?)", Language.EN) == (
+        "Users and stakeholders (partial) (Who signs?)"
+    )
+    assert check_text("Something the rules do not word", Language.FR) == "Something the rules do not word"
