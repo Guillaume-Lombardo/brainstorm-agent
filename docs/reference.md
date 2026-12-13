@@ -864,9 +864,10 @@ The question confirming every proposal is named by the fields it proposes and th
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
 or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
-states, except a field another option of the turn answers; what was still open on a proposal stays
-as its partial reason once it is confirmed or its proposed text chosen, unless the turn changes the
-value. A gate question on no field, even under
+states, except a field another option of the turn answers, and every field when an option is the
+action of a rule question; what was still open on a proposal stays as its partial reason once it is
+confirmed or its proposed text chosen, unless typed text changes the value (a click answers its own
+question only, so it never settles that). A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the

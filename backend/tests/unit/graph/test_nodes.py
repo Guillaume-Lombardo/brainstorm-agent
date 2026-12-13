@@ -2275,6 +2275,66 @@ def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
     assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
 
 
+def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_wrote():
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "capabilities"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    action = OpenQuestionItem(
+        id=gate_id("mvp_capabilities", "scope"),
+        question="Some MVP items are not in the capability list: should they become capabilities or leave the MVP?",
+        field="mvp_scope",
+        options=["Add them to the capabilities", "Remove them from the MVP"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[confirm, action],
+        extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
+        partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote", "Export a quote"]),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(action, "Add them to the capabilities"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["capabilities"] == [
+        "Create a quote",
+        "Export a quote",
+    ]
+
+
+def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions.append(other)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+        ),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
