@@ -24,6 +24,7 @@ from brainstorm_agent.core.vocabulary import (
     ITEM_FIELD_LABELS,
     RECOMMENDATIONS,
     STAGE_NAMES,
+    WAVE_ISSUES_FR,
     field_label,
 )
 from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
@@ -69,7 +70,13 @@ _RULES_FR: dict[str, list[tuple[str, str | Callable[[re.Match[str]], str]]]] = {
         (r"^Stage clear enough: yes$", "Étape assez claire\u00a0: oui"),
         (r"^Stage clear enough: no$", "Étape assez claire\u00a0: non"),
     ],
-    "Delivery waves": [(r"^Wave (\d+): ", "Vague \\1\u00a0: "), (r"^Unavailable: ", "Indisponible\u00a0: ")],
+    "Delivery waves": [
+        (r"^Wave (\d+): ", "Vague \\1\u00a0: "),
+        (
+            r"^Unavailable: (.*)$",
+            lambda found: f"Indisponible\u00a0: {WAVE_ISSUES_FR.get(found.group(1), found.group(1))}",
+        ),
+    ],
     "Backlog items": [(r"^None$", "Aucun")],
     "Owned domain": [(r"^Cross-cutting foundation$", "Socle transverse")],
     "Consumed contracts": [(r"^None$", "Aucun")],

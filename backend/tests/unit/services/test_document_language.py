@@ -425,3 +425,10 @@ def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> 
     assert "### Contrôles" in french
     # A slice refers to a story by its id, generated or not.
     assert "Identifiant\u00a0: 3f2b8c1e-0d4a-4b6e-9a7c-5e1f2d3c4b5a" in french
+
+
+def test_why_the_delivery_waves_are_unavailable_reads_in_french() -> None:
+    document = "### Delivery waves\n\n- Unavailable: Unknown slice dependency.\n"
+    assert localize_document(document, Language.FR) == (
+        "### Vagues de livraison\n\n- Indisponible\u00a0: Un lot dépend d'un lot inconnu.\n"
+    )

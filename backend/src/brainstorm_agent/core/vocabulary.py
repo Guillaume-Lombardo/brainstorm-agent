@@ -291,6 +291,16 @@ ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
 HELP_LABEL: dict[Language, str] = {Language.EN: "Help", Language.FR: "Aide"}
 
 
+# Why the delivery waves cannot be computed, worded as `core.delivery` raises it, in French.
+WAVE_ISSUES_FR: dict[str, str] = {
+    "Each contract must have exactly one owner.": "Chaque contrat doit avoir un seul propriétaire.",
+    "Slice ids must be unique.": "Les identifiants des lots doivent être uniques.",
+    "Consumed contract has no owner.": "Un contrat consommé n'a pas de propriétaire.",
+    "Unknown slice dependency.": "Un lot dépend d'un lot inconnu.",
+    "Slice dependencies must be acyclic.": "Les dépendances entre lots ne doivent pas former de cycle.",
+}
+
+
 def field_label(name: str, language: Language) -> str:
     """Give the label of a stage field for people.
 
@@ -309,8 +319,8 @@ def vocabulary_export() -> dict[str, object]:
 
     Returns:
         dict[str, object]: Field labels, stage names, coverage and recommendation words and the
-            labels of the parts of structured items by language, French document lines, checks
-            and benchmark labels.
+            labels of the parts of structured items by language, French document lines, checks,
+            benchmark labels and reasons the delivery waves fail.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -324,4 +334,5 @@ def vocabulary_export() -> dict[str, object]:
         "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
         "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
+        "wave_issues_fr": WAVE_ISSUES_FR,
     }

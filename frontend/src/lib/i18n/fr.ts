@@ -212,7 +212,11 @@ export const fr: Messages = {
       ],
       "Delivery waves": [
         [/^Wave (\d+): /, "Vague $1\u00a0: "],
-        [/^Unavailable: /, "Indisponible\u00a0: "],
+        [
+          /^Unavailable: (.*)$/,
+          (_: string, reason: string) =>
+            `Indisponible\u00a0: ${(VOCABULARY.wave_issues_fr as Record<string, string>)[reason] ?? reason}`,
+        ],
       ],
       "Backlog items": [[/^None$/, "Aucun"]],
       "Owned domain": [[/^Cross-cutting foundation$/, "Socle transverse"]],

@@ -189,6 +189,15 @@ describe("translateDocument", () => {
     expect(shown).toContain("(bloquante)\u00a0: It changes the scope. | Options\u00a0: [");
   });
 
+  it("says in French why the delivery waves are unavailable", () => {
+    expect(
+      translateDocument(
+        "### Delivery waves\n\n- Unavailable: Unknown slice dependency.",
+        MESSAGES.fr,
+      ),
+    ).toBe("### Vagues de livraison\n\n- Indisponible\u00a0: Un lot dépend d'un lot inconnu.");
+  });
+
   it("only rewrites template words in their own section", () => {
     const said =
       "### Facts\n\n- toString\n- Wave 2: later | Options: [a, b]\n\nGiven up.  \nEnd.\n\n### Open Questions\n\n- Is `?: ` fine";

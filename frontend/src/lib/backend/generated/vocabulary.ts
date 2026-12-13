@@ -255,4 +255,12 @@ export const VOCABULARY = {
       ears: "EARS",
     },
   },
+  wave_issues_fr: {
+    "Each contract must have exactly one owner.": "Chaque contrat doit avoir un seul propriétaire.",
+    "Slice ids must be unique.": "Les identifiants des lots doivent être uniques.",
+    "Consumed contract has no owner.": "Un contrat consommé n'a pas de propriétaire.",
+    "Unknown slice dependency.": "Un lot dépend d'un lot inconnu.",
+    "Slice dependencies must be acyclic.":
+      "Les dépendances entre lots ne doivent pas former de cycle.",
+  },
 } as const;

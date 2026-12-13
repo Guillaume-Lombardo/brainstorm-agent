@@ -782,6 +782,19 @@ def _item_key(item: object) -> str:
     return statement_key(str(item))
 
 
+def _item_id(item: object) -> str:
+    """Tell the id of a structured item, tagged apart from any content key.
+
+    Args:
+        item (object): Text or structured item.
+
+    Returns:
+        str: `id:<id>` for a structured item with an id, else an empty string.
+    """
+    ident = getattr(item, "id", None) if isinstance(item, BaseModel) else None
+    return f"id:{ident}" if isinstance(ident, str) and ident else ""
+
+
 def _said(item: object) -> set[str]:
     """Tell the texts an item holds, nested ones included, each keyed apart.
 
@@ -871,12 +884,13 @@ def _keep_clicked_gaps(
     def typed_item(name: str) -> bool:
         if not said:
             return False
-        # A stored item the merge left out was removed by the typed text; a patch repeating some
-        # items of a list merged by id removes none.
+        # A stored item the merge left out, neither its content nor its id kept, was removed by the
+        # typed text; a patch repeating some items of a list merged by id removes none, and an item
+        # changed under its id is judged as a new one below.
         read = getattr(merged.extracted_fields, name, None)
-        kept = {_item_key(item) for item in read or []}
+        kept = {key for item in read or [] for key in (_item_key(item), _item_id(item)) if key}
         if read is not None and any(
-            concrete(item) and _item_key(item) not in kept
+            concrete(item) and not {_item_key(item), _item_id(item)} & kept
             for item in getattr(previous.extracted_fields, name) or []
         ):
             return True

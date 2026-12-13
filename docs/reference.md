@@ -736,7 +736,7 @@ Domain checks enforce MVP assignment, contract ownership, cross-cutting work in 
 acyclic graph. Waves derive from explicit dependencies, contract owners and the slice-0 foundation.
 The stage document writes the slice table, the waves and the contract matrix only when they have
 rows, and a slice its contracts, scenarios and stubs only when it has some: a plan with no slice
-yet adds nothing.
+yet adds nothing. When the waves cannot be computed, the document says why, in the session language.
 `services.delivery.export_slice_specs(fields, previous_fields)` returns filename-to-Markdown contents;
 `export_backlog_json(fields, previous_fields)` returns JSON including backlog, dependencies and waves.
 Both reject invalid plans. `previous_fields` maps stage string identifiers to serialized fields.

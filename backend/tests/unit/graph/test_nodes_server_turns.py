@@ -887,6 +887,9 @@ def _supplier_risk(description: str) -> RiskField:
         ("typed", True),
         # A patch giving back one stored risk alone, unchanged: the merge keeps the others.
         ("partial patch", False),
+        # A click on another question read into a stored risk's mitigation, its id kept: the typed
+        # text removed nothing.
+        ("clicked mitigation", False),
     ],
 )
 def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(
@@ -914,7 +917,11 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         # Only the questions the case clicks: an open question blocks the stage on its own.
         open_questions=[
             pilot,
-            *([other] if case in {"clicked elsewhere", "reworded click", "typed confirmation"} else []),
+            *(
+                [other]
+                if case in {"clicked elsewhere", "reworded click", "typed confirmation", "clicked mitigation"}
+                else []
+            ),
             *([gate] if case in {"gate click", "stored risk chosen"} else []),
         ],
         extracted_fields=RiskFields(risks_by_category=stored),
@@ -950,6 +957,10 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         partial = [PartialField(field="risks_by_category", reason=reason)]
     elif case == "partial patch":
         risks = [stored[0]]
+    elif case == "clicked mitigation":
+        clicks.append(click_on(other, other.options[0]))
+        typed = "The pilot starts in June."
+        risks = [stored[0].model_copy(update={"mitigation": other.options[0]}), *stored[1:]]
     else:
         typed = "A supplier may deliver late."
         risks.append(_supplier_risk("Our supplier may deliver the devices late"))
