@@ -69,4 +69,18 @@ def test_the_server_summary_names_what_the_stage_covers_and_what_stays_open(
     missing: list[str],
     expected: str,
 ) -> None:
-    assert covered_summary(Stage.STAGE_1_PROBLEM_FRAMING, covered, missing, Language.FR) == expected
+    assert covered_summary(Stage.STAGE_1_PROBLEM_FRAMING, covered, missing, [], Language.FR) == expected
+
+
+def test_the_server_summary_never_calls_clear_a_stage_a_check_refuses() -> None:
+    summary = covered_summary(
+        Stage.STAGE_0_PITCH,
+        ["pitch_summary"],
+        [],
+        ["Le pitch doit décrire l'idée en au moins cinq mots."],
+        Language.FR,
+    )
+    assert summary == (
+        "Pitch couvre pour l'instant\u00a0: Résumé du pitch. "
+        "À corriger\u00a0: Le pitch doit décrire l'idée en au moins cinq mots."
+    )

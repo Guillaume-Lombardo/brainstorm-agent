@@ -28,8 +28,8 @@ EXPORT_WORDS = {
         "yes": "yes",
         "no": "no",
         "stale_tag": "to review",
-        "stale": "To review: written before an earlier stage was reopened. Do not rely on it until this "
-        "stage is validated again.",
+        "stale": "To review: an earlier stage changed after this one was written. Do not rely on it "
+        "until this stage is validated again.",
     },
     Language.FR: {
         "session": "Session",
@@ -41,13 +41,13 @@ EXPORT_WORDS = {
         "yes": "oui",
         "no": "non",
         "stale_tag": "à revoir",
-        "stale": "À revoir\u00a0: rédigée avant la réouverture d'une étape précédente. Ne pas s'y fier "
+        "stale": "À revoir\u00a0: une étape précédente a changé depuis sa rédaction. Ne pas s'y fier "
         "avant qu'elle soit de nouveau validée.",
     },
 }
 
 if TYPE_CHECKING:
-    from brainstorm_agent.core.models import StepDocument
+    from brainstorm_agent.core.models import SessionOverview, StepDocument
     from brainstorm_agent.services.session_service import SessionService
 
 
@@ -75,7 +75,7 @@ class ExportService:
         return [latest[stage] for stage in Stage.ordered() if stage in latest]
 
     def _stale_stages(self, session_id: str) -> set[Stage]:
-        """Return the stages a reopening left stale: written on an earlier stage that changed since.
+        """Return the stale stages: written on an earlier stage that changed since (a reopening, a benchmark).
 
         Args:
             session_id (str): Owned session.
@@ -88,7 +88,7 @@ class ExportService:
 
     @staticmethod
     def _stage_document(document: StepDocument, language: Language, *, stale: bool) -> str:
-        """Write a stage document for people, marked when a reopening left its stage stale.
+        """Write a stage document for people, marked when its stage is stale.
 
         Args:
             document (StepDocument): Latest document of the stage.
@@ -110,7 +110,31 @@ class ExportService:
         Returns:
             str: Consolidated Markdown export, with labels for people instead of field names.
         """
-        overview = self.session.get_session(session_id)
+        return self._consolidated(
+            session_id,
+            self.session.get_session(session_id),
+            self._latest_documents(session_id),
+            self._stale_stages(session_id),
+        )
+
+    def _consolidated(
+        self,
+        session_id: str,
+        overview: SessionOverview,
+        documents: list[StepDocument],
+        stale: set[Stage],
+    ) -> str:
+        """Write the consolidated Markdown export from one reading of the session.
+
+        Args:
+            session_id (str): Owned session.
+            overview (SessionOverview): Session read for this export.
+            documents (list[StepDocument]): Latest document of each visited stage.
+            stale (set[Stage]): Stages waiting to be validated again.
+
+        Returns:
+            str: Consolidated Markdown export, with labels for people instead of field names.
+        """
         language = overview.language
         words = EXPORT_WORDS[language]
         colon = ":" if language is Language.EN else "\u00a0:"
@@ -128,8 +152,7 @@ class ExportService:
             f"- {words['questions']}{colon} {len(overview.open_questions)}",
             "",
         ]
-        stale = self._stale_stages(session_id)
-        for document in self._latest_documents(session_id):
+        for document in documents:
             # A stage written on an earlier stage reopened since is marked, never shown as current.
             tag = f" ({words['stale_tag']})" if document.stage in stale else ""
             sections.extend(
@@ -286,10 +309,13 @@ class ExportService:
                 in the session language, and the slice specifications and backlog of an exportable
                 delivery plan.
         """
-        files = {"framing.md": self.export_markdown(session_id)}
-        language = self.session.get_session(session_id).language
+        # One reading of the session for every file: they agree on what each stage holds.
+        overview = self.session.get_session(session_id)
+        documents = self._latest_documents(session_id)
         stale = self._stale_stages(session_id)
-        for document in self._latest_documents(session_id):
+        files = {"framing.md": self._consolidated(session_id, overview, documents, stale)}
+        language = overview.language
+        for document in documents:
             files[f"stages/{document.stage.value}.md"] = (
                 self._stage_document(document, language, stale=document.stage in stale) + "\n"
             )

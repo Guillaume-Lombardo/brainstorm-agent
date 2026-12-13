@@ -58,7 +58,10 @@ check asks about a short list did not close that check, so the gate asked it aga
   both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they do field names, in
   nested items and on the next lines of an item's text too. Only the part names the field's items
   (and the items they nest) may have are labels (`item_keys()`, generated for the frontend): a
-  story statement saying `goal: win` keeps it as written. Versions stored before keep their empty parts.
+  story statement saying `goal: win` keeps it as written. A part name of that field written inside
+  an item's text (`objective: is the CSV header`) gets a backslash before its colon from the
+  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. Versions
+  stored before keep their empty parts.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
@@ -82,12 +85,14 @@ check asks about a short list did not close that check, so the gate asked it aga
 - The workspace and the exports write a stored document the same way, stage headings and the
   checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
   with their English and French readings; the Python and the TypeScript tests both check it.
-- The Readiness part lists the checks only; the field coverage they already state is no longer
-  repeated under them (older versions keep it and are still read). A passed check says what holds
-  ("No unresolved contradictions.").
-- A stage a reopening left stale is marked in both exports: "(to review)" after its heading in the
-  Markdown export, a banner at the top of its file in the archive. Its document is kept: it is what
-  was written, and the user decides what still holds when the stage is validated again.
+- The Readiness part lists the checks; the coverage of a field is written under them only for an
+  optional field left partial, which no check states (older versions list every field and are still
+  read). A passed check says what holds ("No unresolved contradictions.").
+- A stale stage (an earlier stage reopened, or a new benchmark saved, after it was written) is
+  marked in both exports: "(to review)" after its heading in the Markdown export, a banner at the
+  top of its file in the archive, every file of an archive written from one reading of the session.
+  Its document is kept: it is what was written, and the user decides what still holds when the
+  stage is validated again.
 
 ## Alternatives considered
 

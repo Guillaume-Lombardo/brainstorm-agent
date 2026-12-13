@@ -570,14 +570,15 @@ follows what a click changed, a deferred conflict waits for its answer, exports 
 the benchmark waits for a running turn, and screen and exports read a document the same way.
 ADR impact: ADR 0015 and ADR 0016 updated.
 
-- [x] A server-applied turn rewrites the summary from the checks it ran (clear fields, then those
-      still to clarify), in the session language.
+- [x] A server-applied turn rewrites the summary from the checks it ran (clear fields, those still
+      to clarify, other failing checks), in the session language.
 - [x] A conflict deferred with "I will explain" stays on later turns, clicked or typed, until the
-      analysis resolves its question.
-- [x] The Markdown export and the archive mark a stage a reopening left stale; a passed check says
-      what holds; the Readiness part no longer repeats the field coverage.
+      analysis resolves its question; only the statements put off are kept.
+- [x] The Markdown export and the archive (one reading of the session) mark a stale stage; a passed
+      check says what holds; the Readiness part repeats no field coverage a check states.
 - [x] The benchmark reads the session only after a turn already running ended, whichever started
       first.
 - [x] Shared stored-document examples checked by the Python and the TypeScript tests; only the part
-      names a field's items may have are translated; stage headings and the checks total read the
-      same on screen; the frontend CI job fails on a stale generated copy.
+      names a field's items may have are translated, and the renderer escapes one written inside an
+      item's text; stage headings and the checks total read the same on screen; the frontend CI job
+      fails on a stale generated copy.

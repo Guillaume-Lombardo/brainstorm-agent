@@ -29,6 +29,7 @@ from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.models import DocumentRecord
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.services.document_language import localize_document
+from brainstorm_agent.services.export_service import ExportService
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
@@ -133,6 +134,26 @@ def test_exports_mark_a_stage_a_reopening_left_stale(tmp_path: Path) -> None:
     with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
         assert archive.read("stages/stage_1_problem_framing.md").decode().startswith("> To review: ")
         assert not archive.read(f"stages/{STAGE}.md").decode().startswith("> To review: ")
+
+
+def test_an_archive_built_while_a_stage_is_reopened_agrees_with_itself(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert (
+        client.post(base + "/messages", json={"content": "problem: Teams need framing."}).status_code == 200
+    )
+    # A reopening lands between two readings of the session: the second one sees the framing stale.
+    readings = iter([set(), {Stage.STAGE_1_PROBLEM_FRAMING}])
+    monkeypatch.setattr(ExportService, "_stale_stages", lambda _self, _sid: next(readings))
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        framing = archive.read("framing.md").decode()
+        stage = archive.read("stages/stage_1_problem_framing.md").decode()
+    assert ("(to review)" in framing) is stage.startswith("> To review: ")
 
 
 @pytest.mark.parametrize(

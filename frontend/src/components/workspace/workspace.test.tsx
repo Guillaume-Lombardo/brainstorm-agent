@@ -395,8 +395,8 @@ describe("Workspace layout", () => {
     let answer: (snapshot: SessionSnapshot) => void = () => undefined;
     vi.mocked(api.getSession)
       .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
-      // The turn reads the stored session once it completes.
-      .mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+      // The turn reads the stored session once it completes, on a stage open already.
+      .mockResolvedValueOnce({ session: opened, messages: pitchTurns });
     let read: Promise<boolean> | undefined;
     act(() => {
       read = benchmarkPanel.changed?.();
@@ -465,6 +465,47 @@ describe("Workspace layout", () => {
       expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 2);
     },
   );
+
+  it("waits for the turns chained after the turn that ended before unlocking the benchmark", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    vi.spyOn(api, "sendMessage").mockImplementation(() => turn(PROBLEM, PROBLEM, "Noted"));
+    let open: () => void = () => undefined;
+    const opening = new Promise<void>((resolve) => (open = resolve));
+    vi.spyOn(api, "openStage").mockImplementation(async function* () {
+      await opening;
+      yield* turn(PROBLEM, PROBLEM, "Prepared proposals");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    const reads = vi.mocked(api.getSession).mock.calls.length;
+    vi.mocked(api.getSession)
+      // The benchmark's own read, replaced by the turn sent next: it never answers.
+      .mockReturnValueOnce(new Promise(() => undefined))
+      // The turn ends on a stage not opened yet: its opening follows.
+      .mockResolvedValueOnce({ session: framing, messages: pitchTurns })
+      // The opening's final read fails...
+      .mockRejectedValueOnce(new ApiError(503, "backend_unavailable", "Down."))
+      // ...and the benchmark reads the session once the chain ended.
+      .mockResolvedValueOnce({ session: opened, messages: [...pitchTurns, openingTurn] });
+    let shown: boolean | undefined;
+    act(() => {
+      void benchmarkPanel.changed?.().then((value) => (shown = value));
+    });
+    await send("More details");
+    await waitFor(() => expect(api.openStage).toHaveBeenCalledOnce());
+    // The turn's read showed a session the opening is about to change: the panel stays locked.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(shown).toBeUndefined();
+    await act(async () => {
+      open();
+      await opening;
+    });
+    await waitFor(() => expect(shown).toBe(true));
+    expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 4);
+  });
 
   it("unlocks the benchmark once a change shows the session, its session read still unanswered", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });

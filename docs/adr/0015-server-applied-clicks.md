@@ -27,10 +27,14 @@ also called the model and wrote a duplicate document version.
   item of its text-list field (`prompts/v2/evaluation/completeness.md`). Questions stored by an
   older version, or whose options are actions, have no marker and are read by the analysis.
 - The summary the analysis wrote before such a turn no longer describes the stage: the server
-  rewrites it from the checks it just ran, naming the fields that are clear and those still to
-  clarify, in the session language (`covered_summary`). A turn that says nothing keeps it.
+  rewrites it from the checks it just ran, naming the fields that are clear, those still to
+  clarify and the other checks that fail, in the session language (`covered_summary`); it says
+  every field is clear only when no check fails. A turn that says nothing keeps it.
 - A conflict deferred with "I will explain" stays open on every later turn, clicked or typed,
-  until the analysis marks its question resolved; a turn of other clicks alone keeps it too.
+  until an option names a statement or the analysis marks its question resolved; a turn of other
+  clicks alone keeps it too. The stage stores the statements put off
+  (`StageState.deferred_contradictions`): a conflict found after the deferral is the analysis's to
+  keep or drop.
 - Two different suggested values chosen for one text field are read by the analysis, which also
   decides which questions they answer; the server fills nothing in that field. A proposed list a
   click adds to stays to confirm, and no fact states it until it is confirmed, also in a turn the

@@ -612,6 +612,14 @@ class SessionService:
                 stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
+                deferred_contradictions=[
+                    item
+                    for item in graph_output.get(
+                        "deferred_contradictions",
+                        previous.deferred_contradictions if previous else [],
+                    )
+                    if item in graph_output["analysis"]["contradictions"]
+                ],
                 partial_fields={
                     item["field"]: item["reason"] for item in graph_output["analysis"]["partial_fields"]
                 },

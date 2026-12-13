@@ -248,21 +248,29 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    * still running can: the reads failed or were replaced, a change failed, or a turn ended
    * without reading the session. A change or a turn already running is waited for first: a read
    * meanwhile would hold the session from before what it stores, and replace the turn's message.
+   * A turn that ended while others are chained after it, or a change still running, is not the
+   * end: once they are all done, the session they last showed counts, or is read again.
    */
   async function refreshed(): Promise<boolean> {
-    while (changes.current.size > 0 || turns.current.size > 0) {
-      await Promise.all([...changes.current, ...turns.current]);
-    }
-    void reload();
-    while (shownRead.current !== sessionReads.current) {
-      // A read replaced by a newer read or change cannot show its session any more.
-      const live = [...pending.current].filter((entry) => entry.live());
-      if (live.length === 0) {
-        return false;
+    for (let first = true; ; first = false) {
+      while (changes.current.size > 0 || turns.current.size > 0) {
+        await Promise.all([...changes.current, ...turns.current]);
       }
-      await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
+      if (first || shownRead.current !== sessionReads.current) {
+        void reload();
+      }
+      while (shownRead.current !== sessionReads.current) {
+        // A read replaced by a newer read or change cannot show its session any more.
+        const live = [...pending.current].filter((entry) => entry.live());
+        if (live.length === 0) {
+          return false;
+        }
+        await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
+      }
+      if (changes.current.size === 0 && turns.current.size === 0) {
+        return true;
+      }
     }
-    return true;
   }
 
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */

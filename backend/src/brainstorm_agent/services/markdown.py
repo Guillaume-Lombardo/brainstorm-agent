@@ -6,13 +6,23 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
+from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.stage_contracts import DeliveryFields
+from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS
 from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
+from brainstorm_agent.services.inline_code import guard, restore
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
+# A part name opening a text or a line of it, or following a separator the renderer writes: the
+# localizers would read it as the label of a part (`services/document_language.py`).
+_PART_LABEL = re.compile(
+    rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key)))}):(?= |$)",
+    re.MULTILINE,
+)
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
@@ -45,7 +55,23 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-def _document_value(value: object, *, nested: bool = False) -> str:
+def _escaped_parts(text: str) -> str:
+    """Escape the colon after a part name a text inside an item holds, as `objective: x`.
+
+    The localizers read `name: ` after a separator as the label of a part: with a backslash before
+    its colon, the user's text stays as written, and Markdown still shows `name: `. Inline code
+    keeps its text.
+
+    Args:
+        text (str): Text of a part of an item, without a fenced code block.
+
+    Returns:
+        str: The text, no part name in it read as a label.
+    """
+    return restore(_PART_LABEL.sub(r"\1\\:", guard(text)))
+
+
+def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:
     """Write a field value for the stage document, as `format_field_value` does.
 
     A text holding a fenced code block inside a list or an item is set on its own lines, so the
@@ -54,22 +80,25 @@ def _document_value(value: object, *, nested: bool = False) -> str:
     Args:
         value (object): Field value, its empty parts left out.
         nested (bool): Whether the value is a part of a list or an item.
+        in_item (bool): Whether the value is a part of a structured item, or of a list in one.
 
     Returns:
         str: Readable text.
     """
     if isinstance(value, list):
-        texts = (_document_value(item, nested=True) for item in cast("list[object]", value))
+        texts = (_document_value(item, nested=True, in_item=in_item) for item in cast("list[object]", value))
         return "; ".join(text for text in texts if text.strip())
     if isinstance(value, dict):
         parts = (
-            (key, _document_value(item, nested=True))
+            (key, _document_value(item, nested=True, in_item=True))
             for key, item in cast("dict[str, object]", value).items()
         )
         # A code block set on its own lines leaves its label at the end of the line before.
         return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
     if nested and isinstance(value, str) and FENCE_LINE.search(value):
         return f"\n{value.strip(chr(10))}\n"
+    if in_item and isinstance(value, str):
+        return _escaped_parts(value)
     return format_field_value(value)
 
 
@@ -378,6 +407,14 @@ class MarkdownRenderer:
             *[
                 f"- [{'x' if item.passed else ' '}] {item.id}: {item.message}"
                 for item in validation.readiness
+            ],
+            # A check already states the coverage of a required field; an optional field left
+            # partial has no check saying so.
+            *[
+                f"- {name}: {status.value}"
+                for name, status in validation.coverage.items()
+                if status is CoverageStatus.PARTIAL
+                and all(item.id != f"field:{name}" for item in validation.readiness)
             ],
             "",
             *self._part(

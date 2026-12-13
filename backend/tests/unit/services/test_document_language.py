@@ -426,6 +426,25 @@ def test_the_parts_of_an_item_on_the_next_line_of_its_text_read_by_their_labels(
     assert "definition_of_done" not in localize_document(markdown, Language.EN)
 
 
+def test_a_part_name_the_user_wrote_in_an_item_stays_as_written() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    statement="Assign the quote, objective: is the literal CSV header,\nobjective: on its own line",
+                    objective="Win",
+                ),
+            ],
+        ),
+    )
+    # The renderer escapes the colon: Markdown shows `objective: ` and no localizer takes it for a label.
+    assert "objective\\: is the literal CSV header" in markdown
+    french = localize_document(markdown, Language.FR)
+    assert "Assign the quote, objective\\: is the literal CSV header," in french
+    assert "\n  objective\\: on its own line, Objectif\u00a0: Win" in french
+
+
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,

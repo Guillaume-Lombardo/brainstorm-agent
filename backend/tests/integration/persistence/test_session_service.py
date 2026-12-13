@@ -20,7 +20,7 @@ from brainstorm_agent.core.application import (
     TurnStarted,
 )
 from brainstorm_agent.core.enums import ConflictReason, Language, LLMMode, MessageRole, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
+from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION, gate_id
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     INVALIDATED,
@@ -804,3 +804,56 @@ def test_a_message_written_for_a_stage_the_session_left_is_refused_under_the_loc
     assert events[-1].reason is ConflictReason.STAGE_CHANGED
     assert len(stored.transcript) == before
     assert Stage.STAGE_2_USER_STORY_MAPPING.value not in stored.stage_states
+
+
+def test_a_conflict_put_off_is_stored_until_the_analysis_resolves_its_question(tmp_path: Path) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        record = service.sessions.get(session_id)
+        assert record is not None
+        state = service.sessions.to_state(record)
+        conflict = OpenQuestionItem(
+            id=gate_id("contradictions", "Ops pay vs Sales pay"),
+            question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+            options=["The most recent statement", "Both, depending on the context: I will explain"],
+        )
+        state.stage_states = {
+            Stage.STAGE_0_PITCH.value: StageState(stage=Stage.STAGE_0_PITCH, stage_is_clear_enough=True),
+            Stage.STAGE_1_PROBLEM_FRAMING.value: StageState(
+                stage=Stage.STAGE_1_PROBLEM_FRAMING,
+                open_questions=[conflict],
+                contradictions=["Ops pay vs Sales pay"],
+            ),
+        }
+        state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
+        service.sessions.save_state(session_id, state)
+        db_session.commit()
+
+        def stored() -> StageState:
+            record = service.sessions.get(session_id)
+            assert record is not None
+            return service.sessions.to_state(record).stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value]
+
+        service.process_user_message(
+            session_id=session_id,
+            content="",
+            answers=[
+                QuestionAnswer(
+                    question_id=conflict.id,
+                    question=conflict.question,
+                    option="Both, depending on the context: I will explain",
+                ),
+            ],
+        )
+        assert stored().deferred_contradictions == ["Ops pay vs Sales pay"]
+
+        # The fake analysis resolves every question it read, the conflict one the gate asks again
+        # included: that is the explanation the deferral waited for.
+        service.process_user_message(session_id=session_id, content="Ops pay, Sales sign.")
+        assert stored().contradictions == []
+        assert stored().deferred_contradictions == []

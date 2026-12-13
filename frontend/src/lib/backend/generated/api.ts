@@ -2643,6 +2643,8 @@ export interface components {
       };
       /** Decisions */
       decisions?: components["schemas"]["DecisionItem"][];
+      /** Deferred Contradictions */
+      deferred_contradictions?: string[];
       extracted_fields?: components["schemas"]["StageFields"];
       /** Facts */
       facts?: components["schemas"]["FactItem"][];

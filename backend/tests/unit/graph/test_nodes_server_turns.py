@@ -8,7 +8,13 @@ from typing import Any, cast
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 
-from brainstorm_agent.core.answers import CLICK_REPLY, HELP_FAILED_REPLY, NOTHING_SAID_REPLY, ChosenAnswer
+from brainstorm_agent.core.answers import (
+    CLICK_REPLY,
+    HELP_FAILED_REPLY,
+    NOTHING_SAID_REPLY,
+    AnswerKind,
+    ChosenAnswer,
+)
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
@@ -22,7 +28,6 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
-    Clarification,
     CoverageStatus,
     OpenQuestionItem,
     PartialField,
@@ -447,29 +452,26 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
 @pytest.mark.parametrize(
     ("deferred", "resolved", "kept"),
     [
-        # Put off on an earlier turn: an unrelated typed turn the analysis reads leaves it standing.
-        (True, False, ["Ops pay vs Sales pay"]),
+        # Put off on an earlier turn: an unrelated typed turn the analysis reads leaves it standing,
+        # while a conflict found after the deferral is the analysis's to drop.
+        (["Ops pay vs Sales pay"], False, ["Ops pay vs Sales pay"]),
         # The analysis resolving the conflict question is the explanation the deferral waited for.
-        (True, True, []),
+        (["Ops pay vs Sales pay"], True, []),
         # Never put off: the analysis decides, as before.
-        (False, False, []),
+        ([], False, []),
     ],
+    ids=["put-off", "explained", "never-put-off"],
 )
 def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_question(
     mocker: MockerFixture,
-    deferred: bool,  # noqa: FBT001 - parametrized case
+    deferred: list[str],
     resolved: bool,  # noqa: FBT001 - parametrized case
     kept: list[str],
 ) -> None:
     conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
-    if deferred:
-        previous.clarifications.append(
-            Clarification(
-                question_id=conflict.id,
-                question=conflict.question,
-                answer="Both, depending on the context: I will explain",
-            ),
-        )
+    # A second conflict the analysis found after the deferral, settled by the typed turn.
+    previous.contradictions.append("Q1 vs Q3 launch")
+    previous.deferred_contradictions = deferred
     patch = AssistantAnalysis(
         stage=previous.stage,
         summary="",
@@ -487,12 +489,47 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
         update = await make_extract_node(llm)(state)
         extracted = AssistantAnalysis.model_validate(update["analysis"])
         assert extracted.contradictions == kept
+        assert update["deferred_contradictions"] == kept
         state["analysis"] = extracted.model_dump(mode="json")
         challenged = await make_challenge_node(llm)(state)
         return AssistantAnalysis.model_validate(challenged["analysis"])
 
     assert asyncio.run(run()).contradictions == kept
     llm.analyze.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("option", "deferred"),
+    [
+        # "I will explain" puts off the statements stored when it is chosen.
+        ("Both, depending on the context: I will explain", ["Ops pay vs Sales pay"]),
+        # Naming a statement settles the conflict: nothing waits any more.
+        ("Ops pay", []),
+    ],
+)
+def test_the_answer_to_a_conflict_question_records_what_is_put_off(
+    mocker: MockerFixture,
+    option: str,
+    deferred: list[str],
+) -> None:
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.deferred_contradictions = ["Ops pay vs Sales pay"] if not deferred else []
+    answer = ChosenAnswer(
+        question_id=conflict.id,
+        question=conflict.question,
+        asked=conflict.question,
+        option=option,
+        kind=AnswerKind.VALUE,
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+
+    async def run() -> dict[str, object]:
+        return await make_extract_node(llm)(_click_turn(previous, [answer]))
+
+    assert asyncio.run(run())["deferred_contradictions"] == deferred
 
 
 @pytest.mark.parametrize("typed", ["", "The pilot starts in June."])
@@ -776,6 +813,31 @@ def test_a_click_the_server_applies_rewrites_the_summary_the_model_wrote_before_
     assert "Users and stakeholders" not in output.summary.partition("Still to clarify: ")[2]
     assert previous.summary not in output.step_markdown
     assert output.summary in output.step_markdown
+
+
+def test_the_summary_after_a_click_names_the_checks_that_still_fail(mocker: MockerFixture) -> None:
+    previous, click = _server_click("offered")
+    # The click fills the last required field, yet an objective has no numeric target.
+    previous.extracted_fields = ProblemFields(
+        problem_statement="Quotes take three days to approve",
+        measurable_objectives=["Approve quotes faster"],
+        constraints=["EU hosting"],
+        non_goals=["Invoicing"],
+        hypotheses=["Sales want it"],
+        initial_risks=["Adoption"],
+        five_w_one_h="Sales approve quotes in the CRM every day",
+    )
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(_click_turn(previous, [click]))
+
+    output = AssistantTurnOutput.model_validate(asyncio.run(run())["assistant_output"])
+    assert not output.stage_clear_enough
+    assert "Every required field is clear." not in output.summary
+    assert output.summary.endswith(
+        "To fix: Every objective needs an explicit numeric target or metric value.",
+    )
 
 
 def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(

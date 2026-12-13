@@ -336,37 +336,51 @@ STILL_OPEN_SUMMARY: dict[Language, str] = {
     Language.EN: "Still to clarify: {fields}.",
     Language.FR: "Reste à préciser\u00a0: {fields}.",
 }
+TO_FIX_SUMMARY: dict[Language, str] = {
+    Language.EN: "To fix: {checks}",
+    Language.FR: "À corriger\u00a0: {checks}",
+}
 ALL_COVERED_SUMMARY: dict[Language, str] = {
     Language.EN: "Every required field is clear.",
     Language.FR: "Tous les champs requis sont clairs.",
 }
 
 
-def covered_summary(stage: Stage, covered: list[str], missing: list[str], language: Language) -> str:
-    """Write the summary of a stage from what it covers and what stays to clarify.
+def covered_summary(
+    stage: Stage,
+    covered: list[str],
+    missing: list[str],
+    failed: list[str],
+    language: Language,
+) -> str:
+    """Write the summary of a stage from what it covers and what stays to clarify or to fix.
 
     Args:
         stage (Stage): Stage summarized.
         covered (list[str]): Fields that are clear.
         missing (list[str]): Required fields that are not clear yet.
+        failed (list[str]): Other checks that fail, already in the session language.
         language (Language): Session language.
 
     Returns:
-        str: The summary, in the session language, with labels for people.
+        str: The summary, in the session language, with labels for people; it says every field is
+            clear only when no check fails.
     """
     name = STAGE_NAMES[language][stage]
     labels = ", ".join(field_label(item, language) for item in covered)
-    head = (
+    parts = [
         COVERED_SUMMARY[language].format(stage=name, fields=labels)
         if covered
-        else NOTHING_COVERED_SUMMARY[language].format(stage=name)
-    )
-    rest = (
-        STILL_OPEN_SUMMARY[language].format(fields=", ".join(field_label(item, language) for item in missing))
-        if missing
-        else ALL_COVERED_SUMMARY[language]
-    )
-    return f"{head} {rest}"
+        else NOTHING_COVERED_SUMMARY[language].format(stage=name),
+    ]
+    if missing:
+        fields = ", ".join(field_label(item, language) for item in missing)
+        parts.append(STILL_OPEN_SUMMARY[language].format(fields=fields))
+    if failed:
+        parts.append(TO_FIX_SUMMARY[language].format(checks=" ".join(failed)))
+    if not missing and not failed:
+        parts.append(ALL_COVERED_SUMMARY[language])
+    return " ".join(parts)
 
 
 def _item_models(annotation: object) -> list[type[BaseModel]]:

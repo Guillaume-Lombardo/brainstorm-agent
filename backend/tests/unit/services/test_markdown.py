@@ -18,6 +18,7 @@ from brainstorm_agent.core.stage_contracts import (
     RiskField,
     RiskFields,
 )
+from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -592,3 +593,30 @@ def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
         ),
     )
     assert markdown.count("Review the hosting contract") == 1
+
+
+def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_only_in_its_check() -> None:
+    fields = EventFields(event_storming_relevant=True, commands=["Send quote"])
+    partial = {"event_storming_relevant": "Not sure yet", "commands": "Only one command so far"}
+    validation = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields=fields.model_dump(),
+        open_questions=[],
+        partial_fields=partial,
+    )
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_3_EVENT_STORMING,
+            summary="",
+            assistant_message="",
+            extracted_fields=fields,
+        ),
+        validation=validation,
+    )
+    readiness = markdown.partition("### Readiness")[2].partition("\n### ")[0].splitlines()
+    # No check says the optional field is partial: its coverage line does.
+    assert "- commands: partial" in readiness
+    # The required field's check already says it: no coverage line repeats it.
+    assert "- event_storming_relevant: partial" not in readiness
+    assert any(line.startswith("- [ ] field:event_storming_relevant:") for line in readiness)
