@@ -26,7 +26,7 @@ from brainstorm_agent.core.stage_contracts import (
     StageFields,
 )
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
-from brainstorm_agent.services.markdown import MarkdownRenderer, unescaped_parts
+from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
 # The interface tests read the same examples: both sides write a document the same way.
@@ -485,7 +485,7 @@ def test_inline_code_after_spaces_and_windows_line_endings_are_read_as_the_docum
     assert "\n  objective\\:\n" in french
 
 
-def test_a_code_block_indented_with_tabs_is_code_in_the_document_and_in_its_diff() -> None:
+def test_a_code_block_indented_with_tabs_is_code_in_the_document() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,
         BacklogFields(
@@ -495,41 +495,36 @@ def test_a_code_block_indented_with_tabs_is_code_in_the_document_and_in_its_diff
     # A tab moves to the next multiple of four columns: two tabs indent a code block under the item.
     assert "\tCSV, objective: raw" in markdown
     assert "\tCSV, objective: raw" in localize_document(markdown, Language.FR)
-    code = "- a: statement: Import\n  \n  \t\tCSV, objective\\: raw\n"
-    assert unescaped_parts(code) == code
 
 
-def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
+def test_a_code_block_in_a_quote_is_code_in_the_document() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,
-        BacklogFields(mvp_user_stories=[BacklogItem(statement="objective: the CSV header", objective="Win")]),
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(statement="Import:\n> ~~~yaml\n> CSV, objective: raw\n> ~~~\nThen, objective: x"),
+            ],
+        ),
     )
-    assert "objective\\: the CSV header" in markdown
-    assert "statement: objective: the CSV header, objective: Win" in unescaped_parts(markdown)
-    # Code keeps the backslash it holds: changing it is a change the diff shows.
-    code = "- a: statement:\n  ```\n  objective\\: value\n  ```\n- b: `objective\\: raw`\n"
-    assert unescaped_parts(code) == code
+    # The block ends with the quote: what follows is prose again.
+    assert "\n  > CSV, objective: raw\n" in markdown
+    assert "\n  Then, objective\\: x" in markdown
+    assert "\n  > CSV, objective: raw\n" in localize_document(markdown, Language.FR)
 
 
-@pytest.mark.parametrize(
-    "typed",
-    ["objective: the header", "objective\\: the header", "objective\\\\: the header"],
-)
-def test_a_diff_reads_back_every_backslash_the_user_wrote_before_a_part_name(typed: str) -> None:
-    markdown = _fields_document(
-        Stage.STAGE_6_BACKLOG_SYNTHESIS,
-        BacklogFields(mvp_user_stories=[BacklogItem(id="s-1", statement=typed, objective="Win")]),
-    )
-    # The renderer doubles the user's backslashes, then escapes the colon: no two texts read alike.
-    assert f"statement: {typed}, objective: Win" in unescaped_parts(markdown)
+def test_no_two_texts_before_a_part_name_are_stored_alike() -> None:
+    def stored(typed: str) -> str:
+        return _fields_document(
+            Stage.STAGE_6_BACKLOG_SYNTHESIS,
+            BacklogFields(mvp_user_stories=[BacklogItem(id="s-1", statement=typed, objective="Win")]),
+        )
 
-
-def test_a_diff_keeps_the_backslashes_where_the_renderer_escapes_nothing() -> None:
-    # A field that holds no items, and the other sections: every backslash is the user's.
-    pitch = _fields_document(Stage.STAGE_0_PITCH, PitchFields(pitch_summary="objective\\: CSV header"))
-    assert "- pitch_summary: objective\\: CSV header" in unescaped_parts(pitch)
-    facts = "### Facts\n\n- objective\\: x\n"
-    assert unescaped_parts(facts) == facts
+    # The renderer doubles the user's backslashes, then escapes the colon: Markdown shows each text
+    # as written, and a diff of the stored documents shows any change between them.
+    texts = ["objective: the header", "objective\\: the header", "objective\\\\: the header"]
+    assert [f"statement: {text}" in stored(text) for text in texts] == [False, False, False]
+    assert "statement: objective\\: the header" in stored(texts[0])
+    assert len({stored(text) for text in texts}) == len(texts)
 
 
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:

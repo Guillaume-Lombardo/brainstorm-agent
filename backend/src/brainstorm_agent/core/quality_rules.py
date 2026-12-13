@@ -227,3 +227,23 @@ def _delivery_rule(rule_id: str) -> Rule:
 
 
 STAGE_RULES[Stage.STAGE_7_DELIVERY_SLICING] = tuple(_delivery_rule(key) for key in DELIVERY_RULE_MESSAGES)
+
+# What a passed check whose rule may not apply says, when a stored document cannot tell which.
+CHECK_PASSED = "Check passed."
+
+
+def legacy_passed_checks() -> dict[str, str]:
+    """Tell what a passed check says, by the failure wording older documents wrote it with.
+
+    Documents stored before passed checks said what holds wrote them with their failure message.
+
+    Returns:
+        dict[str, str]: Failure message, then what the passed check says.
+    """
+    passed = {
+        rule.message: CHECK_PASSED if rule.not_applicable else rule.holds
+        for rules in STAGE_RULES.values()
+        for rule in rules
+    }
+    passed["Blocking questions remain open."] = "No blocking question remains open."
+    return passed

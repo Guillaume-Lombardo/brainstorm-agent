@@ -225,6 +225,12 @@ function checkText(message: string, messages: Messages): string {
     : serverText(message, messages);
 }
 
+/** What a passed check says: an older document wrote it with its failure message. */
+function passedCheck(message: string): string {
+  const passed: Record<string, string> = VOCABULARY.legacy_passed_checks;
+  return Object.hasOwn(passed, message) ? passed[message] : message;
+}
+
 /** A list item of the assessment parts, in the interface language. */
 function assessmentText(section: string, text: string, messages: Messages): string {
   if (section === "Facts") {
@@ -258,7 +264,7 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);
     const coverage = /^(\w+): (clear|partial|missing)$/.exec(text);
     return check
-      ? `${check[1]} ${checkText(check[2], messages)}`
+      ? `${check[1]} ${checkText(check[1] === "[x]" ? passedCheck(check[2]) : check[2], messages)}`
       : coverage
         ? `${fieldLabel(coverage[1], messages)} (${messages.stageDetails.coverage[coverage[2] as CoverageStatus]})`
         : text;

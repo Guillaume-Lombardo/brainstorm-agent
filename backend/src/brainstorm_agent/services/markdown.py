@@ -11,7 +11,7 @@ from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.stage_contracts import DeliveryFields
-from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS, item_keys
+from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS
 from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
 from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
@@ -21,10 +21,8 @@ _PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -l
 # A part name opening a line, after its indent, or following a separator the renderer writes: the
 # localizers would read it as the label of a part (`services/document_language.py`). The renderer
 # escapes its colon, after doubling the backslashes the user wrote before it: Markdown shows the
-# text as written, and a diff reads it back exactly.
+# text as written, and no two texts are stored alike.
 _PART_COLON = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES})(\\*):(?= |$)")
-# A field whose items the renderer escapes: its bullet opens a line of the stage fields.
-_ITEM_FIELD = re.compile(rf"^- ({'|'.join(item_keys())}):")
 # Where the text of an item starts in the document: after the label of its field and part.
 _FIELD_BULLET = "- field: part: "
 
@@ -105,49 +103,6 @@ def _escaped_colon(part: re.Match[str]) -> str:
     """
     typed = part.group(2)
     return f"{part.group(0)[: -1 - len(typed)]}{typed * 2}\\:"
-
-
-def unescaped_parts(markdown: str) -> str:
-    """Show the part names the renderer escaped as the user wrote them, as a diff reads the source.
-
-    Only the prose of the stage fields whose items the renderer escapes is read: code, fenced,
-    indented or inline, the other fields and the other sections keep every backslash they hold.
-
-    Args:
-        markdown (str): Stage document as stored.
-
-    Returns:
-        str: The document, the part names in the prose of items as the user wrote them.
-    """
-    state = NO_FENCE
-    section = ""
-    items = False
-    lines: list[str] = []
-    for line, guarded in zip(markdown.split("\n"), guard(markdown).split("\n"), strict=True):
-        state, code = fenced(line, state)
-        if not code and line.startswith("### "):
-            section = line
-        if not code and line.startswith("- "):
-            items = section == "### Stage Fields" and _ITEM_FIELD.match(line) is not None
-        decoded = items and not code and section == "### Stage Fields"
-        lines.append(_PART_COLON.sub(_unescaped, guarded) if decoded else guarded)
-    return restore("\n".join(lines))
-
-
-def _unescaped(part: re.Match[str]) -> str:
-    """Write a part name the renderer escaped as the user wrote it.
-
-    Args:
-        part (re.Match[str]): A part name, the backslashes before its colon, then its colon.
-
-    Returns:
-        str: The part name and its colon as the user wrote them; backslashes the renderer did not
-            write (an even number) are kept.
-    """
-    written = part.group(2)
-    if len(written) % 2 == 0:
-        return part.group(0)
-    return f"{part.group(0)[: -1 - len(written)]}{written[: len(written) // 2]}:"
 
 
 def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:

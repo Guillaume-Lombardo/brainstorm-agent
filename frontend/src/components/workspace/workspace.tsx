@@ -401,7 +401,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     const readStored = <T,>(read: () => Promise<T>): Promise<T | null> => {
       const reading = new AbortController();
       abortRef.current = reading;
-      return unlessStopped(read(), reading.signal);
+      const started = read();
+      // The read the user stopped waiting for no longer shows the session: a wait for the stored
+      // session (the benchmark's) reads it again instead of waiting for that read.
+      const stop = () => {
+        if (reading.signal.reason === STOPPED) sessionReads.current += 1;
+      };
+      reading.signal.addEventListener("abort", stop, { once: true });
+      void started.finally(() => reading.signal.removeEventListener("abort", stop));
+      return unlessStopped(started, reading.signal);
     };
     let terminal: "completed" | "failed" | null = null;
     /** Id the backend stores the user message under, announced when the turn starts. */

@@ -558,6 +558,35 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("");
   });
 
+  it("reads the session at once for a benchmark waiting on a turn whose stopped read hung", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield* turn(PROBLEM, PROBLEM, "Noted");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession)
+      // The benchmark's read, replaced by the turn...
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      // ...whose own read never answers.
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockResolvedValue({ session: opened, messages: pitchTurns });
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    await send("More details");
+    await act(async () => {
+      answer({ session: framing, messages: pitchTurns });
+      await Promise.resolve();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    // No three-minute wait for the read nobody waits for any more.
+    await expect(read).resolves.toBe(true);
+  });
+
   it("shows no error for a read that a turn replaced and that failed after the turn ended", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });

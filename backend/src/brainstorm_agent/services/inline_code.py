@@ -165,12 +165,37 @@ def _opens_block(line: str, block: list[str]) -> bool:
     )
 
 
-# The fenced block open, if any (its marker, and the indent of the list item it opened in, 0
-# outside a list), the indent of the text of the list item open, 0 outside a list, and what the
-# line before was: text, blank (an indented code block may open) or indented code.
-type Fence = tuple[tuple[str, int] | None, int, Literal["text", "blank", "code"]]
+# The fenced block open, if any (its marker, the indent of the list item it opened in, 0 outside a
+# list, and how many quotes it opened in), the indent of the text of the list item open, 0 outside
+# a list, and what the line before was: text, blank (an indented code block may open) or indented
+# code.
+type Fence = tuple[tuple[str, int, int] | None, int, Literal["text", "blank", "code"]]
 NO_FENCE: Fence = (None, 0, "blank")
 _ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)]) +")
+# The quote markers opening a line, after its indent.
+_QUOTE = re.compile(r"^( *)((?:> ?)+)")
+
+
+def _unquoted(line: str, item: int, limit: int | None) -> tuple[str, int]:
+    """Take the quote markers off a line, as CommonMark reads the blocks inside a quote.
+
+    Args:
+        line (str): Markdown line, its indent in spaces.
+        item (int): Indent of the text of the list item open, 0 outside a list.
+        limit (int | None): Most markers to take, as many as the line holds when None.
+
+    Returns:
+        tuple[str, int]: The line, its indent kept and its markers taken off, and how many were.
+    """
+    found = _QUOTE.match(line)
+    if found is None or len(found.group(1)) >= item + 4 or limit == 0:
+        return line, 0
+    end = found.start(2)
+    depth = 0
+    while end < found.end(2) and (limit is None or depth < limit):
+        end += 2 if line.startswith("> ", end) else 1
+        depth += 1
+    return found.group(1) + line[end:], depth
 
 
 def _expanded_indent(line: str) -> str:
@@ -193,7 +218,8 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
     """Read one line against the fenced block and the list item open before it.
 
     A block opened in a list item (`- ```yaml`, or a fence under its text) ends with the item: a
-    line indented less than the item's text closes it, as in CommonMark. Elsewhere only its
+    line indented less than the item's text closes it, as in CommonMark. A block opened in a quote
+    (`> ```yaml`) ends with the quote. Elsewhere only its
     closing fence ends a block. After a blank line, a line indented four spaces past the item's
     text is indented code.
 
@@ -206,10 +232,14 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         fence or inside a block.
     """
     fence, item, before = state
-    line = _expanded_indent(line)
+    # A block opened in a quote takes as many markers off its lines; one opened outside, none.
+    line, depth = _unquoted(_expanded_indent(line), item, None if fence is None else fence[2])
     lead = len(line) - len(line.lstrip(" "))
+    if fence is not None and depth < fence[2]:
+        # The quote the block opened in ended: the block with it.
+        fence = None
     if fence is not None:
-        marker, indent = fence
+        marker, indent, _ = fence
         if not line.strip() or lead >= indent:
             # A fence in a list item is indented from the item's text.
             found = _FENCE.match(line[indent:])
@@ -232,7 +262,8 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
     if found is None:
         return (None, item, "text"), False
     # In a list item the block lasts while lines keep the indent of the item's text.
-    return ((found.group(1), item if item and shift + found.start(1) >= item else 0), item, "text"), True
+    block = (found.group(1), item if item and shift + found.start(1) >= item else 0, depth)
+    return (block, item, "text"), True
 
 
 def guard(markdown: str) -> str:

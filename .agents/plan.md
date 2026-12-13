@@ -584,5 +584,5 @@ ADR impact: ADR 0015 and ADR 0016 updated.
       can be stopped from the composer; a replaced read that fails shows no error.
 - [x] Shared stored-document examples checked by the Python and the TypeScript tests; only the part
       names a field's items may have are translated, and the renderer escapes one written inside an
-      item's prose (never in its code; diffs show the colon as written); stage headings and the checks total read the same on screen; the frontend CI job
+      item's prose (never in its code; diffs compare the stored Markdown); stage headings and the checks total read the same on screen; the frontend CI job
       fails on a stale generated copy.

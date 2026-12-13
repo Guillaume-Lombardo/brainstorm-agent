@@ -11,6 +11,7 @@ from typing import get_args
 from pydantic import BaseModel
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.quality_rules import legacy_passed_checks
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 
 # Field labels written for people rather than generated from the contract names.
@@ -168,6 +169,7 @@ CHECK_TEXTS_FR: dict[str, str] = {
     "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
     "Unresolved contradictions": "Contradictions non résolues",
     "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
+    "Check passed.": "Contrôle validé.",
     "No unresolved contradictions.": "Aucune contradiction non résolue.",
     "All coded stage requirements are satisfied and no blocking questions remain.": (
         "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste."
@@ -487,7 +489,8 @@ def vocabulary_export() -> dict[str, object]:
     Returns:
         dict[str, object]: Field labels, stage names, coverage and recommendation words and the
             labels of the parts of structured items by language, French document lines, checks,
-            benchmark labels and reasons the delivery waves fail.
+            benchmark labels, reasons the delivery waves fail, and what the passed checks of older
+            documents say.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -503,4 +506,5 @@ def vocabulary_export() -> dict[str, object]:
         "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
         "item_keys": item_keys(),
         "wave_issues_fr": WAVE_ISSUES_FR,
+        "legacy_passed_checks": legacy_passed_checks(),
     }

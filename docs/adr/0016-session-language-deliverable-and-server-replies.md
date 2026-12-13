@@ -61,9 +61,12 @@ check asks about a short list did not close that check, so the gate asked it aga
   story statement saying `goal: win` keeps it as written. A part name of that field written inside
   an item's text (`objective: is the CSV header`) gets a backslash before its colon from the
   renderer: Markdown still shows `objective: `, and no localizer reads it as a label. Backslashes
-  the user wrote before that colon are doubled first, so a diff reads every text back as written;
-  it decodes only the fields holding items, where the renderer escapes. Versions
+  the user wrote before that colon are doubled first, so no two texts are stored alike. Versions
   stored before keep their empty parts.
+- A diff between versions compares the stored Markdown, escapes included: versions stored before
+  the escaping hold the same text unescaped, so no decoding could read every version back exactly.
+  An item whose prose names a part therefore shows its escaped colon once, in the first version
+  rendered after the escaping.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
@@ -77,6 +80,9 @@ check asks about a short list did not close that check, so the gate asked it aga
   stopped from the composer; the session is then read again (that read can be stopped too, and a
   text the backend kept is not given back to the composer) and the benchmark can read it too. A
   read replaced by a newer read or change shows no error when it fails.
+- A passed check that an older document wrote with its failure message reads as what holds (or
+  "Check passed." when the rule may not have applied), on screen and in the exports; the stored
+  versions stay as written (`legacy_passed_checks()`, generated for the frontend).
 - Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
   four. An archive is read from one settled snapshot of the session or refused (409).
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
@@ -91,8 +97,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   The frontend CI job runs the generator and fails when the committed copy differs.
 - A part name the user wrote in the prose of an item's text has its colon escaped by the renderer
   (`objective\: `), its code (inline, fenced or indented, read where the document holds the text)
-  is left as written, as the localizers read it; a diff between versions shows the colon of prose
-  as the user wrote it and keeps every backslash code holds.
+  is left as written, as the localizers read it. Code in a quote (`> ```yaml`) is code too: the
+  block ends with the quote, in both readers.
 - The workspace and the exports write a stored document the same way, stage headings and the
   checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
   with their English and French readings; the Python and the TypeScript tests both check it.

@@ -12,6 +12,7 @@ import re
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.quality_rules import legacy_passed_checks
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.core.vocabulary import (
     BENCHMARK_LABELS_FR,
@@ -42,6 +43,8 @@ _MISSING = re.compile(r"^Required field `(\w+)` is still missing\.$")
 # A field name is followed by its value, or ends its line when its value starts below.
 _FIELD_LINE = re.compile(r"^(\w+):( |$)")
 _CHECK_LINE = re.compile(r"^(\[[ x]\]) [\w:.-]+: (.+)$")
+# What a passed check says, by the failure wording older documents wrote it with.
+LEGACY_PASSED_CHECKS = legacy_passed_checks()
 _COVERAGE_LINE = re.compile(r"^(\w+): (clear|partial|missing)$")
 _TOTAL_LINE = re.compile(r"^(\d+/\d+) passed/total$")
 _LINE = re.compile(r"^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$")
@@ -256,7 +259,11 @@ def _readiness_line(text: str, language: Language) -> str:
         str: The line for people.
     """
     if (check := _CHECK_LINE.match(text)) is not None:
-        return f"{check.group(1)} {check_text(check.group(2), language)}"
+        message = check.group(2)
+        if check.group(1) == "[x]":
+            # An older document wrote a passed check with its failure message.
+            message = LEGACY_PASSED_CHECKS.get(message, message)
+        return f"{check.group(1)} {check_text(message, language)}"
     if (coverage := _COVERAGE_LINE.match(text)) is not None:
         name, status = coverage.groups()
         return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]})"

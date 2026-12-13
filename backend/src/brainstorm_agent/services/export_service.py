@@ -15,7 +15,6 @@ from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs
 from brainstorm_agent.services.document_language import localize_document, stage_heading
-from brainstorm_agent.services.markdown import unescaped_parts
 
 # Header of the consolidated export, in each session language.
 EXPORT_WORDS = {
@@ -222,8 +221,8 @@ class ExportService:
             raise NotFoundError(message)
         diff = "".join(
             difflib.unified_diff(
-                unescaped_parts(versions[from_version].markdown).splitlines(keepends=True),
-                unescaped_parts(versions[to_version].markdown).splitlines(keepends=True),
+                versions[from_version].markdown.splitlines(keepends=True),
+                versions[to_version].markdown.splitlines(keepends=True),
                 fromfile=str(from_version),
                 tofile=str(to_version),
             ),

@@ -150,6 +150,7 @@ export const VOCABULARY = {
     "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
     "Unresolved contradictions": "Contradictions non résolues",
     "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
+    "Check passed.": "Contrôle validé.",
     "No unresolved contradictions.": "Aucune contradiction non résolue.",
     "All coded stage requirements are satisfied and no blocking questions remain.":
       "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste.",
@@ -358,5 +359,38 @@ export const VOCABULARY = {
     "Unknown slice dependency.": "Un lot dépend d'un lot inconnu.",
     "Slice dependencies must be acyclic.":
       "Les dépendances entre lots ne doivent pas former de cycle.",
+  },
+  legacy_passed_checks: {
+    "Pitch must describe the idea in at least five words.":
+      "The pitch describes the idea in at least five words.",
+    "Every objective needs an explicit numeric target or metric value.":
+      "Every objective has an explicit numeric target or metric value.",
+    "MVP scope items must exist in capabilities.": "MVP scope items exist in capabilities.",
+    "Event storming irrelevance must be justified explicitly.": "Check passed.",
+    "Relevant event storming requires domain events.": "Check passed.",
+    "Impact actors must exist in stage 1 users/actors.":
+      "Impact actors exist in stage 1 users/actors.",
+    "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.":
+      "Risk storming has at least three concrete risk items across two categories with concrete mitigations and actions.",
+    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.":
+      "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
+    "Every MVP backlog capability must exist in stage 2 MVP scope.":
+      "Every MVP backlog capability exists in stage 2 MVP scope.",
+    "Include exactly one slice-0 walking skeleton with shared contracts.":
+      "Exactly one slice-0 walking skeleton is planned.",
+    "Assign every MVP backlog item to exactly one slice.":
+      "Every MVP backlog item is assigned to exactly one slice.",
+    "Slice backlog references must exist in stage 6.": "Slice backlog references exist in stage 6.",
+    "Dependencies must reference existing slices and form an acyclic graph.":
+      "Dependencies reference existing slices and form an acyclic graph.",
+    "Every contract needs one owner; every consumed contract must exist.":
+      "Every contract has one owner; every consumed contract exists.",
+    "Every slice needs at least one complete GWT or EARS integration scenario.":
+      "Every slice has at least one complete GWT or EARS integration scenario.",
+    "Assign all cross-cutting backlog work exactly once to slice-0.":
+      "All cross-cutting backlog work is assigned exactly once to slice-0.",
+    "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
+      "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.",
+    "Blocking questions remain open.": "No blocking question remains open.",
   },
 } as const;
