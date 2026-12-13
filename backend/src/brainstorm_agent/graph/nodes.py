@@ -44,10 +44,10 @@ from brainstorm_agent.core.gate_questions import (
     gate_questions,
     gate_rule,
     is_proposed,
+    proposal_detail,
     proposed_fields,
     proposed_reason,
     rule_action,
-    rule_check,
     settles_contradictions,
 )
 from brainstorm_agent.core.language import session_language
@@ -306,6 +306,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
+            if _clicks_only(state) or _only_confirms(typed):
+                _confirm_as_shown(analysis, current_stage_state)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
             _keep_clicked_proposals(
@@ -441,7 +443,9 @@ def _keep_unclicked(
         and item.asked not in confirming
         and (
             rule_action(item)
-            or (rule_check(item.question_id, item.field) is None and not _clicked_fields([item], previous))
+            # A gate question on no field, even under an older id, is about its rule, not about
+            # several fields.
+            or (not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous))
         )
         for item in clicked
     )
@@ -458,6 +462,41 @@ def _keep_unclicked(
     if not _settles_conflict(clicked, previous):
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
     return invented
+
+
+def _only_confirms(typed: str) -> bool:
+    """Tell whether typed text only confirms every proposal, and says nothing else.
+
+    Args:
+        typed (str): Text the user typed.
+
+    Returns:
+        bool: True when each line is the proposal question or its confirmation.
+    """
+    words = {
+        *PROPOSAL_QUESTION.question.values(),
+        *(options[0] for options in PROPOSAL_QUESTION.options.values()),
+    }
+    lines = [line.strip() for line in typed.splitlines() if line.strip()]
+    return bool(lines) and all(line in words for line in lines)
+
+
+def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState) -> None:
+    """Keep each confirmed proposal as it was shown: a bare confirmation changes no value.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+    """
+    confirmed = set(analysis.confirmed_fields)
+    shown = {name: getattr(previous.extracted_fields, name, None) for name in confirmed}
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=shown)
+    kept = {
+        item["id"]
+        for name in confirmed & set(MERGED_COLLECTIONS)
+        for item in previous.extracted_fields.model_dump(mode="json").get(name) or []
+    }
+    analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
 
 
 def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced: set[str]) -> None:
@@ -1005,6 +1044,12 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             key: reason
             for key, reason in previous.partial_fields.items()
             if key not in patch.confirmed_fields and (key not in updates or key in unconfirmed)
+        },
+        # Confirming a proposal leaves open what was still open on it, such as a figure to set.
+        **{
+            key: detail
+            for key, reason in previous.partial_fields.items()
+            if key in patch.confirmed_fields and (detail := proposal_detail(reason))
         },
         **{
             item.field: item.reason

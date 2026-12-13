@@ -1805,6 +1805,23 @@ def test_a_promise_to_explain_the_conflict_fills_no_other_field():
     assert "constraints" not in {fact.field for fact in analysis.facts}
 
 
+def test_a_promise_to_explain_an_older_conflict_question_fills_no_other_field():
+    conflict, previous = _conflict("gate:" + "b" * 31)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Keep data 30 days"]),
+            facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+    assert "constraints" not in {fact.field for fact in analysis.facts}
+
+
 def test_a_promise_to_explain_the_conflict_leaves_it_standing():
     conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
     analysis = _extract(
@@ -2120,6 +2137,52 @@ def test_confirming_every_proposal_only_proposes_a_field_the_user_left_unanswere
     )
     assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
     assert "users_actors" not in _reasons(analysis)
+
+
+def _confirm_all() -> tuple[OpenQuestionItem, StageState]:
+    confirm = OpenQuestionItem(
+        id=gate_id("proposal", "users_actors"),
+        question=PROPOSAL_QUESTION.question[Language.EN],
+        options=list(PROPOSAL_QUESTION.options[Language.EN]),
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[confirm],
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields={"users_actors": PROPOSED_REASON[Language.EN]},
+    )
+    return confirm, previous
+
+
+@pytest.mark.parametrize("how", ["clicked", "typed"])
+def test_confirming_every_proposal_keeps_each_value_as_it_was_shown(how: str):
+    typed = how == "typed"
+    confirm, previous = _confirm_all()
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales"]),
+        ),
+        previous=previous,
+        user_text=option if typed else "",
+        answers=[] if typed else [_chosen(confirm, option)],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+    assert "users_actors" not in _reasons(analysis)
+
+
+def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
+    confirm, previous = _confirm_all()
+    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert _reasons(analysis)["users_actors"] == "approver to name"
 
 
 def test_confirming_every_proposal_from_an_older_question_only_proposes_an_unanswered_field():

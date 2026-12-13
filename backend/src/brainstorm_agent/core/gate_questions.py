@@ -558,6 +558,21 @@ def is_proposed(reason: str | None) -> bool:
     )
 
 
+def proposal_detail(reason: str | None) -> str | None:
+    """Read what is still open on a proposal, once the proposal itself is confirmed.
+
+    Args:
+        reason (str | None): Partial coverage reason of a proposal.
+
+    Returns:
+        str | None: What the analysis left open on it, or None.
+    """
+    for text in PROPOSED_REASON.values():
+        if reason and reason.startswith(f"{text}: "):
+            return reason.removeprefix(f"{text}: ").strip() or None
+    return None
+
+
 def proposed_reason(language: Language, detail: str | None = None) -> str:
     """Give the reason marking a proposal, with what the analysis left open on it if anything.
 
