@@ -8,7 +8,7 @@ import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 from sqlalchemy import String
 
-from brainstorm_agent.core.answers import NO_HELP_REPLY, AnswerKind, ChosenAnswer
+from brainstorm_agent.core.answers import NO_HELP_REPLY, NOTHING_SAID_REPLY, AnswerKind, ChosenAnswer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -27,11 +27,13 @@ from brainstorm_agent.core.models import (
     AssumptionItem,
     BrainstormSessionState,
     Clarification,
+    CoverageStatus,
     DecisionItem,
     FactItem,
     OpenQuestionItem,
     PartialField,
     QuestionHelp,
+    ReadinessItem,
     StageState,
     StageValidationResult,
 )
@@ -2225,6 +2227,7 @@ def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
         question="Who else uses it?",
         field="users_actors",
         options=["Support"],
+        options_are_items=True,
     )
     previous.open_questions.append(other)
     analysis = _extract(
@@ -2241,7 +2244,13 @@ def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
 
 
 def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_as_it_was():
-    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    crm = OpenQuestionItem(
+        id="q-c",
+        question="What stays out?",
+        field="non_goals",
+        options=["Keep the CRM"],
+        options_are_items=True,
+    )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[crm],
@@ -2271,7 +2280,13 @@ def _mvp_action() -> OpenQuestionItem:
 
 
 def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
-    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    crm = OpenQuestionItem(
+        id="q-c",
+        question="What stays out?",
+        field="non_goals",
+        options=["Keep the CRM"],
+        options_are_items=True,
+    )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[crm],
@@ -2314,7 +2329,13 @@ def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open
 
 
 def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
-    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    crm = OpenQuestionItem(
+        id="q-c",
+        question="What stays out?",
+        field="non_goals",
+        options=["Keep the CRM"],
+        options_are_items=True,
+    )
     hosting = OpenQuestionItem(id="q-h", question="Where must quotes be hosted?", field="constraints")
     _, previous = _confirm_all()
     previous.open_questions = [crm, hosting]
@@ -2482,7 +2503,13 @@ def test_a_typed_confirmation_alone_settles_no_other_question():
 
 
 def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
-    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors", options=["Ops"])
+    who = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        field="users_actors",
+        options=["Ops"],
+        options_are_items=True,
+    )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[who],
@@ -2932,6 +2959,7 @@ def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it()
         question="Which metric to display?",
         field="measurable_objectives",
         options=["Turnaround time", "Quote count"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -3815,6 +3843,7 @@ def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it()
         question="Which point is also clear?",
         field="clear_points",
         options=["Quotes are emailed"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_0_PITCH,
@@ -3956,6 +3985,7 @@ def test_a_click_is_not_asked_again_under_another_id():
         question="Who owns the process?",
         field="users_actors",
         options=["Sales team", "Ops team"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -3984,6 +4014,7 @@ def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
         question="Which point is also clear?",
         field="clear_points",
         options=["Quotes are emailed"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_0_PITCH,
@@ -4056,6 +4087,7 @@ def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it
         question="Who else uses it?",
         field="users_actors",
         options=["Support"],
+        options_are_items=True,
     )
     previous.open_questions = [confirm, other]
     analysis = _extract(
@@ -4078,6 +4110,7 @@ def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it()
         question="Which team uses it?",
         field="clear_points",
         options=["Sales use it"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_0_PITCH,
@@ -4105,6 +4138,7 @@ def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_det
         question="Which team uses it?",
         field="clear_points",
         options=["Sales use it"],
+        options_are_items=True,
     )
     previous = StageState(
         stage=Stage.STAGE_0_PITCH,
@@ -4235,7 +4269,13 @@ def _server_click(kind: str) -> tuple[StageState, ChosenAnswer]:
     if kind == "defer":
         conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
         return previous, _chosen(conflict, "Both, depending on the context: I will explain")
-    who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors", options=["Ops", "Sales"])
+    who = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        field="users_actors",
+        options=["Ops", "Sales"],
+        options_are_items=True,
+    )
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
     if kind == "suggested":
         previous.question_help = [_suggested(who, "Support")]
@@ -4283,12 +4323,30 @@ def test_an_option_the_analysis_offered_on_a_list_question_is_added_to_the_list(
         "text",
         # An answer the user picked on a question about no field.
         "no_field",
+        # An option on a list question the analysis did not mark as an item: maybe an action.
+        "unmarked",
+        # Two different suggested values for one text field: which one, or both, is for it to say.
+        "two_texts",
     ],
 )
 def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerFixture, click: str) -> None:
+    answers: list[ChosenAnswer] = []
     if click == "conflict":
         question, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-        answer = _chosen(question, "The most recent statement")
+        answers = [_chosen(question, "The most recent statement")]
+    elif click == "unmarked":
+        previous, answer = _server_click("offered")
+        previous.open_questions[0].options_are_items = False
+        answers = [answer]
+    elif click == "two_texts":
+        what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+        why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
+        previous = StageState(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            open_questions=[what, why],
+            question_help=[_suggested(what, "Leads wait"), _suggested(why, "Quotes get lost")],
+        )
+        answers = [_chosen(what, "Leads wait"), _chosen(why, "Quotes get lost")]
     else:
         question = OpenQuestionItem(
             id="q-1",
@@ -4297,7 +4355,7 @@ def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerF
             options=["Yes", "No"],
         )
         previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[question])
-        answer = _chosen(question, "Yes")
+        answers = [_chosen(question, "Yes")]
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
@@ -4305,7 +4363,7 @@ def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerF
     llm.challenge = mocker.AsyncMock(
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
     )
-    state = _click_turn(previous, [answer])
+    state = _click_turn(previous, answers)
 
     async def run() -> None:
         update = await make_extract_node(llm)(state)
@@ -4315,3 +4373,57 @@ def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerF
     asyncio.run(run())
     llm.analyze.assert_awaited_once()
     llm.challenge.assert_awaited_once()
+
+
+def test_an_offered_option_sent_back_stripped_is_still_an_item():
+    previous, click = _server_click("offered")
+    previous.open_questions[0].options = ["Ops", "Sales "]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Sales"]}
+    assert analysis.open_questions == []
+
+
+def test_an_item_added_to_a_proposed_list_states_no_fact_on_the_list():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
+
+
+def test_a_turn_that_says_nothing_keeps_the_checks_the_document_shows():
+    _, previous = _confirm_all()
+    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
+    previous.coverage = {"users_actors": CoverageStatus.CLEAR}
+    update = apply_stage_rules(_copied_question_state(previous))
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert validation.readiness == previous.readiness
+    assert validation.coverage == previous.coverage
+
+
+def test_a_turn_that_says_nothing_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
+    _, previous = _confirm_all()
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    state = _copied_question_state(previous)
+    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)(state)
+
+    result = asyncio.run(render())
+    message = AssistantAnalysis.model_validate(result["analysis"]).assistant_message
+    assert message == NOTHING_SAID_REPLY[Language.EN]
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()

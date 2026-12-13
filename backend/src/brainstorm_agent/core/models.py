@@ -205,6 +205,9 @@ class OpenQuestionItem(BaseModel):
     recommended_option: str | None = None
     # Stage field the question targets, so the gate does not ask the same thing twice.
     field: str | None = None
+    # The options are candidate items of `field`, a list of texts: the server adds the one clicked
+    # (ADR 0015). False for actions, and for questions saved before the flag existed.
+    options_are_items: bool = False
     blocking: bool = True
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
     # Server-owned, derived from `options` on every validation: the options asking for help.

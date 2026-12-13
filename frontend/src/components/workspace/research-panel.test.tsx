@@ -253,8 +253,11 @@ it("tells when the benchmark cannot be read again after a refusal, and saves not
   expect(screen.getByRole("button", { name: "Keep selected features" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Find similar products" })).toBeDisabled();
   expect(first).toBeChecked();
+  expect(changed).toHaveBeenCalledTimes(1);
   await userEvent.click(screen.getByRole("button", { name: "Reload" }));
   expect(await screen.findByText(/1 feature kept/)).toBeVisible();
+  // The session is read again too: the document and checks may have changed with the benchmark.
+  expect(changed).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument();
   expect(first).toBeChecked();
   expect(screen.getByRole("button", { name: "Keep selected features" })).toBeEnabled();

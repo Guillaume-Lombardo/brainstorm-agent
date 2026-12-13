@@ -17,18 +17,23 @@ also called the model and wrote a duplicate document version.
   - the confirmation of every proposal, or its "I will say which";
   - "Both, depending on the context: I will explain" on a conflict question;
   - a suggested answer on a text or text-list field;
-  - an option the analysis offered on a question about a text-list field.
+  - an option the analysis offered on a question about a text-list field that it marked
+    `options_are_items`.
 - The patch of such a turn is the stored stage (`_as_stored`): the server writes the values,
   resolves the clicked questions by id, records clarifications and facts, confirms proposals, and
   computes what stays open on each field (`_clicked_reasons`).
-- The analysis contract (`prompts/v2/evaluation/completeness.md`) states that an option of a
-  question about a text-list field is a candidate item of that field and that actions are only
-  offered on questions about no field. This makes the fourth case deterministic.
+- The fourth case rests on an explicit marker, not on the wording of the options: the analysis
+  sets `OpenQuestionItem.options_are_items` only when every option of the question is a candidate
+  item of its text-list field (`prompts/v2/evaluation/completeness.md`). Questions stored by an
+  older version, or whose options are actions, have no marker and are read by the analysis.
+- Two different values chosen for one text field are read by the analysis. A proposed list a click
+  adds to stays to confirm, and no fact states it until it is confirmed.
 - Every other click (conflict choice, rule action, option on a text or structured field, answer on
   no field) is read by the analysis exactly like typed text. The click-only protections are
   removed.
 - A turn that says nothing on an analysed stage asks the model nothing and writes no document
-  version and no transition decision, as a help-only turn already did.
+  version and no transition decision, as a help-only turn already did. It keeps the stored checks,
+  as the kept document shows them, and gets a fixed reply instead of a model-written one.
 
 ## Alternatives considered
 
@@ -45,5 +50,6 @@ also called the model and wrote a duplicate document version.
   extract node lost about 500 lines of heuristics; a turn that says nothing leaves no trace.
 - Negatives: interpretive clicks lose their protections; the analysis may change other fields on
   a conflict choice or a rule action, as it may on typed text.
-- Risks: a model that offers an action on a list-field question breaks the contract and the action
-  text is added to the list; the prompt states the rule, and the user can remove the item.
+- Risks: a model that marks a question whose options are actions breaks the contract, and the
+  action text is added to the list; the prompt states the rule, and the user can remove the item.
+  Without the marker, the click only costs a model call.

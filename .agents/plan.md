@@ -526,15 +526,17 @@ alone no longer go through the model, the workspace shows the errors it used to 
 labels read better.
 ADR impact: ADR 0015 added.
 
-- [ ] A turn of clicks alone made of the proposal confirmation (either option), the conflict
+- [x] A turn of clicks alone made of the proposal confirmation (either option), the conflict
       "I will explain", suggested answers on text or text-list fields, or options offered on
-      text-list questions is applied by the server: no `analyze`, no `challenge`, questions closed
-      by id. Every other click is read by the analysis like typed text; the click-only heuristics
-      are removed. The analysis prompt states that options of a list question are items.
-- [ ] A turn that says nothing on an analysed stage writes no document version and no transition.
-- [ ] The benchmark shows a failed reload after a conflict, with a Reload action; picks are kept
-      and saving stays locked until the reload succeeds.
-- [ ] No "Updating the document…" after a model error on an empty stage.
-- [ ] Queued help requests show their short localized label.
-- [ ] The stepper says "N/M checks"; phones get one Help button per question opening both help
+      text-list questions the analysis marked `options_are_items` is applied by the server: no
+      `analyze`, no `challenge`, questions closed by id. Every other click is read by the analysis
+      like typed text; the click-only heuristics are removed. Two different values for one text
+      field are read by the analysis.
+- [x] A turn that says nothing on an analysed stage writes no document version and no transition,
+      keeps the stored checks and gets a fixed reply.
+- [x] The benchmark shows a failed reload after a conflict, with a Reload action; picks are kept
+      and saving stays locked until the reload succeeds, which also reads the session again.
+- [x] No "Updating the document…" after a model error on an empty stage.
+- [x] Queued help requests show their short localized label.
+- [x] The stepper says "N/M checks"; phones get one Help button per question opening both help
       actions; French field labels get a non-breaking space before ":".

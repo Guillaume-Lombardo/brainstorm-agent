@@ -494,6 +494,11 @@ SUGGEST_REPLY = {
     Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
 }
 
+NOTHING_SAID_REPLY = {
+    Language.EN: "Nothing changes for now: pick an answer below, or tell me what to change.",
+    Language.FR: "Rien ne change pour l'instant : choisissez une réponse ci-dessous, ou dites-moi quoi changer.",
+}
+
 NO_HELP_REPLY = {
     Language.EN: (
         "No help could be prepared for that question: it may have changed since it was shown. "
@@ -581,9 +586,9 @@ def is_suggested(answer: ChosenAnswer, helps: list[QuestionHelp]) -> bool:
 def offered_field(answer: ChosenAnswer, questions: list[OpenQuestionItem]) -> str | None:
     """Tell the field of the question the analysis asked whose option the user clicked.
 
-    By the analysis contract, an option of a question about a text-list field is a candidate item
-    of it; an action is only offered on a question about no field. The options of a gate question
-    are help or actions, never items.
+    Only a question the analysis marked `options_are_items` offers items: an older question, or
+    one with actions, is read by the analysis. The options of a gate question are help or
+    actions, never items.
 
     Args:
         answer (ChosenAnswer): Option the user chose.
@@ -595,7 +600,10 @@ def offered_field(answer: ChosenAnswer, questions: list[OpenQuestionItem]) -> st
     if answer.question_id.startswith(GATE_ID_PREFIX):
         return None
     question = next((item for item in questions if item.id == answer.question_id), None)
-    if question is None or answer.option not in question.options:
+    if question is None or not question.options_are_items:
+        return None
+    # Compared as `_offered` matched it: an option is sent back stripped.
+    if answer.option.strip() not in {option.strip() for option in question.options}:
         return None
     return question.field
 

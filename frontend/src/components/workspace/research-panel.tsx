@@ -95,12 +95,13 @@ export function ResearchPanel({
       await onChanged();
     }
   }
-  /** Read the session again after a failed reload, keeping the user's picks. */
+  /** Read the benchmark and the session again after a failed reload, keeping the user's picks. */
   async function reload() {
     setPending("reloading");
     try {
       await load(true);
       setStale(false);
+      await onChanged();
     } catch {
       // Still unreadable: the notice and its action stay.
     } finally {
