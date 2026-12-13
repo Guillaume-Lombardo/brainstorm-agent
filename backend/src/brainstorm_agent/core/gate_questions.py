@@ -715,7 +715,9 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
                 language=language,
                 why=PROPOSAL_QUESTION.why[language],
                 target=None,
-            ).model_copy(update={"id": gate_id("proposal")}),
+                # Named by what it proposes: a confirmation shown before another proposal came finds
+                # this question no more and confirms nothing it never showed.
+            ).model_copy(update={"id": gate_id("proposal", ",".join(sorted(proposed)))}),
         )
     for item in failed:
         if item.id.startswith("field:"):
@@ -744,6 +746,30 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
         on = "" if item.id.startswith("field:") else checked
         questions.append(question.model_copy(update={"id": gate_id(item.id, on)}))
     return questions
+
+
+def rule_action(answer: ChosenAnswer) -> bool:
+    """Tell whether a chosen option is one of the actions its rule question offers.
+
+    A rule question such as the MVP capabilities one offers actions ("Add them to the
+    capabilities") that may write beyond its own field; a suggested answer or a help option
+    is no such action.
+
+    Args:
+        answer (ChosenAnswer): Option chosen.
+
+    Returns:
+        bool: True when the option is an action of the rule that raised the question.
+    """
+    rule = gate_rule(answer.question_id)
+    key = statement_key(answer.option)
+    return any(
+        rule == gate_rule(gate_id(name)) and key == statement_key(option)
+        for name, wording in RULE_QUESTIONS.items()
+        if wording.options is not DEFAULT_OPTIONS
+        for options in wording.options.values()
+        for option in options
+    )
 
 
 def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> bool:

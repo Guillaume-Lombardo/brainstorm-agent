@@ -44,6 +44,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_questions,
     gate_rule,
     proposed_fields,
+    rule_action,
     rule_check,
     settles_contradictions,
 )
@@ -352,11 +353,13 @@ def _keep_clicked_proposals(
     _keep_proposed(merged, previous, replaced=texts)
     # What the model drew for a field the user never answered is only a proposal.
     reason = PROPOSED_REASON[language]
+    # A field the model already left partial keeps its own reason, such as a figure to set.
+    partial = {item.field for item in merged.partial_fields}
     merged.partial_fields = [
-        *(item for item in merged.partial_fields if item.field not in inferred),
+        *merged.partial_fields,
         *(
             PartialField(field=name, reason=reason)
-            for name in sorted(inferred)
+            for name in sorted(inferred - partial)
             if concrete(getattr(merged.extracted_fields, name, None))
         ),
     ]
@@ -435,7 +438,10 @@ def _keep_unclicked(
     unbounded = any(
         gate_rule(item.question_id) != proposal
         and item.asked not in confirming
-        and (rule_check(item.question_id, item.field) is not None or not _clicked_fields([item], previous))
+        and (
+            rule_action(item)
+            or (rule_check(item.question_id, item.field) is None and not _clicked_fields([item], previous))
+        )
         for item in clicked
     )
     invented = set()

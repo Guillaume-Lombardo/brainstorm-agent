@@ -20,6 +20,7 @@ from brainstorm_agent.core.answers import (
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
+    PROPOSAL_QUESTION,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
     gate_check,
@@ -317,6 +318,22 @@ def test_a_shown_question_is_short_enough_to_be_answered():
     assert len(question.question) <= 2000
     assert question.question.endswith("…")
     QuestionAnswer(question_id=question.id, question=question.question, option=question.options[0])
+
+
+def test_confirming_every_proposal_shown_before_another_one_came_confirms_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    shown = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    # Another tab added a proposal since: the same wording now proposes more than was shown.
+    now = OpenQuestionItem(
+        id=gate_id("proposal", "constraints,users_actors"),
+        question=wording,
+        options=[confirm],
+    )
+    assert match_answers([_answer(shown.id, wording, confirm, PITCH)], [now], [], PITCH) == []
+    again = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    [found] = match_answers([_answer(shown.id, wording, confirm, PITCH)], [again], [], PITCH)
+    assert found.question_id == again.id
 
 
 def test_the_wording_finds_a_question_again_only_for_the_same_field():

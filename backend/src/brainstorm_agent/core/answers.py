@@ -18,7 +18,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
-from brainstorm_agent.core.gate_questions import gate_check, rule_check
+from brainstorm_agent.core.gate_questions import gate_check, gate_id, gate_rule, rule_check
 from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 from brainstorm_agent.core.quality_rules import concrete
 
@@ -107,6 +107,24 @@ def same_field(first: str | None, second: str | None) -> bool:
         bool: False only for two different known fields.
     """
     return first is None or second is None or first == second
+
+
+def _stale_proposal(answer_id: str, question_id: str) -> bool:
+    """Tell whether an answer was chosen on a proposal question that proposed something else.
+
+    The proposal question keeps its wording whatever it proposes: confirming every proposal
+    shown in another tab must not confirm one added since.
+
+    Args:
+        answer_id (str): Id of the question the answer was chosen on.
+        question_id (str): Id of the open question with the same wording.
+
+    Returns:
+        bool: True when the open question is the proposal question checked on other proposals.
+    """
+    return gate_rule(question_id) == gate_rule(gate_id("proposal")) and gate_check(answer_id) != gate_check(
+        question_id,
+    )
 
 
 def _anchored(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
@@ -286,6 +304,7 @@ def match_answers(
                 if q.question.strip() == answer.question
                 and q.field == answer.field
                 and len(q.question) < QUESTION_TEXT_LIMIT
+                and not _stale_proposal(answer.question_id, q.id)
             ]
             question = same[0] if len(same) == 1 else None
         if question is None or not _offered(question, answer.option, kind):

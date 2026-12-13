@@ -16,6 +16,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
+    gate_check,
     gate_id,
 )
 from brainstorm_agent.core.models import (
@@ -1078,6 +1079,31 @@ def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
         ],
     )
     assert analysis.partial_fields == []
+
+
+def _proposal_check(**fields: object) -> str | None:
+    state = _proposed_state(**fields)
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": state.stage.value,
+        "user_message": TODAY,
+        "session_state": {},
+        "analysis": _user_patch(
+            extracted_fields=state.extracted_fields,
+            partial_fields=[
+                PartialField(field=key, reason=reason) for key, reason in state.partial_fields.items()
+            ],
+        ).model_dump(mode="json"),
+    })
+    questions = AssistantAnalysis.model_validate(result["analysis"]).open_questions
+    return next(gate_check(q.id) for q in questions if q.question == PROPOSAL_QUESTION.question[Language.FR])
+
+
+def test_the_proposal_question_is_named_by_what_it_proposes():
+    # A confirmation chosen before another proposal came must not find the new question again.
+    one = _proposal_check(problem_statement="Slow", users_actors=["Sales"])
+    assert one == gate_check(gate_id("proposal", "problem_statement,users_actors"))
+    assert one != _proposal_check(problem_statement="Slow", users_actors=["Sales"], constraints=["EU only"])
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -2162,6 +2188,51 @@ def test_an_answer_beyond_the_field_of_its_question_is_kept_to_confirm():
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["constraints"] == ["Data stays in France"]
     assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+
+
+def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
+    figures = OpenQuestionItem(
+        id=gate_id("measurable_objectives", "objectives"),
+        question="Which figure or target value makes each objective measurable?",
+        field="measurable_objectives",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[figures],
+        question_help=[_suggested(figures, "Halve the quote time")],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(
+                measurable_objectives=["Halve the quote time"],
+                initial_risks=["Sales ignore the tool"],
+            ),
+            facts=[FactItem(statement="initial_risks: Sales ignore the tool", field="initial_risks")],
+        ),
+        previous=previous,
+        answers=[_chosen(figures, "Halve the quote time")],
+    )
+    assert _reasons(analysis)["initial_risks"] in PROPOSED_REASON.values()
+    assert "initial_risks" not in {fact.field for fact in analysis.facts}
+
+
+def test_a_field_a_click_fills_unasked_keeps_the_reason_the_model_gave_it():
+    who, previous = _proposed_users()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Keep data for a while"]),
+            partial_fields=[PartialField(field="constraints", reason="retention duration to set")],
+        ),
+        previous=previous,
+        answers=[_chosen(who, "Ops")],
+    )
+    assert _reasons(analysis)["constraints"] == "retention duration to set"
 
 
 def test_an_answer_to_a_question_on_several_fields_fills_them():
