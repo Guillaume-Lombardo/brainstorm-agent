@@ -784,7 +784,7 @@ def _keep_unwritten(analysis: AssistantAnalysis, previous: StageState, unwritten
 
 
 def _same_value(first: object, second: object) -> bool:
-    """Tell whether two field values are the same, a text up to case, spacing and final punctuation.
+    """Tell whether two field values are the same, each text up to case, spacing and final punctuation.
 
     Args:
         first (object): A field value.
@@ -793,9 +793,23 @@ def _same_value(first: object, second: object) -> bool:
     Returns:
         bool: True for the same value.
     """
-    if isinstance(first, str) and isinstance(second, str):
-        return statement_key(first) == statement_key(second)
-    return first == second
+    return _value_key(first) == _value_key(second)
+
+
+def _value_key(value: object) -> object:
+    """Read a field value up to case, spacing and final punctuation of its texts.
+
+    Args:
+        value (object): A field value.
+
+    Returns:
+        object: The value, each text, alone or in a list, as its statement key.
+    """
+    if isinstance(value, str):
+        return statement_key(value)
+    if isinstance(value, list):
+        return [_value_key(item) for item in value]
+    return value
 
 
 def _with_detail(stored: str, found: str | None) -> str:
@@ -826,7 +840,9 @@ def _keeps_value(new: object, stored: object) -> bool:
         bool: True when nothing stored was replaced or removed.
     """
     if isinstance(new, list) and isinstance(stored, list):
-        return all(item in new for item in stored)
+        # Each stored item is still there, a text up to case, spacing and final punctuation.
+        held = [_value_key(item) for item in new]
+        return all(_value_key(item) in held for item in stored)
     return _same_value(new, stored)
 
 
@@ -981,7 +997,11 @@ def _keep_proposed_items(
             ]
         seen.append((name, list(stored.values()), list(value or []), update.get(name, [])))
     # An id kept anywhere is not resolved: the caller keeps the conflict open instead.
-    gone, stored_gone = _gone_texts(seen, set(analysis.resolved_item_ids) - kept)
+    gone, stored_gone = _gone_texts(
+        seen,
+        _other_items(analysis, previous, names),
+        set(analysis.resolved_item_ids) - kept,
+    )
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
     fields = type(analysis.extracted_fields).model_fields
     analysis.resolved_item_ids = [
@@ -990,55 +1010,79 @@ def _keep_proposed_items(
             fact.id
             for fact in previous.facts
             if (fact.bound_to(fields).field, statement_key(fact.statement)) in stored_gone
-            or (
-                fact.bound_to(fields).field is None
-                and statement_key(fact.statement) in {text for _, text in stored_gone}
-            )
         ),
     ]
     analysis.facts = [
         fact
         for fact in analysis.facts
         if (fact.bound_to(fields).field, statement_key(fact.statement)) not in gone
-        and not (
-            fact.bound_to(fields).field is None
-            and statement_key(fact.statement) in {text for _, text in gone}
-        )
     ]
     return kept
 
 
+def _other_items(analysis: AssistantAnalysis, previous: StageState, names: set[str]) -> list[BaseModel]:
+    """Give the items the merged collections not in `names` hold after the turn, resolved or not.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis.
+        previous (StageState): Stored stage.
+        names (set[str]): Collections left out.
+
+    Returns:
+        list[BaseModel]: Their stored items, each under its id as the turn returns it if it does.
+    """
+    others = set(MERGED_COLLECTIONS) & set(type(previous.extracted_fields).model_fields) - names
+    return [
+        item
+        for name in sorted(others)
+        for item in {
+            item.id: item
+            for item in [
+                *(getattr(previous.extracted_fields, name, None) or []),
+                *(getattr(analysis.extracted_fields, name, None) or []),
+            ]
+        }.values()
+    ]
+
+
 def _gone_texts(
     seen: list[tuple[str, list[BaseModel], list[BaseModel], list[BaseModel]]],
+    others: list[BaseModel],
     resolved: set[str],
-) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+) -> tuple[set[tuple[str | None, str]], set[tuple[str | None, str]]]:
     """Tell the item texts each proposed collection no longer holds after a turn of clicks.
 
     Args:
         seen (list[tuple[str, list[BaseModel], list[BaseModel], list[BaseModel]]]): Per
             collection, its stored items, the items the analysis returned and those the turn
             writes over the stored ones.
+        others (list[BaseModel]): Items the other merged collections hold after the turn.
         resolved (set[str]): Ids the turn resolves for good.
 
     Returns:
-        tuple[set[tuple[str, str]], set[tuple[str, str]]]: `(collection, text key)` pairs of any
-            version, stored or returned, no longer held; and those of stored items alone.
+        tuple[set[tuple[str | None, str]], set[tuple[str | None, str]]]: `(collection, text key)`
+            pairs of any version, stored or returned, no longer held; and those of stored items
+            alone. The collection is None for a text no collection holds any more.
     """
 
     def keys(items: list[BaseModel]) -> set[str]:
         return {statement_key(text) for item in items for text in _item_texts(item.model_dump(mode="json"))}
 
-    gone: set[tuple[str, str]] = set()
-    stored_gone: set[tuple[str, str]] = set()
+    gone: set[tuple[str | None, str]] = set()
+    stored_gone: set[tuple[str | None, str]] = set()
+    held = keys([item for item in others if getattr(item, "id", "") not in resolved])
     for name, stored, returned, updated in seen:
         # Only what the collection ends up holding still states it: a replaced version of an
         # item no longer does, nor a resolved one.
         final = {getattr(item, "id", ""): item for item in [*stored, *updated]}
-        texts = keys([*stored, *returned]) - keys([
-            item for key, item in final.items() if key not in resolved
-        ])
+        kept = keys([item for key, item in final.items() if key not in resolved])
+        texts = keys([*stored, *returned]) - kept
+        held |= kept
         gone |= {(name, text) for text in texts}
         stored_gone |= {(name, text) for text in keys(stored) & texts}
+    # A statement naming no collection is still stated while any collection holds it.
+    gone |= {(None, text) for _, text in gone if text not in held}
+    stored_gone |= {(None, text) for _, text in stored_gone if text not in held}
     return gone, stored_gone
 
 
@@ -1128,11 +1172,7 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
     for name in proposed_fields(previous.partial_fields) - set(merged.confirmed_fields) - replaced:
         stored, found = previous.partial_fields[name], reasons.get(name)
         # A gap the analysis found on the proposal is added to what was open on it.
-        if found and not is_proposed(found):
-            detail = _with_detail(proposal_detail(stored) or "", found).strip()
-            reasons[name] = f"{_proposal_prefix(stored)}: {detail}"
-        else:
-            reasons[name] = stored
+        reasons[name] = _join_proposal(stored, found) if found and not is_proposed(found) else stored
     for name in replaced:
         # Choosing a text, even the proposed one, is settling it; what was still open on the
         # proposed text stays open if the text stays.
@@ -1158,6 +1198,20 @@ def _proposal_prefix(reason: str) -> str:
         str: The proposal mark, without what was left open on the proposal.
     """
     return next((text for text in PROPOSED_REASON.values() if reason.startswith(text)), reason)
+
+
+def _join_proposal(stored: str, found: str) -> str:
+    """Add a gap found on a proposal still to confirm to what is left open on it, once.
+
+    Args:
+        stored (str): Stored partial reason of the proposal.
+        found (str): Gap the turn found on the field, not a proposal mark.
+
+    Returns:
+        str: The proposal mark, then what is left open on the proposal, the gap found included.
+    """
+    detail = _with_detail(proposal_detail(stored) or "", found).strip()
+    return f"{_proposal_prefix(stored)}: {detail}"
 
 
 def _settle_filled(
@@ -1677,9 +1731,10 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     updates = patch.extracted_fields.model_dump(exclude_none=True)
     # A proposal needs a confirmation or another value: repeating it, or adding one item to a
     # proposed collection, says nothing about the rest.
+    proposed = proposed_fields(previous.partial_fields)
     unconfirmed = {
         name
-        for name in proposed_fields(previous.partial_fields)
+        for name in proposed
         if name in MERGED_COLLECTIONS or _same_value(updates.get(name), fields.get(name))
     }
     partial_fields = {
@@ -1702,6 +1757,14 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             for item in patch.partial_fields
             if (item.field not in unconfirmed or item.field in patch.confirmed_fields)
             and not is_proposed(item.reason)
+        },
+        # A gap found on a proposal still to confirm is added to what is left open on it.
+        **{
+            item.field: _join_proposal(previous.partial_fields[item.field], found)
+            for item in patch.partial_fields
+            if (item.field in unconfirmed or (item.field in proposed and item.field not in updates))
+            and item.field not in patch.confirmed_fields
+            and (found := proposal_detail(item.reason) if is_proposed(item.reason) else item.reason)
         },
     }
     patch.partial_fields = [PartialField(field=key, reason=value) for key, value in partial_fields.items()]

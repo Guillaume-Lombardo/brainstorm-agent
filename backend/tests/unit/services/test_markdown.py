@@ -11,7 +11,13 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import EventFields, PitchFields, ProblemFields
+from brainstorm_agent.core.stage_contracts import (
+    EventFields,
+    PitchFields,
+    ProblemFields,
+    RiskField,
+    RiskFields,
+)
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -522,3 +528,67 @@ def test_a_fact_naming_no_field_that_is_a_field_value_or_item_word_for_word_is_n
     assert "- Quotes get lost." not in markdown
     assert "\n- Sales\n" not in markdown
     assert "- Sales retype every quote." in markdown
+
+
+def test_a_fact_on_a_list_field_stating_an_answer_word_for_word_is_not_repeated_as_a_clarification() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Legal"]),
+            facts=[FactItem(statement="Legal validates before publishing.", field="users_actors")],
+            clarifications=[
+                Clarification(
+                    question_id="q",
+                    question="Who validates the quotes?",
+                    answer="Legal validates before publishing",
+                    field="users_actors",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert markdown.lower().count("legal validates before publishing") == 1
+
+
+def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
+    risk = RiskField(
+        id="r-1",
+        category="Compliance",
+        description="Quotes are hosted in the US",
+        impact="High",
+        probability="Low",
+        mitigation="Review the hosting contract",
+        action="Ask legal",
+    )
+    statement = format_field_value(risk.model_dump(mode="json"))
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_5_RISK_STORMING,
+            summary="Risks.",
+            assistant_message="Thanks.",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    risk,
+                    risk.model_copy(
+                        update={"id": "r-2", "description": "Sales leave", "mitigation": "Train"},
+                    ),
+                ],
+            ),
+            facts=[
+                FactItem(statement=statement, field="risks_by_category"),
+                FactItem(statement=statement),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_5_RISK_STORMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert markdown.count("Review the hosting contract") == 1

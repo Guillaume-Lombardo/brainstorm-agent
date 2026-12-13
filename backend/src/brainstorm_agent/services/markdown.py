@@ -99,12 +99,12 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
     values = analysis.extracted_fields.model_dump(exclude_none=True)
     fields = {statement_key(f"{name}: {format_field_value(value)}") for name, value in values.items()}
     # A fact on a list field that is one of its items, such as "Sales" for the users, repeats it.
+    # A structured item, such as a risk, read as the field line writes it.
     items = {
-        (name, statement_key(item))
+        (name, statement_key(format_field_value(item)))
         for name, value in values.items()
         if isinstance(value, list)
         for item in value
-        if isinstance(item, str)
     }
     # The `<field>: <item>` form repeats it too, as does the field value with or without its
     # prefix, whatever its case or spacing.
@@ -148,9 +148,10 @@ def _without_field(statement: str, field: str | None) -> str:
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
     """Tell whether a current fact on a field says an answer given to a question on it.
 
-    A fact on a text field says an answer when its text, without the `<field>: ` prefix, is that
-    answer. A list or yes or no field states no answer: an item chosen in answer to another
-    question on the list, such as who validates among its users, is a distinct answer.
+    A fact on a text or list field says an answer when its text, without the `<field>: ` prefix,
+    is that answer. An item of a list states no answer: chosen in answer to another question on
+    the list, such as who validates among its users, it is a distinct answer. Nor does a yes or no
+    field.
 
     Args:
         answer (str): Answer of a clarification.
@@ -162,10 +163,14 @@ def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) ->
         bool: True when a fact on the field states the answer, whatever its case, spacing or final
             punctuation.
     """
-    if not isinstance(value, str):
-        # A list holds answers to several questions; a yes or no field reads "Yes" or "No" by chance.
-        return False
     key = statement_key(_one_line(answer))
+    if isinstance(value, list):
+        # An item of a list may answer several questions on it: the field line does not say which.
+        if key in {statement_key(format_field_value(item)) for item in value}:
+            return False
+    elif not isinstance(value, str):
+        # A yes or no field reads "Yes" or "No" by chance.
+        return False
     return any(
         fact.field == field and statement_key(_without_field(fact.statement, field)) == key for fact in facts
     )

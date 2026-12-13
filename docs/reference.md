@@ -524,12 +524,13 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   are left out, while the readiness checks and the transition decision are always there.
   Clarifications read `- Q: <question> / A: <answer>`, once each, without a date. A clarification
   names the field of its question (`field`, null for a question on no field or one saved before);
-  an answer a current fact on a text field states is not listed again: the fact's text is the
-  answer. A list or yes or no field hides no answer, since an item may answer another question.
+  an answer a current fact on a text or list field states is not listed again: the fact's text is
+  the answer. An answer that is an item of the list, or a yes or no field, is still listed, since
+  the item may answer another question.
   A fact that only repeats a stage field line (`<field>: <value>`), the value of the field it is on
   (with or without its `<field>: ` prefix, whatever its case or spacing, even on a fact naming no
   field; a fact naming no field that is word for word a field value or a list item too), or an item of the list
-  field it is on (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
+  field it is on, a structured item (a risk, a story) as its field line writes it included (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
   listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
 - Redis is used only for non-critical session locking. A lock is a 30-second lease renewed until
@@ -906,14 +907,16 @@ states nor drops anything of it; what was still open on a proposal stays as its 
 reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
 click answers its own question only, so it never settles that, even on the same field (the gap is
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
-and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
-only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
+and the turn leaves as it was (a text, or each list item, up to case, spacing and final
+punctuation), or on a list it only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
 its place. The analysis may not ask a clicked question again under another id (on the
 same field, in its shown or first wording), nor confirm the detail still open on a field, nor a proposal when the click writes that field
 (adding an item, say, even one the analysis leaves out and the chosen suggestion adds): only a click
 that leaves a proposal as stored, or makes it the option chosen, may confirm it. When a chosen
 suggestion fills a field that held values, the gap the analysis found on it stays, joined to what
-was open on it (a proposal stays to confirm, with that gap as what is left open on it). Typing only the
+was open on it (a proposal stays to confirm, with that gap as what is left open on it, also when
+the turn is saved). A fact naming no field that a dropped item stated goes only when no
+collection still holds that text. Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one

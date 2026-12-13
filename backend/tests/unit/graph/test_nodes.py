@@ -5183,3 +5183,95 @@ def test_a_conflict_choice_blocked_by_a_shared_id_keeps_a_fact_the_item_left_in_
     )
     assert conflict in analysis.contradictions
     assert "f-us" in [fact.id for fact in analysis.facts]
+
+
+def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_detail_open_on_it():
+    team = OpenQuestionItem(
+        id="q-t",
+        question="Which team uses it?",
+        field="clear_points",
+        options=["Sales use it"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[team],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(clear_points=["sales use it."]),
+            confirmed_fields=["clear_points"],
+        ),
+        previous=previous,
+        answers=[_chosen(team, "Sales use it")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
+    _, previous = _confirm_all()
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields=[PartialField(field="users_actors", reason="What Ops does is unknown.")],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
+    assert is_proposed(reason)
+    assert proposal_detail(reason) == "What Ops does is unknown."
+
+
+def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
+    _, previous = _confirm_all()
+    previous.partial_fields["users_actors"] = f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown."
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        partial_fields=[
+            PartialField(
+                field="users_actors",
+                reason=f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown. What Ops does is unknown.",
+            ),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
+    assert proposal_detail(reason) == "Who signs is unknown. What Ops does is unknown."
+
+
+def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_still_states():
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="s-1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="p-1", statement="Quotes are hosted in the US")],
+        ),
+        "mvp_user_stories",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    previous.facts = [FactItem(id="f-us", statement="Quotes are hosted in the US")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="s-1", statement="Quotes are hosted in the EU")],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    spikes = analysis.extracted_fields.model_dump().get("risk_spikes") or []
+    assert [item["statement"] for item in spikes] == ["Quotes are hosted in the US"]
+    assert "f-us" not in analysis.resolved_item_ids
+    assert "f-us" in [fact.id for fact in analysis.facts]
