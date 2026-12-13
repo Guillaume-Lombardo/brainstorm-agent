@@ -4514,7 +4514,10 @@ def test_help_asked_beside_the_copied_proposal_question_is_the_reply(mocker: Moc
 def test_competing_suggestions_left_open_keep_their_help():
     previous, answers = _two_texts()
     update = _help(
-        previous.open_questions, answers, kept=previous.question_help, language="I answer in English.",
+        previous.open_questions,
+        answers,
+        kept=previous.question_help,
+        language="I answer in English.",
     )
     assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
 

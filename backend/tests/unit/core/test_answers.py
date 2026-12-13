@@ -273,7 +273,10 @@ def test_options_the_help_wrote_are_never_items_the_analysis_marked():
     apply_help([marked], [given])
     assert (marked.options, marked.options_are_items) == (["Add them all"], False)
     simpler = QuestionHelp(
-        asked="Who uses it?", question="Simply put: who?", options=["Ops", "Sales "], field="users",
+        asked="Who uses it?",
+        question="Simply put: who?",
+        options=["Ops", "Sales "],
+        field="users",
     )
     kept = OpenQuestionItem(
         id="q-1",
