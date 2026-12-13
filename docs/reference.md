@@ -856,8 +856,10 @@ is applied by the server, with no analysis and no conflict check, when every cli
   unmarked question, as one stored by an older version or one whose options are actions, is read
   by the analysis.
 
-Two different values chosen for one text field (two queued questions about it) are read by the
-analysis, which tells which one holds or what both say.
+Two different suggested values chosen for one text field (two queued questions about it) are read
+by the analysis: the server fills nothing in that field and closes neither question itself; the
+analysis tells which one holds or what both say, and which questions that answers. Options the
+help rewrote ("Put it more simply") are never items the analysis marked.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
@@ -866,14 +868,17 @@ validates?" next to "Who uses it?"), other fields, facts, conflicts and the summ
 The confirmation confirms every proposal; what was left open on a proposal stays as its partial
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
 proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
-confirms every proposal, and no fact states it until then. Every other click (a conflict choice, the action of a rule question, an
+confirms every proposal, and no fact states it until then, also when the click comes with typed
+text and the analysis leaves the list as it was. Every other click (a conflict choice, the action of a rule question, an
 option offered on a text or structured field or on a question about no field, a suggested answer
 on a structured field or on no field), and any click beside typed text or a section comment, is
 read by the analysis like typed text, and the conflict check runs. A turn that says nothing (help
 only, or the proposal question copied alone, as written or as reworded on request) asks the model
 nothing, writes no document version and no transition decision, and leaves the stage, its verdict,
-its checks and its staleness as stored (ADR 0015). The proposal question copied alone gets a fixed
-reply in the session language ("Nothing changes for now…").
+its checks, the questions they asked and its staleness as stored (ADR 0015); a stage stored before
+its checks were kept is checked again. The proposal question copied alone gets a fixed reply in
+the session language ("Nothing changes for now…"); copied beside a help request, the help is the
+reply.
 
 The question confirming every proposal is named by the fields it proposes and their values: a
 confirmation chosen while it proposed something else, as in another tab before a proposal was added

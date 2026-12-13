@@ -26,14 +26,17 @@ also called the model and wrote a duplicate document version.
   sets `OpenQuestionItem.options_are_items` only when every option of the question is a candidate
   item of its text-list field (`prompts/v2/evaluation/completeness.md`). Questions stored by an
   older version, or whose options are actions, have no marker and are read by the analysis.
-- Two different values chosen for one text field are read by the analysis. A proposed list a click
-  adds to stays to confirm, and no fact states it until it is confirmed.
+- Two different suggested values chosen for one text field are read by the analysis, which also
+  decides which questions they answer; the server fills nothing in that field. A proposed list a
+  click adds to stays to confirm, and no fact states it until it is confirmed, also in a turn the
+  analysis reads. Options the help rewrote lose the marker.
 - Every other click (conflict choice, rule action, option on a text or structured field, answer on
   no field) is read by the analysis exactly like typed text. The click-only protections are
   removed.
 - A turn that says nothing on an analysed stage asks the model nothing and writes no document
-  version and no transition decision, as a help-only turn already did. It keeps the stored checks,
-  as the kept document shows them, and gets a fixed reply instead of a model-written one.
+  version and no transition decision, as a help-only turn already did. It keeps the stored checks
+  and the questions they asked, as the kept document shows them, and gets a fixed reply instead of
+  a model-written one (the help reply when help was asked too).
 
 ## Alternatives considered
 

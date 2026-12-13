@@ -4427,3 +4427,85 @@ def test_a_turn_that_says_nothing_is_answered_without_a_model_reply(mocker: Mock
     assert message == NOTHING_SAID_REPLY[Language.EN]
     llm.reply.assert_not_called()
     llm.stream_reply.assert_not_called()
+
+
+def _two_texts() -> tuple[StageState, list[ChosenAnswer]]:
+    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
+    why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[what, why],
+        question_help=[_suggested(what, "Leads wait"), _suggested(why, "Quotes get lost")],
+    )
+    return previous, [_chosen(what, "Leads wait"), _chosen(why, "Quotes get lost")]
+
+
+def test_two_suggestions_for_one_text_are_left_to_the_analysis():
+    previous, answers = _two_texts()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=answers,
+    )
+    # The analysis kept neither and resolved nothing: the field stays empty, both stay asked.
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
+    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
+    assert [fact for fact in analysis.facts if fact.field == "problem_statement"] == []
+
+
+def test_an_item_clicked_beside_typed_text_leaves_its_proposed_list_to_confirm():
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
+    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text="The budget is 15k.",
+        answers=[click],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
+
+
+def test_a_turn_that_says_nothing_keeps_the_questions_its_checks_asked():
+    _, previous = _confirm_all()
+    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
+    asked = OpenQuestionItem(id=gate_id("consistency", "Ops"), question="Does Ops still apply?")
+    previous.open_questions = [*previous.open_questions, asked]
+    update = apply_stage_rules(_copied_question_state(previous))
+    analysis = AssistantAnalysis.model_validate(update["analysis"])
+    assert analysis.open_questions == previous.open_questions
+
+
+def test_a_turn_that_says_nothing_on_a_stage_stored_without_checks_checks_it_again():
+    _, previous = _confirm_all()
+    update = apply_stage_rules(_copied_question_state(previous))
+    assert StageValidationResult.model_validate(update["validation"]).readiness != []
+
+
+def test_help_asked_beside_the_copied_proposal_question_is_the_reply(mocker: MockerFixture) -> None:
+    _, previous = _confirm_all()
+    simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
+    previous.open_questions = [*previous.open_questions, simpler]
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    renderer = mocker.Mock()
+    renderer.render.return_value = "# Document"
+    state = _copied_question_state(previous)
+    state["answers"] = [_chosen(simpler, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")]
+    state["help_given"] = [{"question_id": "gate:1", "kind": "simpler"}]
+    state["analysis"] = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        open_questions=[simpler],
+    ).model_dump(mode="json")
+    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
+
+    async def render() -> dict[str, object]:
+        return await make_render_node(renderer, llm)(state)
+
+    message = AssistantAnalysis.model_validate(asyncio.run(render())["analysis"]).assistant_message
+    assert message.startswith("Put more simply:")
+    llm.reply.assert_not_called()
+    llm.stream_reply.assert_not_called()

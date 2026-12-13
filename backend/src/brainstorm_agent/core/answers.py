@@ -407,6 +407,8 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
         })
         question.question, question.options = helped.question, helped.options
         question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
+        # The analysis marked the options it offered, not those the help wrote in their place.
+        question.options_are_items = False
         kept.append(item.model_copy(update={"question_id": question.id}))
     return kept
 
@@ -608,6 +610,31 @@ def offered_field(answer: ChosenAnswer, questions: list[OpenQuestionItem]) -> st
     return question.field
 
 
+def competing_texts(fields: StageFields, answers: list[ChosenAnswer], helps: list[QuestionHelp]) -> set[str]:
+    """Tell the text fields chosen suggested answers give more than one value.
+
+    Two questions about one text field, answered with two different suggestions, say two things:
+    only the analysis can tell which one holds, or what both say.
+
+    Args:
+        fields (StageFields): Fields of the stage, for their contract.
+        answers (list[ChosenAnswer]): Options chosen this turn.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        set[str]: Text fields given two or more different suggested values.
+    """
+    contract = type(fields).model_fields
+    chosen: dict[str, set[str]] = {}
+    for answer in answers:
+        if _suggestion_help(answer, helps) is None:
+            continue
+        name = answer_field(answer, helps)
+        if name in contract and contract[name].annotation == (str | None):
+            chosen.setdefault(name, set()).add(answer.option.strip())
+    return {name for name, values in chosen.items() if len(values) > 1}
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,
@@ -620,7 +647,8 @@ def suggested_fields(
     A suggested answer is a value of the question's field, and an option the analysis offered on
     a question about a list field is an item of it (`offered_field`); an action ("Add them to the
     capabilities") fills nothing. A field the turn already set to a concrete value keeps it; only
-    text fields and lists of texts are filled, and an offered option fills a list only.
+    text fields and lists of texts are filled, and an offered option fills a list only. A text
+    field given two different suggestions is left to the analysis (`competing_texts`).
 
     Args:
         fields (StageFields): Fields the turn set.
@@ -635,6 +663,7 @@ def suggested_fields(
     contract = type(fields).model_fields
     # An empty list or a blank text the model returned says nothing about the field.
     set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
+    set_by_turn |= competing_texts(fields, answers, helps)
     updates: dict[str, object] = {}
     for answer in answers:
         suggested = _suggestion_help(answer, helps) is not None

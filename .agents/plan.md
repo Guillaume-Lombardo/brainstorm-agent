@@ -533,9 +533,9 @@ ADR impact: ADR 0015 added.
       like typed text; the click-only heuristics are removed. Two different values for one text
       field are read by the analysis.
 - [x] A turn that says nothing on an analysed stage writes no document version and no transition,
-      keeps the stored checks and gets a fixed reply.
+      keeps the stored checks and their questions, and gets a fixed reply.
 - [x] The benchmark shows a failed reload after a conflict, with a Reload action; picks are kept
-      and saving stays locked until the reload succeeds, which also reads the session again.
+      and saving stays locked until the benchmark and the session are both read again.
 - [x] No "Updating the document…" after a model error on an empty stage.
 - [x] Queued help requests show their short localized label.
 - [x] The stepper says "N/M checks"; phones get one Help button per question opening both help

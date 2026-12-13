@@ -16,7 +16,9 @@ afterEach(() => vi.resetAllMocks());
 
 it("hides the control when search is disabled", async () => {
   vi.mocked(api.getResearch).mockResolvedValue({ enabled: false, benchmarks: [] });
-  render(<ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn()} />);
+  render(
+    <ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn().mockResolvedValue(true)} />,
+  );
   await vi.waitFor(() => expect(api.getResearch).toHaveBeenCalledWith("one"));
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
@@ -29,7 +31,7 @@ it("shows empty research and a provider error without adding decisions", async (
       yield { type: "error", data: { message: "Research failed.", reason: null } };
     },
   );
-  const changed = vi.fn();
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The research failed");
@@ -73,7 +75,7 @@ it("keeps the benchmark readable once the selected features are validated", asyn
     .mockResolvedValueOnce({ enabled: true, benchmarks: [benchmark([])] })
     .mockResolvedValueOnce({ enabled: true, benchmarks: [benchmark(["f1"])] });
   vi.mocked(api.selectFeatures).mockResolvedValue(benchmark(["f1"]));
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("checkbox"));
   // English puts no space before a colon.
@@ -93,7 +95,9 @@ it("keeps the benchmark readable once the selected features are validated", asyn
 
 it("keeps the selected features only once the selection changed", async () => {
   vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [benchmark(["f1"])] });
-  render(<ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn()} />);
+  render(
+    <ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn().mockResolvedValue(true)} />,
+  );
   const keep = await screen.findByRole("button", { name: "Keep selected features" });
   expect(keep).toBeDisabled();
   await userEvent.click(screen.getByRole("checkbox"));
@@ -112,7 +116,7 @@ it("tells why a selection was refused, and reads the session again", async () =>
       "This session is archived. Unarchive it before changing it.",
     ),
   );
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("checkbox"));
   await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
@@ -140,7 +144,7 @@ it("tells a research stopped because the session changed, and reads the session 
       };
     },
   );
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
   const alert = await screen.findByRole("alert");
@@ -170,7 +174,9 @@ it("says a selection is being saved, not searched", async () => {
       resolve = done;
     }),
   );
-  render(<ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn()} />);
+  render(
+    <ResearchPanel sessionId="one" disabled={false} onChanged={vi.fn().mockResolvedValue(true)} />,
+  );
   await userEvent.click(await screen.findByRole("checkbox"));
   await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
   expect(screen.getByRole("status")).toHaveTextContent("Saving…");
@@ -197,7 +203,7 @@ it("shows the selection another tab saved and keeps the user's picks to save ove
       ),
     )
     .mockResolvedValueOnce(twoFeatures(["f1"]));
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   const [first, second] = await screen.findAllByRole("checkbox");
   await userEvent.click(first);
@@ -228,7 +234,7 @@ it("tells why a research could not start", async () => {
   vi.mocked(api.startResearch).mockImplementation(() => {
     throw new ApiError(429, "rate_limited", "Too many requests.", 30);
   });
-  const changed = vi.fn();
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 30 s.");
@@ -243,7 +249,7 @@ it("tells when the benchmark cannot be read again after a refusal, and saves not
   vi.mocked(api.selectFeatures).mockRejectedValueOnce(
     new ApiError(409, "selection_changed", "Another tab saved a different selection meanwhile."),
   );
-  const changed = vi.fn().mockResolvedValue(undefined);
+  const changed = vi.fn().mockResolvedValue(true);
   render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
   const [first] = await screen.findAllByRole("checkbox");
   await userEvent.click(first);
@@ -261,4 +267,29 @@ it("tells when the benchmark cannot be read again after a refusal, and saves not
   expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument();
   expect(first).toBeChecked();
   expect(screen.getByRole("button", { name: "Keep selected features" })).toBeEnabled();
+});
+
+it("keeps saving locked while the session itself cannot be read again", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [twoFeatures([])] });
+  vi.mocked(api.selectFeatures).mockRejectedValueOnce(
+    new ApiError(409, "selection_changed", "Another tab saved a different selection meanwhile."),
+  );
+  // The benchmark reads again, the session does not, then does.
+  const changed = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  const [first] = await screen.findAllByRole("checkbox");
+  await userEvent.click(first);
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  expect(await screen.findByText(/could not be read again/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/could not be read again/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep selected features" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(await screen.findByRole("button", { name: "Keep selected features" })).toBeEnabled();
+  expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument();
 });

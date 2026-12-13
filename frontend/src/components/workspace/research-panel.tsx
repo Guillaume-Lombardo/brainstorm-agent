@@ -34,7 +34,8 @@ export function ResearchPanel({
 }: {
   sessionId: string;
   disabled: boolean;
-  onChanged: () => Promise<void>;
+  /** Reads the session again; false when it could not be read. */
+  onChanged: () => Promise<boolean>;
 }) {
   const t = useMessages().research;
   const [enabled, setEnabled] = useState(false);
@@ -87,12 +88,14 @@ export function ResearchPanel({
     setError(caught instanceof ApiError ? caught : fallback);
     if (caught instanceof ApiError && isConflict(caught.code)) {
       // Another tab may have run a newer benchmark too: show the stored one.
+      let read = true;
       try {
         await load(true);
       } catch {
-        setStale(true);
+        read = false;
       }
-      await onChanged();
+      // The document and checks beside the benchmark must be current too before saving again.
+      if (!(await onChanged()) || !read) setStale(true);
     }
   }
   /** Read the benchmark and the session again after a failed reload, keeping the user's picks. */
@@ -100,8 +103,7 @@ export function ResearchPanel({
     setPending("reloading");
     try {
       await load(true);
-      setStale(false);
-      await onChanged();
+      if (await onChanged()) setStale(false);
     } catch {
       // Still unreadable: the notice and its action stay.
     } finally {
