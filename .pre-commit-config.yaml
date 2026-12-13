@@ -50,6 +50,12 @@ repos:
 
   - repo: local
     hooks:
+      # Python code lives in backend/src and backend/tests: a module at the backend root is a stray copy.
+      - id: no-backend-root-modules
+        name: no Python module at the backend root
+        entry: Python modules belong in backend/src or backend/tests
+        language: fail
+        files: ^backend/[^/]+\.py$
       - id: ty
         name: ty (type checking)
         entry: uv run --directory backend ty check src/ tests/
