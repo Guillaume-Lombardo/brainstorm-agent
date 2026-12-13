@@ -266,7 +266,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         inferred: set[str] = set()
-        if current_stage_state and (clicked := _clicks_only(state)):
+        if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)):
             inferred = _keep_unclicked(analysis, current_stage_state, clicked)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
@@ -309,13 +309,13 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
-            _confirm_proposals(analysis, current_stage_state, state, list(values.values()))
+            _confirm_proposals(analysis, current_stage_state, clicked)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
-        if current_stage_state and _clicks_only(state):
+        if current_stage_state and clicked:
             _keep_clicked_proposals(
                 merged,
                 current_stage_state,
-                list(values.values()),
+                clicked,
                 inferred=inferred,
                 language=turn_language(state),
             )
@@ -485,25 +485,53 @@ def _keep_unclicked(
 def _confirm_proposals(
     analysis: AssistantAnalysis,
     previous: StageState,
-    state: TurnGraphState,
-    clicked: list[ChosenAnswer],
+    clicked: list[ChosenAnswer] | None,
 ) -> None:
-    """Confirm every proposal, as the user did, and nothing else when that is all the turn says.
+    """Confirm every proposal, as the user did, each as it was shown in a turn of clicks alone.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
         previous (StageState): Stored stage.
-        state (TurnGraphState): Current graph state.
-        clicked (list[ChosenAnswer]): Options chosen this turn.
+        clicked (list[ChosenAnswer] | None): Options of a turn of clicks alone, else None.
     """
-    proposed = proposed_fields(previous.partial_fields)
-    typed = _typed(state)
-    if _only_confirms(typed):
-        # Confirming every proposal confirms nothing else, whatever the analysis says.
-        analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in proposed]
-    analysis.confirmed_fields.extend(proposed)
-    if _clicks_only(state) or (_only_confirms(typed) and not state.get("comment_text")):
+    analysis.confirmed_fields.extend(proposed_fields(previous.partial_fields))
+    if clicked is not None:
         _confirm_as_shown(analysis, previous, clicked)
+
+
+def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnswer] | None:
+    """Read the options of a turn of clicks alone; the confirmation typed alone is its click.
+
+    Typing only "Yes, confirm them all" says what clicking it says: the turn gets the same
+    protections as a turn of clicks.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        previous (StageState): Stored stage.
+
+    Returns:
+        list[ChosenAnswer] | None: The options chosen, or None for a turn that says more.
+    """
+    if (clicked := _clicks_only(state)) is not None:
+        return clicked
+    typed = _typed(state)
+    if state.get("comment_text") or state.get("answers") or not _only_confirms(typed):
+        return None
+    proposal = gate_rule(gate_id("proposal"))
+    for question in previous.open_questions:
+        languages = [lang for lang, text in PROPOSAL_QUESTION.question.items() if text == question.question]
+        if gate_rule(question.id) == proposal or languages:
+            language = languages[0] if languages else Language.EN
+            return [
+                ChosenAnswer(
+                    question_id=question.id,
+                    question=question.question,
+                    asked=question.question,
+                    option=PROPOSAL_QUESTION.options[language][0],
+                    kind=AnswerKind.VALUE,
+                ),
+            ]
+    return None
 
 
 def _only_confirms(typed: str) -> bool:
@@ -537,19 +565,20 @@ def _keep_unwritten(analysis: AssistantAnalysis, previous: StageState, unwritten
     kept = {
         name
         for name in unwritten
-        if concrete(stored := getattr(previous.extracted_fields, name, None))
-        and (value := getattr(analysis.extracted_fields, name, None)) is not None
-        and not _same_value(value, stored)
+        if concrete(getattr(previous.extracted_fields, name, None))
+        # Even a text written otherwise, such as without its final period, is a change to merge.
+        and getattr(analysis.extracted_fields, name, None) is not None
     }
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(kept))
     names = type(analysis.extracted_fields).model_fields
     # Nor does the turn state anything of them.
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in unwritten]
+    # Nor drops an item of them, or a stored fact on them.
     items = {
         item["id"]
         for name in unwritten & set(MERGED_COLLECTIONS)
         for item in previous.extracted_fields.model_dump(mode="json").get(name) or []
-    }
+    } | {fact.id for fact in previous.facts if fact.bound_to(names).field in unwritten}
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in items]
 
 
@@ -622,6 +651,33 @@ def _beyond_fields(
     return beyond
 
 
+def _conflict_changed(analysis: AssistantAnalysis, previous: StageState) -> set[str]:
+    """Tell the fields the turn changed to one of the conflicting statements.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis.
+        previous (StageState): Stored stage, with its conflicting statements.
+
+    Returns:
+        set[str]: Fields whose new text, or a new item, is part of a conflicting statement.
+    """
+    keys = [statement_key(text) for text in previous.contradictions]
+    changed = set()
+    for name in type(analysis.extracted_fields).model_fields:
+        value = getattr(analysis.extracted_fields, name, None)
+        stored = getattr(previous.extracted_fields, name, None)
+        if value is None or _same_value(value, stored):
+            continue
+        texts = (
+            [value] if isinstance(value, str) else [str(item) for item in value if item not in (stored or [])]
+        )
+        if isinstance(value, (str, list)) and any(
+            statement_key(text) and statement_key(text) in key for text in texts for key in keys
+        ):
+            changed.add(name)
+    return changed
+
+
 def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
     """Keep each confirmed proposal as it was shown: a bare confirmation changes no value.
 
@@ -638,6 +694,8 @@ def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked
     beyond = _beyond_fields(clicked, previous, conflicts=False)
     if beyond is None:
         return
+    if _settles_conflict(clicked, previous):
+        beyond |= _conflict_changed(analysis, previous)
     confirmed = set(analysis.confirmed_fields) - _clicked_fields(_not_confirming(clicked), previous) - beyond
     shown = {name: getattr(previous.extracted_fields, name, None) for name in confirmed}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=shown)

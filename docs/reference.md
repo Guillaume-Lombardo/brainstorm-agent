@@ -864,12 +864,14 @@ The question confirming every proposal is named by the fields it proposes and th
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
 or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
-states, even beside a conflict choice; the confirmation typed alone confirms nothing but the
-proposals. The exceptions are a field another option of the turn answers or the action of a rule question writes
+states, even beside a conflict choice (except a field the choice changes to one of the conflicting
+statements). The confirmation typed alone counts as its click: the turn gets the protections of a
+turn of clicks, and confirms nothing but the proposals. The exceptions are a field another option of the turn answers or the action of a rule question writes
 (adding MVP items to the capabilities writes the capabilities and the MVP scope, removing them
 from the MVP writes the MVP scope only; choosing a conflicting statement, or answering a question on
 no field, may write any field), and these are the only fields beyond its own a click may fill or
-change: another field with a value stays as stored, and the turn states nothing of it; what was still open on a proposal stays as its partial
+change: another field with a value stays as stored, even written otherwise, and the turn neither
+states nor drops anything of it; what was still open on a proposal stays as its partial
 reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
 click answers its own question only, so it never settles that, even on the same field (the gap is
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
