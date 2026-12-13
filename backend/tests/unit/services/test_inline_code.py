@@ -101,3 +101,17 @@ def test_a_code_block_opened_under_a_bullet_text_is_read_from_that_text() -> Non
     assert "action: `c d`" in guarded
     assert "make all" not in guarded
     assert restore(guarded) == markdown
+
+
+def test_an_indented_code_block_under_a_bullet_text_is_code() -> None:
+    markdown = "- Stubs: config\n  \n      id: `a b`\n  \n      action: `c d`\n  Run `make all`."
+    guarded = guard(markdown)
+    assert "id: `a b`" in guarded
+    assert "action: `c d`" in guarded
+    assert "make all" not in guarded
+    assert restore(guarded) == markdown
+
+
+def test_a_line_indented_further_without_a_blank_line_before_continues_its_paragraph() -> None:
+    guarded = guard("- Stubs: config\n      id: `a b`")
+    assert "a b" not in guarded

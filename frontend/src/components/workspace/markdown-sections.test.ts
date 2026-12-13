@@ -199,6 +199,16 @@ describe("translateDocument", () => {
     expect(shown).toContain("Identifiant\u00a0: slice-0");
   });
 
+  it("keeps the keys of an indented code block in a slice stub", () => {
+    const stub = "      id: quote\n      action: send";
+    const shown = translateDocument(
+      `### Stage Fields\n\n- slices: id: slice-0, goal: Base, stubs: Stub config:\n  \n${stub}`,
+      MESSAGES.fr,
+    );
+    expect(shown).toContain(stub);
+    expect(shown).toContain("Identifiant\u00a0: slice-0");
+  });
+
   it("says in French why the delivery waves are unavailable", () => {
     expect(
       translateDocument(

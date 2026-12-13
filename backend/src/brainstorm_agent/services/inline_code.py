@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import string
+from typing import Literal
 
 # A fence may open a list item; a backtick fence has no backtick after it on its line: ```a```
 # is inline code (CommonMark).
@@ -165,9 +166,10 @@ def _opens_block(line: str, block: list[str]) -> bool:
 
 
 # The fenced block open, if any (its marker, and the indent of the list item it opened in, 0
-# outside a list), and the indent of the text of the list item open, 0 outside a list.
-type Fence = tuple[tuple[str, int] | None, int]
-NO_FENCE: Fence = (None, 0)
+# outside a list), the indent of the text of the list item open, 0 outside a list, and what the
+# line before was: text, blank (an indented code block may open) or indented code.
+type Fence = tuple[tuple[str, int] | None, int, Literal["text", "blank", "code"]]
+NO_FENCE: Fence = (None, 0, "blank")
 _ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)]) +")
 
 
@@ -176,7 +178,8 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
 
     A block opened in a list item (`- ```yaml`, or a fence under its text) ends with the item: a
     line indented less than the item's text closes it, as in CommonMark. Elsewhere only its
-    closing fence ends a block.
+    closing fence ends a block. After a blank line, a line indented four spaces past the item's
+    text is indented code.
 
     Args:
         line (str): Markdown line.
@@ -186,7 +189,7 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         tuple[Fence, bool]: The block and list item open after the line, and whether the line is a
         fence or inside a block.
     """
-    fence, item = state
+    fence, item, before = state
     lead = len(line) - len(line.lstrip(" "))
     if fence is not None:
         marker, indent = fence
@@ -196,9 +199,13 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
             closes = (
                 found is not None and found.group(1).startswith(marker) and line.strip() == found.group(1)
             )
-            return ((None if closes else fence), item), True
+            return ((None if closes else fence), item, "text"), True
         # Indented less than the item's text: the item ends, and the block with it.
         item = 0
+    if not line.strip():
+        return (None, item, "code" if before == "code" else "blank"), before == "code"
+    if before != "text" and lead >= item + 4:
+        return (None, item, "code"), True
     if (bullet := _ITEM.match(line)) is not None:
         item = bullet.end()
     elif line.strip() and lead < item:
@@ -206,9 +213,9 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
     shift = item if item and lead >= item else 0
     found = _FENCE.match(line[shift:])
     if found is None:
-        return (None, item), False
+        return (None, item, "text"), False
     # In a list item the block lasts while lines keep the indent of the item's text.
-    return ((found.group(1), item if item and shift + found.start(1) >= item else 0), item), True
+    return ((found.group(1), item if item and shift + found.start(1) >= item else 0), item, "text"), True
 
 
 def guard(markdown: str) -> str:

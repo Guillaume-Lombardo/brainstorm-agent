@@ -443,3 +443,14 @@ def test_a_code_block_in_a_slice_stub_keeps_its_keys() -> None:
     french = localize_document(markdown, Language.FR)
     assert "    ```yaml\n    id: quote\n  \n    action: send\n    ```" in french
     assert "Identifiant\u00a0: slice-0" in french
+
+
+def test_an_indented_code_block_in_a_slice_stub_keeps_its_keys() -> None:
+    stub = "Stub config:\n\n    id: quote\n    action: send"
+    markdown = _fields_document(
+        Stage.STAGE_7_DELIVERY_SLICING,
+        DeliveryFields(slices=[DeliverySlice(id="slice-0", goal="Base", stubs=[stub])]),
+    )
+    french = localize_document(markdown, Language.FR)
+    assert "      id: quote\n      action: send" in french
+    assert "Identifiant\u00a0: slice-0" in french

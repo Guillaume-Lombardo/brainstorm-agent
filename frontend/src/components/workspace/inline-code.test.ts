@@ -92,6 +92,17 @@ describe("guardCode", () => {
     expect(restoreCode(guarded)).toBe(markdown);
   });
 
+  it("reads an indented code block under a bullet text as code", () => {
+    const markdown =
+      "- Stubs: config\n  \n      id: `a b`\n  \n      action: `c d`\n  Run `make all`.";
+    const guarded = guardCode(markdown);
+    expect(guarded).toContain("id: `a b`");
+    expect(guarded).toContain("action: `c d`");
+    expect(guarded).not.toContain("make all");
+    expect(restoreCode(guarded)).toBe(markdown);
+    expect(guardCode("- Stubs: config\n      id: `a b`")).not.toContain("a b");
+  });
+
   it("ends a code block indented inside a bullet with the bullet text", () => {
     const markdown = "- Steps\n   ```yaml\n  action: `a b`\n  ```\n- Run `make all` first.";
     const guarded = guardCode(markdown);
