@@ -2795,7 +2795,9 @@ def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
         facts=[
             FactItem(
-                id="f-p", statement="Quotes get lost at the handoff to Sales", field="problem_statement"
+                id="f-p",
+                statement="Quotes get lost at the handoff to Sales",
+                field="problem_statement",
             ),
         ],
     )
