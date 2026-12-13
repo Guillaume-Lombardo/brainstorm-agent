@@ -146,3 +146,22 @@ def test_a_fact_on_a_field_written_back_to_a_placeholder_goes() -> None:
     after = _settled(_stage(["Ops"]), _stage(["TBD"], sent))
 
     assert [fact.statement for fact in after.facts] == ["Ops run the pilot"]
+
+
+def test_rewriting_a_partly_covered_value_answers_its_questions() -> None:
+    before = StageState(
+        stage=FRAMING,
+        extracted_fields=ProblemFields(measurable_objectives=["Reduce quote time"]),
+        partial_fields={"measurable_objectives": "No threshold."},
+        open_questions=[
+            OpenQuestionItem(id="q-t", question="Which threshold?", field="measurable_objectives"),
+            OpenQuestionItem(id="q-u", question="Who uses it?", field="users_actors"),
+        ],
+    )
+    after = before.model_copy(deep=True)
+    after.extracted_fields = ProblemFields(measurable_objectives=["Quotes in under 5 minutes"])
+
+    settled = _settled(before, after)
+
+    assert [q.id for q in settled.open_questions] == ["q-u"]
+    assert settled.partial_fields == {}

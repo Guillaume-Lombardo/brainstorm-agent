@@ -113,18 +113,21 @@ def _stale_proposal(answer_id: str, question_id: str) -> bool:
     """Tell whether an answer was chosen on a proposal question that proposed something else.
 
     The proposal question keeps its wording whatever it proposes: confirming every proposal
-    shown in another tab must not confirm one added since.
+    shown in another tab must not confirm one added since, nor reach another question worded
+    the same way.
 
     Args:
         answer_id (str): Id of the question the answer was chosen on.
         question_id (str): Id of the open question with the same wording.
 
     Returns:
-        bool: True when the open question is the proposal question checked on other proposals.
+        bool: True when either is the proposal question and the other is not that question
+            checked on the same proposals.
     """
-    return gate_rule(question_id) == gate_rule(gate_id("proposal")) and gate_check(answer_id) != gate_check(
-        question_id,
-    )
+    proposal = gate_rule(gate_id("proposal"))
+    if proposal not in {gate_rule(question_id), gate_rule(answer_id)}:
+        return False
+    return gate_check(answer_id) != gate_check(question_id)
 
 
 def _anchored(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:

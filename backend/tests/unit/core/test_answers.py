@@ -336,6 +336,20 @@ def test_confirming_every_proposal_shown_before_another_one_came_confirms_nothin
     assert found.question_id == again.id
 
 
+def test_confirming_every_proposal_never_reaches_another_question_worded_the_same():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    shown = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    now = OpenQuestionItem(
+        id=gate_id("proposal", "constraints,users_actors"),
+        question=wording,
+        options=[confirm],
+    )
+    # The analysis asked the same question: it is not the one the click confirmed either.
+    asked = OpenQuestionItem(id="q-9", question=wording, options=[confirm])
+    assert match_answers([_answer(shown.id, wording, confirm, PITCH)], [now, asked], [], PITCH) == []
+
+
 def test_the_wording_finds_a_question_again_only_for_the_same_field():
     other = OpenQuestionItem(id="q-7", question="Who decides?", options=["The CEO"], field="stakeholders")
     # Same wording, same option, another field: the click answered another question.

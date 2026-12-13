@@ -598,7 +598,8 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
 
     Returns:
         bool: True when the confirming option was chosen for its open question, is the whole
-            text, or directly follows its question in the text.
+            text, or directly follows its question in the text, and no other option was chosen
+            for the question.
     """
     # Blank lines say nothing, as `_only_confirms` reads them.
     lines = [line.strip() for line in typed.strip().splitlines() if line.strip()]
@@ -609,6 +610,9 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     )
     confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
     asked = set(PROPOSAL_QUESTION.question.values())
+    # Another option chosen on the proposal question, such as changing some, says otherwise.
+    if any(answer.asked in asked and answer.option not in confirming for answer in answers):
+        return False
     return typed_confirmation or any(
         answer.option in confirming and answer.asked in asked for answer in answers
     )

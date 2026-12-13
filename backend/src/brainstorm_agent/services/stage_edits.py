@@ -139,7 +139,8 @@ class StageEditService:
 
         A field the edit fills with a usable value, where it held none or a placeholder such as
         `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
-        user has now written, and the facts the stage held on it give way. A field the edit
+        user has now written, and the facts the stage held on it give way. A partly covered field
+        the edit rewrites with a usable value no longer needs its questions either. A field the edit
         changes loses its partial-coverage reason and, when its value is usable, gets a fact
         stating it: a fact in the `<field>: <value>` form with another value, or on a field left
         without a usable value, gives way, and one stating it otherwise is kept instead. A
@@ -154,6 +155,18 @@ class StageEditService:
         old = before.extracted_fields.model_dump(mode="json")
         new = after.extracted_fields.model_dump(mode="json")
         filled = {name for name in names if not concrete(old.get(name)) and concrete(new.get(name))}
+        # Rewriting a partly covered value states what was missing from it, as filling it does.
+        rewritten = {
+            name
+            for name in before.partial_fields
+            if name in names and old.get(name) != new.get(name) and concrete(new.get(name))
+        }
+        after.open_questions = [
+            q
+            for q in after.open_questions
+            if q.field not in rewritten
+            and {item.field for item in after.question_help if item.question_id == q.id}.isdisjoint(rewritten)
+        ]
         after.partial_fields = {
             key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }

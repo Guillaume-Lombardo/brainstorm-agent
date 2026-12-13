@@ -18,6 +18,7 @@ from brainstorm_agent.core.gate_questions import (
     SUGGEST_OPTION,
     gate_check,
     gate_id,
+    is_proposed,
 )
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -39,6 +40,7 @@ from brainstorm_agent.core.stage_contracts import (
     EventFields,
     PitchFields,
     ProblemFields,
+    RiskField,
     RiskFields,
     StoryMapFields,
 )
@@ -2850,6 +2852,7 @@ def _confirm_with_conflict(
     proposed: str,
     conflict_text: str,
     chosen: str,
+    stage: Stage | None = None,
 ) -> tuple[list[ChosenAnswer], StageState]:
     confirm = OpenQuestionItem(
         id=gate_id("proposal", proposed),
@@ -2861,9 +2864,12 @@ def _confirm_with_conflict(
         question=f"These statements conflict: {conflict_text}. Which one is correct?",
     )
     previous = StageState.model_validate({
-        "stage": Stage.STAGE_3_EVENT_STORMING
-        if isinstance(stage_fields, EventFields)
-        else Stage.STAGE_1_PROBLEM_FRAMING,
+        "stage": stage
+        or (
+            Stage.STAGE_3_EVENT_STORMING
+            if isinstance(stage_fields, EventFields)
+            else Stage.STAGE_1_PROBLEM_FRAMING
+        ),
         "open_questions": [confirm, conflict],
         "question_help": [_suggested(conflict, chosen)],
         "contradictions": [conflict_text],
@@ -2964,6 +2970,104 @@ def test_a_typed_confirmation_alone_is_kept_as_the_answer_to_its_question():
     assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
         (confirm.id, PROPOSAL_QUESTION.options[Language.EN][0]),
     ]
+
+
+def _risk(item_id: str, description: str) -> RiskField:
+    return RiskField(
+        id=item_id,
+        category="Compliance",
+        description=description,
+        impact="High",
+        probability="Low",
+        mitigation="Review the hosting contract",
+        action="Ask legal",
+    )
+
+
+def test_a_conflict_choice_that_resolves_a_structured_item_beside_a_confirmation_keeps_the_choice():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-eu", "Quotes are hosted in the EU"),
+                _risk("r-us", "Quotes are hosted in the US"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", resolved_item_ids=["r-us"]),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [item["id"] for item in risks] == ["r-eu"]
+
+
+def test_a_typed_confirmation_beside_a_change_request_confirms_nothing():
+    confirm, previous = _confirm_all()
+    options = PROPOSAL_QUESTION.options[Language.EN]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        user_text=options[0],
+        answers=[_chosen(confirm, options[1])],
+    )
+    assert "users_actors" not in analysis.confirmed_fields
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_a_conflict_choice_beside_a_confirmation_never_rewrites_a_fact_on_a_kept_proposal():
+    answers, previous = _confirm_with_conflict(
+        ProblemFields(users_actors=["Sales", "Ops"], constraints=["Quotes are hosted in the US"]),
+        "users_actors",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+    )
+    previous.facts = [FactItem(id="f-u", statement="Sales and Ops use the tool", field="users_actors")]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Quotes are hosted in the EU"]),
+            facts=[FactItem(id="f-u", statement="Quotes are hosted in the EU", field="constraints")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert {fact.id: fact.statement for fact in analysis.facts}["f-u"] == "Sales and Ops use the tool"
+
+
+def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert confirm.id not in [item.question_id for item in analysis.clarifications]
+
+
+def test_a_typed_confirmation_beside_another_click_is_kept_as_the_answer_to_its_question():
+    confirm, previous = _confirm_all()
+    out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
+    previous.open_questions = [confirm, out]
+    option = PROPOSAL_QUESTION.options[Language.EN][0]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=option,
+        answers=[_chosen(out, "The CRM")],
+    )
+    assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
 
 
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():

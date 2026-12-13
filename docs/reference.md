@@ -862,14 +862,18 @@ question on no field, which may be about several, fill fields as said; a suggest
 question, putting a conflict off and confirming every proposal, under any id, do not.
 The question confirming every proposal is named by the fields it proposes and their values: a
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
-or changed, confirms nothing. A turn that only confirms (clicks, or the confirmation typed alone,
+or changed, confirms nothing, nor answers another question worded the same way. The confirmation
+typed beside another option chosen for that question, such as changing some, confirms nothing. A
+turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
 states, even beside a conflict choice (except a field the choice changes as the conflicting
-statements say: a yes or no field, or a collection whose added or removed items they mention). The
-confirmation typed alone counts as its click, even beside a request for help: the turn gets the
+statements say: a yes or no field, or a collection whose added, removed or resolved items they
+mention, which may then lose those items). The
+confirmation typed alone counts as its click, even beside a request for help or other clicks (the
+question copied without its answer confirms nothing): the turn gets the
 protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
-but the proposals. A stored fact on a field the turn does not write stays as stored, even when the
-analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
+but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
+stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
 (adding MVP items to the capabilities writes the capabilities and the MVP scope, removing them
 from the MVP writes the MVP scope only; choosing a conflicting statement, or answering a question on
 no field, may write any field), and these are the only fields beyond its own a click may fill or
@@ -939,7 +943,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   A field an edit fills with a usable value, where it held none or a placeholder such as `TBD`, is
   answered as a turn would answer it: the open questions on it (by their own field or the one their
   help names), its missing-field note and the facts
-  the stage held on it while it had no value go. A
+  the stage held on it while it had no value go. A partly covered field the edit rewrites with a
+  usable value no longer needs its open questions either. A
   field an edit changes loses its partial-coverage reason and, when its value is usable, gets a
   fact `<field>: <value>` stating it; a fact in that form with another value, or on a field left
   with no usable value, gives way, and one stating it in other words is kept instead. A collection
