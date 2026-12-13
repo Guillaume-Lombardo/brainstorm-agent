@@ -140,6 +140,7 @@ export const fr: Messages = {
     send: "Envoyer",
     queue: "Mettre en attente",
     queueHint: "Mettre en attente jusqu'à la fin du tour en cours",
+    stop: "Ne plus attendre la réponse",
     waiting: "Réponses en attente",
     queued: "Envoi groupé à la fin du tour en cours.",
     unsent: "Pas encore envoyé.",

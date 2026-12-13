@@ -35,6 +35,7 @@ from brainstorm_agent.core.models import (
     ReadinessItem,
     StageState,
     StageValidationResult,
+    clipped,
 )
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
@@ -539,6 +540,51 @@ def test_a_stage_stored_before_it_kept_what_was_put_off_still_keeps_the_conflict
     assert update["deferred_contradictions"] == kept
 
 
+LONG_STATEMENT = "Ops pay " + "for every regional quote " * 90
+
+
+@pytest.mark.parametrize(
+    ("listed", "stored", "kept"),
+    [
+        # A statement holding `; ` is read whole: a later statement it contains was not put off.
+        ("Ops pay; Sales pay", ["Ops pay; Sales pay", "Sales pay"], ["Ops pay; Sales pay"]),
+        # A question cut at its length limit no longer tells what it listed: every statement waits.
+        (LONG_STATEMENT, [LONG_STATEMENT, "Q1 vs Q3 launch"], [LONG_STATEMENT, "Q1 vs Q3 launch"]),
+    ],
+)
+def test_an_old_deferral_puts_off_what_its_question_listed_or_everything_when_it_cannot_tell(
+    mocker: MockerFixture,
+    listed: str,
+    stored: list[str],
+    kept: list[str],
+) -> None:
+    conflict, built = conflict_stage(gate_id("contradictions", listed))
+    question = f"These statements conflict: {listed}. Which one is correct?"
+    built.clarifications.append(
+        Clarification(
+            question_id=conflict.id,
+            question=clipped(question),
+            answer="Both, depending on the context: I will explain",
+        ),
+    )
+    built.contradictions = stored
+    raw = built.model_dump(mode="json")
+    del raw["deferred_contradictions"]
+    previous = StageState.model_validate(raw)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        return await make_extract_node(llm)(state)
+
+    assert asyncio.run(run())["deferred_contradictions"] == kept
+
+
 @pytest.mark.parametrize(
     ("option", "deferred"),
     [
@@ -879,6 +925,10 @@ def test_the_summary_after_a_click_names_the_checks_that_still_fail(mocker: Mock
     assert output.summary.endswith(
         "To fix: Every objective needs an explicit numeric target or metric value.",
     )
+    # The server asks about the objective: no check says no blocking question is open beside it.
+    assert any(item.blocking for item in output.open_questions)
+    checks = {item.id: (item.passed, item.message) for item in output.readiness}
+    assert checks["blocking_questions"] == (False, "Blocking questions remain open.")
 
 
 def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(

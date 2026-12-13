@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -898,20 +898,45 @@ def on_conflict_question(answer: ChosenAnswer) -> bool:
     return rule == gate_rule(gate_id("contradictions"))
 
 
-def conflict_statements(question: str) -> str:
+def conflict_statements(question: str) -> str | None:
     """Give the conflicting statements a conflict question listed, as it listed them.
 
     Args:
-        question (str): Conflict question as it was asked, in either language.
+        question (str): Conflict question as it was stored, in either language.
 
     Returns:
-        str: The statements, separated by `; `; empty for another question.
+        str | None: The statements, separated by `; `; None when the question does not tell them
+            all, such as a question cut at its length limit.
     """
     for text in RULE_QUESTIONS["contradictions"].question.values():
         head, _, tail = text.partition("{items}")
         if question.startswith(head) and question.endswith(tail) and len(question) >= len(head) + len(tail):
             return question[len(head) : len(question) - len(tail)]
-    return ""
+    return None
+
+
+def listed_statements(listed: str, statements: Collection[str]) -> list[str] | None:
+    """Read a list of conflicting statements back into the statements it was written from.
+
+    A statement may hold `; ` itself: the longest one that fits is read first.
+
+    Args:
+        listed (str): Statements separated by `; `, as a conflict question listed them.
+        statements (Collection[str]): Statements it may list.
+
+    Returns:
+        list[str] | None: The statements listed; None when the list does not read as them.
+    """
+    candidates = sorted(set(statements), key=str.__len__, reverse=True)
+    found: list[str] = []
+    rest = listed
+    while rest:
+        matches = [item for item in candidates if rest == item or rest.startswith(f"{item}; ")]
+        if not matches:
+            return None
+        found.append(matches[0])
+        rest = rest[len(matches[0]) + 2 :]
+    return found
 
 
 def defers_contradictions(answer: ChosenAnswer) -> bool:

@@ -133,6 +133,15 @@ export type Fence = {
 export const NO_FENCE: Fence = { block: null, item: 0, before: "blank" };
 const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/;
 
+/** Writes the indent of a line in spaces: a tab moves to the next multiple of four, as in CommonMark. */
+function expandedIndent(line: string): string {
+  const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+  let columns = 0;
+  for (const char of indent)
+    columns = char === "\t" ? (Math.floor(columns / 4) + 1) * 4 : columns + 1;
+  return " ".repeat(columns) + line.slice(indent.length);
+}
+
 /**
  * Reads one line against the fenced block and the list item open before it: what is open after
  * the line, and whether the line is a fence or inside a block. A block opened in a list item
@@ -140,8 +149,9 @@ const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/;
  * item's text closes it, as in CommonMark. Elsewhere only its closing fence ends a block. After a
  * blank line, a line indented four spaces past the item's text is indented code.
  */
-export function fenced(line: string, { block, item, before }: Fence): [Fence, boolean] {
-  const lead = line.length - line.trimStart().length;
+export function fenced(text: string, { block, item, before }: Fence): [Fence, boolean] {
+  const line = expandedIndent(text);
+  const lead = line.length - line.replace(/^ +/, "").length;
   let open = item;
   if (block) {
     if (!line.trim() || lead >= block.indent) {

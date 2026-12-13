@@ -56,6 +56,7 @@ from brainstorm_agent.core.gate_questions import (
     is_proposal_copy,
     is_proposal_question,
     is_proposed,
+    listed_statements,
     on_conflict_question,
     only_proposal_words,
     proposal_detail,
@@ -78,7 +79,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.validation import validate_stage, with_open_questions
 from brainstorm_agent.core.vocabulary import covered_summary
 from brainstorm_agent.services.document_language import check_text
 from brainstorm_agent.services.llm_client import StreamingReply
@@ -414,7 +415,8 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
 
     A stage stored before it kept them tells by its clarifications: when the last answer to a
     conflict question put the choice off and a conflict question is still open, the statements
-    that question listed wait; a conflict found after it is the analysis's to keep or drop.
+    that question listed wait; a conflict found after it is the analysis's to keep or drop. When
+    the question no longer tells what it listed, every stored statement waits.
 
     Args:
         previous (StageState): Stored stage.
@@ -439,7 +441,10 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
     if not asked or not on_conflict or not defers_contradictions(on_conflict[-1]):
         return []
     listed = conflict_statements(on_conflict[-1].asked)
-    return [item for item in previous.contradictions if f"; {item}; " in f"; {listed}; "]
+    statements = None if listed is None else listed_statements(listed, previous.contradictions)
+    # A question that no longer tells what it listed puts off every stored statement: what was
+    # put off may be among them, and only an answer settles it.
+    return [item for item in previous.contradictions if statements is None or item in statements]
 
 
 def _kept_conflicts(
@@ -1407,6 +1412,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
+    validation = with_open_questions(validation, analysis.open_questions)
     if _said_nothing(state):
         # Help on a question, or the proposal question copied alone, says nothing about the
         # project: the stage keeps the verdict of its last analysed turn, in the document as in
@@ -1448,7 +1454,8 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
             [
                 _sentence(check_text(item.message, turn_language(state)))
                 for item in validation.readiness
-                if not item.id.startswith("field:") and not item.passed
+                # The questions themselves follow the summary: they are what is asked, not a fix.
+                if not item.id.startswith(("field:", "blocking_questions")) and not item.passed
             ],
             turn_language(state),
         )

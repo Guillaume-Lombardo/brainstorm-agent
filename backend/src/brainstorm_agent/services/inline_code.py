@@ -173,6 +173,22 @@ NO_FENCE: Fence = (None, 0, "blank")
 _ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)]) +")
 
 
+def _expanded_indent(line: str) -> str:
+    """Write the indent of a line in spaces: a tab moves to the next multiple of four (CommonMark).
+
+    Args:
+        line (str): Markdown line.
+
+    Returns:
+        str: The line, its indent written in spaces.
+    """
+    indent = line[: len(line) - len(line.lstrip(" \t"))]
+    columns = 0
+    for char in indent:
+        columns = (columns // 4 + 1) * 4 if char == "\t" else columns + 1
+    return " " * columns + line[len(indent) :]
+
+
 def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
     """Read one line against the fenced block and the list item open before it.
 
@@ -190,6 +206,7 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         fence or inside a block.
     """
     fence, item, before = state
+    line = _expanded_indent(line)
     lead = len(line) - len(line.lstrip(" "))
     if fence is not None:
         marker, indent = fence

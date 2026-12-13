@@ -485,6 +485,20 @@ def test_inline_code_after_spaces_and_windows_line_endings_are_read_as_the_docum
     assert "\n  objective\\:\n" in french
 
 
+def test_a_code_block_indented_with_tabs_is_code_in_the_document_and_in_its_diff() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(statement="Import:\n\n\t\tCSV, objective: raw", objective="Win")],
+        ),
+    )
+    # A tab moves to the next multiple of four columns: two tabs indent a code block under the item.
+    assert "\tCSV, objective: raw" in markdown
+    assert "\tCSV, objective: raw" in localize_document(markdown, Language.FR)
+    code = "- a: statement: Import\n  \n  \t\tCSV, objective\\: raw\n"
+    assert unescaped_parts(code) == code
+
+
 def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,

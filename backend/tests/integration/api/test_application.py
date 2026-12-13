@@ -5,6 +5,7 @@ import io
 import json
 import zipfile
 from collections.abc import Iterator  # noqa: TC003
+from datetime import UTC, datetime, timedelta
 from pathlib import Path  # noqa: TC003
 from typing import Any
 
@@ -239,6 +240,38 @@ def test_an_archive_built_while_a_turn_is_stored_holds_the_session_before_it(
     assert f"- Messages: {messages}\n" in framing
     assert f"- Open questions: {len(before['open_questions'])}\n" in framing
     assert names == ["framing.md", *[f"stages/{stage}.md" for stage in before["document_versions"]]]
+
+
+@pytest.mark.parametrize("path", ["/export/archive", "/export/markdown"])
+def test_an_export_of_a_session_written_during_every_reading_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    client = client_for(tmp_path)
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+    read_versions = DocumentRepository.latest_versions
+    writes = 0
+
+    def written_meanwhile(self: DocumentRepository, session_id: str) -> dict[str, int]:
+        nonlocal writes
+        writes += 1
+        # Another request stores something while this reading runs.
+        with app.state.session_factory() as db:
+            record = db.get(SessionRecord, session_id)
+            assert record is not None
+            record.updated_at = datetime.now(UTC) + timedelta(seconds=writes)
+            db.commit()
+        return read_versions(self, session_id)
+
+    monkeypatch.setattr(DocumentRepository, "latest_versions", written_meanwhile)
+    response = client.get(f"/api/v1/sessions/{sid}{path}")
+    # What was read may mix two states: the export is refused rather than written from them.
+    assert response.status_code == 409
+    assert writes >= 3
 
 
 @pytest.mark.parametrize(

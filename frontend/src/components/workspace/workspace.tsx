@@ -71,6 +71,9 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 /** Longest wait for the stored session after a benchmark change: past it, the panel offers to read again. */
 export const REFRESH_LIMIT_MS = 180_000;
 
+/** Why a turn was aborted when the user stopped waiting for it, not because the page closed. */
+const STOPPED = "stopped";
+
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
   const t = useMessages().workspace;
@@ -176,6 +179,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const stage = selectedStage ?? session.current_stage;
 
   useEffect(() => () => abortRef.current?.abort(), []);
+  /** Stops waiting for the running turn: it ends, and the stored session is read again. */
+  const stopTurn = useCallback(() => abortRef.current?.abort(STOPPED), []);
 
   // The benchmark starts once the pitch is framed, and only where the deployment searches the web.
   const researchStage = session.current_stage !== "stage_0_pitch";
@@ -230,7 +235,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return snapshot;
       },
       (error: unknown) => {
-        readFailed(error);
+        // A replaced read says nothing about the session now shown.
+        if (read === sessionReads.current) readFailed(error);
         return null;
       },
     );
@@ -329,7 +335,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return snapshot;
       },
       (error: unknown) => {
-        readFailed(error);
+        // A replaced read says nothing about the session now shown.
+        if (read === sessionReads.current) readFailed(error);
         return null;
       },
     );
@@ -401,22 +408,29 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         dispatch({ type: "turn.closed" });
       }
     } catch (error) {
+      if (controller.signal.aborted && controller.signal.reason !== STOPPED) {
+        return null;
+      }
       if (controller.signal.aborted) {
-        return null;
+        // The user stopped waiting: like a stream cut, the stored session tells what was kept.
+        dispatch({ type: "turn.closed" });
+      } else {
+        dispatch({ type: "turn.failed", error: errorToFailure(error) });
+        if (error instanceof ApiError && turnId === null) {
+          // Refused before it started: the backend kept nothing. An opening may have been started
+          // from another tab, the clicked questions closed there, the session archived, sent to
+          // review or moved to another stage there: show the stored state, and give back only
+          // the clicks whose question is still open.
+          const conflict = isConflict(error.code);
+          const refused =
+            "opening" in input || input.answers.length > 0 || conflict
+              ? await refresh()
+              : undefined;
+          keepAnswers(refused);
+          return null;
+        }
+        terminal = "failed";
       }
-      dispatch({ type: "turn.failed", error: errorToFailure(error) });
-      if (error instanceof ApiError && turnId === null) {
-        // Refused before it started: the backend kept nothing. An opening may have been started
-        // from another tab, the clicked questions closed there, the session archived, sent to
-        // review or moved to another stage there: show the stored state, and give back only the
-        // clicks whose question is still open.
-        const conflict = isConflict(error.code);
-        const refused =
-          "opening" in input || input.answers.length > 0 || conflict ? await refresh() : undefined;
-        keepAnswers(refused);
-        return null;
-      }
-      terminal = "failed";
     }
     // Questions, completed stages and message ids are only final in the stored state.
     const stored = await reload(terminal === "completed");
@@ -726,6 +740,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             }}
             onSendQueue={sendQueue}
             onStart={canOpen(session) ? () => openStage(session) : null}
+            onStop={stopTurn}
             onRemoveQueued={remove}
             questions={
               <OpenQuestions

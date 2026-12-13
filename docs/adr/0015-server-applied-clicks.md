@@ -35,7 +35,10 @@ also called the model and wrote a duplicate document version.
   clicks alone keeps it too. The stage stores the statements put off
   (`StageState.deferred_contradictions`): a conflict found after the deferral is the analysis's to
   keep or drop. A stage stored before that field existed holds `null`: the last conflict question
-  it answered tells whether the statements that question listed were put off.
+  it answered tells whether the statements that question listed were put off; when that question
+  was stored clipped, or its list cannot be read back into the stored statements, every statement
+  is kept. The blocking-questions check is run again on the questions the server adds, so the
+  verdict and the summary never claim none is open beside them.
 - Two different suggested values chosen for one text field are read by the analysis, which also
   decides which questions they answer; the server fills nothing in that field. A proposed list a
   click adds to stays to confirm, and no fact states it until it is confirmed, also in a turn the

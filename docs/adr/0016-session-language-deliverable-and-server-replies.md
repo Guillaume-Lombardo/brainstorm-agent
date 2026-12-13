@@ -71,7 +71,11 @@ check asks about a short list did not close that check, so the gate asked it aga
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only
   once that change answered: the change answers with the session from before the benchmark. A
   turn sent while the benchmark reads the session counts as work still running: the benchmark
-  unlocks once the turn's final read shows the stored session.
+  unlocks once the turn's final read shows the stored session. A turn whose reply hangs can be
+  stopped from the composer; the session is then read again and the benchmark can read it too. A
+  read replaced by a newer read or change shows no error when it fails.
+- Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
+  four. An archive is read from one settled snapshot of the session or refused (409).
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, as is

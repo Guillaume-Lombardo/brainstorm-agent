@@ -125,6 +125,7 @@ export const en = {
     send: "Send",
     queue: "Queue",
     queueHint: "Queue until the current turn ends",
+    stop: "Stop waiting for the reply",
     waiting: "Waiting answers",
     queued: "Sent together when the current turn ends.",
     unsent: "Not sent yet.",

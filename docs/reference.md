@@ -111,7 +111,9 @@ The interface is in French or English and has a light and a dark theme: it follo
 language and the system theme until the user picks another one (cookies `lang` and `theme`). The
 conversation keeps the language the user writes in. Documents are stored in English; the workspace
 shows them, and the Markdown export and archive write them, in the session language, with labels
-for people instead of field names (ADR 0016). The browser
+for people instead of field names (ADR 0016). While a turn runs, a stop button next to the send
+button stops waiting for its reply (one that hangs): the stored session is read again and a text
+the backend did not keep goes back to the composer. The browser
 only calls the Next.js server, which proxies to the
 backend with a short-lived signed JWT per call; passwords are checked through the backend login
 bridge.
@@ -998,7 +1000,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - GET `/sessions/{id}/export/archive`: ZIP of every document: `framing.md` (consolidated),
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
   exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
-  delivery files are left out until the plan is ready. The chat and older versions stay in the
+  delivery files are left out until the plan is ready, and 409 only when the session is written
+  to during every reading (export it again). The chat and older versions stay in the
   JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
   `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
   summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
@@ -1009,7 +1012,7 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped
   in prose only.
   Both exports, the backlog and the slice specifications are written from one reading of the
-  session. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
+  session; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
   in the archive. The JSON
   exports keep the stored English documents.

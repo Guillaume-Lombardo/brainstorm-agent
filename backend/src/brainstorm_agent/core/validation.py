@@ -79,14 +79,9 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
                 message=rule.passed_message(extracted_fields) if passed else rule.message,
             ),
         )
-    blocked = any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions)
     # A passed check says what holds: its failure wording would read as a problem beside its tick.
     checklist.extend([
-        ReadinessItem(
-            id="blocking_questions",
-            passed=not blocked,
-            message="Blocking questions remain open." if blocked else "No blocking question remains open.",
-        ),
+        _blocking_check(open_questions),
         ReadinessItem(
             id="contradictions",
             passed=not contradictions,
@@ -95,15 +90,69 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
             else "No unresolved contradictions.",
         ),
     ])
-    reasons = [item.message for item in checklist if not item.passed]
     return StageValidationResult(
         stage=stage,
         coverage=coverage,
         readiness=checklist,
         missing_fields=[name for name in required if coverage[name] is CoverageStatus.MISSING],
-        blocking_reasons=reasons,
-        stage_is_clear_enough=not reasons,
-        transition_decision_reason="; ".join(reasons)
+        **_verdict(checklist),
+    )
+
+
+def _blocking_check(open_questions: list[OpenQuestionItem]) -> ReadinessItem:
+    """Check that no blocking question is still open.
+
+    Args:
+        open_questions (list[OpenQuestionItem]): Questions of the stage.
+
+    Returns:
+        ReadinessItem: The check, saying what holds when it passes.
+    """
+    blocked = any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions)
+    return ReadinessItem(
+        id="blocking_questions",
+        passed=not blocked,
+        message="Blocking questions remain open." if blocked else "No blocking question remains open.",
+    )
+
+
+def _verdict(checklist: list[ReadinessItem]) -> dict[str, Any]:
+    """Decide the stage from its checks.
+
+    Args:
+        checklist (list[ReadinessItem]): Checks of the stage.
+
+    Returns:
+        dict[str, Any]: Blocking reasons, whether the stage is clear enough and why.
+    """
+    reasons = [item.message for item in checklist if not item.passed]
+    return {
+        "blocking_reasons": reasons,
+        "stage_is_clear_enough": not reasons,
+        "transition_decision_reason": "; ".join(reasons)
         if reasons
         else "All coded stage requirements are satisfied and no blocking questions remain.",
-    )
+    }
+
+
+def with_open_questions(
+    result: StageValidationResult,
+    open_questions: list[OpenQuestionItem],
+) -> StageValidationResult:
+    """Check the blocking questions again once the stage holds every question it asks.
+
+    The questions the server asks for the failing checks come after the checks: the check on
+    blocking questions never says none is open beside them.
+
+    Args:
+        result (StageValidationResult): Checks of the stage.
+        open_questions (list[OpenQuestionItem]): Every question the stage asks.
+
+    Returns:
+        StageValidationResult: The checks, the one on blocking questions read again.
+    """
+    checklist = [
+        _blocking_check(open_questions) if item.id == "blocking_questions" else item
+        for item in result.readiness
+    ]
+    return result.model_copy(update={"readiness": checklist, **_verdict(checklist)})
