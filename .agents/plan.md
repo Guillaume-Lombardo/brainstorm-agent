@@ -573,12 +573,14 @@ ADR impact: ADR 0015 and ADR 0016 updated.
 - [x] A server-applied turn rewrites the summary from the checks it ran (clear fields, those still
       to clarify, other failing checks), in the session language.
 - [x] A conflict deferred with "I will explain" stays on later turns, clicked or typed, until the
-      analysis resolves its question; only the statements put off are kept.
+      analysis resolves its question; only the statements put off are kept, and a stage stored
+      before they were kept reads them from its last conflict answer.
 - [x] The Markdown export and the archive (one reading of the session) mark a stale stage; a passed
-      check says what holds; the Readiness part repeats no field coverage a check states.
+      check, business rules included, says what holds or why it did not apply; the Readiness part
+      repeats no field coverage a check states; the stage panel no longer claims a reopening.
 - [x] The benchmark reads the session only after a turn already running ended, whichever started
-      first.
+      first, and reads it again when that turn could not.
 - [x] Shared stored-document examples checked by the Python and the TypeScript tests; only the part
       names a field's items may have are translated, and the renderer escapes one written inside an
-      item's text; stage headings and the checks total read the same on screen; the frontend CI job
+      item's prose (never in its code; diffs show the colon as written); stage headings and the checks total read the same on screen; the frontend CI job
       fails on a stale generated copy.

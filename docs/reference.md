@@ -889,7 +889,8 @@ validates?" next to "Who uses it?"), other fields, facts and conflicts stay as s
 is rewritten by the server from the checks it just ran: the fields that are clear, those still to
 clarify and the other checks that fail, in the session language. A conflict deferred with "I will
 explain" stays open, on later turns too, until an option names a statement or the analysis marks
-its question resolved (`StageState.deferred_contradictions` lists what was put off).
+its question resolved (`StageState.deferred_contradictions` lists what was put off; `null` for a
+stage stored before it existed, whose last conflict answer tells).
 The confirmation confirms every proposal; what was left open on a proposal stays as its partial
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
 proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
@@ -1004,8 +1005,10 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   named the same way, and the values of yes or no fields in that language; only
   template words are translated (benchmark labels and recommendations included), never what was
   said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
-  of another field's items stays as written, and the renderer escapes the colon of one written inside
-  an item's text (`objective\: `). A stale stage (an earlier stage reopened or a new benchmark saved
+  of another field's items stays as written, and the renderer escapes the colon of one written in the
+  prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped.
+  Both exports, the backlog and the slice specifications are written from one reading of the
+  session. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
   in the archive. The JSON
   exports keep the stored English documents.

@@ -389,8 +389,9 @@ class StageState(BaseModel):
     stale: bool = False
     stage: Stage
     contradictions: list[str] = Field(default_factory=list)
-    # Conflicting statements put off with "I will explain": they stay until it is given.
-    deferred_contradictions: list[str] = Field(default_factory=list)
+    # Conflicting statements put off with "I will explain": they stay until it is given. None for
+    # a stage stored before the stage kept them: its clarifications tell.
+    deferred_contradictions: list[str] | None = None
     partial_fields: dict[str, str] = Field(default_factory=dict)
     clarifications: list[Clarification] = Field(default_factory=list)
     summary: str = ""

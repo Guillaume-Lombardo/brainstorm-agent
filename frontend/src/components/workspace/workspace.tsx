@@ -245,15 +245,17 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /**
    * Reads the session again; true once that read, a read started meanwhile (the document
    * panel's), a change or a turn ending put the stored session on screen. False once nothing
-   * still running can: the reads failed or were replaced, a change failed, or a turn ended
-   * without reading the session. A change or a turn already running is waited for first: a read
-   * meanwhile would hold the session from before what it stores, and replace the turn's message.
-   * A turn that ended while others are chained after it, or a change still running, is not the
-   * end: once they are all done, the session they last showed counts, or is read again.
+   * still running can and the read made after them failed. A change or a turn already running
+   * is waited for first: a read meanwhile would hold the session from before what it stores, and
+   * replace the turn's message. A change or a turn that started meanwhile, or the turns chained
+   * after a turn, are not the end either: once they are all done, the session they last showed
+   * counts, or is read again. A turn that hangs keeps the whole workspace busy until the user
+   * stops it, which ends it.
    */
   async function refreshed(): Promise<boolean> {
+    const busy = () => changes.current.size > 0 || turns.current.size > 0;
     for (let first = true; ; first = false) {
-      while (changes.current.size > 0 || turns.current.size > 0) {
+      while (busy()) {
         await Promise.all([...changes.current, ...turns.current]);
       }
       if (first || shownRead.current !== sessionReads.current) {
@@ -263,11 +265,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         // A read replaced by a newer read or change cannot show its session any more.
         const live = [...pending.current].filter((entry) => entry.live());
         if (live.length === 0) {
+          // What replaced it may still show the session; otherwise it is read again after it.
+          if (busy()) break;
           return false;
         }
         await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
       }
-      if (changes.current.size === 0 && turns.current.size === 0) {
+      if (shownRead.current === sessionReads.current && !busy()) {
         return true;
       }
     }

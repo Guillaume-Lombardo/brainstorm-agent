@@ -41,6 +41,12 @@
       "fr": "### Hypoth\u00e8ses\n\n- Sellers use email (\u00e0 confirmer)\n\n### Risques\n\n- Adoption | impact\u00a0: high | probabilit\u00e9\u00a0: low | parade\u00a0: pilot | action\u00a0: call\n\n### D\u00e9cision de passage\n\n- \u00c9tape assez claire\u00a0: non\n",
       "markdown": "### Assumptions\n\n- Sellers use email (to confirm)\n\n### Risks\n\n- Adoption | impact: high | probability: low | mitigation: pilot | action: call\n\n### Transition Decision\n\n- Stage clear enough: no\n",
       "name": "risks and assumptions"
+    },
+    {
+      "en": "### Stage Fields\n\n- MVP user stories: Statement: Import it:\n  \n      objective: indented code\n  \n    objective\\: indented prose, Objective: Win; Statement:\n  ```yaml\n  objective: fenced\n  ```\n  objective\\: after the block\n",
+      "fr": "### Champs\n\n- User stories du MVP\u00a0: \u00c9nonc\u00e9\u00a0: Import it:\n  \n      objective: indented code\n  \n    objective\\: indented prose, Objectif\u00a0: Win; \u00c9nonc\u00e9\u00a0:\n  ```yaml\n  objective: fenced\n  ```\n  objective\\: after the block\n",
+      "markdown": "### Stage Fields\n\n- mvp_user_stories: statement: Import it:\n  \n      objective: indented code\n  \n    objective\\: indented prose, objective: Win; statement:\n  ```yaml\n  objective: fenced\n  ```\n  objective\\: after the block\n",
+      "name": "code in an item stays as written, the prose around it is the user's text"
     }
   ],
   "description": "Stored stage documents and how the exports (Python) and the interface (TypeScript) both write them for people. Both test suites read this file: change it, not one side."

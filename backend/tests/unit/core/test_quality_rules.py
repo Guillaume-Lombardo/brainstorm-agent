@@ -4,6 +4,7 @@ import pytest
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.quality_rules import STAGE_RULES, reference_catalog
+from brainstorm_agent.core.vocabulary import CHECK_TEXTS_FR
 from tests.unit.core.test_delivery import DELIVERY_CASES
 
 S = Stage
@@ -87,6 +88,17 @@ def test_each_rule_accepts_and_rejects(stage, rule_id, valid, invalid):
     assert rule.condition(valid, PREVIOUS)
     assert not rule.condition(invalid, PREVIOUS)
     assert rule.message
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [rule for rules in STAGE_RULES.values() for rule in rules],
+    ids=lambda rule: rule.id,
+)
+def test_each_rule_says_in_both_languages_what_failed_and_what_holds(rule):
+    wordings = [rule.message, rule.holds, *([rule.not_applicable] if rule.not_applicable else [])]
+    assert len(set(wordings)) == len(wordings)
+    assert all(wording in CHECK_TEXTS_FR for wording in wordings)
 
 
 def test_all_registered_rules_are_tested():

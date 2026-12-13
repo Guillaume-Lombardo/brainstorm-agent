@@ -153,7 +153,7 @@ describe("StageDetails", () => {
     expect(within(events).queryByText("optional")).not.toBeInTheDocument();
   });
 
-  it("warns that a stale stage must be revalidated", () => {
+  it("warns that a stale stage must be validated again, whatever changed the earlier stage", () => {
     const session = stage2Session();
     session.stage_states = {
       ...session.stage_states,
@@ -167,6 +167,11 @@ describe("StageDetails", () => {
         onEditField={vi.fn()}
       />,
     );
-    expect(screen.getByText(/Revalidate this stage/)).toBeInTheDocument();
+    // A benchmark saved on an earlier stage makes it stale too: no reopening is claimed.
+    expect(
+      screen.getByText(
+        "An earlier stage changed after this one was written. Validate this stage again before relying on it.",
+      ),
+    ).toBeInTheDocument();
   });
 });

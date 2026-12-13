@@ -26,7 +26,7 @@ from brainstorm_agent.core.stage_contracts import (
     StageFields,
 )
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
-from brainstorm_agent.services.markdown import MarkdownRenderer
+from brainstorm_agent.services.markdown import MarkdownRenderer, unescaped_parts
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
 # The interface tests read the same examples: both sides write a document the same way.
@@ -443,6 +443,37 @@ def test_a_part_name_the_user_wrote_in_an_item_stays_as_written() -> None:
     french = localize_document(markdown, Language.FR)
     assert "Assign the quote, objective\\: is the literal CSV header," in french
     assert "\n  objective\\: on its own line, Objectif\u00a0: Win" in french
+
+
+def test_a_part_name_in_the_prose_around_a_code_block_stays_as_written_and_code_gets_no_backslash() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    statement="Import it:\n\n    objective: indented code\n\n  objective: indented prose",
+                    objective="Win",
+                ),
+                BacklogItem(statement="```yaml\nobjective: fenced\n```\nobjective: after the block"),
+            ],
+        ),
+    )
+    french = localize_document(markdown, Language.FR)
+    # Code is shown as written: no backslash, no label.
+    assert "\n      objective: indented code\n" in french
+    assert "\n  objective: fenced\n" in french
+    # Prose indented under the item, or after its code block closes, is the user's text too.
+    assert "\n    objective\\: indented prose, Objectif\u00a0: Win" in french
+    assert "\n  objective\\: after the block" in french
+
+
+def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(mvp_user_stories=[BacklogItem(statement="objective: the CSV header", objective="Win")]),
+    )
+    assert "objective\\: the CSV header" in markdown
+    assert "statement: objective: the CSV header, objective: Win" in unescaped_parts(markdown)
 
 
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:

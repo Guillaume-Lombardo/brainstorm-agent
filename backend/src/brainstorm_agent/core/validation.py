@@ -69,14 +69,16 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         )
         for name in required
     ]
-    checklist.extend(
-        ReadinessItem(
-            id=rule.id,
-            passed=rule.condition(extracted_fields, previous_fields or {}),
-            message=rule.message,
+    for rule in STAGE_RULES.get(stage, ()):
+        passed = rule.condition(extracted_fields, previous_fields or {})
+        checklist.append(
+            ReadinessItem(
+                id=rule.id,
+                passed=passed,
+                # A passed check says what holds: its failure wording would read as a problem.
+                message=rule.passed_message(extracted_fields) if passed else rule.message,
+            ),
         )
-        for rule in STAGE_RULES.get(stage, ())
-    )
     blocked = any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions)
     # A passed check says what holds: its failure wording would read as a problem beside its tick.
     checklist.extend([

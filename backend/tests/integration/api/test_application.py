@@ -25,11 +25,10 @@ from brainstorm_agent.core.gate_questions import (
     SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
-from brainstorm_agent.core.models import StageState
-from brainstorm_agent.persistence.models import DocumentRecord
-from brainstorm_agent.persistence.repositories import SessionRepository
+from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StepDocument
+from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
+from brainstorm_agent.persistence.repositories import DocumentRepository, SessionRepository
 from brainstorm_agent.services.document_language import localize_document
-from brainstorm_agent.services.export_service import ExportService
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
@@ -147,13 +146,44 @@ def test_an_archive_built_while_a_stage_is_reopened_agrees_with_itself(
     assert (
         client.post(base + "/messages", json={"content": "problem: Teams need framing."}).status_code == 200
     )
-    # A reopening lands between two readings of the session: the second one sees the framing stale.
-    readings = iter([set(), {Stage.STAGE_1_PROBLEM_FRAMING}])
-    monkeypatch.setattr(ExportService, "_stale_stages", lambda _self, _sid: next(readings))
+    # The pitch is reopened, and its document rewritten, right after the export first reads the
+    # session: any later reading sees the framing stale, the pitch current and a newer pitch.
+    read_session = SessionService.get_session
+    read_state = SessionRepository.to_state
+    list_documents = DocumentRepository.list_all
+    reopened = False
+
+    def first_read(self: SessionService, session_id: str) -> SessionOverview:
+        nonlocal reopened
+        overview = read_session(self, session_id)
+        reopened = True
+        return overview
+
+    def state_read(record: SessionRecord) -> BrainstormSessionState:
+        state = read_state(record)
+        if reopened:
+            state.stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value].stale = True
+            record.current_stage = STAGE
+        return state
+
+    def documents_read(self: DocumentRepository, session_id: str) -> list[StepDocument]:
+        documents = list_documents(self, session_id)
+        if not reopened:
+            return documents
+        pitch = next(item for item in documents if item.stage.value == STAGE)
+        return [*documents, pitch.model_copy(update={"version": 99, "markdown": "# Rewritten pitch"})]
+
+    monkeypatch.setattr(SessionService, "get_session", first_read)
+    monkeypatch.setattr(SessionRepository, "to_state", staticmethod(state_read))
+    monkeypatch.setattr(DocumentRepository, "list_all", documents_read)
     with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
         framing = archive.read("framing.md").decode()
         stage = archive.read("stages/stage_1_problem_framing.md").decode()
-    assert ("(to review)" in framing) is stage.startswith("> To review: ")
+        pitch = archive.read(f"stages/{STAGE}.md").decode()
+    assert "(to review)" not in framing
+    assert not stage.startswith("> To review: ")
+    assert "- Current stage: Stage 1 - Problem framing" in framing
+    assert "Rewritten pitch" not in framing + pitch
 
 
 @pytest.mark.parametrize(

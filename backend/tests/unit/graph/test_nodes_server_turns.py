@@ -28,6 +28,7 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
+    Clarification,
     CoverageStatus,
     OpenQuestionItem,
     PartialField,
@@ -496,6 +497,44 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
 
     assert asyncio.run(run()).contradictions == kept
     llm.analyze.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        # Put off before the stage kept what was: its clarification still tells.
+        ("Both, depending on the context: I will explain", ["Ops pay vs Sales pay"]),
+        ("Ops pay", []),
+    ],
+)
+def test_a_stage_stored_before_it_kept_what_was_put_off_still_keeps_the_conflict(
+    mocker: MockerFixture,
+    answer: str,
+    kept: list[str],
+) -> None:
+    conflict, built = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    built.clarifications.append(
+        Clarification(question_id=conflict.id, question=conflict.question, answer=answer),
+    )
+    # As read back from a session saved before `deferred_contradictions` existed.
+    stored = built.model_dump(mode="json")
+    del stored["deferred_contradictions"]
+    previous = StageState.model_validate(stored)
+    assert previous.deferred_contradictions is None
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        return await make_extract_node(llm)(state)
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == kept
+    assert update["deferred_contradictions"] == kept
 
 
 @pytest.mark.parametrize(

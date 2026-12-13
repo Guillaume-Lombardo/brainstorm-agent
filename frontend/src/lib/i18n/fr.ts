@@ -105,7 +105,8 @@ export const fr: Messages = {
     resizeHint: "Glisser pour redimensionner, double-cliquer pour réinitialiser",
   },
   stageDetails: {
-    stale: "Une étape précédente a été rouverte. Revalidez celle-ci avant de vous y fier.",
+    stale:
+      "Une étape précédente a changé depuis sa rédaction. Validez celle-ci de nouveau avant de vous y fier.",
     optional: "facultatif",
     checks: (passed, total) => `${passed} contrôles réussis sur ${total}`,
     checksShort: (passed, total) => `${passed}/${total} contrôles`,

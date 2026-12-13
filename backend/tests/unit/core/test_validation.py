@@ -51,3 +51,27 @@ def test_a_passed_check_says_what_holds() -> None:
         contradictions=["A vs B"],
     )
     assert "Unresolved contradictions: A vs B" in failed.blocking_reasons
+
+
+def test_a_passed_business_check_says_what_holds_or_why_it_did_not_apply() -> None:
+    relevant = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields={"event_storming_relevant": True, "domain_events": ["Quote sent"]},
+        open_questions=[],
+    )
+    messages = {item.id: (item.passed, item.message) for item in relevant.readiness}
+
+    # Ticked, "Justify why event storming is not relevant" would ask for what nobody has to give.
+    assert messages["irrelevance_justified"] == (
+        True,
+        "Event storming is not declared irrelevant, so no justification is needed.",
+    )
+    assert messages["relevant_events"] == (True, "Relevant event storming lists domain events.")
+    refused = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields={"event_storming_relevant": True},
+        open_questions=[],
+    )
+    assert {item.id: item.message for item in refused.readiness}["relevant_events"] == (
+        "Relevant event storming requires domain events."
+    )

@@ -89,7 +89,8 @@ export const en = {
     resizeHint: "Drag to resize, double click to reset",
   },
   stageDetails: {
-    stale: "An earlier stage was reopened. Revalidate this stage before relying on it.",
+    stale:
+      "An earlier stage changed after this one was written. Validate this stage again before relying on it.",
     optional: "optional",
     checks: (passed: number, total: number) => `${passed} of ${total} checks passed`,
     /** The same count, short enough for the stage list. */

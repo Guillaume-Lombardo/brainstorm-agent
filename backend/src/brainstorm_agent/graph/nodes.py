@@ -405,7 +405,37 @@ def _deferred_conflicts(
     }
     if asked & set(resolved):
         return []
-    return [item for item in previous.contradictions if item in previous.deferred_contradictions]
+    return [item for item in previous.contradictions if item in _put_off(previous, asked)]
+
+
+def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
+    """Give the statements a stored stage put off with "I will explain".
+
+    A stage stored before it kept them tells by its clarifications: when the last answer to a
+    conflict question put the choice off and a conflict question is still open, its conflicts wait.
+
+    Args:
+        previous (StageState): Stored stage.
+        asked (Collection[str]): Conflict questions still open on it.
+
+    Returns:
+        list[str]: Statements put off.
+    """
+    if previous.deferred_contradictions is not None:
+        return previous.deferred_contradictions
+    answers = [
+        ChosenAnswer(
+            question_id=item.question_id,
+            question=item.question,
+            asked=item.question,
+            option=item.answer,
+            kind=AnswerKind.VALUE,
+        )
+        for item in previous.clarifications
+    ]
+    on_conflict = [item for item in answers if on_conflict_question(item)]
+    deferred = bool(asked) and bool(on_conflict) and defers_contradictions(on_conflict[-1])
+    return list(previous.contradictions) if deferred else []
 
 
 def _kept_conflicts(

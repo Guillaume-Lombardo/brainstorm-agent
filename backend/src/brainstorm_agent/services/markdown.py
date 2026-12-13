@@ -13,16 +13,18 @@ from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS
 from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
-from brainstorm_agent.services.inline_code import guard, restore
+from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
-# A part name opening a text or a line of it, or following a separator the renderer writes: the
+_PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key)))
+# A part name opening a line, after its indent, or following a separator the renderer writes: the
 # localizers would read it as the label of a part (`services/document_language.py`).
-_PART_LABEL = re.compile(
-    rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key)))}):(?= |$)",
-    re.MULTILINE,
-)
+_PART_LABEL = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES}):(?= |$)")
+# A part name the renderer escaped: a diff shows the colon the user wrote.
+_ESCAPED_PART = re.compile(rf"\b({_PART_NAMES})\\:(?= |$)", re.MULTILINE)
+# State of the document after the line of a field listing items: inside its list item.
+_IN_FIELD_ITEM = fenced("- field: value", NO_FENCE)[0]
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
@@ -55,20 +57,41 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-def _escaped_parts(text: str) -> str:
+def _escaped_parts(text: str, *, own_lines: bool) -> str:
     """Escape the colon after a part name a text inside an item holds, as `objective: x`.
 
     The localizers read `name: ` after a separator as the label of a part: with a backslash before
-    its colon, the user's text stays as written, and Markdown still shows `name: `. Inline code
-    keeps its text.
+    its colon, the user's text stays as written, and Markdown still shows `name: `. Code keeps its
+    text: inline code, a fenced block and indented code, read as the document will hold the text,
+    each next line indented under the field's bullet.
 
     Args:
-        text (str): Text of a part of an item, without a fenced code block.
+        text (str): Text of a part of an item.
+        own_lines (bool): Whether the text starts on a line of its own, below its label.
 
     Returns:
-        str: The text, no part name in it read as a label.
+        str: The text, no part name in its prose read as a label.
     """
-    return restore(_PART_LABEL.sub(r"\1\\:", guard(text)))
+    state = _IN_FIELD_ITEM
+    lines: list[str] = []
+    for index, (line, guarded) in enumerate(zip(text.split("\n"), guard(text).split("\n"), strict=True)):
+        code = False
+        if index > 0 or own_lines:
+            state, code = fenced(f"  {line}", state)
+        lines.append(guarded if code else _PART_LABEL.sub(lambda part: f"{part.group(0)[:-1]}\\:", guarded))
+    return restore("\n".join(lines))
+
+
+def unescaped_parts(markdown: str) -> str:
+    """Show the part names the renderer escaped as the user wrote them, as a diff reads the source.
+
+    Args:
+        markdown (str): Stage document as stored.
+
+    Returns:
+        str: The document, a part name's colon without the backslash before it.
+    """
+    return _ESCAPED_PART.sub(r"\1:", markdown)
 
 
 def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:
@@ -96,9 +119,10 @@ def _document_value(value: object, *, nested: bool = False, in_item: bool = Fals
         # A code block set on its own lines leaves its label at the end of the line before.
         return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
     if nested and isinstance(value, str) and FENCE_LINE.search(value):
-        return f"\n{value.strip(chr(10))}\n"
+        text = value.strip(chr(10))
+        return f"\n{_escaped_parts(text, own_lines=True) if in_item else text}\n"
     if in_item and isinstance(value, str):
-        return _escaped_parts(value)
+        return _escaped_parts(value, own_lines=False)
     return format_field_value(value)
 
 

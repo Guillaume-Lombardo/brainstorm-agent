@@ -82,15 +82,21 @@ check asks about a short list did not close that check, so the gate asked it aga
   texts) is the source for both: the backend uses it for exports, and `pnpm generate:api` writes it
   to `frontend/src/lib/backend/generated/vocabulary.ts`, which the i18n dictionaries import.
   The frontend CI job runs the generator and fails when the committed copy differs.
+- A part name the user wrote in the prose of an item's text has its colon escaped by the renderer
+  (`objective\: `), its code (fenced or indented) is left as written, as the localizers read it;
+  a diff between versions shows the colon as the user wrote it.
 - The workspace and the exports write a stored document the same way, stage headings and the
   checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
   with their English and French readings; the Python and the TypeScript tests both check it.
 - The Readiness part lists the checks; the coverage of a field is written under them only for an
   optional field left partial, which no check states (older versions list every field and are still
-  read). A passed check says what holds ("No unresolved contradictions.").
+  read). A passed check says what holds ("No unresolved contradictions."), or why it did not apply
+  ("Event storming is not declared relevant, so no domain events are needed.").
 - A stale stage (an earlier stage reopened, or a new benchmark saved, after it was written) is
   marked in both exports: "(to review)" after its heading in the Markdown export, a banner at the
-  top of its file in the archive, every file of an archive written from one reading of the session.
+  top of its file in the archive. Both exports, the backlog and the slice specifications are written
+  from one reading of the session (state and document versions read together): a document version
+  written after it is left out.
   Its document is kept: it is what was written, and the user decides what still holds when the
   stage is validated again.
 

@@ -15,6 +15,7 @@ from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs
 from brainstorm_agent.services.document_language import localize_document, stage_heading
+from brainstorm_agent.services.markdown import unescaped_parts
 
 # Header of the consolidated export, in each session language.
 EXPORT_WORDS = {
@@ -62,29 +63,34 @@ class ExportService:
         """
         self.session = session
 
-    def _latest_documents(self, session_id: str) -> list[StepDocument]:
-        """Return the latest document of each visited stage, in stage order.
+    def _latest_documents(self, overview: SessionOverview) -> list[StepDocument]:
+        """Return the document of each visited stage that the session read holds, in stage order.
 
         Args:
-            session_id (str): Owned session.
+            overview (SessionOverview): Session read for this export, with its document versions.
 
         Returns:
-            list[StepDocument]: At most one document per stage.
+            list[StepDocument]: At most one document per stage; a version written after the read is
+                left out.
         """
-        latest = {item.stage: item for item in self.session.list_documents(session_id)}
+        latest = {
+            item.stage: item
+            for item in self.session.list_documents(overview.session_id)
+            if item.version <= overview.document_versions.get(item.stage.value, 0)
+        }
         return [latest[stage] for stage in Stage.ordered() if stage in latest]
 
-    def _stale_stages(self, session_id: str) -> set[Stage]:
+    @staticmethod
+    def _stale_stages(overview: SessionOverview) -> set[Stage]:
         """Return the stale stages: written on an earlier stage that changed since (a reopening, a benchmark).
 
         Args:
-            session_id (str): Owned session.
+            overview (SessionOverview): Session read for this export.
 
         Returns:
             set[Stage]: Stages waiting to be validated again.
         """
-        state = self.session.sessions.to_state(self.session.require_owned(session_id))
-        return {Stage(key) for key, item in state.stage_states.items() if item.stale}
+        return {Stage(key) for key, item in overview.stage_states.items() if item.stale}
 
     @staticmethod
     def _stage_document(document: StepDocument, language: Language, *, stale: bool) -> str:
@@ -110,16 +116,11 @@ class ExportService:
         Returns:
             str: Consolidated Markdown export, with labels for people instead of field names.
         """
-        return self._consolidated(
-            session_id,
-            self.session.get_session(session_id),
-            self._latest_documents(session_id),
-            self._stale_stages(session_id),
-        )
+        overview = self.session.get_session(session_id)
+        return self._consolidated(overview, self._latest_documents(overview), self._stale_stages(overview))
 
     def _consolidated(
         self,
-        session_id: str,
         overview: SessionOverview,
         documents: list[StepDocument],
         stale: set[Stage],
@@ -127,7 +128,6 @@ class ExportService:
         """Write the consolidated Markdown export from one reading of the session.
 
         Args:
-            session_id (str): Owned session.
             overview (SessionOverview): Session read for this export.
             documents (list[StepDocument]): Latest document of each visited stage.
             stale (set[Stage]): Stages waiting to be validated again.
@@ -138,7 +138,7 @@ class ExportService:
         language = overview.language
         words = EXPORT_WORDS[language]
         colon = ":" if language is Language.EN else "\u00a0:"
-        messages = self.session.list_messages(session_id)
+        messages = self.session.list_messages(overview.session_id)
         sections = [
             f"# {overview.title}",
             "",
@@ -216,19 +216,20 @@ class ExportService:
             raise NotFoundError(message)
         diff = "".join(
             difflib.unified_diff(
-                versions[from_version].markdown.splitlines(keepends=True),
-                versions[to_version].markdown.splitlines(keepends=True),
+                unescaped_parts(versions[from_version].markdown).splitlines(keepends=True),
+                unescaped_parts(versions[to_version].markdown).splitlines(keepends=True),
                 fromfile=str(from_version),
                 tofile=str(to_version),
             ),
         )
         return DocumentDiff(stage=stage, from_version=from_version, to_version=to_version, diff=diff)
 
-    def _delivery_context(self, session_id: str) -> tuple[DeliveryFields, dict[str, Any]]:
-        """Load owned delivery data and previous stage fields.
+    @staticmethod
+    def _delivery_context(overview: SessionOverview) -> tuple[DeliveryFields, dict[str, Any]]:
+        """Give the delivery data and previous stage fields of one session read.
 
         Args:
-            session_id (str): Owned session.
+            overview (SessionOverview): Session read for this export.
 
         Returns:
             tuple[DeliveryFields, dict[str, Any]]: Domain export inputs.
@@ -236,8 +237,7 @@ class ExportService:
         Raises:
             ConflictError: Delivery state is missing, stale, failing its gate or still a proposal.
         """
-        state = self.session.sessions.to_state(self.session.require_owned(session_id))
-        delivery = state.stage_states.get(Stage.STAGE_7_DELIVERY_SLICING.value)
+        delivery = overview.stage_states.get(Stage.STAGE_7_DELIVERY_SLICING.value)
         if (
             delivery is None
             or delivery.stale
@@ -249,7 +249,7 @@ class ExportService:
         fields = DeliveryFields.model_validate(delivery.extracted_fields.model_dump())
         previous = {
             key: item.extracted_fields.model_dump(exclude_none=True)
-            for key, item in state.stage_states.items()
+            for key, item in overview.stage_states.items()
             if key != Stage.STAGE_7_DELIVERY_SLICING.value
         }
         return fields, previous
@@ -261,12 +261,24 @@ class ExportService:
             session_id (str): Owned session.
 
         Returns:
+            BacklogExport: Domain-validated delivery backlog, refused with `ConflictError` when the
+                delivery plan fails its deterministic checks.
+        """
+        return self._backlog(self.session.get_session(session_id))
+
+    def _backlog(self, overview: SessionOverview) -> BacklogExport:
+        """Export the backlog of one session read.
+
+        Args:
+            overview (SessionOverview): Session read for this export.
+
+        Returns:
             BacklogExport: Domain-validated delivery backlog.
 
         Raises:
             ConflictError: The delivery plan fails its deterministic checks.
         """
-        fields, previous = self._delivery_context(session_id)
+        fields, previous = self._delivery_context(overview)
         try:
             return BacklogExport.model_validate_json(export_backlog_json(fields, previous))
         except ValueError as exc:
@@ -280,13 +292,25 @@ class ExportService:
             session_id (str): Owned session.
 
         Returns:
+            SliceSpecsExport: Slice filename to specification mapping, each in the session language,
+                refused with `ConflictError` when the delivery plan fails its deterministic checks.
+        """
+        return self._slice_specs(self.session.get_session(session_id))
+
+    def _slice_specs(self, overview: SessionOverview) -> SliceSpecsExport:
+        """Export the slice specifications of one session read.
+
+        Args:
+            overview (SessionOverview): Session read for this export.
+
+        Returns:
             SliceSpecsExport: Slice filename to specification mapping, each in the session language.
 
         Raises:
             ConflictError: The delivery plan fails its deterministic checks.
         """
-        fields, previous = self._delivery_context(session_id)
-        language = self.session.get_session(session_id).language
+        fields, previous = self._delivery_context(overview)
+        language = overview.language
         try:
             specs = export_slice_specs(fields, previous)
             return SliceSpecsExport(
@@ -311,17 +335,17 @@ class ExportService:
         """
         # One reading of the session for every file: they agree on what each stage holds.
         overview = self.session.get_session(session_id)
-        documents = self._latest_documents(session_id)
-        stale = self._stale_stages(session_id)
-        files = {"framing.md": self._consolidated(session_id, overview, documents, stale)}
+        documents = self._latest_documents(overview)
+        stale = self._stale_stages(overview)
+        files = {"framing.md": self._consolidated(overview, documents, stale)}
         language = overview.language
         for document in documents:
             files[f"stages/{document.stage.value}.md"] = (
                 self._stage_document(document, language, stale=document.stage in stale) + "\n"
             )
         with suppress(ConflictError):
-            backlog = self.export_backlog(session_id)
-            specs = self.export_slice_specs(session_id).specs
+            backlog = self._backlog(overview)
+            specs = self._slice_specs(overview).specs
             files |= {f"delivery/slices/{name}": content for name, content in specs.items()}
             files["delivery/backlog.json"] = backlog.model_dump_json(indent=2) + "\n"
         buffer = io.BytesIO()
