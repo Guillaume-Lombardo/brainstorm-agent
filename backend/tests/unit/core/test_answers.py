@@ -367,6 +367,18 @@ def test_a_click_on_a_copy_of_the_proposal_question_answers_nothing():
     assert match_answers([_answer("q-c", copy.question, confirm, PITCH)], [copy], [reworded], PITCH) == []
 
 
+def test_a_click_on_a_copy_of_the_reworded_proposal_question_answers_nothing():
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+    confirm = PROPOSAL_QUESTION.options[Language.EN][0]
+    real = OpenQuestionItem(id=gate_id("proposal", "users_actors"), question=wording, options=[confirm])
+    copy = OpenQuestionItem(id="q-c", question="Are the proposals OK?", options=[confirm])
+    # The user had the real question reworded; the analysis then asked it again as shown.
+    reworded = QuestionHelp(asked=wording, question=copy.question, options=[confirm], question_id=real.id)
+    assert (
+        match_answers([_answer("q-c", copy.question, confirm, PITCH)], [real, copy], [reworded], PITCH) == []
+    )
+
+
 def test_the_wording_finds_a_question_again_only_for_the_same_field():
     other = OpenQuestionItem(id="q-7", question="Who decides?", options=["The CEO"], field="stakeholders")
     # Same wording, same option, another field: the click answered another question.

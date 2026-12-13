@@ -273,7 +273,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
-        _guard_proposal_question(analysis)
+        _guard_proposal_question(analysis, current_stage_state)
         inferred: set[str] = set()
         if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)) is not None:
             _answer_typed_confirmation(analysis, values, clicked)
@@ -377,7 +377,7 @@ def _keep_clicked_proposals(
     _keep_proposed(merged, previous, replaced=texts)
     # A click answers its own question only: what was still open on a confirmed proposal stays,
     # as does what is open on a field no click answers and the turn left as it was.
-    answered = _clicked_fields(clicked, previous) | {item.field for item in merged.partial_fields}
+    answered = {item.field for item in merged.partial_fields}
     open_details = {
         name: reason
         for name, reason in previous.partial_fields.items()
@@ -515,6 +515,8 @@ def _say_nothing(analysis: AssistantAnalysis, previous: StageState) -> None:
     analysis.contradictions = list(previous.contradictions)
     analysis.uncertainties = list(previous.uncertainties)
     analysis.summary = previous.summary
+    # No field is written, even one holding a placeholder such as `TBD`.
+    analysis.extracted_fields = type(analysis.extracted_fields)()
 
 
 def _confirm_proposals(
@@ -534,17 +536,18 @@ def _confirm_proposals(
         _confirm_as_shown(analysis, previous, clicked)
 
 
-def _guard_proposal_question(analysis: AssistantAnalysis) -> None:
+def _guard_proposal_question(analysis: AssistantAnalysis, previous: StageState | None) -> None:
     """Keep the confirmation of every proposal to the server.
 
-    The analysis may not ask the proposal question itself: a second question worded the same way
-    would confirm, or block, what the server proposed. Typing only that question is read as no
-    click (`_turn_clicks`).
+    The analysis may not ask the proposal question itself, as written or as reworded on request:
+    a second question worded the same way would confirm, or block, what the server proposed.
+    Typing only that question is read as no click (`_turn_clicks`).
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState | None): Stored stage, with the simpler wordings given on request.
     """
-    wordings = set(PROPOSAL_QUESTION.question.values())
+    wordings = proposal_wordings(previous.question_help if previous else [])
     analysis.open_questions = [
         item for item in analysis.open_questions if item.question.strip() not in wordings
     ]
@@ -870,6 +873,7 @@ def _keep_proposed_items(
             } - {
                 statement_key(text)
                 for item in [*stored.values(), *update[name]]
+                if item.id in here or item.id not in analysis.resolved_item_ids
                 for text in _item_texts(item.model_dump(mode="json"))
             }
             gone |= {(name, text) for text in texts}
@@ -1049,9 +1053,12 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
             # Nothing new to challenge: the stage is as the last analysed turn left it.
             return {}
         stage = Stage(state["current_stage"])
+        previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
+        if previous is not None and _turn_clicks(state, previous) == []:
+            # A turn that says nothing, such as the proposal question copied alone, neither.
+            return {}
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
-        previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
         if (clicked := _clicks_only(state)) and not _settles_conflict(
             clicked,
             previous or StageState(stage=stage),

@@ -443,7 +443,10 @@ def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> Non
             summary="Framing.",
             assistant_message="Thanks.",
             extracted_fields=ProblemFields(users_actors=["Sales", "Support"]),
-            facts=[FactItem(statement="users_actors: Support", field="users_actors")],
+            facts=[
+                FactItem(statement="users_actors: Support", field="users_actors"),
+                FactItem(statement="Users_actors : Support.", field="users_actors"),
+            ],
         ),
         validation=StageValidationResult(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -451,3 +454,4 @@ def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> Non
         ),
     )
     assert "- users_actors: Support" not in markdown
+    assert "- Users_actors : Support." not in markdown

@@ -628,7 +628,7 @@ def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp])
             is not the proposal question.
     """
     asked = next((item.asked for item in help_items if item.question_id == question.id), question.question)
-    wordings = set(PROPOSAL_QUESTION.question.values())
+    wordings = proposal_wordings(help_items)
     return bool({question.question.strip(), asked.strip()} & wordings) and not is_proposal_question(
         question.id,
         asked,

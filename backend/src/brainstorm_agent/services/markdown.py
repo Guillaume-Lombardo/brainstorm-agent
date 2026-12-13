@@ -111,8 +111,23 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
         f"- {item.statement}"
         for item in analysis.facts
         if statement_key(item.statement) not in fields
-        and (item.field, statement_key(item.statement.removeprefix(f"{item.field}: "))) not in items
+        and (item.field, statement_key(_without_field(item.statement, item.field))) not in items
     ]
+
+
+def _without_field(statement: str, field: str | None) -> str:
+    """Take the `<field>: ` prefix off a statement, whatever its case or spacing.
+
+    Args:
+        statement (str): Statement of a fact.
+        field (str | None): Field the fact is on.
+
+    Returns:
+        str: The statement without the prefix.
+    """
+    if not field:
+        return statement
+    return re.sub(rf"^\s*{re.escape(field)}\s*:\s*", "", statement, flags=re.IGNORECASE)
 
 
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:

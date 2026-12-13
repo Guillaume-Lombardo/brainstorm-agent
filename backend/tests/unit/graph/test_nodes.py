@@ -870,6 +870,33 @@ def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture)
     llm.challenge.assert_not_called()
 
 
+def test_the_proposal_question_copied_alone_is_not_challenged(mocker: MockerFixture) -> None:
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    _, previous = _confirm_all()
+    node = make_challenge_node(llm)
+    wording = PROPOSAL_QUESTION.question[Language.EN]
+
+    async def run() -> dict[str, object]:
+        return await node({
+            "session_id": "s",
+            "current_stage": previous.stage.value,
+            "user_message": wording,
+            "typed_text": wording,
+            "answers": [],
+            "session_state": BrainstormSessionState(
+                session_id="s",
+                current_stage=previous.stage,
+                stage_states={previous.stage.value: previous},
+            ).model_dump(mode="json"),
+            "analysis": AssistantAnalysis(stage=previous.stage, summary="", assistant_message="").model_dump(
+                mode="json",
+            ),
+        })
+
+    assert asyncio.run(run()) == {}
+    llm.challenge.assert_not_called()
+
+
 def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) -> None:
 
     delivered = []
@@ -3378,6 +3405,108 @@ def test_a_conflict_choice_keeps_a_fact_a_kept_item_still_states():
         answers=answers,
     )
     assert "f-m" in [fact.id for fact in analysis.facts]
+
+
+def test_the_proposal_question_copied_alone_writes_no_partial_list():
+    _, previous = _confirm_all()
+    previous.extracted_fields = ProblemFields(users_actors=["Sales", "TBD"])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Finance", "TBD"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "TBD"]
+
+
+def test_the_analysis_may_not_ask_the_proposal_question_as_reworded_on_request():
+    confirm, previous = _confirm_all()
+    previous.question_help = [
+        QuestionHelp(
+            asked=confirm.question,
+            question="Are the proposals OK?",
+            options=[],
+            question_id=confirm.id,
+        ),
+    ]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            open_questions=[OpenQuestionItem(id="q-n", question="Are the proposals OK?")],
+        ),
+        previous=previous,
+        user_text="Sales teams quote every day",
+    )
+    assert "Are the proposals OK?" not in [q.question for q in analysis.open_questions]
+
+
+def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it():
+    metric = OpenQuestionItem(
+        id="q-m",
+        question="Which metric to display?",
+        field="measurable_objectives",
+        options=["Turnaround time", "Quote count"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[metric],
+        extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
+        partial_fields={"measurable_objectives": "The peak-time target is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
+        ),
+        previous=previous,
+        answers=[_chosen(metric, "Turnaround time")],
+    )
+    reasons = {item.field: item.reason for item in analysis.partial_fields}
+    assert reasons.get("measurable_objectives") == "The peak-time target is unknown."
+
+
+def test_a_conflict_choice_drops_a_fact_only_a_resolved_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Replicate the US database"})
+    us = _risk("r-us", "Quotes are hosted in the US").model_copy(
+        update={"mitigation": "Replicate the US database"},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[us, vendor],
+            ),
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]
 
 
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
