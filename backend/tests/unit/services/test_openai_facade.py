@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pytest
+
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, AssistantTurnOutput, OpenQuestionItem
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade
@@ -82,12 +84,13 @@ def test_openai_facade_reuses_metadata_session_id() -> None:
     assert session_service.processed_messages == [("existing-session", "Continue this brainstorm")]
 
 
-def test_openai_facade_names_the_help_a_question_offers() -> None:
-    session_service = _FakeSessionService()
+@pytest.mark.parametrize(("language", "label"), [(Language.EN, "Help: "), (Language.FR, "Aide\u00a0: ")])
+def test_openai_facade_names_the_help_a_question_offers(language: Language, label: str) -> None:
+    session_service = _FakeSessionService(language)
     asked = session_service.process_user_message
     help_only = OpenQuestionItem(
         question="Who buys it?",
-        options=[SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]],
+        options=[SUGGEST_OPTION[language], SIMPLER_OPTION[language]],
     )
 
     def with_question(*, session_id: str, content: str) -> AssistantTurnOutput:
@@ -105,10 +108,7 @@ def test_openai_facade_names_the_help_a_question_offers() -> None:
     )
 
     # A chat client shows only this text: the help it may ask for must be in it.
-    assert (
-        f"- Who buys it? | Help: {SUGGEST_OPTION[Language.EN]}; {SIMPLER_OPTION[Language.EN]}"
-        in result.content
-    )
+    assert f"- Who buys it? | {label}{SUGGEST_OPTION[language]}; {SIMPLER_OPTION[language]}" in result.content
 
 
 def test_openai_facade_writes_the_deliverable_in_the_session_language() -> None:

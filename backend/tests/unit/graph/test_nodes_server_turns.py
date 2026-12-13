@@ -611,6 +611,38 @@ def test_an_item_the_typed_text_removes_beside_a_click_elsewhere_closes_the_gap(
     assert "users_actors" not in {item.field for item in analysis.partial_fields}
 
 
+def test_a_list_the_typed_text_confirms_beside_a_click_elsewhere_closes_the_gap(
+    mocker: MockerFixture,
+) -> None:
+    previous, _ = _support_gap("Finance")
+    other = OpenQuestionItem(
+        id="q-login",
+        question="How do users sign in?",
+        field="constraints",
+        options=["SSO"],
+    )
+    previous.open_questions.append(other)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    # The analysis reads the typed text as confirming the list as it is.
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Support team"]),
+            confirmed_fields=["users_actors"],
+        ),
+    )
+    typed = "The Support team is the only user, that is complete."
+    state = _click_turn(previous, [click_on(other, "SSO")])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    assert "users_actors" not in {item.field for item in asyncio.run(run()).partial_fields}
+
+
 def _apply_rules(state: TurnGraphState) -> None:
     """Run the stage rules on a turn, keeping their analysis and validation in its state.
 

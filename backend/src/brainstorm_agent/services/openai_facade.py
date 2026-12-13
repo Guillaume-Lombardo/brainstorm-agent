@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from brainstorm_agent.core.vocabulary import HELP_LABEL
 from brainstorm_agent.exceptions import (
     MISSING_USER_MESSAGE_ERROR,
     InvalidOpenAIRequestError,
     UnsupportedOpenAIModelError,
 )
-from brainstorm_agent.services.document_language import localize_document
+from brainstorm_agent.services.document_language import COLON, localize_document
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -161,7 +162,8 @@ class OpenAIChatFacade:
             str: Assistant content returned by the OpenAI-compatible facade.
         """
         help_lines = [
-            f"- {question.question} | Help: {'; '.join(item.option for item in question.help_options)}"
+            f"- {question.question} | {HELP_LABEL[language]}{COLON[language]} "
+            f"{'; '.join(item.option for item in question.help_options)}"
             for question in output.open_questions
             if question.help_options
         ]

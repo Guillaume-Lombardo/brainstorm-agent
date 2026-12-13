@@ -287,6 +287,10 @@ ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
 }
 
 
+# Label of the help a question offers, named after the document in a chat client's reply.
+HELP_LABEL: dict[Language, str] = {Language.EN: "Help", Language.FR: "Aide"}
+
+
 def field_label(name: str, language: Language) -> str:
     """Give the label of a stage field for people.
 

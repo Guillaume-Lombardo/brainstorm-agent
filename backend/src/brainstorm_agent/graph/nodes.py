@@ -893,6 +893,8 @@ def _keep_clicked_gaps(
         for name, reason in previous.partial_fields.items()
         if name not in reasons
         and name not in answered
+        # A list the typed text confirms as it is has no gap left.
+        and name not in merged.confirmed_fields
         and not is_proposed(reason)
         and _list_field(contract, name)
         and not typed_item(name)
