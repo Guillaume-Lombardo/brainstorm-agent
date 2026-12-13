@@ -495,3 +495,30 @@ def test_a_fact_naming_no_field_that_states_one_with_a_prefix_written_otherwise_
         validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
     )
     assert "Pitch_summary : A project framing tool." not in markdown
+
+
+def test_a_fact_naming_no_field_that_is_a_field_value_or_item_word_for_word_is_not_listed() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            summary="Framing.",
+            assistant_message="Thanks.",
+            extracted_fields=ProblemFields(
+                problem_statement="Quotes get lost",
+                users_actors=["Sales", "Support"],
+            ),
+            facts=[
+                FactItem(statement="Quotes get lost."),
+                FactItem(statement="Sales"),
+                FactItem(statement="Sales retype every quote."),
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+    )
+    assert "- Quotes get lost." not in markdown
+    assert "\n- Sales\n" not in markdown
+    assert "- Sales retype every quote." in markdown

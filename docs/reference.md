@@ -528,7 +528,7 @@ OpenWebUI can use LiteLLM as an OpenAI-compatible backend. The Open WebUI docs f
   answer. A list or yes or no field hides no answer, since an item may answer another question.
   A fact that only repeats a stage field line (`<field>: <value>`), the value of the field it is on
   (with or without its `<field>: ` prefix, whatever its case or spacing, even on a fact naming no
-  field), or an item of the list
+  field; a fact naming no field that is word for word a field value or a list item too), or an item of the list
   field it is on (such as `Sales` or `users_actors: Sales`, whatever the case, for the users), is
   listed under the fields only.
 - The current session state is persisted as structured JSON plus normalized history tables.
@@ -871,7 +871,8 @@ question is known by its id: the analysis may not ask it, as written or as rewor
 neither confirms nor blocks the proposals, nor takes a confirmation chosen under an older id; one
 stored earlier leaves at the next turn, even reworded on request, and a click on it answers
 nothing. The confirmation
-typed beside another option chosen for that question, such as changing some, confirms nothing. A
+typed beside another option chosen for that question, such as changing some, or beside help asked on
+it, confirms nothing and is not recorded as its answer. A
 turn that only confirms (clicks, or the confirmation typed alone,
 with no section comment) keeps each proposed value as shown, whatever the analysis returns or
 states, even beside a conflict choice (except a field the choice changes as the conflicting
@@ -880,7 +881,8 @@ mention, nested texts such as acceptance criteria included; a proposed collectio
 change or gain only the items they mention, in their stored or new text: the others stay as stored,
 no other is added and what the analysis stated of those, on that collection, goes unless an item
 the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
-as does what it stated of a stored item the choice resolves, in its stored or revised version;
+as does what it stated of any version of an item, stored or returned, the collection no longer
+holds (a resolved item, or the old text of an item the choice revises);
 each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
@@ -904,7 +906,8 @@ reason once it is confirmed or its proposed text chosen, unless typed text chang
 click answers its own question only, so it never settles that, even on the same field (the gap is
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
-only adds items to. The analysis may not ask a clicked question again under another id (on the
+only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
+its place. The analysis may not ask a clicked question again under another id (on the
 same field, in its shown or first wording), nor confirm a field with a detail still open on it when
 the click writes that field (adding an item, say, even one the analysis leaves out and the chosen
 suggestion adds); a click that leaves it as stored may. Typing only the

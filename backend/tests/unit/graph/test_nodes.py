@@ -4938,3 +4938,78 @@ def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still
     assert "Quotes are emailed" in (analysis.extracted_fields.model_dump().get("clear_points") or [])
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("clear_points") == "Who signs the quotes is unknown."
+
+
+def test_a_click_adds_a_gap_found_on_its_field_to_what_was_still_open_on_it():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(
+                pitch_summary="Quote tool",
+                clear_points=["Sales use it", "Quotes are emailed"],
+            ),
+            partial_fields=[PartialField(field="clear_points", reason="The email template is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("clear_points") or ""
+    assert "Who signs the quotes is unknown." in reason
+    assert "The email template is unknown." in reason
+
+
+def test_a_conflict_choice_drops_a_fact_only_the_old_version_of_a_revised_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu]),
+            facts=[
+                FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category"),
+                FactItem(id="f-eu", statement="Use the EU region", field="risks_by_category"),
+            ],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert [fact.id for fact in analysis.facts if fact.id in {"f-r", "f-eu"}] == ["f-eu"]
+
+
+def test_a_typed_confirmation_beside_help_on_the_proposal_question_is_not_recorded():
+    confirm, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+        answers=[_chosen(confirm, SUGGEST_OPTION[Language.EN])],
+    )
+    assert confirm.id not in {item.question_id for item in analysis.clarifications}

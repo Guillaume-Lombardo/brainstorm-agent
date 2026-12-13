@@ -433,12 +433,12 @@ def _keep_clicked_proposals(
     _keep_proposed(merged, previous, replaced=texts)
     # A click answers its own question only: what was still open on a confirmed proposal stays,
     # as does what is open on a field no click answers and the turn left as it was.
-    answered = {item.field for item in merged.partial_fields}
+    # A gap the analysis found on such a field is added to what was open on it, never in its place.
+    answered = {item.field: item.reason for item in merged.partial_fields}
     open_details = {
-        name: reason
+        name: _with_detail(reason, answered.get(name))
         for name, reason in previous.partial_fields.items()
-        if name not in answered
-        and name not in merged.confirmed_fields
+        if name not in merged.confirmed_fields
         and not is_proposed(reason)
         and _keeps_value(
             getattr(merged.extracted_fields, name, None),
@@ -683,7 +683,10 @@ def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnsw
     elif not typed or _copies_question(typed, previous):
         return clicked
     confirmation = _typed_confirmation(previous)
-    if confirmation is None or any(item.question_id == confirmation.question_id for item in clicked):
+    # Help asked on the proposal question beside its typed confirmation leaves it unanswered, as
+    # another option chosen for it would (`confirms_proposals`).
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    if confirmation is None or any(item.question_id == confirmation.question_id for item in answers):
         # With no proposal open, the confirmation typed alone confirms nothing: it says nothing.
         return clicked
     return [*clicked, confirmation]
@@ -779,6 +782,23 @@ def _same_value(first: object, second: object) -> bool:
     if isinstance(first, str) and isinstance(second, str):
         return statement_key(first) == statement_key(second)
     return first == second
+
+
+def _with_detail(stored: str, found: str | None) -> str:
+    """Join what was open on a field with a gap the turn found on it, once each.
+
+    Args:
+        stored (str): Detail stored as still open on the field.
+        found (str | None): Partial reason the turn gave the field, if any.
+
+    Returns:
+        str: The stored detail, followed by the gap found when it says something more.
+    """
+    if not found or statement_key(stored) in statement_key(found):
+        return found or stored
+    if statement_key(found) in statement_key(stored):
+        return stored
+    return f"{stored.rstrip()} {found.strip()}"
 
 
 def _keeps_value(new: object, stored: object) -> bool:
@@ -948,14 +968,8 @@ def _keep_proposed_items(
         resolved = set(analysis.resolved_item_ids)
         # What the analysis wrote of an item it may not write goes, with what it stated of it, as
         # does what it stated of a stored item the choice resolves.
-        dropped = [
-            *(
-                item
-                for item in value or []
-                if item.id in here or item.id in resolved or (item.id not in stored and not about(item))
-            ),
-            *(item for key, item in stored.items() if key in resolved and key not in here),
-        ]
+        # Any version of an item, stored or returned, the collection no longer holds.
+        dropped = [*(value or []), *stored.values()]
         # Only what the collection ends up holding still states it: a replaced version of an item
         # no longer does.
         final = stored | {item.id: item for item in update.get(name, [])}

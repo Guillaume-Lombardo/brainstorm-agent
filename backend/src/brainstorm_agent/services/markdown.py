@@ -123,6 +123,9 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
             or (field, stated) in items
         ):
             continue
+        # A fact naming no field that is word for word a field value or a list item repeats it.
+        if field is None and (stated in texts.values() or stated in {key for _, key in items}):
+            continue
         lines.append(f"- {item.statement}")
     return lines
 
