@@ -2605,6 +2605,102 @@ def test_a_typed_confirmation_with_a_blank_line_beside_a_click_confirms_every_pr
     assert "users_actors" not in _reasons(analysis)
 
 
+def test_a_typed_confirmation_alone_confirms_only_the_proposals():
+    _, previous = _confirm_all()
+    previous.extracted_fields = ProblemFields(
+        users_actors=["Sales", "Ops"],
+        problem_statement="Quotes get lost.",
+    )
+    previous.partial_fields = {
+        "users_actors": PROPOSED_REASON[Language.EN],
+        "problem_statement": "share of quotes to measure",
+    }
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors", "problem_statement"],
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.options[Language.EN][0],
+    )
+    assert _reasons(analysis) == {"problem_statement": "share of quotes to measure"}
+
+
+def test_confirming_every_proposal_beside_a_conflict_choice_keeps_them_as_shown():
+    confirm, previous = _confirm_all()
+    conflict, conflicted = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.open_questions.append(conflict)
+    previous.contradictions = conflicted.contradictions
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales"], constraints=["Ops pay"]),
+        ),
+        previous=previous,
+        answers=[
+            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            _chosen(conflict, "The most recent statement"),
+        ],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
+
+
+def test_removing_items_from_the_mvp_states_nothing_new_of_the_capabilities():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Create a quote", "Export a quote"],
+        ),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(mvp_scope=["Create a quote"]),
+            facts=[FactItem(statement="One can only create a quote", field="capabilities")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    assert "One can only create a quote" not in {fact.statement for fact in analysis.facts}
+
+
+def test_choosing_a_conflicting_statement_settles_the_proposed_text_it_changes():
+    conflict = OpenQuestionItem(
+        id=gate_id("contradictions", "transfer"),
+        question="These statements conflict: Quotes vanish before the transfer vs Quotes vanish after the "
+        "transfer. Which one is correct?",
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[conflict],
+        question_help=[_suggested(conflict, "Quotes vanish after the transfer")],
+        contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
+        extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes vanish after the transfer."),
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Quotes vanish after the transfer")],
+    )
+    assert analysis.contradictions == []
+    assert "problem_statement" not in _reasons(analysis)
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}

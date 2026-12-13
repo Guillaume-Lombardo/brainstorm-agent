@@ -309,9 +309,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
         elif current_stage_state and confirms_proposals(typed, answers):
-            analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
-            if _clicks_only(state) or (_only_confirms(typed) and not state.get("comment_text")):
-                _confirm_as_shown(analysis, current_stage_state, list(values.values()))
+            _confirm_proposals(analysis, current_stage_state, state, list(values.values()))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
             _keep_clicked_proposals(
@@ -358,6 +356,14 @@ def _keep_clicked_proposals(
             or statement_key(text) != statement_key(getattr(previous.extracted_fields, name, None) or "")
         )
     }
+    if _settles_conflict(clicked, previous):
+        # Choosing one of the conflicting statements settles the proposed text it changes.
+        texts |= {
+            name
+            for name in proposed_fields(previous.partial_fields)
+            if isinstance(text := getattr(merged.extracted_fields, name, None), str)
+            and not _same_value(text, getattr(previous.extracted_fields, name, None))
+        }
     _keep_proposed(merged, previous, replaced=texts)
     # A click answers its own question only: what was still open on a confirmed proposal stays,
     # as does what is open on a field no click answers and the turn left as it was.
@@ -476,6 +482,30 @@ def _keep_unclicked(
     return invented
 
 
+def _confirm_proposals(
+    analysis: AssistantAnalysis,
+    previous: StageState,
+    state: TurnGraphState,
+    clicked: list[ChosenAnswer],
+) -> None:
+    """Confirm every proposal, as the user did, and nothing else when that is all the turn says.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        state (TurnGraphState): Current graph state.
+        clicked (list[ChosenAnswer]): Options chosen this turn.
+    """
+    proposed = proposed_fields(previous.partial_fields)
+    typed = _typed(state)
+    if _only_confirms(typed):
+        # Confirming every proposal confirms nothing else, whatever the analysis says.
+        analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in proposed]
+    analysis.confirmed_fields.extend(proposed)
+    if _clicks_only(state) or (_only_confirms(typed) and not state.get("comment_text")):
+        _confirm_as_shown(analysis, previous, clicked)
+
+
 def _only_confirms(typed: str) -> bool:
     """Tell whether typed text only confirms every proposal, and says nothing else.
 
@@ -513,7 +543,8 @@ def _keep_unwritten(analysis: AssistantAnalysis, previous: StageState, unwritten
     }
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(kept))
     names = type(analysis.extracted_fields).model_fields
-    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in kept]
+    # Nor does the turn state anything of them.
+    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in unwritten]
     items = {
         item["id"]
         for name in unwritten & set(MERGED_COLLECTIONS)
@@ -553,7 +584,12 @@ def _not_confirming(clicked: list[ChosenAnswer]) -> list[ChosenAnswer]:
     ]
 
 
-def _beyond_fields(clicked: list[ChosenAnswer], previous: StageState) -> set[str] | None:
+def _beyond_fields(
+    clicked: list[ChosenAnswer],
+    previous: StageState,
+    *,
+    conflicts: bool = True,
+) -> set[str] | None:
     """Tell the fields clicks may write beyond the fields of their questions.
 
     The action of a rule question writes the fields of its rule, such as the capabilities for
@@ -565,17 +601,21 @@ def _beyond_fields(clicked: list[ChosenAnswer], previous: StageState) -> set[str
     Args:
         clicked (list[ChosenAnswer]): Options chosen.
         previous (StageState): Stored stage, its questions and the help given on them.
+        conflicts (bool): Whether a conflicting statement chosen counts; confirming the values
+            shown says more of them than a conflict choice.
 
     Returns:
         set[str] | None: Fields written beyond, or None for any field.
     """
     beyond: set[str] = set()
     for item in _not_confirming(clicked):
+        if _settles_conflict([item], previous):
+            if conflicts:
+                return None
+            continue
         written = action_fields(item)
-        if (
-            written is None
-            or _settles_conflict([item], previous)
-            or (not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous))
+        if written is None or (
+            not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous)
         ):
             return None
         beyond |= written
@@ -595,7 +635,7 @@ def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked
         previous (StageState): Stored stage.
         clicked (list[ChosenAnswer]): Options chosen this turn.
     """
-    beyond = _beyond_fields(clicked, previous)
+    beyond = _beyond_fields(clicked, previous, conflicts=False)
     if beyond is None:
         return
     confirmed = set(analysis.confirmed_fields) - _clicked_fields(_not_confirming(clicked), previous) - beyond
