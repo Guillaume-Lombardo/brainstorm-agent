@@ -587,6 +587,22 @@ def proposed_reason(language: Language, detail: str | None = None) -> str:
     return f"{text}: {detail}" if detail and not is_proposed(detail) else text
 
 
+def is_proposal_question(question_id: str, question: str) -> bool:
+    """Tell whether a question is the one confirming every proposal, not one worded the same way.
+
+    Args:
+        question_id (str): Question id.
+        question (str): Question wording.
+
+    Returns:
+        bool: True for the proposal question, or an older gate question with its wording.
+    """
+    if gate_rule(question_id) == gate_rule(gate_id("proposal")):
+        return True
+    older = question_id.startswith(GATE_ID_PREFIX) and gate_check(question_id) is None
+    return older and question in PROPOSAL_QUESTION.question.values()
+
+
 def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     """Tell whether the user picked, or typed alone, the answer confirming every proposal.
 
@@ -599,7 +615,7 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
     Returns:
         bool: True when the confirming option was chosen for its open question, is the whole
             text, or directly follows its question in the text, and no other option was chosen
-            for the question.
+            for the question (known by its id, see `is_proposal_question`).
     """
     # Blank lines say nothing, as `_only_confirms` reads them.
     lines = [line.strip() for line in typed.strip().splitlines() if line.strip()]
@@ -609,13 +625,12 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
         for language, options in PROPOSAL_QUESTION.options.items()
     )
     confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
-    asked = set(PROPOSAL_QUESTION.question.values())
+    # Only the proposal question itself counts, not another question worded the same way.
+    proposal = [answer for answer in answers if is_proposal_question(answer.question_id, answer.asked)]
     # Another option chosen on the proposal question, such as changing some, says otherwise.
-    if any(answer.asked in asked and answer.option not in confirming for answer in answers):
+    if any(answer.option not in confirming for answer in proposal):
         return False
-    return typed_confirmation or any(
-        answer.option in confirming and answer.asked in asked for answer in answers
-    )
+    return typed_confirmation or any(answer.option in confirming for answer in proposal)
 
 
 def _digest(text: str, length: int) -> str:

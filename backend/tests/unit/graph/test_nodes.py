@@ -1066,7 +1066,7 @@ def test_proposals_wait_for_the_user(patch: dict[str, object], user_text: str, r
 def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
     budget = OpenQuestionItem(id="q-1", question="Le budget ?")
     confirm = OpenQuestionItem(
-        id="q-2",
+        id=gate_id("proposal", "problem_statement"),
         question=PROPOSAL_QUESTION.question[Language.FR],
         options=list(PROPOSAL_QUESTION.options[Language.FR]),
     )
@@ -1949,7 +1949,7 @@ def test_an_action_click_changes_a_proposed_field_and_leaves_it_to_confirm():
 
 def test_a_click_confirming_every_proposal_settles_them_all():
     confirm = OpenQuestionItem(
-        id=gate_id("proposals"),
+        id=gate_id("proposal", "users_actors"),
         question=PROPOSAL_QUESTION.question[Language.EN],
         options=list(PROPOSAL_QUESTION.options[Language.EN]),
     )
@@ -3049,11 +3049,112 @@ def test_a_conflict_choice_beside_a_confirmation_never_rewrites_a_fact_on_a_kept
 def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
     confirm, previous = _confirm_all()
     analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["users_actors"],
+            resolved_question_ids=[confirm.id],
+        ),
         previous=previous,
         user_text=PROPOSAL_QUESTION.question[Language.EN],
     )
     assert confirm.id not in [item.question_id for item in analysis.clarifications]
+    assert confirm.id not in analysis.resolved_question_ids
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
+    confirm, previous = _confirm_all()
+    options = PROPOSAL_QUESTION.options[Language.EN]
+    twin = OpenQuestionItem(id="q-m", question=confirm.question, options=list(options))
+    previous.open_questions = [confirm, twin]
+    clicked = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", open_questions=[twin]),
+        previous=previous,
+        answers=[_chosen(twin, options[0])],
+    )
+    assert is_proposed({item.field: item.reason for item in clicked.partial_fields}.get("users_actors"))
+    # The analysis may not ask the proposal question itself.
+    assert [q.id for q in clicked.open_questions].count("q-m") == 0
+    typed = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        user_text=options[0],
+        answers=[_chosen(twin, options[1])],
+    )
+    assert "users_actors" not in {item.field for item in typed.partial_fields}
+
+
+def test_a_conflict_choice_beside_a_confirmation_drops_only_the_items_it_is_about():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-eu", "Quotes are hosted in the EU"),
+                _risk("r-us", "Quotes are hosted in the US"),
+                _risk("r-ex", "Exports are incomplete"),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    changed = _risk("r-ex", "Exports never fail")
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[changed]),
+            resolved_item_ids=["r-us", "r-ex"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    risks = analysis.extracted_fields.model_dump()["risks_by_category"]
+    assert [(item["id"], item["description"]) for item in risks] == [
+        ("r-eu", "Quotes are hosted in the EU"),
+        ("r-ex", "Exports are incomplete"),
+    ]
+
+
+def test_a_conflict_choice_beside_a_confirmation_settles_a_nested_acceptance_criterion():
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    id="s-1",
+                    statement="Approve a quote",
+                    ears_criteria=["The quote is approved automatically"],
+                ),
+            ],
+        ),
+        "mvp_user_stories",
+        "A manager approves the quote vs The quote is approved automatically",
+        "A manager approves the quote",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[
+                    BacklogItem(
+                        id="s-1",
+                        statement="Approve a quote",
+                        ears_criteria=["A manager approves the quote"],
+                    ),
+                ],
+            ),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    [story] = analysis.extracted_fields.model_dump()["mvp_user_stories"]
+    assert story["ears_criteria"] == ["A manager approves the quote"]
 
 
 def test_a_typed_confirmation_beside_another_click_is_kept_as_the_answer_to_its_question():

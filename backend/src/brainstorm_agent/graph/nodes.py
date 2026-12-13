@@ -41,9 +41,9 @@ from brainstorm_agent.core.gate_questions import (
     action_fields,
     confirms_proposals,
     gate_check,
-    gate_id,
     gate_questions,
     gate_rule,
+    is_proposal_question,
     is_proposed,
     proposal_detail,
     proposed_fields,
@@ -265,6 +265,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
+        _guard_proposal_question(analysis, state, current_stage_state)
         inferred: set[str] = set()
         if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)):
             _answer_typed_confirmation(analysis, values, clicked)
@@ -448,16 +449,18 @@ def _keep_unclicked(
         if item.id not in {q.id for q in others} and (item.field, statement_key(item.question)) not in asked
     ]
     analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name in fields]
-    # Items of a proposed collection no click answers stay: only a click on it may drop one, as a
-    # conflict choice drops the items the conflicting statements are about.
-    settled = _conflict_changed(analysis, previous) if _settles_conflict(clicked, previous) else set()
+    # Items of a proposed collection no click answers stay as stored: only a click on it may drop
+    # or change one, as a conflict choice the items the conflicting statements are about.
+    related = _conflict_items(previous) if _settles_conflict(clicked, previous) else set()
     kept = {
         item.id
-        for name in proposed_fields(previous.partial_fields) - fields - settled
+        for name in proposed_fields(previous.partial_fields) - fields
         if name in MERGED_COLLECTIONS
         for item in getattr(previous.extracted_fields, name, None) or []
+        if item.id not in related
     }
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
+    _restore_items(analysis, previous, kept)
     # Nor can it empty a proposal no click answers.
     emptied = {
         name
@@ -500,6 +503,34 @@ def _confirm_proposals(
     analysis.confirmed_fields.extend(proposed_fields(previous.partial_fields))
     if clicked is not None:
         _confirm_as_shown(analysis, previous, clicked)
+
+
+def _guard_proposal_question(
+    analysis: AssistantAnalysis,
+    state: TurnGraphState,
+    previous: StageState | None,
+) -> None:
+    """Keep the confirmation of every proposal to the server and to the user's own answer.
+
+    The analysis may not ask the proposal question itself: a second question worded the same way
+    would confirm, or block, what the server proposed. Typing only that question, without its
+    answer, confirms nothing and answers nothing.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        state (TurnGraphState): Current graph state.
+        previous (StageState | None): Stored stage.
+    """
+    wordings = set(PROPOSAL_QUESTION.question.values())
+    analysis.open_questions = [
+        item for item in analysis.open_questions if item.question.strip() not in wordings
+    ]
+    lines = [line.strip() for line in _typed(state).splitlines() if line.strip()]
+    if previous is None or not lines or not all(line in wordings for line in lines):
+        return
+    analysis.confirmed_fields = []
+    proposal = {q.id for q in previous.open_questions if is_proposal_question(q.id, q.question)}
+    analysis.resolved_question_ids = [item for item in analysis.resolved_question_ids if item not in proposal]
 
 
 def _answer_typed_confirmation(
@@ -559,10 +590,9 @@ def _typed_confirmation(previous: StageState) -> ChosenAnswer | None:
     Returns:
         ChosenAnswer | None: The confirming option of the proposal question, if one is open.
     """
-    proposal = gate_rule(gate_id("proposal"))
     for question in previous.open_questions:
         languages = [lang for lang, text in PROPOSAL_QUESTION.question.items() if text == question.question]
-        if gate_rule(question.id) == proposal or languages:
+        if is_proposal_question(question.id, question.question):
             language = languages[0] if languages else Language.EN
             return ChosenAnswer(
                 question_id=question.id,
@@ -644,7 +674,7 @@ def _same_value(first: object, second: object) -> bool:
 
 
 def _not_confirming(clicked: list[ChosenAnswer]) -> list[ChosenAnswer]:
-    """Leave out the confirmation of every proposal, known by its rule or, for an older id, its wording.
+    """Leave out the answer to the proposal question, known by its rule or, for an older id, its wording.
 
     Args:
         clicked (list[ChosenAnswer]): Options chosen.
@@ -652,11 +682,7 @@ def _not_confirming(clicked: list[ChosenAnswer]) -> list[ChosenAnswer]:
     Returns:
         list[ChosenAnswer]: The other options.
     """
-    proposal = gate_rule(gate_id("proposal"))
-    confirming = set(PROPOSAL_QUESTION.question.values())
-    return [
-        item for item in clicked if item.asked not in confirming and gate_rule(item.question_id) != proposal
-    ]
+    return [item for item in clicked if not is_proposal_question(item.question_id, item.asked)]
 
 
 def _beyond_fields(
@@ -734,23 +760,76 @@ def _conflict_changed(analysis: AssistantAnalysis, previous: StageState) -> set[
                 item for item in before if item not in after
             ]
             texts = [text for item in [*items, *gone] for text in _item_texts(item)]
-        if any((key_text := statement_key(text)) and key_text in key for text in texts for key in keys):
+        if _about_conflict(texts, keys):
             changed.add(name)
     return changed
 
 
-def _item_texts(item: object) -> list[str]:
-    """Give the texts of a collection item: its own text, or each text of a structured item.
+def _about_conflict(texts: list[str], keys: list[str]) -> bool:
+    """Tell whether a text is part of a conflicting statement.
 
     Args:
-        item (object): An item of a list field, as dumped to JSON.
+        texts (list[str]): Texts of a value.
+        keys (list[str]): Keys of the conflicting statements (`statement_key`).
+
+    Returns:
+        bool: True when a text is part of one of them.
+    """
+    return any((key_text := statement_key(text)) and key_text in key for text in texts for key in keys)
+
+
+def _conflict_items(previous: StageState) -> set[str]:
+    """Tell the stored collection items the conflicting statements are about.
+
+    Args:
+        previous (StageState): Stored stage, with its conflicting statements.
+
+    Returns:
+        set[str]: Ids of the items a text of which is part of a conflicting statement.
+    """
+    keys = [statement_key(text) for text in previous.contradictions]
+    stored = previous.extracted_fields.model_dump(mode="json")
+    return {
+        item["id"]
+        for name in MERGED_COLLECTIONS
+        for item in stored.get(name) or []
+        if isinstance(item, dict) and _about_conflict(_item_texts(item), keys)
+    }
+
+
+def _restore_items(analysis: AssistantAnalysis, previous: StageState, kept: set[str]) -> None:
+    """Put back as stored each collection item to keep that the analysis returns changed.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        kept (set[str]): Ids of the items to keep as stored.
+    """
+    update = {}
+    for name in MERGED_COLLECTIONS:
+        value = getattr(analysis.extracted_fields, name, None)
+        stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
+        if isinstance(value, list):
+            update[name] = [
+                stored[item.id] if item.id in kept and item.id in stored else item for item in value
+            ]
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
+
+
+def _item_texts(item: object) -> list[str]:
+    """Give the texts of a collection item, nested ones included, such as acceptance criteria.
+
+    Args:
+        item (object): An item of a list field, or a part of one, as dumped to JSON.
 
     Returns:
         list[str]: Texts the item states.
     """
     if isinstance(item, dict):
-        return [value for key, value in item.items() if key != "id" and isinstance(value, str)]
-    return [str(item)]
+        return [text for key, value in item.items() if key != "id" for text in _item_texts(value)]
+    if isinstance(item, list):
+        return [text for value in item for text in _item_texts(value)]
+    return [item] if isinstance(item, str) else []
 
 
 def _confirm_as_shown(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
