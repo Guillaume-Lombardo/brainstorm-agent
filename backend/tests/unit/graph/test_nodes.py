@@ -2531,6 +2531,80 @@ def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
     assert "q-h" in [q.id for q in analysis.open_questions]
 
 
+def test_removing_items_from_the_mvp_keeps_the_capabilities_as_they_were():
+    action = _mvp_action()
+    previous = StageState(
+        stage=Stage.STAGE_2_USER_STORY_MAPPING,
+        open_questions=[action],
+        extracted_fields=StoryMapFields(
+            capabilities=["Create a quote", "Send a quote"],
+            mvp_scope=["Create a quote", "Export a quote"],
+        ),
+        facts=[
+            FactItem(id="f-c", statement="capabilities: Create a quote; Send a quote", field="capabilities"),
+        ],
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Create a quote"]),
+            facts=[FactItem(statement="capabilities: Create a quote", field="capabilities")],
+        ),
+        previous=previous,
+        answers=[_chosen(action, "Remove them from the MVP")],
+    )
+    fields = analysis.extracted_fields.model_dump(exclude_none=True)
+    assert fields["capabilities"] == ["Create a quote", "Send a quote"]
+    assert fields["mvp_scope"] == ["Create a quote"]
+    assert [fact.statement for fact in analysis.facts if fact.field == "capabilities"] == [
+        "capabilities: Create a quote; Send a quote",
+    ]
+
+
+@pytest.mark.parametrize("how", ["suggested", "older"])
+def test_settling_a_conflict_states_what_it_settles(how: str):
+    if how == "suggested":
+        conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+        previous.question_help = [_suggested(conflict, "Ops pay")]
+        option = "Ops pay"
+    else:
+        conflict, previous = _conflict("gate:" + "c" * 31)
+        option = "The most recent statement"
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Ops pay for the tool"]),
+            facts=[FactItem(statement="constraints: Ops pay for the tool", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, option)],
+    )
+    assert "constraints" not in _reasons(analysis)
+    assert "constraints" in {fact.field for fact in analysis.facts}
+
+
+def test_a_typed_confirmation_with_a_blank_line_beside_a_click_confirms_every_proposal():
+    crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
+    _, previous = _confirm_all()
+    previous.open_questions.append(crm)
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(non_goals=["Keep the CRM"]),
+        ),
+        previous=previous,
+        user_text=f"{PROPOSAL_QUESTION.question[Language.EN]}\n\n{PROPOSAL_QUESTION.options[Language.EN][0]}",
+        answers=[_chosen(crm, "Keep the CRM")],
+    )
+    assert "users_actors" not in _reasons(analysis)
+
+
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = _confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}

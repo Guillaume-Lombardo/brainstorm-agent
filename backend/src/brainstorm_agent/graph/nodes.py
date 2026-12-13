@@ -468,6 +468,7 @@ def _keep_unclicked(
             if not concrete(getattr(previous.extracted_fields, name, None))
             and concrete(getattr(analysis.extracted_fields, name, None))
         }
+        _keep_unwritten(analysis, previous, set(names) - fields - beyond)
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in invented]
     if not _settles_conflict(clicked, previous):
@@ -490,6 +491,35 @@ def _only_confirms(typed: str) -> bool:
     }
     lines = [line.strip() for line in typed.splitlines() if line.strip()]
     return bool(lines) and all(line in words for line in lines)
+
+
+def _keep_unwritten(analysis: AssistantAnalysis, previous: StageState, unwritten: set[str]) -> None:
+    """Keep as stored each field with a value that no click of the turn may write.
+
+    Removing items from the MVP writes the MVP scope, not the capabilities: whatever the analysis
+    returns for them, they stay as they were, with what was stated of them.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        unwritten (set[str]): Fields no click answers or writes.
+    """
+    kept = {
+        name
+        for name in unwritten
+        if concrete(stored := getattr(previous.extracted_fields, name, None))
+        and (value := getattr(analysis.extracted_fields, name, None)) is not None
+        and not _same_value(value, stored)
+    }
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(kept))
+    names = type(analysis.extracted_fields).model_fields
+    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in kept]
+    items = {
+        item["id"]
+        for name in unwritten & set(MERGED_COLLECTIONS)
+        for item in previous.extracted_fields.model_dump(mode="json").get(name) or []
+    }
+    analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in items]
 
 
 def _same_value(first: object, second: object) -> bool:
@@ -527,7 +557,8 @@ def _beyond_fields(clicked: list[ChosenAnswer], previous: StageState) -> set[str
     """Tell the fields clicks may write beyond the fields of their questions.
 
     The action of a rule question writes the fields of its rule, such as the capabilities for
-    adding MVP items to them; choosing a conflicting statement, or answering a question on no
+    adding MVP items to them; choosing a conflicting statement, however it is offered (a
+    suggested statement, an older question), or answering a question on no
     field, which may be about several, may write any. A gate question on no field, even under an
     older id, is about its rule, and confirming every proposal writes nothing.
 
@@ -541,8 +572,10 @@ def _beyond_fields(clicked: list[ChosenAnswer], previous: StageState) -> set[str
     beyond: set[str] = set()
     for item in _not_confirming(clicked):
         written = action_fields(item)
-        if written is None or (
-            not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous)
+        if (
+            written is None
+            or _settles_conflict([item], previous)
+            or (not item.question_id.startswith(GATE_ID_PREFIX) and not _clicked_fields([item], previous))
         ):
             return None
         beyond |= written

@@ -600,7 +600,8 @@ def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
         bool: True when the confirming option was chosen for its open question, is the whole
             text, or directly follows its question in the text.
     """
-    lines = [line.strip() for line in typed.strip().splitlines()]
+    # Blank lines say nothing, as `_only_confirms` reads them.
+    lines = [line.strip() for line in typed.strip().splitlines() if line.strip()]
     typed_confirmation = any(
         lines == [options[0]]
         or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
