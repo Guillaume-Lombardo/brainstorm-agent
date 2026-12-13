@@ -156,11 +156,9 @@ export function fenced(line: string, { block, item }: Fence): [Fence, boolean] {
   if (!found) {
     return [{ block: null, item: open }, false];
   }
-  const indent = found[0].length - found[1].length;
-  return [
-    { block: { marker: found[1], indent: open && indent >= open ? indent : 0 }, item: open },
-    true,
-  ];
+  // In a list item the block lasts while lines keep the indent of the item's text.
+  const inItem = open > 0 && found[0].length - found[1].length >= open;
+  return [{ block: { marker: found[1], indent: inItem ? open : 0 }, item: open }, true];
 }
 
 /** Hides every inline code span from the rules; fenced blocks stay as they are. Keeps lines. */

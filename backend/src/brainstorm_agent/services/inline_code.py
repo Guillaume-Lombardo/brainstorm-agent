@@ -204,8 +204,8 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
         item = 0
     if found is None:
         return (None, item), False
-    indent = found.start(1)
-    return ((found.group(1), indent if item and indent >= item else 0), item), True
+    # In a list item the block lasts while lines keep the indent of the item's text.
+    return ((found.group(1), item if item and found.start(1) >= item else 0), item), True
 
 
 def guard(markdown: str) -> str:

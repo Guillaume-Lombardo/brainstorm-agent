@@ -83,3 +83,10 @@ def test_an_indented_code_block_outside_a_list_ends_only_on_its_closing_fence() 
     assert "\n`a b`\n" in guarded
     assert "make all" not in guarded
     assert restore(guarded) == markdown
+
+
+def test_a_code_block_indented_inside_a_bullet_ends_with_the_bullet_text() -> None:
+    markdown = "- Steps\n   ```yaml\n  action: `a b`\n  ```\n- Run `make all` first."
+    guarded = guard(markdown)
+    assert "action: `a b`" in guarded
+    assert "make all" not in guarded

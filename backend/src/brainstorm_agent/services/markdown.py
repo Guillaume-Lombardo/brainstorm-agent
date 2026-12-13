@@ -45,13 +45,10 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-_GENERATED_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-
-
 def _shown(value: object) -> object:
-    """Leave out of a field value what says nothing to people: generated ids and empty parts.
+    """Leave out of a field value what says nothing to people: the empty parts of its items.
 
-    A named id, such as a slice's `slice-0`, stays: other items refer to it.
+    Ids stay, generated or not: a slice refers to a story by its id.
 
     Args:
         value (object): Field value as stored in the stage contract.
@@ -66,7 +63,6 @@ def _shown(value: object) -> object:
             key: _shown(item)
             for key, item in cast("dict[str, object]", value).items()
             if format_field_value(item).strip()
-            and not (key == "id" and _GENERATED_ID.fullmatch(format_field_value(item)))
         }
     return value
 

@@ -288,7 +288,7 @@ def test_a_code_block_left_open_in_a_bullet_ends_with_the_bullet() -> None:
     assert "### Contrôles" in localized
 
 
-def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> None:
+def test_the_parts_of_a_structured_item_read_by_their_labels_and_keep_its_id() -> None:
     markdown = MarkdownRenderer(PromptLoader()).render(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
         analysis=AssistantAnalysis(
@@ -312,8 +312,8 @@ def test_the_parts_of_a_structured_item_read_by_their_labels_without_ids() -> No
             transition_decision_reason="",
         ),
     )
-    # A generated id says nothing to people.
-    assert "3f2b8c1e" not in markdown
+    # A slice refers to a story by its id.
+    assert "id: 3f2b8c1e-0d4a-4b6e-9a7c-5e1f2d3c4b5a" in markdown
     assert "objective" not in markdown
     english = localize_document(markdown, Language.EN)
     assert (
@@ -406,3 +406,22 @@ def test_the_parts_of_an_item_on_the_next_line_of_its_text_read_by_their_labels(
     french = localize_document(markdown, Language.FR)
     assert "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent" in french
     assert "definition_of_done" not in localize_document(markdown, Language.EN)
+
+
+def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    id="3f2b8c1e-0d4a-4b6e-9a7c-5e1f2d3c4b5a",
+                    statement="Send it:\n ```yaml\naction: send\n```",
+                ),
+            ],
+        ),
+    )
+    french = localize_document(markdown, Language.FR)
+    assert "   ```yaml\n  action: send\n  ```" in french
+    assert "### Contrôles" in french
+    # A slice refers to a story by its id, generated or not.
+    assert "Identifiant\u00a0: 3f2b8c1e-0d4a-4b6e-9a7c-5e1f2d3c4b5a" in french
