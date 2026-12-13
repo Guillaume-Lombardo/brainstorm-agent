@@ -258,8 +258,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
+        inferred: set[str] = set()
         if current_stage_state and (clicked := _clicks_only(state)):
-            _keep_unclicked(analysis, current_stage_state, clicked)
+            inferred = _keep_unclicked(analysis, current_stage_state, clicked)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
         if current_stage_state:
@@ -304,39 +305,85 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.confirmed_fields.extend(proposed_fields(current_stage_state.partial_fields))
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _clicks_only(state):
-            # A text field a suggested answer was clicked for was replaced by that choice: it now
-            # holds another text, however the model worded it, or the text chosen. "No" replaces
-            # nothing, nor does an answer for another field or one that left the text as it was.
-            texts = {
-                name
-                for item in values.values()
-                if is_suggested(item, current_stage_state.question_help)
-                for name in _clicked_fields([item], current_stage_state)
-                if isinstance(text := getattr(merged.extracted_fields, name, None), str)
-                and (
-                    text != getattr(current_stage_state.extracted_fields, name, None)
-                    or statement_key(text) == statement_key(item.option)
-                )
-            }
-            _keep_proposed(merged, current_stage_state, replaced=texts)
+            _keep_clicked_proposals(
+                merged,
+                current_stage_state,
+                list(values.values()),
+                inferred=inferred,
+                language=turn_language(state),
+            )
         return {"analysis": merged.model_dump(mode="json")}
 
     return extract_structured_state
 
 
-def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: list[ChosenAnswer]) -> None:
+def _keep_clicked_proposals(
+    merged: AssistantAnalysis,
+    previous: StageState,
+    clicked: list[ChosenAnswer],
+    *,
+    inferred: set[str],
+    language: Language,
+) -> None:
+    """Settle the proposals of a turn of clicks alone: what the clicks replaced, nothing else.
+
+    Args:
+        merged (AssistantAnalysis): Merged turn analysis; updated in place.
+        previous (StageState): Stored stage.
+        clicked (list[ChosenAnswer]): Options chosen.
+        inferred (set[str]): Fields the model filled though no click answered them.
+        language (Language): Language of the turn.
+    """
+    # A text field a suggested answer was clicked for was replaced by that choice: it now
+    # holds another text, however the model worded it, or the text chosen. "No" replaces
+    # nothing, nor does an answer for another field or one that left the text as it was
+    # (up to case, spacing and final punctuation).
+    texts = {
+        name
+        for item in clicked
+        if is_suggested(item, previous.question_help)
+        for name in _clicked_fields([item], previous)
+        if isinstance(text := getattr(merged.extracted_fields, name, None), str)
+        and (
+            statement_key(text) == statement_key(item.option)
+            or statement_key(text) != statement_key(getattr(previous.extracted_fields, name, None) or "")
+        )
+    }
+    _keep_proposed(merged, previous, replaced=texts)
+    # What the model drew for a field the user never answered is only a proposal.
+    reason = PROPOSED_REASON[language]
+    merged.partial_fields = [
+        *(item for item in merged.partial_fields if item.field not in inferred),
+        *(
+            PartialField(field=name, reason=reason)
+            for name in sorted(inferred)
+            if concrete(getattr(merged.extracted_fields, name, None))
+        ),
+    ]
+
+
+def _keep_unclicked(
+    analysis: AssistantAnalysis,
+    previous: StageState,
+    clicked: list[ChosenAnswer],
+) -> set[str]:
     """Keep what a turn of clicks alone did not answer as it was stored.
 
     Clicks answer the clicked questions only. The model can neither settle nor restate another
     stored question, nor ask it again under another id (on the same field, in its shown or first
     wording). It confirms only the fields the clicks answer: the confirmation of every proposal is
     added by its own click (`confirms_proposals`). A proposal no click answers keeps its items and
-    is never emptied, and a field no click answers is never filled from nothing. The conflicting statements stay unless a click names the correct one.
+    is never emptied. A field no click answers that the model fills from nothing is drawn, not
+    said: it carries no fact and the caller keeps it as a proposal. The conflicting statements stay
+    unless a click names the correct one.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis; updated in place.
         previous (StageState): Stored stage.
         clicked (list[ChosenAnswer]): Options chosen.
+
+    Returns:
+        set[str]: Fields the model filled though no click answered them, to keep as proposals.
     """
     ids = {item.question_id for item in clicked}
     fields = _clicked_fields(clicked, previous)
@@ -399,10 +446,11 @@ def _keep_unclicked(analysis: AssistantAnalysis, previous: StageState, clicked: 
             if not concrete(getattr(previous.extracted_fields, name, None))
             and concrete(getattr(analysis.extracted_fields, name, None))
         }
-    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied | invented))
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in invented]
     if not _settles_conflict(clicked, previous):
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
+    return invented
 
 
 def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced: set[str]) -> None:

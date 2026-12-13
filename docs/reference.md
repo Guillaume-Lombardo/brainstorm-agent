@@ -852,11 +852,12 @@ confirmation of every proposal is added by its own option). A proposed field the
 an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
 confirmation or a suggested answer chosen for that proposed text settles it, when the text now
 differs, however the analysis words it, or is the one chosen; an answer that leaves it as it was
-settles nothing. An item of a proposed collection leaves only on a click about that
-collection, and such a turn never empties a proposal nor fills a field no click answers from
-nothing (the action of a rule question, such as adding MVP items to the capabilities, and the
-answer to a question on no field, which may be about several, can; confirming every proposal,
-under any id, cannot). The conflicting statements stay unless a
+(up to case, spacing and final punctuation) settles nothing. An item of a proposed collection leaves only on a click about that
+collection, and such a turn never empties a proposal. A field no click answers that the analysis
+fills from nothing is only proposed: it is kept to confirm, with no fact (the action of a rule
+question, such as adding MVP items to the capabilities, and the answer to a question on no field,
+which may be about several, fill fields as said; confirming every proposal, under any id, does
+not). The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
 of the conflicting statements ("Both, depending on the context: I will explain" waits for the
 explanation, wherever and however it is offered); a conflict question saved by an older version is

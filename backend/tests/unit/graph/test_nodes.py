@@ -2033,7 +2033,7 @@ def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
     }
 
 
-def test_a_click_alone_never_fills_a_field_the_user_left_unanswered():
+def test_a_click_alone_only_proposes_a_field_the_user_left_unanswered():
     out = OpenQuestionItem(id="q-n", question="What stays out of scope?", field="non_goals")
     hypotheses = OpenQuestionItem(id="q-h", question="Which hypotheses hold?", field="hypotheses")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[out, hypotheses])
@@ -2050,11 +2050,12 @@ def test_a_click_alone_never_fills_a_field_the_user_left_unanswered():
     )
     fields = analysis.extracted_fields.model_dump(exclude_none=True)
     assert fields["non_goals"] == ["Leave the CRM intact"]
-    assert "hypotheses" not in fields
+    assert fields["hypotheses"] == ["The CRM stays"]
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
     assert "hypotheses" not in {fact.field for fact in analysis.facts}
 
 
-def test_confirming_every_proposal_fills_no_field_the_user_left_unanswered():
+def test_confirming_every_proposal_only_proposes_a_field_the_user_left_unanswered():
     confirm = OpenQuestionItem(
         id=gate_id("proposal"),
         question=PROPOSAL_QUESTION.question[Language.EN],
@@ -2072,10 +2073,11 @@ def test_confirming_every_proposal_fills_no_field_the_user_left_unanswered():
         previous=previous,
         answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
-    assert "hypotheses" not in analysis.extracted_fields.model_dump(exclude_none=True)
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
+    assert "users_actors" not in _reasons(analysis)
 
 
-def test_confirming_every_proposal_from_an_older_question_fills_no_unanswered_field():
+def test_confirming_every_proposal_from_an_older_question_only_proposes_an_unanswered_field():
     confirm = OpenQuestionItem(
         id="gate:" + "a" * 31,
         question=PROPOSAL_QUESTION.question[Language.EN],
@@ -2093,7 +2095,8 @@ def test_confirming_every_proposal_from_an_older_question_fills_no_unanswered_fi
         previous=previous,
         answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
-    assert "hypotheses" not in analysis.extracted_fields.model_dump(exclude_none=True)
+    assert _reasons(analysis)["hypotheses"] in PROPOSED_REASON.values()
+    assert "users_actors" not in _reasons(analysis)
 
 
 def test_a_suggested_answer_that_leaves_the_proposed_text_as_it_was_keeps_it_to_confirm():
@@ -2116,6 +2119,49 @@ def test_a_suggested_answer_that_leaves_the_proposed_text_as_it_was_keeps_it_to_
         answers=[_chosen(scope, "Only new quotes")],
     )
     assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_text_back_without_its_final_period_settles_no_proposal():
+    scope = OpenQuestionItem(id="q-s", question="Does it cover renewals too?", field="problem_statement")
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[scope],
+        question_help=[_suggested(scope, "Only new quotes")],
+        extracted_fields=ProblemFields(problem_statement="Sales retype new quotes."),
+        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Sales retype new quotes"),
+        ),
+        previous=previous,
+        answers=[_chosen(scope, "Only new quotes")],
+    )
+    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+
+
+def test_an_answer_beyond_the_field_of_its_question_is_kept_to_confirm():
+    pilot = OpenQuestionItem(
+        id="q-x",
+        question="Who runs it, and where must data stay?",
+        field="users_actors",
+    )
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["Data stays in France"]),
+        ),
+        previous=previous,
+        answers=[_chosen(pilot, "Ops runs it and data stays in France")],
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True)["constraints"] == ["Data stays in France"]
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
 
 
 def test_an_answer_to_a_question_on_several_fields_fills_them():
