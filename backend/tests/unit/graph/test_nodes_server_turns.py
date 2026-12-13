@@ -22,6 +22,7 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
+    Clarification,
     CoverageStatus,
     OpenQuestionItem,
     PartialField,
@@ -443,6 +444,57 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
     assert not validation.stage_is_clear_enough
 
 
+@pytest.mark.parametrize(
+    ("deferred", "resolved", "kept"),
+    [
+        # Put off on an earlier turn: an unrelated typed turn the analysis reads leaves it standing.
+        (True, False, ["Ops pay vs Sales pay"]),
+        # The analysis resolving the conflict question is the explanation the deferral waited for.
+        (True, True, []),
+        # Never put off: the analysis decides, as before.
+        (False, False, []),
+    ],
+)
+def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_question(
+    mocker: MockerFixture,
+    deferred: bool,  # noqa: FBT001 - parametrized case
+    resolved: bool,  # noqa: FBT001 - parametrized case
+    kept: list[str],
+) -> None:
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    if deferred:
+        previous.clarifications.append(
+            Clarification(
+                question_id=conflict.id,
+                question=conflict.question,
+                answer="Both, depending on the context: I will explain",
+            ),
+        )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_question_ids=[conflict.id] if resolved else [],
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=patch)
+    llm.challenge = mocker.AsyncMock(return_value=patch.model_copy())
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        update = await make_extract_node(llm)(state)
+        extracted = AssistantAnalysis.model_validate(update["analysis"])
+        assert extracted.contradictions == kept
+        state["analysis"] = extracted.model_dump(mode="json")
+        challenged = await make_challenge_node(llm)(state)
+        return AssistantAnalysis.model_validate(challenged["analysis"])
+
+    assert asyncio.run(run()).contradictions == kept
+    llm.analyze.assert_awaited_once()
+
+
 @pytest.mark.parametrize("typed", ["", "The pilot starts in June."])
 def test_help_asked_on_a_conflict_beside_another_click_does_not_settle_it(
     mocker: MockerFixture,
@@ -703,6 +755,27 @@ def test_a_click_the_server_applies_is_recorded_even_when_the_model_is_down(
     assert output.assistant_message.startswith(CLICK_REPLY[Language.EN])
     assert f"- {click.asked} **{click.option}**" in output.assistant_message
     assert "".join(delivered) == output.assistant_message
+
+
+def test_a_click_the_server_applies_rewrites_the_summary_the_model_wrote_before_it(
+    mocker: MockerFixture,
+) -> None:
+    previous, click = _server_click("offered")
+    previous.extracted_fields = ProblemFields(problem_statement="Quotes take three days to approve")
+    previous.summary = "Problem framing lacks its users."
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(_click_turn(previous, [click]))
+
+    result = asyncio.run(run())
+    output = AssistantTurnOutput.model_validate(result["assistant_output"])
+    # The click filled the users: the summary says so, and names only what stays to clarify.
+    assert output.summary.startswith("Problem framing covers so far: Problem, Users and stakeholders. ")
+    assert "Still to clarify: " in output.summary
+    assert "Users and stakeholders" not in output.summary.partition("Still to clarify: ")[2]
+    assert previous.summary not in output.step_markdown
+    assert output.summary in output.step_markdown
 
 
 def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(

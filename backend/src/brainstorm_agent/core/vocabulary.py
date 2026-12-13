@@ -316,6 +316,52 @@ def field_label(name: str, language: Language) -> str:
     return FIELD_LABELS[language].get(name, name)
 
 
+# Summary the server writes after clicks it applied, with no model to word it.
+COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "{stage} covers so far: {fields}.",
+    Language.FR: "{stage} couvre pour l'instant\u00a0: {fields}.",
+}
+NOTHING_COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "{stage} still needs clarification.",
+    Language.FR: "{stage} demande encore des précisions.",
+}
+STILL_OPEN_SUMMARY: dict[Language, str] = {
+    Language.EN: "Still to clarify: {fields}.",
+    Language.FR: "Reste à préciser\u00a0: {fields}.",
+}
+ALL_COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "Every required field is clear.",
+    Language.FR: "Tous les champs requis sont clairs.",
+}
+
+
+def covered_summary(stage: Stage, covered: list[str], missing: list[str], language: Language) -> str:
+    """Write the summary of a stage from what it covers and what stays to clarify.
+
+    Args:
+        stage (Stage): Stage summarized.
+        covered (list[str]): Fields that are clear.
+        missing (list[str]): Required fields that are not clear yet.
+        language (Language): Session language.
+
+    Returns:
+        str: The summary, in the session language, with labels for people.
+    """
+    name = STAGE_NAMES[language][stage]
+    labels = ", ".join(field_label(item, language) for item in covered)
+    head = (
+        COVERED_SUMMARY[language].format(stage=name, fields=labels)
+        if covered
+        else NOTHING_COVERED_SUMMARY[language].format(stage=name)
+    )
+    rest = (
+        STILL_OPEN_SUMMARY[language].format(fields=", ".join(field_label(item, language) for item in missing))
+        if missing
+        else ALL_COVERED_SUMMARY[language]
+    )
+    return f"{head} {rest}"
+
+
 def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
