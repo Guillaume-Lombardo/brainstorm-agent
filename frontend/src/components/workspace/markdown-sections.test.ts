@@ -229,11 +229,20 @@ describe("translateDocument", () => {
 
   it("reads yes and no fields and a passed conflict check in French", () => {
     const said =
-      "### Stage Fields\n\n- event_storming_relevant: no\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
+      "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
     const shown = translateDocument(said, MESSAGES.fr);
     expect(shown).toContain("\u00a0: non");
+    // A text field saying "yes" keeps what was said.
+    expect(shown).toContain("Résumé du pitch\u00a0: yes");
     expect(shown).toContain("- [x] Contradictions non résolues\u00a0:");
     expect(shown).not.toContain("Unresolved");
+  });
+
+  it("keeps code running onto a pipe line of a risk as written", () => {
+    const said = "### Risks\n\n- Data loss `sample\n  | sample | impact: kept` | impact: high";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "  | sample | impact: kept` | impact\u00a0: high",
+    );
   });
 
   it("names a missing field by its label", () => {

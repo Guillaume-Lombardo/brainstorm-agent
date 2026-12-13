@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.core.vocabulary import (
     CHECK_TEXTS_FR,
     COVERAGE_WORDS,
@@ -68,6 +69,13 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
     "Integration scenarios": [(r"^Given ", "Étant donné "), (r"^When ", "Quand "), (r"^Then ", "Alors ")],
 }
 _YES_NO_FR = {"yes": "oui", "no": "non"}
+# Fields the renderer writes `yes` or `no`: a text field saying "yes" is what was said.
+_BOOLEAN_FIELDS = frozenset(
+    name
+    for model in STAGE_MODELS.values()
+    for name, info in model.model_fields.items()
+    if info.annotation == (bool | None)
+)
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
 
 
@@ -170,9 +178,9 @@ def _labelled(text: str, language: Language, *, known_only: bool = False) -> str
         return f"{field_label(name, language)}{COLON[language]} "
 
     labelled = _FIELD_LINE.sub(label, text, count=1)
-    if known_only or language is Language.EN or labelled == text:
+    field = _FIELD_LINE.match(text)
+    if known_only or language is Language.EN or field is None or field.group(1) not in _BOOLEAN_FIELDS:
         return labelled
-    # A yes or no field is written `yes` or `no` by the renderer.
     head, _, value = labelled.rpartition(" ")
     return (
         f"{head} {_YES_NO_FR[value]}" if value in _YES_NO_FR and head.endswith(COLON[language]) else labelled

@@ -12,9 +12,11 @@ import string
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 # A line opening a block of its own: a code span never runs across it.
-_BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)")
+_BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+# The delimiter row under a table's header: each row of the table is a block of its own.
+_DELIMITER = re.compile(r"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 _SEPARATORS = ":|?;"
-_ESCAPE = ""
+_ESCAPE = "\ue000"
 _GUARDS = "".join(chr(0xE001 + index) for index in range(len(_SEPARATORS)))
 _KEPT = "".join(chr(0xE010 + index) for index in range(len(_GUARDS) + 1))
 _GUARDED = str.maketrans(dict(zip(_SEPARATORS, _GUARDS, strict=True)))
@@ -103,20 +105,27 @@ def guard(markdown: str) -> str:
             lines.extend(_guard_block("\n".join(block)).split("\n"))
             block.clear()
 
-    for line in escaped.split("\n"):
+    source = escaped.split("\n")
+    table = False
+    for index, line in enumerate(source):
         marker = found.group(1) if (found := _FENCE.match(line)) else None
         if fence or marker:
             flush()
+            table = False
             if fence and marker and marker.startswith(fence) and line.strip() == marker:
                 fence = ""
             elif not fence:
                 fence = marker or ""
             lines.append(line)
-        elif not line.strip() or _BLOCK_START.match(line):
+            continue
+        # A line with a pipe is a table row only under a header followed by its delimiter row.
+        following = source[index + 1] if index + 1 < len(source) else ""
+        table = "|" in line and (table or ("|" in following and _DELIMITER.match(following) is not None))
+        if not line.strip() or table or _BLOCK_START.match(line):
             flush()
-            block.append(line)
-        else:
-            block.append(line)
+        block.append(line)
+        if table:
+            flush()
     flush()
     return "\n".join(lines)
 

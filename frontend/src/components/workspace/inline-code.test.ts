@@ -18,7 +18,7 @@ describe("codeSpans", () => {
 
 describe("guardCode", () => {
   it("keeps lines and code, and gives back private characters", () => {
-    const markdown = "* Why?: `a |\nOptions: b`  kept \n- `x\n\n- y: z`\n```\n`k: v`\n```";
+    const markdown = "* Why?: `a |\nOptions: b`  kept \ue001\n- `x\n\n- y: z`\n```\n`k: v`\n```";
     const guarded = guardCode(markdown);
     const lines = guarded.split("\n");
     expect(lines).toHaveLength(markdown.split("\n").length);
@@ -28,5 +28,14 @@ describe("guardCode", () => {
     // Fenced code is left as it is.
     expect(lines[6]).toBe("`k: v`");
     expect(restoreCode(guarded)).toBe(markdown);
+  });
+
+  it("keeps a pipe line in its block unless it is a table row", () => {
+    // A continuation line starting with a pipe keeps the span the line above opened.
+    const item = "- Data loss `sample\n  | sample | impact: kept` | impact: high";
+    expect(guardCode(item).split("\n")[1].split("`")[0]).not.toContain(":");
+    // Each row of a table is a block of its own: no span runs across two rows.
+    const table = "| Risk | Note |\n| --- | --- |\n| `a | b: c |\n| d: e` | f |";
+    expect(guardCode(table)).toBe(table);
   });
 });

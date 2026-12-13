@@ -400,6 +400,27 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
+  it("works in browsers without Promise.withResolvers, such as Safari 17.3", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    const withResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers");
+    Reflect.deleteProperty(Promise, "withResolvers");
+    try {
+      render(<Workspace sessionId={pitching.session_id} />);
+      await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+      vi.mocked(api.getSession).mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+      let read: Promise<boolean> | undefined;
+      act(() => {
+        read = benchmarkPanel.changed?.();
+      });
+      await expect(read).resolves.toBe(true);
+    } finally {
+      if (withResolvers) {
+        Object.defineProperty(Promise, "withResolvers", withResolvers);
+      }
+    }
+  });
+
   it("offers no benchmark tab where the deployment does not search the web", async () => {
     const research = vi
       .spyOn(api, "getResearch")

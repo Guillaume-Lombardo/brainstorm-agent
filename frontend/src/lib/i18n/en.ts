@@ -143,6 +143,8 @@ export const en = {
     updating: "Updating the document…",
     /** Between a field label and its value: French puts a non-breaking space before it. */
     colon: ":",
+    /** Values of a yes or no field, as the renderer writes them. */
+    yesNo: { yes: "yes", no: "no" } as Record<string, string>,
     empty: "No document yet for this stage.",
     historyFailed:
       "The version history could not be read: the versions already received are shown.",

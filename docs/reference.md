@@ -872,8 +872,9 @@ the stage verdict once the stage is clear, or the next open question. A model ou
 the click. Help asked beside the clicks still asks the model; if that fails, the clicks are kept
 and the reply says the help could not be prepared. A click that adds an item on the gap question a
 stage check asks about a list field closes that gap; an item already in the list (up to case,
-spacing and final punctuation, and never added twice), or another question on the same field,
-leaves it open, also beside typed text the analysis reads. Help asked on the conflict question
+spacing and final punctuation, and never added twice), an item the analysis left out of the list
+it set, or another question on the same field, leaves it open, also beside typed text the analysis
+reads, unless that text adds an item neither stored nor clicked for the field. Help asked on the conflict question
 picks no statement: the conflict stays.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
@@ -990,9 +991,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   delivery files are left out until the plan is ready. The chat and older versions stay in the
   JSON export. `markdown` and the archive's `framing.md` and `stages/*.md` are written in the
   session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
-  summary" instead of `pitch_summary` and yes or no values in that language; only template words
-  are translated, never what was said nor inline code (read as CommonMark reads it). The JSON
-  exports keep the stored English documents.
+  summary" instead of `pitch_summary` and the values of yes or no fields in that language; only
+  template words are translated, never what was said nor inline code (read as CommonMark reads
+  it). The JSON exports keep the stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.

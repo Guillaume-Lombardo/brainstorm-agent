@@ -6,14 +6,16 @@
  */
 
 const SEPARATORS = ":|?;";
-const ESCAPE = "";
+const ESCAPE = "\ue000";
 const GUARDS = [...SEPARATORS].map((_, index) => String.fromCharCode(0xe001 + index));
 const KEPT = Array.from({ length: GUARDS.length + 1 }, (_, index) =>
   String.fromCharCode(0xe010 + index),
 );
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** A line opening a block of its own: a code span never runs across it. */
-const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/;
+const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)/;
+/** The delimiter row under a table's header: each row of the table is a block of its own. */
+const DELIMITER = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
 
 /** Start and end of each code span's content in one block, as CommonMark reads them. */
@@ -66,7 +68,10 @@ function guardBlock(text: string): string {
 
 /** Guards the separators of every inline code span; fenced blocks stay as they are. Keeps lines. */
 export function guardCode(markdown: string): string {
-  const escaped = markdown.replace(/[-]/g, (char) => ESCAPE + KEPT[char.charCodeAt(0) - 0xe000]);
+  const escaped = markdown.replace(
+    /[\ue000-\ue004]/g,
+    (char) => ESCAPE + KEPT[char.charCodeAt(0) - 0xe000],
+  );
   const lines: string[] = [];
   const block: string[] = [];
   let fence = "";
@@ -76,21 +81,28 @@ export function guardCode(markdown: string): string {
       block.length = 0;
     }
   };
-  for (const line of escaped.split("\n")) {
+  const source = escaped.split("\n");
+  let table = false;
+  source.forEach((line, index) => {
     const marker = FENCE.exec(line)?.[1];
     if (fence || marker) {
       flush();
+      table = false;
       if (fence && marker?.startsWith(fence) && line.trim() === marker) {
         fence = "";
       } else if (!fence) {
         fence = marker ?? "";
       }
       lines.push(line);
-    } else {
-      if (!line.trim() || BLOCK_START.test(line)) flush();
-      block.push(line);
+      return;
     }
-  }
+    // A line with a pipe is a table row only under a header followed by its delimiter row.
+    const next = source[index + 1] ?? "";
+    table = line.includes("|") && (table || (next.includes("|") && DELIMITER.test(next)));
+    if (!line.trim() || table || BLOCK_START.test(line)) flush();
+    block.push(line);
+    if (table) flush();
+  });
   flush();
   return lines.join("\n");
 }
@@ -98,6 +110,8 @@ export function guardCode(markdown: string): string {
 /** Gives back what `guardCode` replaced: the code separators, then the escaped characters. */
 export function restoreCode(text: string): string {
   return text
-    .replace(/[-]/g, (char) => SEPARATORS[GUARDS.indexOf(char)])
-    .replace(/([-])/g, (_, kept: string) => String.fromCharCode(0xe000 + KEPT.indexOf(kept)));
+    .replace(/[\ue001-\ue004]/g, (char) => SEPARATORS[GUARDS.indexOf(char)])
+    .replace(/\ue000([\ue010-\ue014])/g, (_, kept: string) =>
+      String.fromCharCode(0xe000 + KEPT.indexOf(kept)),
+    );
 }

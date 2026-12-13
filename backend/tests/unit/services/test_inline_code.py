@@ -22,7 +22,7 @@ def test_code_spans_follow_commonmark(text: str, spans: list[str]) -> None:
 
 
 def test_guard_keeps_lines_and_code_and_gives_back_private_characters() -> None:
-    markdown = "* Why?: `a |\nOptions: b`  kept\n- `x\n\n- y: z`\n```\n`k: v`\n```"
+    markdown = "* Why?: `a |\nOptions: b` \ue001 kept\n- `x\n\n- y: z`\n```\n`k: v`\n```"
     guarded = guard(markdown)
     assert guarded.count("\n") == markdown.count("\n")
     # The span over two lines of one item is guarded; a backtick left open at a block end is not.
@@ -32,3 +32,12 @@ def test_guard_keeps_lines_and_code_and_gives_back_private_characters() -> None:
     # Fenced code is left as it is.
     assert lines[6] == "`k: v`"
     assert restore(guarded) == markdown
+
+
+def test_a_pipe_line_continues_its_block_unless_it_is_a_table_row() -> None:
+    # A continuation line starting with a pipe keeps the span the line above opened.
+    item = "- Data loss `sample\n  | sample | impact: kept` | impact: high"
+    assert ":" not in guard(item).split("\n")[1].split("`")[0]
+    # Each row of a table is a block of its own: no span runs across two rows.
+    table = "| Risk | Note |\n| --- | --- |\n| `a | b: c |\n| d: e` | f |"
+    assert guard(table) == table

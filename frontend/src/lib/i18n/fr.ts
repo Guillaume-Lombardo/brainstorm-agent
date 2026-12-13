@@ -151,6 +151,7 @@ export const fr: Messages = {
     loading: "Chargement du document",
     updating: "Mise à jour du document…",
     colon: "\u00a0:",
+    yesNo: { yes: "oui", no: "non" },
     empty: "Pas encore de document pour cette étape.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",
@@ -169,11 +170,6 @@ export const fr: Messages = {
     lines: VOCABULARY.document_lines_fr as Record<string, string>,
     slice: "Lot ",
     sections: {
-      // A yes or no field is written `yes` or `no` by the renderer.
-      "Stage Fields": [
-        [/(\u00a0: )yes$/, "$1oui"],
-        [/(\u00a0: )no$/, "$1non"],
-      ],
       "Open Questions": QUESTION_RULES,
       // Since the gaps and the questions share one section.
       "Open Questions and Uncertainties": QUESTION_RULES,

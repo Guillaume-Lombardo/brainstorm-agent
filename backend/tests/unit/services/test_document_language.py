@@ -137,11 +137,13 @@ def test_code_quoted_after_an_escaped_backtick_or_in_a_reason_stays_as_written()
 
 def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
     markdown = (
-        "### Stage Fields\n\n- event_storming_relevant: no\n\n"
+        "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n"
         "### Readiness\n\n- [x] contradictions: Unresolved contradictions:\n"
     )
     localized = localize_document(markdown, Language.FR)
     assert "\u00a0: non" in localized
+    # A text field saying "yes" keeps what was said.
+    assert "Résumé du pitch\u00a0: yes" in localized
     assert "- [x] Contradictions non résolues\u00a0:" in localized
     assert "Unresolved" not in localized
 
@@ -163,3 +165,9 @@ def test_stage_headings_and_checks_follow_the_session_language() -> None:
         "Users and stakeholders (partial) (Who signs?)"
     )
     assert check_text("Something the rules do not word", Language.FR) == "Something the rules do not word"
+
+
+def test_code_running_onto_a_pipe_line_of_a_risk_stays_as_written() -> None:
+    markdown = "### Risks\n\n- Data loss `sample\n  | sample | impact: kept` | impact: high\n"
+    localized = localize_document(markdown, Language.FR)
+    assert "  | sample | impact: kept` | impact\u00a0: high" in localized

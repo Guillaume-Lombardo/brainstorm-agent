@@ -59,6 +59,15 @@ type View = (typeof VIEWS)[number];
 type Loaded =
   { sessionId: string; snapshot: SessionSnapshot } | { sessionId: string; error: unknown };
 
+/** A promise and what settles it, as `Promise.withResolvers` gives them (not in Safari 17.3). */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
   const t = useMessages().workspace;
@@ -215,7 +224,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /** Reads and changes still running, each with whether it may still put a session on screen. */
   const pending = useRef(new Set<{ settled: Promise<void>; live: () => boolean }>());
   /** Settles when a read or a change starts: a wait follows it at once. */
-  const added = useRef(Promise.withResolvers<void>());
+  const added = useRef(deferred());
   /** Records a session read or change just started until it settles. */
   const started = useCallback((work: Promise<unknown>, live: () => boolean) => {
     const entry = { settled: Promise.resolve(), live };
@@ -225,7 +234,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     );
     pending.current.add(entry);
     added.current.resolve();
-    added.current = Promise.withResolvers<void>();
+    added.current = deferred();
   }, []);
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
@@ -425,7 +434,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
     // A read already running may answer after this change, with a session from before it.
     sessionReads.current += 1;
-    const done = Promise.withResolvers<void>();
+    const done = deferred();
     started(done.promise, () => true);
     setActing(true);
     try {

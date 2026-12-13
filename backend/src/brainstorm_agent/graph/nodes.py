@@ -565,7 +565,7 @@ def _changed_fields(analysis: AssistantAnalysis, previous: StageState) -> set[st
     }
 
 
-def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> set[str]:
+def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> dict[str, set[str]]:
     """Tell the list fields whose gap a click answered: a new item chosen on the gate's question.
 
     Each item counts for the question it was clicked on: an item already listed (up to case,
@@ -577,20 +577,41 @@ def _gaps_answered(values: dict[str, ChosenAnswer], previous: StageState) -> set
         previous (StageState): Stored stage, with its questions.
 
     Returns:
-        set[str]: List fields whose own gate question, asked for what is still open on them, got a
-            click on an item the list did not hold.
+        dict[str, set[str]]: For each list field whose own gate question, asked for what is still
+            open on it, got a click on an item the list did not hold, the keys (`statement_key`)
+            of those items.
     """
     contract = type(previous.extracted_fields).model_fields
-    return {
-        q.field
-        for q in previous.open_questions
-        if q.id in values
-        and q.field in contract
-        and contract[q.field].annotation == (list[str] | None)
-        and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
-        and statement_key(values[q.id].option)
-        not in {statement_key(item) for item in getattr(previous.extracted_fields, q.field) or []}
-    }
+    gaps: dict[str, set[str]] = {}
+    for q in previous.open_questions:
+        if (
+            q.id in values
+            and q.field in contract
+            and contract[q.field].annotation == (list[str] | None)
+            and gate_check(q.id) == gate_check(gate_id(f"field:{q.field}"))
+        ):
+            key = statement_key(values[q.id].option)
+            if key not in {statement_key(item) for item in getattr(previous.extracted_fields, q.field) or []}:
+                gaps.setdefault(q.field, set()).add(key)
+    return gaps
+
+
+def _clicked_items(values: dict[str, ChosenAnswer], previous: StageState) -> dict[str, set[str]]:
+    """Tell the options clicked for each field, as `_clicked_fields` attributes them.
+
+    Args:
+        values (dict[str, ChosenAnswer]): Options chosen by question id.
+        previous (StageState): Stored stage, its questions and the help given on them.
+
+    Returns:
+        dict[str, set[str]]: Keys (`statement_key`) of the options clicked, by field.
+    """
+    stored = {q.id: q.field for q in previous.open_questions}
+    items: dict[str, set[str]] = {}
+    for item in values.values():
+        if name := answer_field(item, previous.question_help) or stored.get(item.question_id):
+            items.setdefault(name, set()).add(statement_key(item.option))
+    return items
 
 
 def _clicked_reasons(
@@ -658,7 +679,7 @@ def _settle_clicked(
         previous,
         analysis,
         _clicked_fields(list(values.values()), previous),
-        _gaps_answered(values, previous),
+        set(_gaps_answered(values, previous)),
     )
     _drop_proposed_facts(
         merged,
@@ -718,7 +739,8 @@ def _keep_clicked_gaps(
     """Keep open what a list lacked when neither the clicks nor the typed text answered it.
 
     The merge reads a changed list as an answer. Beside typed text, a gap closes only on a new item
-    chosen on the gate question asking for it, or on a new item the analysis read in the text.
+    chosen on the gate question asking for it and kept in the list, or on a new item the analysis
+    read in the text: neither stored nor clicked for that field.
 
     Args:
         merged (AssistantAnalysis): Merged stage; updated in place.
@@ -728,11 +750,18 @@ def _keep_clicked_gaps(
     """
     contract = type(previous.extracted_fields).model_fields
     reasons = {item.field: item.reason for item in merged.partial_fields}
-    answered = _gaps_answered(values, previous)
-    clicked = {statement_key(item.option) for item in values.values()}
+    clicked = _clicked_items(values, previous)
+    # A clicked item the turn's list left out (the analysis set the list) answered nothing.
+    answered = {
+        name
+        for name, items in _gaps_answered(values, previous).items()
+        if items & {statement_key(item) for item in getattr(merged.extracted_fields, name) or []}
+    }
 
     def typed_item(name: str) -> bool:
-        known = clicked | {statement_key(item) for item in getattr(previous.extracted_fields, name) or []}
+        known = clicked.get(name, set()) | {
+            statement_key(item) for item in getattr(previous.extracted_fields, name) or []
+        }
         return any(
             concrete(item) and statement_key(item) not in known
             for item in getattr(analysed, name, None) or []
@@ -741,7 +770,7 @@ def _keep_clicked_gaps(
     kept = {
         name: reason
         for name, reason in previous.partial_fields.items()
-        if name in _clicked_fields(list(values.values()), previous)
+        if name in clicked
         and name not in reasons
         and name not in answered
         and not is_proposed(reason)

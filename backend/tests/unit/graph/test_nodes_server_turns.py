@@ -509,33 +509,41 @@ def test_an_item_listed_already_up_to_case_adds_nothing_and_keeps_the_gap(
 
 
 @pytest.mark.parametrize(
-    ("on_gap", "typed", "model_items", "closed"),
+    ("on_gap", "elsewhere", "typed", "model_items", "closed"),
     [
         # An item listed already on the gap, a new one on another question: the gap stays.
-        ("support team.", "", None, False),
+        ("support team.", "users_actors", "", None, False),
         # A new item on another question beside unrelated text: the gap stays.
-        (None, "The pilot starts in June.", None, False),
+        (None, "users_actors", "The pilot starts in June.", None, False),
         # An item listed already on the gap, the missing one typed: the text answers the gap.
-        ("support team.", "Finance validates the quotes.", ["Support team", "Finance"], True),
+        ("support team.", "users_actors", "Finance validates the quotes.", ["Support team", "Finance"], True),
+        # A new item on the gap the analysis left out of the list it set: the gap stays.
+        ("Finance", None, "The pilot starts in June.", ["Support team"], False),
+        # The same item clicked for another field does not hide the one typed for this one.
+        ("support team.", "constraints", "Finance validates the quotes.", ["Support team", "Finance"], True),
     ],
 )
-def test_a_list_gap_closes_only_on_an_item_that_answers_it(
+def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # noqa: PLR0913, PLR0917 - parametrized case
     mocker: MockerFixture,
     on_gap: str | None,
+    elsewhere: str | None,
     typed: str,
     model_items: list[str] | None,
     closed: bool,  # noqa: FBT001 - parametrized expectation
 ) -> None:
     previous, click = _support_gap(on_gap or "Support team")
-    who = OpenQuestionItem(
-        id="q-who",
-        question="Who else uses the tool?",
-        field="users_actors",
-        options=["Sales", "Ops"],
+    other = OpenQuestionItem(
+        id="q-other",
+        question="Who else uses the tool?" if elsewhere == "users_actors" else "What else limits the pilot?",
+        field=elsewhere or "constraints",
+        options=["Sales", "Ops"] if elsewhere == "users_actors" else ["Finance", "Budget"],
         options_are_items=True,
     )
-    previous.open_questions.append(who)
-    clicks = [click_on(who, "Sales"), *([click] if on_gap else [])]
+    previous.open_questions.append(other)
+    clicks = [
+        *([click_on(other, other.options[0])] if elsewhere else []),
+        *([click] if on_gap else []),
+    ]
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(
         return_value=AssistantAnalysis(

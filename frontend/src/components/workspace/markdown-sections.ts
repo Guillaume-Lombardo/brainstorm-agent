@@ -178,6 +178,13 @@ const FIELD_LABELS = new Map(
   Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name, label }) => [name, label])),
 ) as ReadonlyMap<string, string>;
 
+/** Fields the renderer writes `yes` or `no`. */
+const BOOLEAN_FIELDS: ReadonlySet<string> = new Set(
+  Object.values(STAGE_FIELDS).flatMap((fields) =>
+    fields.filter(({ kind }) => kind === "boolean").map(({ name }) => name),
+  ),
+);
+
 /** Readable label of a stage field, in the interface language when it has one. */
 export function fieldLabel(name: string, messages: Messages): string {
   return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
@@ -206,10 +213,17 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;
   }
   if (section === "Stage Fields") {
-    return text.replace(
-      /^(\w+): /,
-      (_, name: string) => `${fieldLabel(name, messages)}${messages.document.colon} `,
-    );
+    const field = /^(\w+): (.*)$/.exec(text);
+    if (!field) {
+      return text;
+    }
+    const [, name, value] = field;
+    // Only a yes or no field is written `yes` or `no` by the renderer: a text keeps what was said.
+    const shown =
+      BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
+        ? messages.document.yesNo[value]
+        : value;
+    return `${fieldLabel(name, messages)}${messages.document.colon} ${shown}`;
   }
   if (section === "Readiness") {
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);

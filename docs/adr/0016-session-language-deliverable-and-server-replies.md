@@ -22,11 +22,14 @@ check asks about a short list did not close that check, so the gate asked it aga
 - A stored conflict stays while the turn defers it ("I will explain") or asks for help on its
   question, whoever reads the turn and whatever is typed beside it; naming one statement settles it.
 - A click that adds an item on the gap question a stage check asks about a list field closes that
-  gap; an item already in the list, or another question on the same field, leaves it open.
+  gap; an item already in the list, an item the analysis left out of the list it set, or another
+  question on the same field, leaves it open. Beside typed text, a new item the analysis read
+  closes it: one neither stored nor clicked for that field.
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, a span closes on a run of its own length and may cover several
-  lines of one block. Separators inside code are swapped for private-use characters while the
+  lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
+  under a header and its delimiter row). Only yes or no fields get their values translated. Separators inside code are swapped for private-use characters while the
   rules run; private-use characters already in the text are escaped first.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
