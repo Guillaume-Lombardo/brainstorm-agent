@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -459,6 +460,8 @@ def _keep_unclicked(
         (proposed_fields(previous.partial_fields) - fields) & set(MERGED_COLLECTIONS),
         conflict=_settles_conflict(clicked, previous),
     )
+    # An item kept under an id another stored item shares cannot go: the conflict stays open.
+    blocked = bool(set(analysis.resolved_item_ids) & kept & _shared_ids(previous))
     analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in kept]
     # Nor can it empty a proposal no click answers.
     emptied = {
@@ -480,9 +483,13 @@ def _keep_unclicked(
             and concrete(getattr(analysis.extracted_fields, name, None))
         }
         _keep_unwritten(analysis, previous, set(names) - fields - beyond)
+    if not clicked:
+        # A turn that says nothing proposes nothing either.
+        emptied |= invented
+        invented = set()
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(emptied))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(names).field not in invented]
-    if not _settles_conflict(clicked, previous):
+    if not _settles_conflict(clicked, previous) or blocked:
         analysis.contradictions = list(dict.fromkeys([*previous.contradictions, *analysis.contradictions]))
     return invented
 
@@ -814,6 +821,7 @@ def _keep_proposed_items(
 
     kept: set[str] = set()
     update = {}
+    left: list[str] = []
     for name in names:
         stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
         value = getattr(analysis.extracted_fields, name, None)
@@ -827,8 +835,39 @@ def _keep_proposed_items(
                 for item in value
                 if item.id in stored or about(item)
             ]
+            # What the analysis wrote of an item it may not write goes, with what it stated of it.
+            left += [
+                text
+                for item in value
+                if item.id in kept or (item.id not in stored and not about(item))
+                for text in _item_texts(item.model_dump(mode="json"))
+            ]
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
+    gone = {statement_key(text) for text in left} - {
+        statement_key(text)
+        for name in names
+        for item in getattr(previous.extracted_fields, name, None) or []
+        for text in _item_texts(item.model_dump(mode="json"))
+    }
+    analysis.facts = [fact for fact in analysis.facts if statement_key(fact.statement) not in gone]
     return kept
+
+
+def _shared_ids(previous: StageState) -> set[str]:
+    """Tell the ids several stored collection items share.
+
+    Args:
+        previous (StageState): Stored stage.
+
+    Returns:
+        set[str]: Ids held by more than one item, in one collection or across them.
+    """
+    ids = Counter(
+        item.id
+        for name in MERGED_COLLECTIONS
+        for item in getattr(previous.extracted_fields, name, None) or []
+    )
+    return {key for key, count in ids.items() if count > 1}
 
 
 def _item_texts(item: object) -> list[str]:
@@ -1483,6 +1522,13 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             items = {key: item for key, item in items.items() if key not in patch.resolved_question_ids}
         items = {key: item for key, item in items.items() if key not in patch.resolved_item_ids}
         setattr(patch, collection, list(items.values()))
+    # A copy of the proposal question the analysis stored earlier is not the proposal question.
+    patch.open_questions = [
+        q
+        for q in patch.open_questions
+        if q.question.strip() not in PROPOSAL_QUESTION.question.values()
+        or is_proposal_question(q.id, q.question)
+    ]
     patch.facts = follow_collections(patch.facts, previous.extracted_fields, patch.extracted_fields)
     return drop_repeated_statements(patch, updated, settled)
 

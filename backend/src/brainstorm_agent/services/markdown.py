@@ -88,7 +88,7 @@ def _clarification_lines(
 
 
 def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
-    """List the facts, without one that only repeats a stage field line word for word.
+    """List the facts, without one that only repeats a stage field line or item word for word.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis.
@@ -96,11 +96,22 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
     Returns:
         list[str]: Fact lines.
     """
-    fields = {
-        statement_key(f"{name}: {format_field_value(value)}")
-        for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
+    values = analysis.extracted_fields.model_dump(exclude_none=True)
+    fields = {statement_key(f"{name}: {format_field_value(value)}") for name, value in values.items()}
+    # A fact on a list field that is one of its items, such as "Sales" for the users, repeats it.
+    items = {
+        (name, statement_key(item))
+        for name, value in values.items()
+        if isinstance(value, list)
+        for item in value
+        if isinstance(item, str)
     }
-    return [f"- {item.statement}" for item in analysis.facts if statement_key(item.statement) not in fields]
+    return [
+        f"- {item.statement}"
+        for item in analysis.facts
+        if statement_key(item.statement) not in fields
+        and (item.field, statement_key(item.statement)) not in items
+    ]
 
 
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:

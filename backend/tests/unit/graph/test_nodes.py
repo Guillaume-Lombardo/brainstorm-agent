@@ -3152,6 +3152,89 @@ def test_a_conflict_choice_beside_a_confirmation_may_write_its_statement_on_an_i
     assert risk["description"] == "Quotes are hosted in the EU"
 
 
+def test_the_proposal_question_copied_alone_proposes_nothing():
+    _, previous = _confirm_all()
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Answer within 24 hours"]),
+        ),
+        previous=previous,
+        user_text=PROPOSAL_QUESTION.question[Language.EN],
+    )
+    assert "constraints" not in analysis.extracted_fields.model_dump(exclude_none=True)
+    assert "constraints" not in {item.field for item in analysis.partial_fields}
+
+
+def test_a_stored_copy_of_the_proposal_question_leaves_with_the_confirmation():
+    confirm, previous = _confirm_all()
+    copy = OpenQuestionItem(id="q-c", question=confirm.question, options=list(confirm.options))
+    previous.open_questions = [confirm, copy]
+    analysis = _extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+    )
+    assert "q-c" not in [q.id for q in analysis.open_questions]
+
+
+def test_a_conflict_choice_beside_a_confirmation_states_nothing_of_an_item_it_does_not_keep():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(risks_by_category=[_risk("r-us", "Quotes are hosted in the US")]),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    _risk("r-us", "Quotes are hosted in the EU"),
+                    _risk("r-dup", "Refunds are paid twice"),
+                ],
+            ),
+            facts=[FactItem(id="f-d", statement="Refunds are paid twice", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert "f-d" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_conflict_choice_blocked_by_a_shared_item_id_keeps_the_conflict_open():
+    conflict = "Quotes are hosted in the EU vs Quotes are hosted in the US"
+    answers, previous = _confirm_with_conflict(
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(id="1", statement="Quotes are hosted in the US")],
+            risk_spikes=[BacklogItem(id="1", statement="Try the PDF export")],
+        ),
+        "risk_spikes",
+        conflict,
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="2", statement="Quotes are hosted in the EU")],
+            ),
+            resolved_item_ids=["1"],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert conflict in analysis.contradictions
+
+
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
     confirm, previous = _confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]
