@@ -360,7 +360,7 @@ describe("DocumentPanel", () => {
 
     rerender(panel(0, onBehind, [version(3, "Third take.")]));
     expect(await screen.findByText("Third take.")).toBeVisible();
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
   });
 
   it("tells while the latest version is not on screen", async () => {
@@ -378,7 +378,7 @@ describe("DocumentPanel", () => {
     expect(onBehind).toHaveBeenLastCalledWith(true);
     resolve([version(1, "First take."), version(2, "Second take.")]);
     await screen.findByText("Second take.");
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
 
     // Reading an older version is behind too: a decision would be about another one.
     await userEvent.selectOptions(screen.getByLabelText("Version"), "1");
