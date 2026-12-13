@@ -164,7 +164,10 @@ export const en = {
     lines: {} as Record<string, string>,
     /** The same for the heading of a slice and for words inside the lines of one section. */
     slice: "Slice ",
-    sections: {} as Record<string, readonly (readonly [RegExp, string])[]>,
+    sections: {} as Record<
+      string,
+      readonly (readonly [RegExp, string | ((found: string, ...groups: string[]) => string)])[]
+    >,
   },
   questions: {
     region: "Questions to answer",

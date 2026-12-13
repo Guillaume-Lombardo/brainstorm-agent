@@ -247,12 +247,14 @@ describe("translateDocument", () => {
 
   it("reads the benchmark labels and recommendations in French, sourced text as written", () => {
     const said =
-      "## Benchmark\n\nVersion: 2\n\n### Facts (sourced snippets)\n- [Quotr](<https://quotr.example>): Quotes: fast\n  - Evidence: https://quotr.example/a\n  - Pricing (as reported): 10 USD\n\n### Assumptions (to confirm)\n- Templates: adopt — Evidence: widely used";
+      "## Benchmark\n\nVersion: 2\n\n### Facts (sourced snippets)\n- [Quotr](<https://quotr.example>): Quotes: fast\n  - Evidence: https://quotr.example/a\n  - Pricing (as reported): 10 USD\n\n### Assumptions (to confirm)\n- Templates: adopt — Existing guidance: adapt — widely used";
     const shown = translateDocument(said, MESSAGES.fr);
     expect(shown).toContain("Version\u00a0: 2");
     expect(shown).toContain("  - Source\u00a0: https://quotr.example/a");
     expect(shown).toContain("  - Prix (annoncé)\u00a0: 10 USD");
-    expect(shown).toContain("- Templates\u00a0: à reprendre — Evidence: widely used");
+    expect(shown).toContain(
+      "- Templates\u00a0: à reprendre — Existing guidance: adapt — widely used",
+    );
     expect(shown).toContain("Quotes: fast");
   });
 
@@ -262,6 +264,13 @@ describe("translateDocument", () => {
     const shown = translateDocument(said, MESSAGES.fr);
     expect(shown).toContain("`message (to confirm)\n  more` (à confirmer)");
     expect(shown).toContain("| a | b | impact: kept\n| --- |\nend` | impact\u00a0: high");
+  });
+
+  it("keeps a numbered line inside code in its paragraph", () => {
+    const said = "### Assumptions\n\n- Steps `1. Start\n2. Wait (to confirm)\nend` (to confirm)";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "2. Wait (to confirm)\nend` (à confirmer)",
+    );
   });
 
   it("names a missing field by its label", () => {

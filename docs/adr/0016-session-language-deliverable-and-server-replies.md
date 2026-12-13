@@ -25,16 +25,20 @@ check asks about a short list did not close that check, so the gate asked it aga
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
   closes it: one neither stored nor clicked for that field. In a turn with clicks this holds for
-  every list, clicked or not: an analysis repeating a list does not close its gap.
+  every list, clicked or not, of texts or of structured items (compared by content, whatever their
+  ids): an analysis repeating a list does not close its gap. A gap a click answered closes even
+  when the analysis repeats its reason.
 - French exports and the workspace translate template words only outside inline code, read as
   CommonMark does (`services/inline_code.py`, ported to `components/workspace/inline-code.ts`): an
   escaped backtick opens no code, a span closes on a run of its own length and may cover several
   lines of one block (a line starting with a pipe stays in its block unless it is a row of a table,
-  under a header and a delimiter row as wide). The whole content of a span is moved to a
+  under a header and a delimiter row as wide; an ordered item interrupts a paragraph only when
+  numbered 1, as in CommonMark). The whole content of a span is moved to a
   private-use plane while the rules run, so no rule matches inside code; a span holding a bare
   name, as the template quotes field names, stays readable. Only yes or no fields get their values
   translated. The benchmark section's labels and recommendations come from the same vocabulary;
-  what was sourced stays as written. Separators inside code are swapped for private-use characters while the
+  what was sourced stays as written, and only the first recommendation of a line is the
+  template's. Separators inside code are swapped for private-use characters while the
   rules run; private-use characters already in the text are escaped first.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are

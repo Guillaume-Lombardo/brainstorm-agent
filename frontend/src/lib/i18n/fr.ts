@@ -200,10 +200,15 @@ export const fr: Messages = {
         ([label, word]) =>
           [new RegExp(`^(\\s*- )${literal(label)}: `), `$1${word}\u00a0: `] as const,
       ),
-      // A feature the benchmark found is followed by its recommendation and its justification.
-      "Assumptions (to confirm)": Object.entries(VOCABULARY.recommendations.fr).map(
-        ([value, word]) => [new RegExp(`^(.*?): ${value} — `), `$1\u00a0: ${word} — `] as const,
-      ),
+      // A feature the benchmark found is followed by its recommendation, then its justification:
+      // only the first recommendation is the template's.
+      "Assumptions (to confirm)": [
+        [
+          /^(.*?): (adopt|adapt|skip) — /,
+          (_: string, feature: string, value: string) =>
+            `${feature}\u00a0: ${VOCABULARY.recommendations.fr[value as "adopt" | "adapt" | "skip"]} — `,
+        ],
+      ],
       "Delivery waves": [
         [/^Wave (\d+): /, "Vague $1\u00a0: "],
         [/^Unavailable: /, "Indisponible\u00a0: "],

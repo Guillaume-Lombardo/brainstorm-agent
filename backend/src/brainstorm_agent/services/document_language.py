@@ -9,6 +9,7 @@ it is.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
@@ -23,6 +24,9 @@ from brainstorm_agent.core.vocabulary import (
     field_label,
 )
 from brainstorm_agent.services.inline_code import guard, restore
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The colon of a label, as each language writes it.
 COLON = {Language.EN: ":", Language.FR: "\u00a0:"}
@@ -41,7 +45,7 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _STAGES = {stage.label: stage for stage in Stage}
 
 # French wording of the template words inside the lines of a part, by part.
-_RULES_FR: dict[str, list[tuple[str, str]]] = {
+_RULES_FR: dict[str, list[tuple[str, str | Callable[[re.Match[str]], str]]]] = {
     "question": [
         (r" \(blocking\): ", " (bloquante)\u00a0: "),
         (r" \(blocking\)(?= \| Options: |$)", " (bloquante)"),
@@ -75,10 +79,13 @@ _RULES_FR: dict[str, list[tuple[str, str]]] = {
         for label, word in BENCHMARK_LABELS_FR.items()
         if label != "Version"
     ],
-    # A feature the benchmark found is followed by its recommendation and its justification.
+    # A feature the benchmark found is followed by its recommendation, then its justification:
+    # only the first recommendation is the template's.
     "Assumptions (to confirm)": [
-        (rf"^(.*?): {value} — ", f"\\1\u00a0: {word} — ")
-        for value, word in RECOMMENDATIONS[Language.FR].items()
+        (
+            r"^(.*?): (adopt|adapt|skip) — ",
+            lambda found: f"{found.group(1)}\u00a0: {RECOMMENDATIONS[Language.FR][found.group(2)]} — ",
+        ),
     ],
 }
 _YES_NO_FR = {"yes": "oui", "no": "non"}

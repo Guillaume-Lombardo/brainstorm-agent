@@ -15,7 +15,9 @@ const NAME = /^[A-Za-z0-9_]+$/;
 const CELL_PIPE = /(?<!\\)\|/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** A line opening a block of its own: a code span never runs across it. */
-const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)/;
+const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s)/;
+/** An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph. */
+const ORDERED = /^\s*(\d+)[.)]\s/;
 /** The delimiter row under a table's header: each row of the table is a block of its own. */
 const DELIMITER = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
@@ -93,6 +95,27 @@ function startsTable(line: string, next: string): boolean {
   );
 }
 
+/**
+ * Whether a line starts a new block after the lines of the current one: a heading or a bullet item
+ * always does; an ordered item when numbered 1, when no paragraph is open, or beside other items
+ * of its list.
+ */
+function opensBlock(line: string, block: readonly string[]): boolean {
+  if (!line.trim() || BLOCK_START.test(line)) {
+    return true;
+  }
+  const ordered = ORDERED.exec(line);
+  if (!ordered) {
+    return false;
+  }
+  return (
+    Number(ordered[1]) === 1 ||
+    block.length === 0 ||
+    !block[block.length - 1].trim() ||
+    ORDERED.test(block[0])
+  );
+}
+
 /** Hides every inline code span from the rules; fenced blocks stay as they are. Keeps lines. */
 export function guardCode(markdown: string): string {
   const escaped = markdown.replace(ESCAPED, (char) => ESCAPE + char);
@@ -123,7 +146,7 @@ export function guardCode(markdown: string): string {
     // A line with a pipe is a table row only under a header followed by its delimiter row.
     const next = source[index + 1] ?? "";
     table = line.includes("|") && (table || startsTable(line, next));
-    if (!line.trim() || table || BLOCK_START.test(line)) flush();
+    if (table || opensBlock(line, block)) flush();
     block.push(line);
     if (table) flush();
   });

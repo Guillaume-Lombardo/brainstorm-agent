@@ -14,7 +14,9 @@ import string
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 # A line opening a block of its own: a code span never runs across it.
-_BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
+_BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s)")
+# An ordered list item: it opens a block only where CommonMark lets it interrupt a paragraph.
+_ORDERED = re.compile(r"^\s*(\d+)[.)]\s")
 # The delimiter row under a table's header: each row of the table is a block of its own.
 _DELIMITER = re.compile(r"^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 _CELL_PIPE = re.compile(r"(?<!\\)\|")
@@ -135,6 +137,31 @@ def _starts_table(line: str, following: str) -> bool:
     )
 
 
+def _opens_block(line: str, block: list[str]) -> bool:
+    """Tell whether a line starts a new block after the lines of the current one.
+
+    A heading or a bullet item always does. An ordered item does when it is numbered 1, when no
+    paragraph is open, or beside other items of its list; otherwise it continues the paragraph.
+
+    Args:
+        line (str): Line read.
+        block (list[str]): Lines of the current block.
+
+    Returns:
+        bool: Whether the line opens a block.
+    """
+    if not line.strip() or _BLOCK_START.match(line):
+        return True
+    if (ordered := _ORDERED.match(line)) is None:
+        return False
+    return (
+        int(ordered.group(1)) == 1
+        or not block
+        or not block[-1].strip()
+        or _ORDERED.match(block[0]) is not None
+    )
+
+
 def guard(markdown: str) -> str:
     """Hide every inline code span from the rules; fenced blocks are left as they are.
 
@@ -172,7 +199,7 @@ def guard(markdown: str) -> str:
         # A line with a pipe is a table row only under a header followed by its delimiter row.
         following = source[index + 1] if index + 1 < len(source) else ""
         table = "|" in line and (table or _starts_table(line, following))
-        if not line.strip() or table or _BLOCK_START.match(line):
+        if table or _opens_block(line, block):
             flush()
         block.append(line)
         if table:

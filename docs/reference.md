@@ -875,7 +875,8 @@ stage check asks about a list field closes that gap; an item already in the list
 spacing and final punctuation, and never added twice), an item the analysis left out of the list
 it set, or another question on the same field, leaves it open, also beside typed text the analysis
 reads, unless that text adds an item neither stored nor clicked for the field. Beside clicks, an
-analysis that repeats any list as it was does not close its gap either. Help asked on the conflict question
+analysis that repeats any list as it was (structured items compared by content) does not close
+its gap either, and a gap a click answered closes even when the analysis repeats its reason. Help asked on the conflict question
 picks no statement: the conflict stays.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their

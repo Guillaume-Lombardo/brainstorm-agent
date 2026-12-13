@@ -299,7 +299,13 @@ export function translateDocument(
         messages,
       );
       return (
-        marker + rules.reduce((result, [source, word]) => result.replace(source, word), shown) + end
+        marker +
+        rules.reduce(
+          (result, [source, word]) =>
+            typeof word === "string" ? result.replace(source, word) : result.replace(source, word),
+          shown,
+        ) +
+        end
       );
     })
     .join("\n");

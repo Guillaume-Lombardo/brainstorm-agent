@@ -51,4 +51,12 @@ describe("guardCode", () => {
     const item = "- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high";
     expect(guardCode(item)).not.toContain("impact: kept");
   });
+
+  it("lets an ordered item interrupt a paragraph only from one or in its list", () => {
+    expect(guardCode("- Steps `a\n2. Wait (to confirm)`")).not.toContain("(to confirm)");
+    // Numbered 1, or beside other items of its list, an item starts its own block.
+    for (const markdown of ["Steps `a\n1. Wait (to confirm)`", "1. a `b\n2. Wait (to confirm)`"]) {
+      expect(guardCode(markdown)).toBe(markdown);
+    }
+  });
 });

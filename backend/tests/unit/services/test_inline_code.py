@@ -54,3 +54,10 @@ def test_guard_hides_all_of_the_code_but_bare_names_and_gives_back_plane_charact
 def test_lines_with_pipes_as_wide_as_no_delimiter_row_are_no_table() -> None:
     item = "- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high"
     assert "impact: kept" not in guard(item)
+
+
+def test_an_ordered_item_interrupts_a_paragraph_only_from_one_or_in_its_list() -> None:
+    assert "(to confirm)" not in guard("- Steps `a\n2. Wait (to confirm)`")
+    # Numbered 1, or after a blank line, an item starts its own block: no span runs into it.
+    for markdown in ("Steps `a\n1. Wait (to confirm)`", "1. a `b\n2. Wait (to confirm)`"):
+        assert guard(markdown) == markdown

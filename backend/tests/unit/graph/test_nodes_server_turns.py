@@ -31,6 +31,8 @@ from brainstorm_agent.core.models import (
 )
 from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
+    RiskField,
+    RiskFields,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
 from brainstorm_agent.graph.nodes import (
@@ -755,3 +757,94 @@ def test_a_click_on_another_question_of_an_incomplete_list_leaves_its_gap_open(m
 
     reasons = {item.field: item.reason for item in asyncio.run(run()).partial_fields}
     assert reasons["users_actors"] == "Who validates the quotes is unknown."
+
+
+def _risk(item_id: str, category: str) -> RiskField:
+    """Build a stored risk.
+
+    Args:
+        item_id (str): Stable id of the risk.
+        category (str): Its category.
+
+    Returns:
+        RiskField: The risk.
+    """
+    return RiskField(
+        id=item_id,
+        category=category,
+        description=f"{category} may slip",
+        impact="High",
+        probability="Medium",
+        mitigation="Weekly review",
+        action="Name an owner",
+    )
+
+
+@pytest.mark.parametrize("supplier", [False, True])
+def test_a_structured_list_the_analysis_repeats_beside_a_click_keeps_its_gap_and_the_stage(
+    mocker: MockerFixture,
+    supplier: bool,  # noqa: FBT001 - parametrized case
+) -> None:
+    stored = [_risk("r-1", "Technical"), _risk("r-2", "Business"), _risk("r-3", "Delivery")]
+    pilot = OpenQuestionItem(id="q-pilot", question="When does the pilot start?", options=["June", "July"])
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        open_questions=[pilot],
+        extracted_fields=RiskFields(risks_by_category=stored),
+        partial_fields={"risks_by_category": "No supplier risk is recorded yet."},
+    )
+    # The analysis gives the stored risks back with fresh ids, and a supplier risk when one is said.
+    risks = [item.model_copy(update={"id": f"new-{item.id}"}) for item in stored]
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(
+                risks_by_category=[*risks, *([_risk("r-4", "Supplier")] if supplier else [])],
+            ),
+        ),
+    )
+    typed = "A supplier may deliver late." if supplier else "The sales team takes part."
+    state = _click_turn(previous, [click_on(pilot, "June")])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> None:
+        state["analysis"] = AssistantAnalysis.model_validate(
+            (await make_extract_node(llm)(state))["analysis"],
+        ).model_dump(mode="json")
+        _apply_rules(state)
+
+    asyncio.run(run())
+    reasons = {item["field"] for item in state["analysis"]["partial_fields"]}
+    assert ("risks_by_category" in reasons) is not supplier
+    assert StageValidationResult.model_validate(state["validation"]).stage_is_clear_enough is supplier
+
+
+def test_a_gap_a_click_answered_closes_though_the_analysis_repeats_its_reason(mocker: MockerFixture) -> None:
+    previous, click = _support_gap("Finance")
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Support team", "Finance"]),
+            partial_fields=[
+                PartialField(field="users_actors", reason="Who validates the quotes is unknown."),
+                PartialField(field="constraints", reason="The budget is unknown."),
+            ],
+        ),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [click])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> AssistantAnalysis:
+        return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
+
+    reasons = {item.field: item.reason for item in asyncio.run(run()).partial_fields}
+    assert "users_actors" not in reasons
+    # A new gap the analysis found stays.
+    assert reasons["constraints"] == "The budget is unknown."

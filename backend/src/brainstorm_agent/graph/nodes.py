@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args, get_origin
 from uuid import uuid4
+
+from pydantic import BaseModel
 
 from brainstorm_agent.core.answers import (
     HELP_FAILED_REPLY,
@@ -78,6 +81,8 @@ from brainstorm_agent.services.llm_client import StreamingReply
 from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
 if TYPE_CHECKING:
+    from pydantic.fields import FieldInfo
+
     from brainstorm_agent.core.stage_contracts import StageFields
     from brainstorm_agent.graph.state import TurnGraphState
     from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
@@ -730,6 +735,33 @@ def _keep_clicked_proposals(
     _drop_proposed_facts(merged, previous, kept)
 
 
+def _list_field(contract: dict[str, FieldInfo], name: str) -> bool:
+    """Tell whether a stage field holds a list, of texts or of structured items.
+
+    Args:
+        contract (dict[str, FieldInfo]): Fields of the stage contract.
+        name (str): Field name.
+
+    Returns:
+        bool: Whether the field is a list.
+    """
+    return name in contract and any(get_origin(arg) is list for arg in get_args(contract[name].annotation))
+
+
+def _item_key(item: object) -> str:
+    """Key an item of a list by what it says: a structured item by its content, whatever its id.
+
+    Args:
+        item (object): Text or structured item.
+
+    Returns:
+        str: Key (`statement_key`) of what the item says.
+    """
+    if isinstance(item, BaseModel):
+        return statement_key(json.dumps(item.model_dump(mode="json", exclude={"id"}), sort_keys=True))
+    return statement_key(str(item))
+
+
 def _keep_clicked_gaps(
     merged: AssistantAnalysis,
     previous: StageState,
@@ -738,9 +770,11 @@ def _keep_clicked_gaps(
 ) -> None:
     """Keep open what a list lacked when neither the clicks nor the typed text answered it.
 
-    The merge reads the analysis as the answer, on every list, clicked or not. Beside clicks, a gap
-    closes only on a new item chosen on the gate question asking for it and kept in the list, or on
-    a new item the analysis read in the text: neither stored nor clicked for that field.
+    The merge reads the analysis as the answer, on every list, clicked or not, of texts or of
+    structured items. Beside clicks, a gap closes only on a new item chosen on the gate question
+    asking for it and kept in the list, or on a new or changed item the analysis read in the text:
+    neither stored nor clicked for that field. A gap the click answered closes even when the
+    analysis repeats its reason; a new gap the analysis found stays.
 
     Args:
         merged (AssistantAnalysis): Merged stage; updated in place.
@@ -760,26 +794,30 @@ def _keep_clicked_gaps(
 
     def typed_item(name: str) -> bool:
         known = clicked.get(name, set()) | {
-            statement_key(item) for item in getattr(previous.extracted_fields, name) or []
+            _item_key(item) for item in getattr(previous.extracted_fields, name) or []
         }
         return any(
-            concrete(item) and statement_key(item) not in known
-            for item in getattr(analysed, name, None) or []
+            concrete(item) and _item_key(item) not in known for item in getattr(analysed, name, None) or []
         )
 
+    repeated = {
+        name
+        for name in answered
+        if name in reasons
+        and statement_key(reasons[name]) == statement_key(previous.partial_fields.get(name, ""))
+    }
     kept = {
         name: reason
         for name, reason in previous.partial_fields.items()
         if name not in reasons
         and name not in answered
         and not is_proposed(reason)
-        and name in contract
-        and contract[name].annotation == (list[str] | None)
+        and _list_field(contract, name)
         and not typed_item(name)
     }
-    if kept:
+    if kept or repeated:
         merged.partial_fields = [
-            *merged.partial_fields,
+            *(item for item in merged.partial_fields if item.field not in repeated),
             *(PartialField(field=k, reason=v) for k, v in kept.items()),
         ]
 

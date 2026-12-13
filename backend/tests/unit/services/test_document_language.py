@@ -179,13 +179,13 @@ def test_the_benchmark_labels_and_recommendations_read_in_french_and_sourced_tex
         "- [Quotr](<https://quotr.example>): Quotes: fast\n"
         "  - Evidence: https://quotr.example/a\n"
         "  - Pricing (as reported): 10 USD\n\n"
-        "### Assumptions (to confirm)\n- Templates: adopt — Evidence: widely used\n"
+        "### Assumptions (to confirm)\n- Templates: adopt — Existing guidance: adapt — widely used\n"
     )
     localized = localize_document(markdown, Language.FR)
     assert "Version\u00a0: 2" in localized
     assert "  - Source\u00a0: https://quotr.example/a" in localized
     assert "  - Prix (annoncé)\u00a0: 10 USD" in localized
-    assert "- Templates\u00a0: à reprendre — Evidence: widely used" in localized
+    assert "- Templates\u00a0: à reprendre — Existing guidance: adapt — widely used" in localized
     assert "Quotes: fast" in localized
 
 
@@ -197,3 +197,9 @@ def test_template_words_inside_code_over_two_lines_stay_as_written() -> None:
     localized = localize_document(markdown, Language.FR)
     assert "`message (to confirm)\n  more` (à confirmer)" in localized
     assert "| a | b | impact: kept\n| --- |\nend` | impact\u00a0: high" in localized
+
+
+def test_a_numbered_line_inside_code_continues_its_paragraph() -> None:
+    markdown = "### Assumptions\n\n- Steps `1. Start\n2. Wait (to confirm)\nend` (to confirm)\n"
+    localized = localize_document(markdown, Language.FR)
+    assert "2. Wait (to confirm)\nend` (à confirmer)" in localized
