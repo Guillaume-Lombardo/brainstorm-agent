@@ -467,6 +467,24 @@ def test_a_part_name_in_the_prose_around_a_code_block_stays_as_written_and_code_
     assert "\n  objective\\: after the block" in french
 
 
+def test_inline_code_after_spaces_and_windows_line_endings_are_read_as_the_document_holds_them() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(statement="    `CSV, objective: raw`", objective="Win"),
+                BacklogItem(statement="Import\r\nobjective:\r\nthe header"),
+            ],
+        ),
+    )
+    # After its label the text is inline: the backticks quote code, which stays as written.
+    assert "`CSV, objective: raw`" in markdown
+    french = localize_document(markdown, Language.FR)
+    assert "`CSV, objective: raw`, Objectif\u00a0: Win" in french
+    assert "\r" not in markdown
+    assert "\n  objective\\:\n" in french
+
+
 def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,
@@ -474,6 +492,9 @@ def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
     )
     assert "objective\\: the CSV header" in markdown
     assert "statement: objective: the CSV header, objective: Win" in unescaped_parts(markdown)
+    # Code keeps the backslash it holds: changing it is a change the diff shows.
+    code = "- a: statement:\n  ```\n  objective\\: value\n  ```\n- b: `objective\\: raw`\n"
+    assert unescaped_parts(code) == code
 
 
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:

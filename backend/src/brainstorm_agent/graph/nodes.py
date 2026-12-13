@@ -47,6 +47,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     confirms_proposals,
+    conflict_statements,
     defers_contradictions,
     gate_check,
     gate_id,
@@ -412,7 +413,8 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
     """Give the statements a stored stage put off with "I will explain".
 
     A stage stored before it kept them tells by its clarifications: when the last answer to a
-    conflict question put the choice off and a conflict question is still open, its conflicts wait.
+    conflict question put the choice off and a conflict question is still open, the statements
+    that question listed wait; a conflict found after it is the analysis's to keep or drop.
 
     Args:
         previous (StageState): Stored stage.
@@ -434,8 +436,10 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
         for item in previous.clarifications
     ]
     on_conflict = [item for item in answers if on_conflict_question(item)]
-    deferred = bool(asked) and bool(on_conflict) and defers_contradictions(on_conflict[-1])
-    return list(previous.contradictions) if deferred else []
+    if not asked or not on_conflict or not defers_contradictions(on_conflict[-1]):
+        return []
+    listed = conflict_statements(on_conflict[-1].asked)
+    return [item for item in previous.contradictions if f"; {item}; " in f"; {listed}; "]
 
 
 def _kept_conflicts(

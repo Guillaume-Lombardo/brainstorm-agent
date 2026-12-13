@@ -170,7 +170,8 @@ export const en = {
     /** Heading of a stage of the template, as the exports write it. */
     stage: "Stage ",
     sections: {
-      Readiness: [[/ passed\/total$/, " checks passed"]],
+      // Only the line of the total: a check may quote the words.
+      Readiness: [[/^(\d+\/\d+) passed\/total$/, "$1 checks passed"]],
     } as Record<
       string,
       readonly (readonly [RegExp, string | ((found: string, ...groups: string[]) => string)])[]

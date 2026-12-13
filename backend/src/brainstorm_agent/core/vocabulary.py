@@ -236,9 +236,7 @@ CHECK_TEXTS_FR: dict[str, str] = {
     "Every MVP backlog capability exists in stage 2 MVP scope.": (
         "Chaque fonctionnalité du backlog MVP figure dans le périmètre de l'étape 2."
     ),
-    "Exactly one slice-0 walking skeleton holds the shared contracts.": (
-        "Un seul lot slice-0, squelette complet, porte les contrats partagés."
-    ),
+    "Exactly one slice-0 walking skeleton is planned.": "Un seul lot slice-0, squelette complet, est prévu.",
     "Every MVP backlog item is assigned to exactly one slice.": "Chaque élément du backlog MVP est affecté à un seul lot.",
     "Slice backlog references exist in stage 6.": "Les éléments cités par les lots existent à l'étape 6.",
     "Dependencies reference existing slices and form an acyclic graph.": (

@@ -1006,7 +1006,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   template words are translated (benchmark labels and recommendations included), never what was
   said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
   of another field's items stays as written, and the renderer escapes the colon of one written in the
-  prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped.
+  prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped
+  in prose only.
   Both exports, the backlog and the slice specifications are written from one reading of the
   session. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner

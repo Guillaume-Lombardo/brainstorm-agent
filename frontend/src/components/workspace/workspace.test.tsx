@@ -13,7 +13,7 @@ import type {
 } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
-import { Workspace } from "./workspace";
+import { REFRESH_LIMIT_MS, Workspace } from "./workspace";
 
 /** How the benchmark panel reads the session again after a change or a refusal. */
 const benchmarkPanel = vi.hoisted(() => ({
@@ -455,6 +455,33 @@ describe("Workspace layout", () => {
     });
     await expect(read).resolves.toBe(true);
     expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 3);
+    // The session on screen is the stored one: the failed read no longer says anything true.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("gives up waiting for a turn that hangs, so the benchmark offers to read again", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    // The turn keeps the stream open and never ends.
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      await new Promise(() => undefined);
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    await send("More details");
+    vi.useFakeTimers();
+    try {
+      let read: Promise<boolean> | undefined;
+      act(() => {
+        read = benchmarkPanel.changed?.();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REFRESH_LIMIT_MS);
+      });
+      await expect(read).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

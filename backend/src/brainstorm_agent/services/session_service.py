@@ -245,7 +245,7 @@ def _still_put_off(graph_output: dict[str, Any], previous: StageState | None) ->
     ]
 
 
-class SessionService:
+class SessionService:  # noqa: PLR0904 - One application service per session use case
     """Orchestrate session creation and message processing."""
 
     @staticmethod
@@ -852,14 +852,27 @@ class SessionService:
             SessionOverview: Current session overview.
 
         """
+        return self.read_session(session_id)[0]
+
+    def read_session(self, session_id: str) -> tuple[SessionOverview, int]:
+        """Return the session overview and its number of messages, read together.
+
+        Args:
+            session_id (str): Session identifier.
+
+        Returns:
+            tuple[SessionOverview, int]: Overview with its document versions, and the number of
+                messages of the same state.
+        """
         record = self.require_owned(session_id)
         for _ in range(SNAPSHOT_READS):
             read_at = record.updated_at
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
-            # Every write of a document saves the session row in the same commit: an unchanged
-            # row means the versions read belong to the state read, not to a later one.
+            messages = len(self.messages.list_for_session(session_id))
+            # Every write of a document or a message saves the session row in the same commit: an
+            # unchanged row means what was read belongs to the state read, not to a later one.
             self.db_session.refresh(record)
             if record.updated_at == read_at:
                 break
@@ -869,9 +882,10 @@ class SessionService:
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
+            messages = len(self.messages.list_for_session(session_id))
         overview = self._overview_with_question_metadata(record, state, questions)
         overview.document_versions = versions
-        return overview
+        return overview, messages
 
     def _overview_with_question_metadata(
         self,

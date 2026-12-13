@@ -208,7 +208,7 @@ DELIVERY_RULE_MESSAGES = {
 
 # What each passed delivery check says.
 DELIVERY_RULE_HOLDS = {
-    "walking_skeleton": "Exactly one slice-0 walking skeleton holds the shared contracts.",
+    "walking_skeleton": "Exactly one slice-0 walking skeleton is planned.",
     "mvp_assignment": "Every MVP backlog item is assigned to exactly one slice.",
     "backlog_references": "Slice backlog references exist in stage 6.",
     "acyclic_dependencies": "Dependencies reference existing slices and form an acyclic graph.",

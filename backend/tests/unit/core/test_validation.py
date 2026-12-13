@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import OpenQuestionItem
+from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.validation import validate_stage
 
 
@@ -75,3 +76,10 @@ def test_a_passed_business_check_says_what_holds_or_why_it_did_not_apply() -> No
     assert {item.id: item.message for item in refused.readiness}["relevant_events"] == (
         "Relevant event storming requires domain events."
     )
+
+
+def test_a_passed_walking_skeleton_check_claims_no_contract_it_did_not_check() -> None:
+    rule = next(item for item in STAGE_RULES[Stage.STAGE_7_DELIVERY_SLICING] if item.id == "walking_skeleton")
+
+    # One slice-0 with no contract passes: what holds is the slice, not its contracts.
+    assert "contract" not in rule.holds

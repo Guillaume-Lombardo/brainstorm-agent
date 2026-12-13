@@ -22,9 +22,9 @@ _PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -l
 # localizers would read it as the label of a part (`services/document_language.py`).
 _PART_LABEL = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES}):(?= |$)")
 # A part name the renderer escaped: a diff shows the colon the user wrote.
-_ESCAPED_PART = re.compile(rf"\b({_PART_NAMES})\\:(?= |$)", re.MULTILINE)
-# State of the document after the line of a field listing items: inside its list item.
-_IN_FIELD_ITEM = fenced("- field: value", NO_FENCE)[0]
+_ESCAPED_PART = re.compile(rf"\b({_PART_NAMES})\\:(?= |$)")
+# Where the text of an item starts in the document: after the label of its field and part.
+_FIELD_BULLET = "- field: part: "
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
@@ -62,8 +62,9 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
 
     The localizers read `name: ` after a separator as the label of a part: with a backslash before
     its colon, the user's text stays as written, and Markdown still shows `name: `. Code keeps its
-    text: inline code, a fenced block and indented code, read as the document will hold the text,
-    each next line indented under the field's bullet.
+    text: inline code, a fenced block and indented code, read where the document will hold the
+    text (after its label, each next line indented under the field's bullet). Line endings are
+    written as the document writes them.
 
     Args:
         text (str): Text of a part of an item.
@@ -72,26 +73,41 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
     Returns:
         str: The text, no part name in its prose read as a label.
     """
-    state = _IN_FIELD_ITEM
-    lines: list[str] = []
-    for index, (line, guarded) in enumerate(zip(text.split("\n"), guard(text).split("\n"), strict=True)):
-        code = False
-        if index > 0 or own_lines:
-            state, code = fenced(f"  {line}", state)
-        lines.append(guarded if code else _PART_LABEL.sub(lambda part: f"{part.group(0)[:-1]}\\:", guarded))
-    return restore("\n".join(lines))
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # The text as the document holds it: after the field's bullet, or on lines below it.
+    prefixes = ["  "] * len(lines)
+    if not own_lines:
+        prefixes[0] = _FIELD_BULLET
+    document = [prefix + line for prefix, line in zip(prefixes, lines, strict=True)]
+    if own_lines:
+        document.insert(0, _FIELD_BULLET.rstrip())
+    guarded = guard("\n".join(document)).split("\n")[len(document) - len(lines) :]
+    state = fenced(document[0], NO_FENCE)[0] if own_lines else NO_FENCE
+    written: list[str] = []
+    for line, held, prefix in zip(document[len(document) - len(lines) :], guarded, prefixes, strict=True):
+        state, code = fenced(line, state)
+        own = held[len(prefix) :]
+        written.append(own if code else _PART_LABEL.sub(lambda part: f"{part.group(0)[:-1]}\\:", own))
+    return restore("\n".join(written))
 
 
 def unescaped_parts(markdown: str) -> str:
     """Show the part names the renderer escaped as the user wrote them, as a diff reads the source.
 
+    Only prose is read: code, fenced, indented or inline, keeps every backslash it holds.
+
     Args:
         markdown (str): Stage document as stored.
 
     Returns:
-        str: The document, a part name's colon without the backslash before it.
+        str: The document, a part name's colon in prose without the backslash before it.
     """
-    return _ESCAPED_PART.sub(r"\1:", markdown)
+    state = NO_FENCE
+    lines: list[str] = []
+    for line, guarded in zip(markdown.split("\n"), guard(markdown).split("\n"), strict=True):
+        state, code = fenced(line, state)
+        lines.append(guarded if code else _ESCAPED_PART.sub(r"\1:", guarded))
+    return restore("\n".join(lines))
 
 
 def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:

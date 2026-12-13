@@ -1,5 +1,6 @@
 """Application contract, owner isolation and persistent editing tests."""
 
+import asyncio
 import io
 import json
 import zipfile
@@ -184,6 +185,60 @@ def test_an_archive_built_while_a_stage_is_reopened_agrees_with_itself(
     assert not stage.startswith("> To review: ")
     assert "- Current stage: Stage 1 - Problem framing" in framing
     assert "Rewritten pitch" not in framing + pitch
+
+
+def test_an_archive_built_while_a_turn_is_stored_holds_the_session_before_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    before = client.get(base).json()
+    messages = len(client.get(base + "/messages").json()["items"])
+    read_session = SessionService.read_session
+    read_overview = SessionService.get_session
+    stored = False
+
+    def store_a_turn(service: SessionService) -> None:
+        nonlocal stored
+        if stored:
+            return
+        stored = True
+        # The pitch turn, stored by another request right after the export read the session.
+        with app.state.session_factory() as db:
+            other = SessionService(
+                db_session=db,
+                settings=app.state.settings,
+                owner_id=service.owner_id,
+                lock_manager=service.lock_manager,
+            )
+            asyncio.run(other.aprocess_user_message(session_id=sid, content=PITCH))
+
+    def snapshot_read(self: SessionService, session_id: str) -> tuple[SessionOverview, int]:
+        read = read_session(self, session_id)
+        store_a_turn(self)
+        return read
+
+    def overview_read(self: SessionService, session_id: str) -> SessionOverview:
+        overview = read_overview(self, session_id)
+        store_a_turn(self)
+        return overview
+
+    monkeypatch.setattr(SessionService, "read_session", snapshot_read)
+    monkeypatch.setattr(SessionService, "get_session", overview_read)
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        framing = archive.read("framing.md").decode()
+        names = archive.namelist()
+    monkeypatch.undo()
+    assert stored
+    assert len(client.get(base + "/messages").json()["items"]) > messages
+    # Every part of the archive is the session as it was read: the turn stored after is in none.
+    assert f"- Messages: {messages}\n" in framing
+    assert f"- Open questions: {len(before['open_questions'])}\n" in framing
+    assert names == ["framing.md", *[f"stages/{stage}.md" for stage in before["document_versions"]]]
 
 
 @pytest.mark.parametrize(

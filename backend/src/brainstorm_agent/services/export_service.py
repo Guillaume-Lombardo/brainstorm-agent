@@ -116,12 +116,18 @@ class ExportService:
         Returns:
             str: Consolidated Markdown export, with labels for people instead of field names.
         """
-        overview = self.session.get_session(session_id)
-        return self._consolidated(overview, self._latest_documents(overview), self._stale_stages(overview))
+        overview, messages = self.session.read_session(session_id)
+        return self._consolidated(
+            overview,
+            messages,
+            self._latest_documents(overview),
+            self._stale_stages(overview),
+        )
 
     def _consolidated(
         self,
         overview: SessionOverview,
+        messages: int,
         documents: list[StepDocument],
         stale: set[Stage],
     ) -> str:
@@ -129,6 +135,7 @@ class ExportService:
 
         Args:
             overview (SessionOverview): Session read for this export.
+            messages (int): Number of messages of that session read.
             documents (list[StepDocument]): Latest document of each visited stage.
             stale (set[Stage]): Stages waiting to be validated again.
 
@@ -138,7 +145,6 @@ class ExportService:
         language = overview.language
         words = EXPORT_WORDS[language]
         colon = ":" if language is Language.EN else "\u00a0:"
-        messages = self.session.list_messages(overview.session_id)
         sections = [
             f"# {overview.title}",
             "",
@@ -148,7 +154,7 @@ class ExportService:
             "",
             f"## {words['summary']}",
             "",
-            f"- {words['messages']}{colon} {len(messages)}",
+            f"- {words['messages']}{colon} {messages}",
             f"- {words['questions']}{colon} {len(overview.open_questions)}",
             "",
         ]
@@ -334,10 +340,10 @@ class ExportService:
                 delivery plan.
         """
         # One reading of the session for every file: they agree on what each stage holds.
-        overview = self.session.get_session(session_id)
+        overview, messages = self.session.read_session(session_id)
         documents = self._latest_documents(overview)
         stale = self._stale_stages(overview)
-        files = {"framing.md": self._consolidated(overview, documents, stale)}
+        files = {"framing.md": self._consolidated(overview, messages, documents, stale)}
         language = overview.language
         for document in documents:
             files[f"stages/{document.stage.value}.md"] = (

@@ -68,6 +68,9 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+/** Longest wait for the stored session after a benchmark change: past it, the panel offers to read again. */
+export const REFRESH_LIMIT_MS = 180_000;
+
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
   const t = useMessages().workspace;
@@ -195,6 +198,20 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** Counts the session reads and changes: only the latest one may set the session shown. */
   const sessionReads = useRef(0);
+  /** The error of the last session read that failed, while it is the one shown. */
+  const readError = useRef<unknown>(null);
+  /** Shows a session read: a read that failed before it no longer says anything true. */
+  const shownSession = useCallback((read: number) => {
+    shownRead.current = read;
+    const failed = readError.current;
+    readError.current = null;
+    if (failed !== null) setActionError((shown: unknown) => (shown === failed ? null : shown));
+  }, []);
+  /** Shows why a session read failed. */
+  const readFailed = useCallback((error: unknown) => {
+    readError.current = error;
+    setActionError(error);
+  }, []);
 
   /**
    * Reads the stored session again.
@@ -207,13 +224,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       (snapshot) => {
         // A later read or a change made meanwhile holds a newer session than this one.
         if (read === sessionReads.current) {
-          shownRead.current = read;
+          shownSession(read);
           dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
         }
         return snapshot;
       },
       (error: unknown) => {
-        setActionError(error);
+        readFailed(error);
         return null;
       },
     );
@@ -240,6 +257,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const changes = useRef(new Set<Promise<void>>());
   /** Turns still running, with the turns chained after them: the session changes until they end. */
   const turns = useRef(new Set<Promise<void>>());
+  /** Counts the turns started: one started after a read may have replaced it, then ended. */
+  const turnRuns = useRef(0);
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
@@ -249,31 +268,47 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    * is waited for first: a read meanwhile would hold the session from before what it stores, and
    * replace the turn's message. A change or a turn that started meanwhile, or the turns chained
    * after a turn, are not the end either: once they are all done, the session they last showed
-   * counts, or is read again. A turn that hangs keeps the whole workspace busy until the user
-   * stops it, which ends it.
+   * counts, or is read again, even when they ended before this wait noticed them. Past
+   * `REFRESH_LIMIT_MS` (a turn or a read that hangs) it is false: the caller offers to read again.
    */
   async function refreshed(): Promise<boolean> {
     const busy = () => changes.current.size > 0 || turns.current.size > 0;
-    for (let first = true; ; first = false) {
-      while (busy()) {
-        await Promise.all([...changes.current, ...turns.current]);
-      }
-      if (first || shownRead.current !== sessionReads.current) {
-        void reload();
-      }
-      while (shownRead.current !== sessionReads.current) {
-        // A read replaced by a newer read or change cannot show its session any more.
-        const live = [...pending.current].filter((entry) => entry.live());
-        if (live.length === 0) {
-          // What replaced it may still show the session; otherwise it is read again after it.
-          if (busy()) break;
-          return false;
+    let turnsAt = turnRuns.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), REFRESH_LIMIT_MS);
+    });
+    /** Waits for the first of `work` to settle; false once the time is up. */
+    const waited = async (work: Promise<unknown>[]) =>
+      (await Promise.race([Promise.race(work).then(() => "done" as const), late])) === "done";
+    try {
+      for (let first = true; ; first = false) {
+        while (busy()) {
+          if (!(await waited([Promise.all([...changes.current, ...turns.current])]))) return false;
         }
-        await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
+        if (first || shownRead.current !== sessionReads.current) {
+          turnsAt = turnRuns.current;
+          void reload();
+        }
+        while (shownRead.current !== sessionReads.current) {
+          // A read replaced by a newer read or change cannot show its session any more.
+          const live = [...pending.current].filter((entry) => entry.live());
+          if (live.length === 0) {
+            // What replaced it may still show the session; otherwise it is read again after it. A
+            // turn that already ended without showing it is read after too.
+            if (busy() || turnRuns.current !== turnsAt) break;
+            return false;
+          }
+          if (!(await waited([...live.map((entry) => entry.settled), added.current.promise]))) {
+            return false;
+          }
+        }
+        if (shownRead.current === sessionReads.current && !busy()) {
+          return true;
+        }
       }
-      if (shownRead.current === sessionReads.current && !busy()) {
-        return true;
-      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -285,7 +320,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     const reading = api.getSession(sessionId).then(
       (snapshot) => {
         if (read === sessionReads.current) {
-          shownRead.current = read;
+          shownSession(read);
           dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
         } else {
           // A change answered meanwhile, maybe with a session older than the version on screen.
@@ -294,12 +329,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         return snapshot;
       },
       (error: unknown) => {
-        setActionError(error);
+        readFailed(error);
         return null;
       },
     );
     started(reading, () => read === sessionReads.current);
-  }, [sessionId, started]);
+  }, [sessionId, started, shownSession, readFailed]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;
@@ -407,6 +442,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     runningRef.current = true;
     setRunning(true);
     const whole = deferred();
+    turnRuns.current += 1;
     turns.current.add(whole.promise);
     try {
       await chainTurns(input);

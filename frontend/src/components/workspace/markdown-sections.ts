@@ -200,7 +200,8 @@ const ITEM_PARTS: ReadonlyMap<string, RegExp> = new Map(
  */
 function itemParts(value: string, field: string, messages: Messages): string {
   const part = ITEM_PARTS.get(field);
-  const text = value.trimStart();
+  // Only spaces indent it, as the backend reads it: a no-break space is the user's text.
+  const text = value.replace(/^ +/, "");
   return part
     ? value.slice(0, value.length - text.length) +
         text.replace(

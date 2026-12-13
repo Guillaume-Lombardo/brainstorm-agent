@@ -516,6 +516,8 @@ def test_a_stage_stored_before_it_kept_what_was_put_off_still_keeps_the_conflict
     built.clarifications.append(
         Clarification(question_id=conflict.id, question=conflict.question, answer=answer),
     )
+    # A conflict found after the choice was put off: the analysis's to keep or drop.
+    built.contradictions.append("Q1 vs Q3 launch")
     # As read back from a session saved before `deferred_contradictions` existed.
     stored = built.model_dump(mode="json")
     del stored["deferred_contradictions"]

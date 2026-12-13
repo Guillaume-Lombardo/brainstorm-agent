@@ -898,6 +898,22 @@ def on_conflict_question(answer: ChosenAnswer) -> bool:
     return rule == gate_rule(gate_id("contradictions"))
 
 
+def conflict_statements(question: str) -> str:
+    """Give the conflicting statements a conflict question listed, as it listed them.
+
+    Args:
+        question (str): Conflict question as it was asked, in either language.
+
+    Returns:
+        str: The statements, separated by `; `; empty for another question.
+    """
+    for text in RULE_QUESTIONS["contradictions"].question.values():
+        head, _, tail = text.partition("{items}")
+        if question.startswith(head) and question.endswith(tail) and len(question) >= len(head) + len(tail):
+            return question[len(head) : len(question) - len(tail)]
+    return ""
+
+
 def defers_contradictions(answer: ChosenAnswer) -> bool:
     """Tell whether a chosen option puts the conflicting statements off for now.
 

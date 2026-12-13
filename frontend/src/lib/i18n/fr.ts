@@ -189,7 +189,8 @@ export const fr: Messages = {
         [/ \| mitigation: /, " | parade\u00a0: "],
         [/ \| action: /, " | action\u00a0: "],
       ],
-      Readiness: [[/ passed\/total$/, " contrôles validés"]],
+      // Only the line of the total: a check may quote the words.
+      Readiness: [[/^(\d+\/\d+) passed\/total$/, "$1 contrôles validés"]],
       Clarifications: [
         [/^Q: /, "Q\u00a0: "],
         [/ \/ A: /, " / R\u00a0: "],
