@@ -518,3 +518,25 @@ ADR impact: ADR 0014 updated.
       stating its new value, replacing a sent `<field>: <value>` fact with another value.
 - [x] Clarifications name their question's field; the `Clarifications` part leaves out an answer
       that is the value (or one list item) of a field a current fact states.
+
+### Lot 24: Server-applied clicks, workspace error states, polish
+
+Validated scope: steps 1, 2 and 3 of the ninth project-state review. Clicks the server can apply
+alone no longer go through the model, the workspace shows the errors it used to swallow, and a few
+labels read better.
+ADR impact: ADR 0015 added.
+
+- [x] A turn of clicks alone made of the proposal confirmation (either option), the conflict
+      "I will explain", suggested answers on text or text-list fields, or options offered on
+      text-list questions the analysis marked `options_are_items` is applied by the server: no
+      `analyze`, no `challenge`, questions closed by id. Every other click is read by the analysis
+      like typed text; the click-only heuristics are removed. Two different values for one text
+      field are read by the analysis.
+- [x] A turn that says nothing on an analysed stage writes no document version and no transition,
+      keeps the stored checks and their questions, and gets a fixed reply.
+- [x] The benchmark shows a failed reload after a conflict, with a Reload action; picks are kept
+      and saving stays locked until the benchmark and the session are both read again.
+- [x] No "Updating the document…" after a model error on an empty stage.
+- [x] Queued help requests show their short localized label.
+- [x] The stepper says "N/M checks"; phones get one Help button per question opening both help
+      actions; French field labels get a non-breaking space before ":".

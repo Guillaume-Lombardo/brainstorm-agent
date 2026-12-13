@@ -843,88 +843,57 @@ in the order it was asked. Shown questions and options are cut to 2,000 characte
 full contradictions stay in the document); the wordings sent back are limited to 20,000
 characters each. Text in the form
 `question` then `option` on the next line still confirms proposals for clients that send no answers.
-A suggested answer the user picks (one of the candidates "Suggest a few answers" gave the question)
-is a value of the question's field: when the turn leaves that field empty, a text field takes it
-and a list of texts gets it added. The other options of a question, such as actions, fill nothing.
-A field filled that way is answered: the questions the turn's analysis asked about it (it saw the
-field empty) and its missing-field note are dropped, and its fact states the new value. Only the
-question the user answered is resolved: another stored question on the same field asks something
-else ("Who validates?" next to "Who uses it?") and stays open until it is answered. A turn of
-clicks with no typed text and no section comment for the analysis answers the clicked questions
-only; a comment read beside clicks answers like typed text, joined to it when both are given. The analysis can neither resolve nor
-restate another stored question, whatever it extracted, nor ask it again under another id (same
-field, its own or the one its help names, and its shown or first wording). It confirms only the fields the clicks answer (the
-confirmation of every proposal is added by its own option). A proposed field the turn changes, as
-an action adding to it or a suggested answer added to a proposed list, stays to confirm; only a
-confirmation or a suggested answer chosen for that proposed text settles it, when the text now
-differs, however the analysis words it, or is the one chosen; an answer that leaves it as it was
-(up to case, spacing and final punctuation) settles nothing. An item of a proposed collection leaves only on a click about that
-collection, and such a turn never empties a proposal. A field no click answers that the analysis
-fills from nothing is only proposed: it is kept to confirm, even an optional field, with no fact;
-what the analysis left open on it follows the proposal reason (`<proposal reason>: <reason>`). An
-action a rule question offers, such as adding MVP items to the capabilities, and the answer to a
-question on no field, which may be about several, fill fields as said; a suggested answer to a rule
-question, putting a conflict off and confirming every proposal, under any id, do not.
+A turn of clicks alone (nothing typed but the confirmation of every proposal, no section comment)
+is applied by the server, with no analysis and no conflict check, when every click is one of:
+
+- the confirmation of every proposal, or its "I want to change some: I will say which";
+- "Both, depending on the context: I will explain" on a conflict question, also under an id saved
+  by an older version: the conflict stays until the explanation comes;
+- a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
+  text-list field: a text field takes it, a list gets it added;
+- an option the analysis offered on a question about a text-list field that it marked
+  `options_are_items` (every option is a candidate item of the field): the list gets it added. An
+  unmarked question, as one stored by an older version or one whose options are actions, is read
+  by the analysis.
+
+Two different suggested values chosen for one text field (two queued questions about it) are read
+by the analysis: the server fills nothing in that field and closes neither question itself; the
+analysis tells which one holds or what both say, and which questions that answers; the questions
+it leaves open keep their suggestions. Options the help replaced ("Put it more simply") are never
+items the analysis marked; a simpler wording around the same options keeps them as items.
+
+Such a turn changes nothing else. It resolves the clicked questions and records their
+clarifications; a field it fills gets a fact stating its new value, and the questions and the
+missing-field note about that field are dropped. Other questions, even on the same field ("Who
+validates?" next to "Who uses it?"), other fields, facts, conflicts and the summary stay as stored.
+The confirmation confirms every proposal; what was left open on a proposal stays as its partial
+reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
+proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
+confirms every proposal, and no fact states it until then, also when the click comes with typed
+text and the analysis leaves the list as it was (a gap the analysis finds on it joins what is
+left open on the proposal). Every other click (a conflict choice, the action of a rule question, an
+option offered on a text or structured field or on a question about no field, a suggested answer
+on a structured field or on no field), and any click beside typed text or a section comment, is
+read by the analysis like typed text, and the conflict check runs. A turn that says nothing (help
+only, or the proposal question copied alone, as written or as reworded on request) asks the model
+nothing, writes no document version and no transition decision, and leaves the stage, its verdict,
+its checks, the questions they asked and its staleness as stored (ADR 0015); a stage stored before
+its checks were kept is checked again. The proposal question copied alone gets a fixed reply in
+the session language ("Nothing changes for now…"); copied beside a help request, the help is the
+reply.
+
 The question confirming every proposal is named by the fields it proposes and their values: a
 confirmation chosen while it proposed something else, as in another tab before a proposal was added
 or changed, confirms nothing, nor answers another question worded the same way. The proposal
-question is known by its id: the analysis may not ask it, as written or as reworded on request, and another question worded the same way
-neither confirms nor blocks the proposals, nor takes a confirmation chosen under an older id; one
-stored earlier leaves at the next turn, even reworded on request, and a click on it answers
-nothing. The confirmation
-typed beside another option chosen for that question, such as changing some, or beside help asked on
-it, confirms nothing and is not recorded as its answer. A
-turn that only confirms (clicks, or the confirmation typed alone,
-with no section comment) keeps each proposed value as shown, whatever the analysis returns or
-states, even beside a conflict choice (except a field the choice changes as the conflicting
-statements say: a yes or no field, or a collection whose added, removed or resolved items they
-mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
-change or gain only the items they mention, in their stored or new text: the others stay as stored,
-no other is added and what the analysis stated of those, on that collection, goes unless an item
-the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
-as does what it stated of any version of an item, stored or returned, the collection no longer
-holds (a resolved item, or the old text of an item the choice revises), as does a stored fact
-stating a stored item that leaves (an item a shared id keeps in place does not leave);
-each collection
-keeps its own items, whatever ids another holds; an item kept under an id another
-stored item shares keeps the conflict open). The
-confirmation typed alone counts as its click, even beside a request for help or other clicks (the
-question copied without its answer, as written or as reworded on request, says nothing: alone, the
-turn changes, proposes, states, asks and settles nothing, nor rewrites the summary or writes a
-field, even one holding a placeholder, and the conflict check does not run, whatever the analysis
-returns, nor moves the session on, even a reopened stage, which keeps its stored verdict (an older
-rewording no longer stored is typed text, read by the analysis); beside clicks, the turn is a turn
-of those clicks; with no proposal question open, the confirmation typed alone says nothing either,
-even on a stage never analysed; a stage left stale by a reopening stays stale after such a turn): the turn gets the
-protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
-but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
-stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
-(adding MVP items to the capabilities writes the capabilities and the MVP scope, removing them
-from the MVP writes the MVP scope only; choosing a conflicting statement, or answering a question on
-no field, may write any field), and these are the only fields beyond its own a click may fill or
-change: another field with a value stays as stored, even written otherwise, and the turn neither
-states nor drops anything of it; what was still open on a proposal stays as its partial
-reason once it is confirmed or its proposed text chosen, unless typed text changes the value. A
-click answers its own question only, so it never settles that, even on the same field (the gap is
-asked again rather than the stage advancing on it), nor what is open on a field it does not answer
-and the turn leaves as it was (a text, or each list item, up to case, spacing and final
-punctuation), or on a list it only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
-its place. The analysis may not ask a clicked question again under another id (on the
-same field, in its shown or first wording), nor confirm the detail still open on a field, nor a proposal when the click writes that field
-(adding an item, say, even one the analysis leaves out and the chosen suggestion adds): only a click
-that leaves a proposal as stored, or makes it the option chosen, may confirm it. When a chosen
-suggestion fills a field that held values, the gap the analysis found on it stays, joined to what
-was open on it (a proposal stays to confirm, with that gap as what is left open on it, also when
-the turn is saved). A fact naming no field that a dropped item stated goes only when no
-collection still holds that text. Typing only the
-confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
-an older id, never counts as an answer about several fields. The conflicting statements stay unless a
-click names the correct one: one of the first two options, or a suggested answer that repeats one
-of the conflicting statements (a proposed text the choice changes is settled too) ("Both, depending on the context: I will explain" waits for the
-explanation, wherever and however it is offered); a conflict question saved by an older version is
-recognized by its wording. A
-clicked suggestion's clarification names the field its help fills. When typed text settles another
-question on a field a click answered, its clarification is the typed text, not the clicked value.
+question is known by its id: the analysis may not ask it, as written or as reworded on request, and
+another question worded the same way neither confirms nor blocks the proposals; one stored earlier
+leaves at the next turn, and a click on it answers nothing. The confirmation typed alone counts as
+its click, even beside a request for help or other clicks, and is recorded as its answer; with no
+proposal question open it says nothing, even on a stage never analysed. Typed beside another option
+chosen for that question, such as changing some, or beside help asked on it, it confirms nothing
+and is not recorded as its answer. A clicked suggestion's clarification names the field its help
+fills. When typed text settles another question on a field a click answered, its clarification is
+the typed text, not the clicked value.
 Each question a turn resolves gets a clarification, under the question as first asked (not a
 simpler wording given on request): the option chosen, or, for typed text, what the
 turn set in the question's field (the whole message when the question has no field or the turn

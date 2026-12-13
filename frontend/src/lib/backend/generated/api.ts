@@ -1938,6 +1938,11 @@ export interface components {
       id?: string;
       /** Options */
       options?: string[];
+      /**
+       * Options Are Items
+       * @default false
+       */
+      options_are_items: boolean;
       /** @default scope */
       priority: components["schemas"]["QuestionPriority"];
       /** Question */

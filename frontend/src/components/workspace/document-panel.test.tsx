@@ -300,6 +300,18 @@ describe("DocumentPanel", () => {
     );
   });
 
+  it("keeps a stage without a document empty while it is read again", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const { rerender } = render(panel(0));
+    expect(await screen.findByText(/No document yet/i)).toBeVisible();
+    // A failed turn reads the session again: nothing is on its way to the document.
+    rerender(panel(1));
+    expect(screen.getByText(/No document yet/i)).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows a pushed version before the history is first read", async () => {
     vi.spyOn(api, "listDocuments").mockImplementation(() => new Promise(() => {}));
     const { rerender } = render(panel(0));
@@ -348,7 +360,7 @@ describe("DocumentPanel", () => {
 
     rerender(panel(0, onBehind, [version(3, "Third take.")]));
     expect(await screen.findByText("Third take.")).toBeVisible();
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
   });
 
   it("tells while the latest version is not on screen", async () => {
@@ -366,7 +378,7 @@ describe("DocumentPanel", () => {
     expect(onBehind).toHaveBeenLastCalledWith(true);
     resolve([version(1, "First take."), version(2, "Second take.")]);
     await screen.findByText("Second take.");
-    expect(onBehind).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
 
     // Reading an older version is behind too: a decision would be about another one.
     await userEvent.selectOptions(screen.getByLabelText("Version"), "1");

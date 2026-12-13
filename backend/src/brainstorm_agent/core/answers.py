@@ -19,6 +19,7 @@ from brainstorm_agent.core.enums import (
     Stage,
 )
 from brainstorm_agent.core.gate_questions import (
+    GATE_ID_PREFIX,
     gate_check,
     is_proposal_copy,
     is_proposal_question,
@@ -404,6 +405,11 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
             "options": list(item.options),
             "recommended_option": item.recommended_option,
         })
+        # The analysis marked the options it offered, not others the help wrote in their place.
+        offered = {option.strip() for option in question.options}
+        question.options_are_items = question.options_are_items and all(
+            option.strip() in offered for option in helped.options
+        )
         question.question, question.options = helped.question, helped.options
         question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
         kept.append(item.model_copy(update={"question_id": question.id}))
@@ -493,6 +499,11 @@ SUGGEST_REPLY = {
     Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
 }
 
+NOTHING_SAID_REPLY = {
+    Language.EN: "Nothing changes for now: pick an answer below, or tell me what to change.",
+    Language.FR: "Rien ne change pour l'instant : choisissez une réponse ci-dessous, ou dites-moi quoi changer.",
+}
+
 NO_HELP_REPLY = {
     Language.EN: (
         "No help could be prepared for that question: it may have changed since it was shown. "
@@ -577,23 +588,77 @@ def is_suggested(answer: ChosenAnswer, helps: list[QuestionHelp]) -> bool:
     return _suggestion_help(answer, helps) is not None
 
 
+def offered_field(answer: ChosenAnswer, questions: list[OpenQuestionItem]) -> str | None:
+    """Tell the field of the question the analysis asked whose option the user clicked.
+
+    Only a question the analysis marked `options_are_items` offers items: an older question, or
+    one with actions, is read by the analysis. The options of a gate question are help or
+    actions, never items.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        questions (list[OpenQuestionItem]): Stored open questions.
+
+    Returns:
+        str | None: Field of the question offering the option, or None.
+    """
+    if answer.question_id.startswith(GATE_ID_PREFIX):
+        return None
+    question = next((item for item in questions if item.id == answer.question_id), None)
+    if question is None or not question.options_are_items:
+        return None
+    # Compared as `_offered` matched it: an option is sent back stripped.
+    if answer.option.strip() not in {option.strip() for option in question.options}:
+        return None
+    return question.field
+
+
+def competing_texts(fields: StageFields, answers: list[ChosenAnswer], helps: list[QuestionHelp]) -> set[str]:
+    """Tell the text fields chosen suggested answers give more than one value.
+
+    Two questions about one text field, answered with two different suggestions, say two things:
+    only the analysis can tell which one holds, or what both say.
+
+    Args:
+        fields (StageFields): Fields of the stage, for their contract.
+        answers (list[ChosenAnswer]): Options chosen this turn.
+        helps (list[QuestionHelp]): Help kept for the stage.
+
+    Returns:
+        set[str]: Text fields given two or more different suggested values.
+    """
+    contract = type(fields).model_fields
+    chosen: dict[str, set[str]] = {}
+    for answer in answers:
+        if _suggestion_help(answer, helps) is None:
+            continue
+        name = answer_field(answer, helps)
+        if name in contract and contract[name].annotation == (str | None):
+            chosen.setdefault(name, set()).add(answer.option.strip())
+    return {name for name, values in chosen.items() if len(values) > 1}
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,
     answers: list[ChosenAnswer],
     helps: list[QuestionHelp],
+    questions: list[OpenQuestionItem] | None = None,
 ) -> StageFields:
     """Fill the field of a question answered by a click on one of its suggested answers.
 
-    A suggested answer is a value of the question's field; another option of a question, such as
-    an action ("Add them to the capabilities"), is not and fills nothing. A field the turn already
-    set to a concrete value keeps it; only text fields and lists of texts are filled.
+    A suggested answer is a value of the question's field, and an option the analysis offered on
+    a question about a list field is an item of it (`offered_field`); an action ("Add them to the
+    capabilities") fills nothing. A field the turn already set to a concrete value keeps it; only
+    text fields and lists of texts are filled, and an offered option fills a list only. A text
+    field given two different suggestions is left to the analysis (`competing_texts`).
 
     Args:
         fields (StageFields): Fields the turn set.
         stored (StageFields): Fields stored for the stage.
         answers (list[ChosenAnswer]): Options chosen as answers this turn.
         helps (list[QuestionHelp]): Help kept for the stage.
+        questions (list[OpenQuestionItem] | None): Stored open questions, with their options.
 
     Returns:
         StageFields: Fields of the turn, with the suggested answers chosen.
@@ -601,18 +666,15 @@ def suggested_fields(
     contract = type(fields).model_fields
     # An empty list or a blank text the model returned says nothing about the field.
     set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
+    set_by_turn |= competing_texts(fields, answers, helps)
     updates: dict[str, object] = {}
     for answer in answers:
-        name = answer_field(answer, helps)
-        if (
-            _suggestion_help(answer, helps) is None
-            or name is None
-            or name in set_by_turn
-            or name not in contract
-        ):
+        suggested = _suggestion_help(answer, helps) is not None
+        name = answer_field(answer, helps) if suggested else offered_field(answer, questions or [])
+        if name is None or name in set_by_turn or name not in contract:
             continue
         annotation = contract[name].annotation
-        if annotation == (str | None):
+        if annotation == (str | None) and suggested:
             updates.setdefault(name, answer.option)
         elif annotation == (list[str] | None):
             # The turn's own items when it listed any, else the stored ones: a blank or empty

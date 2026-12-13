@@ -659,9 +659,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 <ResearchPanel
                   sessionId={sessionId}
                   disabled={busy || archived}
-                  onChanged={async () => {
-                    await refresh();
-                  }}
+                  onChanged={async () => (await refresh()) !== null}
                 />
               </TabsContent>
             ) : null}

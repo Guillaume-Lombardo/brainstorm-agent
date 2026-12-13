@@ -138,6 +138,8 @@ export const en = {
     stale: "An earlier stage was reopened. Revalidate this stage before relying on it.",
     optional: "optional",
     checks: (passed: number, total: number) => `${passed} of ${total} checks passed`,
+    /** The same count, short enough for the stage list. */
+    checksShort: (passed: number, total: number) => `${passed}/${total} checks`,
     coverage: { clear: "clear", partial: "partial", missing: "missing" },
     edit: (field: string) => `Edit ${field}`,
     value: (field: string) => `${field} value`,
@@ -185,6 +187,8 @@ export const en = {
   document: {
     loading: "Loading document",
     updating: "Updating the document…",
+    /** Between a field label and its value: French puts a non-breaking space before it. */
+    colon: ":",
     empty: "No document yet for this stage.",
     historyFailed:
       "The version history could not be read: the versions already received are shown.",
@@ -216,6 +220,8 @@ export const en = {
       suggest: "Suggest answers",
       simpler: "Simpler question",
     },
+    /** On phones, one button per question opens both help actions. */
+    helpMenu: "Help",
     /** A help request in the conversation: which help, about which question. */
     helpAbout: (help: string, name: string) => `${help}: ${name}`,
   },
@@ -228,6 +234,8 @@ export const en = {
     unavailable: "Research is unavailable.",
     failed: "The research failed. Try again.",
     saveFailed: "The selection could not be saved.",
+    reloadFailed: "The benchmark could not be read again. Reload it before saving.",
+    reload: "Reload",
     summary: (version: number) => `Benchmark v${version}`,
     kept: (count: number) =>
       count === 0 ? "no feature kept" : `${count} feature${count > 1 ? "s" : ""} kept`,

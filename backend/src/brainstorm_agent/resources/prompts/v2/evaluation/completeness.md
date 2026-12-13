@@ -30,6 +30,10 @@ only as a list of {field, reason} objects with a concrete reason for ambiguity; 
 List unresolved contradictions in contradictions; return the complete remaining list each turn.
 Questions use priority scope, security/compliance, ux, technical in this order, with a concrete
 why_it_matters. Supply optional options and recommended_option (one of those options).
+Set options_are_items to true only when every option of a question is a candidate item of its
+field, a list of texts: the server adds the option the user clicks to the field as written,
+without reading the turn. Leave it false for any other question; offer an action ("Add them to
+the capabilities") only on a question whose field is null.
 Set field to the stage field a question targets (null when it spans several fields); the server
 then skips its own question on that field.
 Partial fields are not settled. When the user explicitly confirms the current value of a partial field,

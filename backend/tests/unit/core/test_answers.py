@@ -256,6 +256,40 @@ def test_help_follows_its_question_reworded_for_the_same_field():
     assert [item.question for item in twice] == ["Simply put: who?", "Who else?"]
 
 
+def test_options_the_help_wrote_are_never_items_the_analysis_marked():
+    given = QuestionHelp(
+        asked="Who uses it?",
+        question="Simply put: who?",
+        options=["Add them all"],
+        field="users",
+    )
+    marked = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        field="users",
+        options=["Ops", "Sales"],
+        options_are_items=True,
+    )
+    apply_help([marked], [given])
+    assert (marked.options, marked.options_are_items) == (["Add them all"], False)
+    simpler = QuestionHelp(
+        asked="Who uses it?",
+        question="Simply put: who?",
+        options=["Ops", "Sales "],
+        field="users",
+    )
+    kept = OpenQuestionItem(
+        id="q-1",
+        question="Who uses it?",
+        field="users",
+        options=["Ops", "Sales"],
+        options_are_items=True,
+    )
+    apply_help([kept], [simpler])
+    # Reworded around the same options: they are still the items the analysis offered.
+    assert kept.options_are_items
+
+
 def test_help_given_to_a_rebuilt_question_keeps_its_help_typed():
     simpler = SIMPLER_OPTION[Language.EN]
     given = QuestionHelp(

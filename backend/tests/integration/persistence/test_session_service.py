@@ -20,6 +20,7 @@ from brainstorm_agent.core.application import (
     TurnStarted,
 )
 from brainstorm_agent.core.enums import ConflictReason, Language, LLMMode, MessageRole, Stage
+from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     INVALIDATED,
@@ -496,6 +497,36 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
         help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
         answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
         events = asyncio.run(consume(service, session_id, answers))
+
+        assert events[-1] == "turn.completed"
+        assert "document.updated" not in events
+        assert service.list_documents(session_id) == before
+        assert db_session.scalars(select(TransitionDecisionRecord)).all() == transitions
+        assert service.get_current_document(session_id).markdown == before[-1].markdown
+
+
+def test_a_turn_that_says_nothing_writes_no_document_version_and_asks_no_analysis(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    async def consume(service: SessionService, session_id: str) -> list[str]:
+        copied = PROPOSAL_QUESTION.question[Language.EN]
+        return [event.type async for event in service.stream_turn(session_id, copied)]
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
+        # The proposal question copied alone answers nothing: there is nothing to analyse.
+        mocker.patch.object(FakeBrainstormLLM, "analyze", side_effect=AssertionError("no analysis"))
+        mocker.patch.object(FakeBrainstormLLM, "challenge", side_effect=AssertionError("no challenge"))
+        before = service.list_documents(session_id)
+        transitions = db_session.scalars(select(TransitionDecisionRecord)).all()
+        events = asyncio.run(consume(service, session_id))
 
         assert events[-1] == "turn.completed"
         assert "document.updated" not in events

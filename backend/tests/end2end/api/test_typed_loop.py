@@ -175,7 +175,7 @@ def test_opened_stages_wait_for_the_user_before_moving_on(tmp_path):
             assert opening.current_stage is stage
             assert not opening.stage_clear_enough
             assert PROPOSAL_QUESTION.question[Language.FR] in {q.question for q in opening.open_questions}
-            script(stage, {})
+            # The typed confirmation is applied by the server: no analysis is scripted for it.
             answer = service.process_user_message(
                 session_id=session_id,
                 content=PROPOSAL_QUESTION.options[Language.FR][0],

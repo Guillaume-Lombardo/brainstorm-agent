@@ -34,7 +34,8 @@ export function ResearchPanel({
 }: {
   sessionId: string;
   disabled: boolean;
-  onChanged: () => Promise<void>;
+  /** Reads the session again; false when it could not be read. */
+  onChanged: () => Promise<boolean>;
 }) {
   const t = useMessages().research;
   const [enabled, setEnabled] = useState(false);
@@ -47,6 +48,11 @@ export function ResearchPanel({
    */
   const [pending, setPending] = useState<"searching" | "saving" | "reloading" | null>(null);
   const [error, setError] = useState<ResearchError | null>(null);
+  /**
+   * The session could not be read again after a refusal: what the panel shows may be stale, so
+   * nothing is sent until a reload succeeds. The user's picks stay.
+   */
+  const [stale, setStale] = useState(false);
   /** Read the benchmarks again; `keep` leaves the user's picks while the latest one is the same. */
   async function load(keep = false) {
     const data = await api.getResearch(sessionId);
@@ -82,8 +88,26 @@ export function ResearchPanel({
     setError(caught instanceof ApiError ? caught : fallback);
     if (caught instanceof ApiError && isConflict(caught.code)) {
       // Another tab may have run a newer benchmark too: show the stored one.
-      await load(true).catch(() => undefined);
-      await onChanged();
+      let read = true;
+      try {
+        await load(true);
+      } catch {
+        read = false;
+      }
+      // The document and checks beside the benchmark must be current too before saving again.
+      if (!(await onChanged()) || !read) setStale(true);
+    }
+  }
+  /** Read the benchmark and the session again after a failed reload, keeping the user's picks. */
+  async function reload() {
+    setPending("reloading");
+    try {
+      await load(true);
+      if (await onChanged()) setStale(false);
+    } catch {
+      // Still unreadable: the notice and its action stay.
+    } finally {
+      setPending(null);
     }
   }
   async function run() {
@@ -135,6 +159,8 @@ export function ResearchPanel({
     }
   }
   const locked = disabled || pending !== null;
+  // Nothing is sent on a benchmark the panel could not read again.
+  const blocked = locked || stale;
   // Keeping the stored selection again would change nothing.
   const unchanged = latest ? sameSelection(selected, latest.selected_ids ?? []) : true;
   return (
@@ -148,7 +174,7 @@ export function ResearchPanel({
         <Button
           variant="outline"
           size="sm"
-          disabled={locked || !enabled}
+          disabled={blocked || !enabled}
           onClick={() => void run()}
         >
           {pending === "searching" ? <LoaderCircleIcon className="animate-spin" /> : <SearchIcon />}
@@ -166,6 +192,18 @@ export function ResearchPanel({
         <p role="alert" className="text-[13px] text-destructive">
           {t[error]}
         </p>
+      ) : null}
+      {stale ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 text-[13px] text-destructive"
+        >
+          <p>{t.reloadFailed}</p>
+          <Button variant="outline" size="sm" disabled={locked} onClick={() => void reload()}>
+            {pending === "reloading" ? <LoaderCircleIcon className="animate-spin" /> : null}
+            {t.reload}
+          </Button>
+        </div>
       ) : null}
       {latest ? (
         <>
@@ -250,7 +288,11 @@ export function ResearchPanel({
               );
             })}
           </fieldset>
-          <Button className="self-start" disabled={locked || unchanged} onClick={() => void save()}>
+          <Button
+            className="self-start"
+            disabled={blocked || unchanged}
+            onClick={() => void save()}
+          >
             {pending === "saving" ? <LoaderCircleIcon className="animate-spin" /> : null}
             {t.save}
           </Button>

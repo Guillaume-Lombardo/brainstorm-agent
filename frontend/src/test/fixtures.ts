@@ -105,6 +105,7 @@ export function questionFixture(overrides: Partial<OpenQuestionItem> = {}): Open
     options: ["Yes", "No"],
     recommended_option: "Yes",
     field: null,
+    options_are_items: false,
     blocking: true,
     priority: "scope",
     status: "open",

@@ -79,7 +79,8 @@ export function ChatPanel({
   /** Answer options of the open questions, shown under the reply that asks them. */
   questions?: ReactNode;
 }) {
-  const t = useMessages().chat;
+  const allMessages = useMessages();
+  const t = allMessages.chat;
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Follow new text only while the reader is at the bottom, so they can scroll up mid-reply.
@@ -268,7 +269,10 @@ export function ChatPanel({
             <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
               {queue.map((item) => (
                 <li key={item.id} className="flex items-start gap-1">
-                  <p className="flex-1 whitespace-pre-wrap">{item.content}</p>
+                  {/* A help request shows its short label, in the language of the interface. */}
+                  <p className="flex-1 whitespace-pre-wrap">
+                    {shownUserText(item.content, allMessages)}
+                  </p>
                   {running && item.held ? (
                     <span className="text-muted-foreground">{t.kept}</span>
                   ) : null}

@@ -232,23 +232,42 @@ function HelpButtons({
   onAnswer: (questions: OpenQuestionItem[], option: string) => void;
 }) {
   const t = useMessages().questions;
+  // On phones the two help actions wait behind one button, so the answers keep the room.
+  const [open, setOpen] = useState(false);
   const help = question.help_options ?? [];
   if (help.length === 0) return null;
+  const quiet =
+    "min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
   return (
     <span className="flex flex-wrap gap-1.5">
-      {help.map((item: HelpOption) => (
-        <button
-          key={item.kind}
-          type="button"
-          className="min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-          disabled={disabled}
-          aria-label={`${t.help[item.kind]}: ${name}`}
-          // The server recognises the help by the option text it offered.
-          onClick={() => onAnswer([question], item.option)}
-        >
-          {t.help[item.kind]}
-        </button>
-      ))}
+      <button
+        type="button"
+        className={cn(quiet, "sm:hidden")}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-label={`${t.helpMenu}: ${name}`}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t.helpMenu}
+      </button>
+      <span
+        data-testid="help-actions"
+        className={cn("flex-wrap gap-1.5", open ? "flex" : "hidden sm:flex")}
+      >
+        {help.map((item: HelpOption) => (
+          <button
+            key={item.kind}
+            type="button"
+            className={quiet}
+            disabled={disabled}
+            aria-label={`${t.help[item.kind]}: ${name}`}
+            // The server recognises the help by the option text it offered.
+            onClick={() => onAnswer([question], item.option)}
+          >
+            {t.help[item.kind]}
+          </button>
+        ))}
+      </span>
     </span>
   );
 }

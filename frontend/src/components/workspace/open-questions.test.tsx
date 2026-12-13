@@ -102,6 +102,33 @@ describe("OpenQuestions", () => {
     expect(onAnswer).toHaveBeenCalledWith([questions[1]], simpler);
   });
 
+  it("gathers the help of a question behind one button on phones", async () => {
+    const suggest = "Suggest a few answers I can choose from";
+    const simpler = "Ask me a simpler question about it";
+    const question = questionFixture({
+      id: "q-1",
+      question: "Which goal?",
+      options: [suggest, simpler],
+      recommended_option: null,
+      help_options: [
+        { kind: "suggest" as const, option: suggest },
+        { kind: "simpler" as const, option: simpler },
+      ],
+    });
+    const onAnswer = vi.fn();
+    render(<OpenQuestions questions={[question]} disabled={false} onAnswer={onAnswer} />);
+    const menu = screen.getByRole("button", { name: "Help: Which goal?" });
+    // Hidden from wider screens by its class, as the actions are on phones until it opens.
+    expect(menu).toHaveClass("sm:hidden");
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("help-actions")).toHaveClass("hidden", "sm:flex");
+    await userEvent.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("help-actions")).not.toHaveClass("hidden");
+    await userEvent.click(screen.getByRole("button", { name: "Suggest answers: Which goal?" }));
+    expect(onAnswer).toHaveBeenCalledWith([question], suggest);
+  });
+
   it("names questions on the same field by their wording", () => {
     const help = {
       options: ["Suggest answers", "Simpler question"],

@@ -2139,6 +2139,11 @@
             "title": "Options",
             "type": "array"
           },
+          "options_are_items": {
+            "default": false,
+            "title": "Options Are Items",
+            "type": "boolean"
+          },
           "priority": {
             "$ref": "#/components/schemas/QuestionPriority",
             "default": "scope"

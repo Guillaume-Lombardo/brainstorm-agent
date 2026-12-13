@@ -194,8 +194,10 @@ function checkText(message: string, messages: Messages): string {
 function assessmentText(section: string, text: string, messages: Messages): string {
   if (section === "Facts") {
     // A fact the analysis built from a field starts with its name; other facts were said.
-    return text.replace(/^\w+(?=: )/, (name) =>
-      Object.hasOwn(messages.fields, name) ? messages.fields[name] : name,
+    return text.replace(/^(\w+): /, (whole, name: string) =>
+      Object.hasOwn(messages.fields, name)
+        ? `${messages.fields[name]}${messages.document.colon} `
+        : whole,
     );
   }
   if (section === "Open Questions and Uncertainties") {
@@ -203,7 +205,10 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;
   }
   if (section === "Stage Fields") {
-    return text.replace(/^\w+(?=: )/, (name) => fieldLabel(name, messages));
+    return text.replace(
+      /^(\w+): /,
+      (_, name: string) => `${fieldLabel(name, messages)}${messages.document.colon} `,
+    );
   }
   if (section === "Readiness") {
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);
