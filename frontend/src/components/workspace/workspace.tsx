@@ -74,6 +74,18 @@ export const REFRESH_LIMIT_MS = 180_000;
 /** Why a turn was aborted when the user stopped waiting for it, not because the page closed. */
 const STOPPED = "stopped";
 
+/** Settles as `work` does, or with null once the user stops waiting (`STOPPED`). */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((resolve) => {
+    const stop = () => {
+      if (signal.reason === STOPPED) resolve(null);
+    };
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    void work.then(resolve).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
   const t = useMessages().workspace;
@@ -432,8 +444,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         terminal = "failed";
       }
     }
-    // Questions, completed stages and message ids are only final in the stored state.
-    const stored = await reload(terminal === "completed");
+    // Questions, completed stages and message ids are only final in the stored state. The user may
+    // stop waiting for that read too, when it hangs after the reply ended.
+    const stored = await unlessStopped(reload(terminal === "completed"), controller.signal);
     if (terminal === "completed") {
       return controller.signal.aborted ? null : (stored?.session ?? null);
     }

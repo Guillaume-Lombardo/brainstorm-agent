@@ -29,7 +29,7 @@ from brainstorm_agent.core.gate_questions import (
 from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StepDocument
 from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
-from brainstorm_agent.persistence.repositories import DocumentRepository, SessionRepository
+from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
 from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
@@ -272,6 +272,23 @@ def test_an_export_of_a_session_written_during_every_reading_is_refused(
     # What was read may mix two states: the export is refused rather than written from them.
     assert response.status_code == 409
     assert writes >= 3
+
+
+def test_reading_a_session_reads_none_of_its_messages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+
+    def unread(_repository: MessageRepository, session_id: str) -> None:
+        raise AssertionError(session_id)
+
+    # The workspace asks for the messages on their own: the session read leaves them out.
+    monkeypatch.setattr(MessageRepository, "list_for_session", unread)
+    monkeypatch.setattr(MessageRepository, "count_for_session", unread)
+    assert client.get(f"/api/v1/sessions/{sid}").status_code == 200
 
 
 @pytest.mark.parametrize(

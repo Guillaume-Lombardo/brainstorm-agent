@@ -511,6 +511,23 @@ def test_a_diff_shows_a_part_name_as_the_user_wrote_it() -> None:
     assert unescaped_parts(code) == code
 
 
+def test_a_diff_shows_a_backslash_the_user_wrote() -> None:
+    def statement(text: str) -> str:
+        return _fields_document(
+            Stage.STAGE_6_BACKLOG_SYNTHESIS,
+            BacklogFields(mvp_user_stories=[BacklogItem(id="s-1", statement=text, objective="Win")]),
+        )
+
+    typed = statement("objective\\: the CSV header")
+    # The renderer escapes the backslash too: Markdown shows what the user wrote.
+    assert "objective\\\\: the CSV header" in typed
+    assert "statement: objective\\: the CSV header" in unescaped_parts(typed)
+    assert unescaped_parts(typed) != unescaped_parts(statement("objective: the CSV header"))
+    # Elsewhere the renderer escapes nothing: every backslash is the user's.
+    facts = "### Facts\n\n- objective\\: x\n"
+    assert unescaped_parts(facts) == facts
+
+
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,

@@ -548,6 +548,12 @@ LONG_STATEMENT = "Ops pay " + "for every regional quote " * 90
     [
         # A statement holding `; ` is read whole: a later statement it contains was not put off.
         ("Ops pay; Sales pay", ["Ops pay; Sales pay", "Sales pay"], ["Ops pay; Sales pay"]),
+        # Read as two statements or as one holding both, the list no longer tells: every one waits.
+        (
+            "Ops pay; Sales pay",
+            ["Ops pay", "Sales pay", "Ops pay; Sales pay"],
+            ["Ops pay", "Sales pay", "Ops pay; Sales pay"],
+        ),
         # A question cut at its length limit no longer tells what it listed: every statement waits.
         (LONG_STATEMENT, [LONG_STATEMENT, "Q1 vs Q3 launch"], [LONG_STATEMENT, "Q1 vs Q3 launch"]),
     ],
@@ -923,12 +929,42 @@ def test_the_summary_after_a_click_names_the_checks_that_still_fail(mocker: Mock
     assert not output.stage_clear_enough
     assert "Every required field is clear." not in output.summary
     assert output.summary.endswith(
-        "To fix: Every objective needs an explicit numeric target or metric value.",
+        "To fix: Every objective needs an explicit numeric target or metric value. "
+        "A blocking question stays open: it is asked below.",
     )
     # The server asks about the objective: no check says no blocking question is open beside it.
     assert any(item.blocking for item in output.open_questions)
     checks = {item.id: (item.passed, item.message) for item in output.readiness}
     assert checks["blocking_questions"] == (False, "Blocking questions remain open.")
+
+
+def test_the_summary_after_a_click_never_says_all_is_clear_beside_a_blocking_question(
+    mocker: MockerFixture,
+) -> None:
+    previous, click = _server_click("offered")
+    # The click fills the last required field; every check passes but a blocking question.
+    previous.extracted_fields = ProblemFields(
+        problem_statement="Quotes take three days to approve",
+        measurable_objectives=["Approve 90% of quotes within 1 day"],
+        constraints=["EU hosting"],
+        non_goals=["Invoicing"],
+        hypotheses=["Sales want it"],
+        initial_risks=["Adoption"],
+        five_w_one_h="Sales approve quotes in the CRM every day",
+    )
+    previous.open_questions.append(
+        OpenQuestionItem(id="q-3", question="Who approves exceptions?", blocking=True),
+    )
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(_click_turn(previous, [click]))
+
+    output = AssistantTurnOutput.model_validate(asyncio.run(run())["assistant_output"])
+    assert not output.stage_clear_enough
+    assert "Who approves exceptions?" in [item.question for item in output.open_questions]
+    assert "Every required field is clear." not in output.summary
+    assert output.summary.endswith("A blocking question stays open: it is asked below.")
 
 
 def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fails(

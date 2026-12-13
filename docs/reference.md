@@ -996,12 +996,13 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - GET `/sessions/{id}/stages/{stage}/documents`: immutable versions.
 - GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2`: unified diff.
 - GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs`: consolidated document,
-  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. `backlog_json` and `slice_specs` return 409 for a missing, invalid or stale delivery plan, or one whose stage gate still fails; `markdown` and `json` are always available.
+  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. `backlog_json` and `slice_specs` return 409 for a missing, invalid or stale delivery plan, or one whose stage gate still fails; `json` is always available, and `markdown` returns 409 only
+  when the session is written to during every reading of it (export it again).
 - GET `/sessions/{id}/export/archive`: ZIP of every document: `framing.md` (consolidated),
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
-  exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
-  delivery files are left out until the plan is ready, and 409 only when the session is written
-  to during every reading (export it again). The chat and older versions stay in the
+  exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. An unready plan returns no
+  409: the delivery files are left out until it is ready. Like `markdown`, it returns 409 only when
+  the session is written to during every reading of it (export it again). The chat and older versions stay in the
   JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
   `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
   summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
@@ -1010,7 +1011,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
   of another field's items stays as written, and the renderer escapes the colon of one written in the
   prose of an item's text (`objective\: `), never in its code; a document diff shows it unescaped
-  in prose only.
+  in the stage fields' prose only; a backslash the user wrote there is escaped too, so the diff
+  shows it.
   Both exports, the backlog and the slice specifications are written from one reading of the
   session; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner

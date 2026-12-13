@@ -1458,6 +1458,9 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
                 if not item.id.startswith(("field:", "blocking_questions")) and not item.passed
             ],
             turn_language(state),
+            blocked=any(
+                item.id.startswith("blocking_questions") and not item.passed for item in validation.readiness
+            ),
         )
     return {
         "analysis": analysis.model_dump(mode="json"),

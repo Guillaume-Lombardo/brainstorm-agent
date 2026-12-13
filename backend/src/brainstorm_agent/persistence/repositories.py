@@ -233,6 +233,18 @@ class MessageRepository:
         self.db_session.flush()
         return record
 
+    def count_for_session(self, session_id: str) -> int:
+        """Count the messages of a session without reading them.
+
+        Args:
+            session_id (str): Session identifier.
+
+        Returns:
+            int: Number of messages.
+        """
+        query = select(func.count()).select_from(MessageRecord).where(MessageRecord.session_id == session_id)
+        return int(self.db_session.execute(query).scalar_one())
+
     def list_for_session(self, session_id: str) -> list[ConversationTurn]:
         """List messages for a session.
 

@@ -21,8 +21,11 @@ _PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -l
 # A part name opening a line, after its indent, or following a separator the renderer writes: the
 # localizers would read it as the label of a part (`services/document_language.py`).
 _PART_LABEL = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES}):(?= |$)")
-# A part name the renderer escaped: a diff shows the colon the user wrote.
-_ESCAPED_PART = re.compile(rf"\b({_PART_NAMES})\\:(?= |$)")
+# A part name the user escaped where the renderer escapes one: the renderer escapes the backslash.
+_TYPED_ESCAPE = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES})\\:(?= |$)")
+# A part name the renderer escaped, its backslash escaped too when the user wrote one: a diff
+# shows the text the user wrote.
+_ESCAPED_PART = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES})\\(\\?):(?= |$)")
 # Where the text of an item starts in the document: after the label of its field and part.
 _FIELD_BULLET = "- field: part: "
 
@@ -61,7 +64,8 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
     """Escape the colon after a part name a text inside an item holds, as `objective: x`.
 
     The localizers read `name: ` after a separator as the label of a part: with a backslash before
-    its colon, the user's text stays as written, and Markdown still shows `name: `. Code keeps its
+    its colon, the user's text stays as written, and Markdown still shows `name: `; a backslash the
+    user wrote there is escaped too, so a diff tells both apart. Code keeps its
     text: inline code, a fenced block and indented code, read where the document will hold the
     text (after its label, each next line indented under the field's bullet). Line endings are
     written as the document writes them.
@@ -87,14 +91,18 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
     for line, held, prefix in zip(document[len(document) - len(lines) :], guarded, prefixes, strict=True):
         state, code = fenced(line, state)
         own = held[len(prefix) :]
-        written.append(own if code else _PART_LABEL.sub(lambda part: f"{part.group(0)[:-1]}\\:", own))
+        if not code:
+            own = _TYPED_ESCAPE.sub(lambda part: f"{part.group(0)[:-2]}\\\\:", own)
+            own = _PART_LABEL.sub(lambda part: f"{part.group(0)[:-1]}\\:", own)
+        written.append(own)
     return restore("\n".join(written))
 
 
 def unescaped_parts(markdown: str) -> str:
     """Show the part names the renderer escaped as the user wrote them, as a diff reads the source.
 
-    Only prose is read: code, fenced, indented or inline, keeps every backslash it holds.
+    Only the prose of the stage fields is read, where the renderer escapes: code, fenced, indented
+    or inline, and the other sections keep every backslash they hold.
 
     Args:
         markdown (str): Stage document as stored.
@@ -103,11 +111,27 @@ def unescaped_parts(markdown: str) -> str:
         str: The document, a part name's colon in prose without the backslash before it.
     """
     state = NO_FENCE
+    fields = False
     lines: list[str] = []
     for line, guarded in zip(markdown.split("\n"), guard(markdown).split("\n"), strict=True):
         state, code = fenced(line, state)
-        lines.append(guarded if code else _ESCAPED_PART.sub(r"\1:", guarded))
+        if not code and line.startswith("### "):
+            fields = line == "### Stage Fields"
+        lines.append(_ESCAPED_PART.sub(_unescaped, guarded) if fields and not code else guarded)
     return restore("\n".join(lines))
+
+
+def _unescaped(part: re.Match[str]) -> str:
+    """Write a part name the renderer escaped as the user wrote it: one backslash less.
+
+    Args:
+        part (re.Match[str]): A part name, the backslash the renderer added, then its colon.
+
+    Returns:
+        str: The part name and its colon as the user wrote them.
+    """
+    typed = part.group(2)
+    return f"{part.group(0)[: -2 - len(typed)]}{typed}:"
 
 
 def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:

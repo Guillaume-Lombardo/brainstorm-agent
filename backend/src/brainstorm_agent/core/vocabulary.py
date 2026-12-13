@@ -382,18 +382,24 @@ TO_FIX_SUMMARY: dict[Language, str] = {
     Language.EN: "To fix: {checks}",
     Language.FR: "À corriger\u00a0: {checks}",
 }
+BLOCKED_SUMMARY: dict[Language, str] = {
+    Language.EN: "A blocking question stays open: it is asked below.",
+    Language.FR: "Une question bloquante reste ouverte\u00a0: elle est posée ci-dessous.",
+}
 ALL_COVERED_SUMMARY: dict[Language, str] = {
     Language.EN: "Every required field is clear.",
     Language.FR: "Tous les champs requis sont clairs.",
 }
 
 
-def covered_summary(
+def covered_summary(  # noqa: PLR0913 - Each part the summary states is its own input
     stage: Stage,
     covered: list[str],
     missing: list[str],
     failed: list[str],
     language: Language,
+    *,
+    blocked: bool = False,
 ) -> str:
     """Write the summary of a stage from what it covers and what stays to clarify or to fix.
 
@@ -403,10 +409,11 @@ def covered_summary(
         missing (list[str]): Required fields that are not clear yet.
         failed (list[str]): Other checks that fail, already in the session language.
         language (Language): Session language.
+        blocked (bool): Whether a blocking question stays open.
 
     Returns:
         str: The summary, in the session language, with labels for people; it says every field is
-            clear only when no check fails.
+            clear only when no check fails and no blocking question stays open.
     """
     name = STAGE_NAMES[language][stage]
     labels = ", ".join(field_label(item, language) for item in covered)
@@ -420,7 +427,9 @@ def covered_summary(
         parts.append(STILL_OPEN_SUMMARY[language].format(fields=fields))
     if failed:
         parts.append(TO_FIX_SUMMARY[language].format(checks=" ".join(failed)))
-    if not missing and not failed:
+    if blocked:
+        parts.append(BLOCKED_SUMMARY[language])
+    if not missing and not failed and not blocked:
         parts.append(ALL_COVERED_SUMMARY[language])
     return " ".join(parts)
 

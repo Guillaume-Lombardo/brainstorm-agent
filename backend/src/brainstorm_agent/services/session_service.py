@@ -852,7 +852,7 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             SessionOverview: Current session overview.
 
         """
-        return self._read_snapshot(session_id)[0]
+        return self._read_snapshot(session_id, count_messages=False)[0]
 
     def read_session(self, session_id: str) -> tuple[SessionOverview, int]:
         """Return the session overview and its number of messages, read together.
@@ -868,17 +868,18 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             ConflictError: The session was written to during every reading: what was read may
                 mix two states.
         """
-        overview, messages, settled = self._read_snapshot(session_id)
+        overview, messages, settled = self._read_snapshot(session_id, count_messages=True)
         if not settled:
             message = "The session is being written to; export it again."
             raise ConflictError(message=message)
         return overview, messages
 
-    def _read_snapshot(self, session_id: str) -> tuple[SessionOverview, int, bool]:
+    def _read_snapshot(self, session_id: str, *, count_messages: bool) -> tuple[SessionOverview, int, bool]:
         """Read the session state, its open questions, document versions and messages together.
 
         Args:
             session_id (str): Session identifier.
+            count_messages (bool): Whether to count the messages too (0 otherwise).
 
         Returns:
             tuple[SessionOverview, int, bool]: Overview with its document versions, the number of
@@ -891,7 +892,7 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
-            messages = len(self.messages.list_for_session(session_id))
+            messages = self.messages.count_for_session(session_id) if count_messages else 0
             # Every write of a document or a message saves the session row in the same commit: an
             # unchanged row means what was read belongs to the state read, not to a later one.
             self.db_session.refresh(record)
@@ -904,7 +905,7 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
-            messages = len(self.messages.list_for_session(session_id))
+            messages = self.messages.count_for_session(session_id) if count_messages else 0
         overview = self._overview_with_question_metadata(record, state, questions)
         overview.document_versions = versions
         return overview, messages, settled

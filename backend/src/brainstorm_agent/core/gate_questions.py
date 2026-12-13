@@ -918,25 +918,32 @@ def conflict_statements(question: str) -> str | None:
 def listed_statements(listed: str, statements: Collection[str]) -> list[str] | None:
     """Read a list of conflicting statements back into the statements it was written from.
 
-    A statement may hold `; ` itself: the longest one that fits is read first.
+    A statement may hold `; ` itself: the list is read only when one reading alone fits it.
 
     Args:
         listed (str): Statements separated by `; `, as a conflict question listed them.
         statements (Collection[str]): Statements it may list.
 
     Returns:
-        list[str] | None: The statements listed; None when the list does not read as them.
+        list[str] | None: The statements listed; None when the list does not read as them, or
+            reads as more than one choice of them.
     """
-    candidates = sorted(set(statements), key=str.__len__, reverse=True)
-    found: list[str] = []
-    rest = listed
-    while rest:
-        matches = [item for item in candidates if rest == item or rest.startswith(f"{item}; ")]
-        if not matches:
-            return None
-        found.append(matches[0])
-        rest = rest[len(matches[0]) + 2 :]
-    return found
+    candidates = {item for item in statements if item}
+    # readings[i]: ways to read `listed[i:]`, at most two (two are enough to call it ambiguous).
+    readings: dict[int, list[list[str]]] = {}
+    for start in range(len(listed) - 1, -1, -1):
+        found: list[list[str]] = []
+        for item in candidates:
+            end = start + len(item)
+            if not listed.startswith(item, start):
+                continue
+            if end == len(listed):
+                found.append([item])
+            elif listed.startswith("; ", end):
+                found.extend([item, *reading] for reading in readings.get(end + 2, []))
+        readings[start] = found[:2]
+    choices = readings.get(0, [])
+    return choices[0] if len(choices) == 1 else None
 
 
 def defers_contradictions(answer: ChosenAnswer) -> bool:

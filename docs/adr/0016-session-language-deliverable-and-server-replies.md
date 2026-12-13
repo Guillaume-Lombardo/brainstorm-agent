@@ -60,7 +60,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   (and the items they nest) may have are labels (`item_keys()`, generated for the frontend): a
   story statement saying `goal: win` keeps it as written. A part name of that field written inside
   an item's text (`objective: is the CSV header`) gets a backslash before its colon from the
-  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. Versions
+  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. A backslash
+  the user wrote there gets one too, and a diff removes only the renderer's, in the stage fields. Versions
   stored before keep their empty parts.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.

@@ -494,6 +494,28 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
+  it("stops waiting for the read that follows a reply when it hangs", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield* turn(PROBLEM, PROBLEM, "Noted");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    // The reply ends, then the read of the stored session never answers.
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    await send("More details");
+    expect(benchmarkPanel.disabled).toBe(true);
+    vi.mocked(api.getSession).mockResolvedValue({ session: opened, messages: pitchTurns });
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    await waitFor(() => expect(benchmarkPanel.disabled).toBe(false));
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    await expect(read).resolves.toBe(true);
+  });
+
   it("shows no error for a read that a turn replaced and that failed after the turn ended", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });
