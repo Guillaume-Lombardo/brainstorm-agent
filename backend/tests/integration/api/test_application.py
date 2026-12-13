@@ -19,6 +19,7 @@ from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
     MISSING_WHY,
+    PROPOSAL_QUESTION,
     PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
@@ -678,6 +679,29 @@ def test_a_help_click_on_a_stage_left_stale_by_a_reopening_keeps_it_stale(tmp_pa
     first, *_ = _open_questions(client, sid)
     client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.EN])]})
     # Help analyses nothing: the stage still rests on the pitch it was framed from.
+    assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_left_stale_keeps_it_stale(tmp_path: Path, said: str) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": PITCH})
+    client.post(base + "/messages", json={"content": "problem: Teams need framing."})
+    client.post(base + f"/stages/{STAGE}/reopen")
+    client.post(base + "/messages", json={"content": PITCH})
+    framing = client.get(base).json()["stage_states"]["stage_1_problem_framing"]
+    assert framing["stale"]
+    assert not any(
+        item["question"] == PROPOSAL_QUESTION.question[Language.EN] for item in framing["open_questions"]
+    )
+    client.post(base + "/messages", json={"content": said})
+    # The proposal question copied, or its confirmation with nothing to confirm, analyses nothing.
     assert client.get(base).json()["stage_states"]["stage_1_problem_framing"]["stale"]
 
 

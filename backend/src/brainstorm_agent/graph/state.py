@@ -28,6 +28,8 @@ class TurnGraphState(TypedDict):
     # The assistant opens the stage: there is no user message.
     opening: NotRequired[bool]
     analysis: NotRequired[dict[str, Any]]
+    # The turn says nothing of the project, as the proposal question copied alone.
+    said_nothing: NotRequired[bool]
     validation: NotRequired[dict[str, Any]]
     markdown: NotRequired[str]
     assistant_output: NotRequired[dict[str, Any]]

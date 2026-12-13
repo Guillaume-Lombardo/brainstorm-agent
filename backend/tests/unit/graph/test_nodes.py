@@ -4739,3 +4739,106 @@ def test_a_conflict_choice_drops_a_fact_only_the_replaced_version_of_an_item_sta
     risks = analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") or []
     assert [item["description"] for item in risks] == ["Quotes are hosted in the EU"]
     assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_never_analysed_writes_nothing(said: str):
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="A pitch.",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="Quote tool"),
+            facts=[FactItem(statement="Quote tool", field="pitch_summary")],
+        ),
+        user_text=said,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
+    assert analysis.facts == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [PROPOSAL_QUESTION.question[Language.EN], PROPOSAL_QUESTION.options[Language.EN][0]],
+    ids=["question", "confirmation"],
+)
+def test_a_turn_that_says_nothing_on_a_stage_never_analysed_never_moves_on(said: str):
+    output = decide_transition({
+        "session_id": "s",
+        "current_stage": Stage.STAGE_0_PITCH.value,
+        "user_message": said,
+        "typed_text": said,
+        "answers": [],
+        "session_state": {},
+        "analysis": AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="",
+            assistant_message="",
+            stage_is_clear_enough=True,
+        ).model_dump(mode="json"),
+        "markdown": "",
+        "validation": {"coverage": {}, "readiness": []},
+    })["assistant_output"]
+    result = AssistantTurnOutput.model_validate(output)
+    assert (result.next_stage, result.current_stage) == (None, Stage.STAGE_0_PITCH)
+
+
+def test_a_conflict_choice_drops_a_fact_a_resolved_item_left_out_of_the_list_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["r-us"],
+            facts=[FactItem(id="f-r", statement="Replicate the US database", field="risks_by_category")],
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert analysis.extracted_fields.model_dump(exclude_none=True).get("risks_by_category") in (None, [])
+    assert "f-r" not in [fact.id for fact in analysis.facts]
+
+
+def test_a_click_is_not_asked_again_under_another_id():
+    owner = OpenQuestionItem(
+        id="q-o",
+        question="Who owns the process?",
+        field="users_actors",
+        options=["Sales team", "Ops team"],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[owner],
+        extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(problem_statement="Quotes get lost.", users_actors=["Sales team"]),
+            open_questions=[
+                OpenQuestionItem(id="q-new", question="Who owns the process?", field="users_actors"),
+            ],
+        ),
+        previous=previous,
+        answers=[_chosen(owner, "Sales team")],
+    )
+    assert "Who owns the process?" not in [q.question for q in analysis.open_questions]

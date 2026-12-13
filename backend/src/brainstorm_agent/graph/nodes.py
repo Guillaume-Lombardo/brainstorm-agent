@@ -163,9 +163,15 @@ def _says_nothing(state: TurnGraphState) -> bool:
     """
     if _only_help(state):
         return True
-    if not _typed(state) or not state["session_state"].get("stage_states", {}).get(state["current_stage"]):
-        # Nothing typed, clicks say what they choose; on a stage never analysed, all is new.
+    typed = _typed(state)
+    if not typed:
+        # Nothing typed: clicks say what they choose.
         return False
+    if not state["session_state"].get("stage_states", {}).get(state["current_stage"]):
+        # A stage never analysed has no question to answer: the proposal question copied or its
+        # confirmation typed alone says nothing there either.
+        quiet = _copies_question(typed, None) or _only_confirms(typed)
+        return quiet and not state.get("answers") and not state.get("comment_text")
     previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
         state["current_stage"]
     ]
@@ -298,6 +304,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         _guard_proposal_question(analysis, current_stage_state)
         inferred: set[str] = set()
+        if current_stage_state is None and _says_nothing(state):
+            _say_nothing(analysis, StageState(stage=stage))
         if current_stage_state and (clicked := _turn_clicks(state, current_stage_state)) is not None:
             _answer_typed_confirmation(analysis, values, clicked)
             inferred = _keep_unclicked(analysis, current_stage_state, clicked)
@@ -352,7 +360,8 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 inferred=inferred,
                 language=turn_language(state),
             )
-        return {"analysis": merged.model_dump(mode="json")}
+        # The session keeps a stale stage stale after a turn that says nothing.
+        return {"analysis": merged.model_dump(mode="json"), "said_nothing": _says_nothing(state)}
 
     return extract_structured_state
 
@@ -462,9 +471,10 @@ def _keep_unclicked(
     # A question stored without a field may have one through the help given on it.
     helped = {item.question_id: item.field for item in previous.question_help}
     others = [q for q in previous.open_questions if q.id not in ids]
+    # Nor ask again a question a click just answered.
     asked = {
         (field, statement_key(text))
-        for q in others
+        for q in previous.open_questions
         for field in {q.field, helped.get(q.id)}
         for text in (q.question, first.get(q.id, q.question))
     }
@@ -903,21 +913,25 @@ def _keep_proposed_items(
                 for item in value
                 if item.id in stored or about(item)
             ]
-            # What the analysis wrote of an item it may not write goes, with what it stated of it.
-            texts = {
-                statement_key(text)
-                for item in value
-                if item.id in here or (item.id not in stored and not about(item))
-                for text in _item_texts(item.model_dump(mode="json"))
-            } - {
-                # Only what the collection ends up holding still states it: a replaced version
-                # of an item no longer does.
-                statement_key(text)
-                for key, item in (stored | {item.id: item for item in update[name]}).items()
-                if key in here or key not in analysis.resolved_item_ids
-                for text in _item_texts(item.model_dump(mode="json"))
-            }
-            gone |= {(name, text) for text in texts}
+        resolved = set(analysis.resolved_item_ids)
+        # What the analysis wrote of an item it may not write goes, with what it stated of it, as
+        # does what it stated of a stored item the choice resolves.
+        dropped = [
+            *(item for item in value or [] if item.id in here or (item.id not in stored and not about(item))),
+            *(item for key, item in stored.items() if key in resolved and key not in here),
+        ]
+        # Only what the collection ends up holding still states it: a replaced version of an item
+        # no longer does.
+        final = stored | {item.id: item for item in update.get(name, [])}
+        texts = {
+            statement_key(text) for item in dropped for text in _item_texts(item.model_dump(mode="json"))
+        } - {
+            statement_key(text)
+            for key, item in final.items()
+            if key in here or key not in resolved
+            for text in _item_texts(item.model_dump(mode="json"))
+        }
+        gone |= {(name, text) for text in texts}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
     fields = type(analysis.extracted_fields).model_fields
     analysis.facts = [

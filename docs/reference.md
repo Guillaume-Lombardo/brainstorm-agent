@@ -878,7 +878,8 @@ statements say: a yes or no field, or a collection whose added, removed or resol
 mention, nested texts such as acceptance criteria included; a proposed collection may then lose,
 change or gain only the items they mention, in their stored or new text: the others stay as stored,
 no other is added and what the analysis stated of those, on that collection, goes unless an item
-the collection ends up holding (not a version it replaced, nor a resolved item) still states it;
+the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
+as does what it stated of a stored item the choice resolves;
 each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
@@ -888,7 +889,8 @@ turn changes, proposes, states, asks and settles nothing, nor rewrites the summa
 field, even one holding a placeholder, and the conflict check does not run, whatever the analysis
 returns, nor moves the session on, even a reopened stage, which keeps its stored verdict (an older
 rewording no longer stored is typed text, read by the analysis); beside clicks, the turn is a turn
-of those clicks; with no proposal question open, the confirmation typed alone says nothing either): the turn gets the
+of those clicks; with no proposal question open, the confirmation typed alone says nothing either,
+even on a stage never analysed; a stage left stale by a reopening stays stale after such a turn): the turn gets the
 protections of a turn of clicks, the confirmation is recorded as its answer, and it confirms nothing
 but the proposals. A stored fact on a field the turn does not write or keeps as shown stays as
 stored, even when the analysis returns its id bound to another field. The exceptions are a field another option of the turn answers or the action of a rule question writes
@@ -901,7 +903,8 @@ reason once it is confirmed or its proposed text chosen, unless typed text chang
 click answers its own question only, so it never settles that, even on the same field (the gap is
 asked again rather than the stage advancing on it), nor what is open on a field it does not answer
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
-only adds items to. Typing only the
+only adds items to. The analysis may not ask a clicked question again under another id (on the
+same field, in its shown or first wording). Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
