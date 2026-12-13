@@ -1102,8 +1102,10 @@ def _proposal_check(**fields: object) -> str | None:
 def test_the_proposal_question_is_named_by_what_it_proposes():
     # A confirmation chosen before another proposal came must not find the new question again.
     one = _proposal_check(problem_statement="Slow", users_actors=["Sales"])
-    assert one == gate_check(gate_id("proposal", "problem_statement,users_actors"))
+    assert one == _proposal_check(problem_statement="Slow", users_actors=["Sales"])
     assert one != _proposal_check(problem_statement="Slow", users_actors=["Sales"], constraints=["EU only"])
+    # Nor before a proposed value changed.
+    assert one != _proposal_check(problem_statement="Quotes take three days", users_actors=["Sales"])
 
 
 def test_adding_an_item_does_not_confirm_a_proposed_collection():
@@ -1786,6 +1788,23 @@ def _conflict(question_id: str) -> tuple[OpenQuestionItem, StageState]:
     return conflict, previous
 
 
+def test_a_promise_to_explain_the_conflict_fills_no_other_field():
+    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(constraints=["Keep data 30 days"]),
+            facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
+        ),
+        previous=previous,
+        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+    )
+    assert _reasons(analysis)["constraints"] in PROPOSED_REASON.values()
+    assert "constraints" not in {fact.field for fact in analysis.facts}
+
+
 def test_a_promise_to_explain_the_conflict_leaves_it_standing():
     conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
     analysis = _extract(
@@ -2219,7 +2238,7 @@ def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
     assert "initial_risks" not in {fact.field for fact in analysis.facts}
 
 
-def test_a_field_a_click_fills_unasked_keeps_the_reason_the_model_gave_it():
+def test_a_field_a_click_fills_unasked_stays_a_proposal_with_the_reason_the_model_gave_it():
     who, previous = _proposed_users()
     analysis = _extract(
         AssistantAnalysis(
@@ -2232,7 +2251,37 @@ def test_a_field_a_click_fills_unasked_keeps_the_reason_the_model_gave_it():
         previous=previous,
         answers=[_chosen(who, "Ops")],
     )
-    assert _reasons(analysis)["constraints"] == "retention duration to set"
+    assert _reasons(analysis)["constraints"] == f"{PROPOSED}: retention duration to set"
+
+
+def test_an_optional_field_a_click_fills_unasked_keeps_its_stage_open():
+    relevant = OpenQuestionItem(
+        id="q-e",
+        question="Is event storming relevant here?",
+        field="event_storming_relevant",
+        options=["Yes", "No"],
+    )
+    previous = StageState(stage=Stage.STAGE_3_EVENT_STORMING, open_questions=[relevant])
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=EventFields(event_storming_relevant=True, commands=["Approve the quote"]),
+            partial_fields=[PartialField(field="commands", reason="approver to set")],
+        ),
+        previous=previous,
+        answers=[_chosen(relevant, "Yes")],
+    )
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": previous.stage.value,
+        "user_message": TODAY,
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    validation = StageValidationResult.model_validate(result["validation"])
+    assert not next(item for item in validation.readiness if item.id == "field:commands").passed
 
 
 def test_an_answer_to_a_question_on_several_fields_fills_them():

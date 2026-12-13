@@ -87,6 +87,22 @@ def _clarification_lines(
     return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
 
 
+def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
+    """List the facts, without one that only repeats a stage field line word for word.
+
+    Args:
+        analysis (AssistantAnalysis): Turn analysis.
+
+    Returns:
+        list[str]: Fact lines.
+    """
+    fields = {
+        statement_key(f"{name}: {format_field_value(value)}")
+        for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
+    }
+    return [f"- {item.statement}" for item in analysis.facts if statement_key(item.statement) not in fields]
+
+
 def _stated_by(answer: str, field: str, facts: list[FactItem], value: object) -> bool:
     """Tell whether a current fact on a field says an answer given to a question on it.
 
@@ -234,7 +250,7 @@ class MarkdownRenderer:
             "",
             f"## {stage.label}",
             "",
-            *self._part("### Facts", [f"- {item.statement}" for item in analysis.facts]),
+            *self._part("### Facts", _fact_lines(analysis)),
             *self._part(
                 "### Assumptions",
                 [

@@ -392,3 +392,22 @@ def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> 
 
     # The interface hides the options of a shown question on its line: they stay on it.
     assert "* How often? (blocking): It sets the load. And the cost. | Options: Daily; Weekly\n" in markdown
+
+
+def test_a_fact_that_only_repeats_a_stage_field_line_is_not_listed_twice() -> None:
+    markdown = MarkdownRenderer(PromptLoader()).render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            stage=Stage.STAGE_0_PITCH,
+            summary="Pitch.",
+            assistant_message="Thanks.",
+            extracted_fields=PitchFields(pitch_summary="Quote tool for Sales"),
+            facts=[
+                FactItem(statement="pitch_summary: Quote tool for Sales", field="pitch_summary"),
+                FactItem(statement="Sales retype every quote.", field="pitch_summary"),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+    assert markdown.count("- pitch_summary: Quote tool for Sales") == 1
+    assert "- Sales retype every quote." in markdown

@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
@@ -18,8 +19,6 @@ from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import StageValidationResult
 
@@ -542,7 +541,35 @@ def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
     Returns:
         set[str]: Proposed field names.
     """
-    return {name for name, reason in partial_fields.items() if reason in PROPOSED_REASON.values()}
+    return {name for name, reason in partial_fields.items() if is_proposed(reason)}
+
+
+def is_proposed(reason: str | None) -> bool:
+    """Tell whether a partial-coverage reason marks a proposal, alone or with what is still open.
+
+    Args:
+        reason (str | None): Partial coverage reason.
+
+    Returns:
+        bool: True for a proposal still to confirm.
+    """
+    return reason is not None and any(
+        reason == text or reason.startswith(f"{text}: ") for text in PROPOSED_REASON.values()
+    )
+
+
+def proposed_reason(language: Language, detail: str | None = None) -> str:
+    """Give the reason marking a proposal, with what the analysis left open on it if anything.
+
+    Args:
+        language (Language): Turn language.
+        detail (str | None): Reason the analysis gave for the field.
+
+    Returns:
+        str: Partial coverage reason of a proposal.
+    """
+    text = PROPOSED_REASON[language]
+    return f"{text}: {detail}" if detail and not is_proposed(detail) else text
 
 
 def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
@@ -665,6 +692,21 @@ def field_question(name: str, *, language: Language, partial_reason: str | None 
     return _question(wording, language=language, why=why, target=name)
 
 
+def _proposed_values(proposed: set[str], checked_on: Mapping[str, object] | None) -> str:
+    """Name what a proposal question proposes: each proposed field with its value.
+
+    Args:
+        proposed (set[str]): Proposed fields.
+        checked_on (Mapping[str, object] | None): Fields the gate was checked on.
+
+    Returns:
+        str: Stable text of the proposed values.
+    """
+    fields = (checked_on or {}).get("fields")
+    values = cast("Mapping[str, object]", fields) if isinstance(fields, Mapping) else {}
+    return json.dumps({name: values.get(name) for name in sorted(proposed)}, sort_keys=True, default=str)
+
+
 def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
@@ -717,7 +759,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
                 target=None,
                 # Named by what it proposes: a confirmation shown before another proposal came finds
                 # this question no more and confirms nothing it never showed.
-            ).model_copy(update={"id": gate_id("proposal", ",".join(sorted(proposed)))}),
+            ).model_copy(update={"id": gate_id("proposal", _proposed_values(proposed, checked_on))}),
         )
     for item in failed:
         if item.id.startswith("field:"):
@@ -768,7 +810,8 @@ def rule_action(answer: ChosenAnswer) -> bool:
         for name, wording in RULE_QUESTIONS.items()
         if wording.options is not DEFAULT_OPTIONS
         for options in wording.options.values()
-        for option in options
+        # Putting a conflict off ("Both, depending on the context") answers nothing yet.
+        for option in (options[:2] if name == "contradictions" else options)
     )
 
 

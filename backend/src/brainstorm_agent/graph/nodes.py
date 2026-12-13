@@ -43,7 +43,9 @@ from brainstorm_agent.core.gate_questions import (
     gate_id,
     gate_questions,
     gate_rule,
+    is_proposed,
     proposed_fields,
+    proposed_reason,
     rule_action,
     rule_check,
     settles_contradictions,
@@ -351,15 +353,14 @@ def _keep_clicked_proposals(
         )
     }
     _keep_proposed(merged, previous, replaced=texts)
-    # What the model drew for a field the user never answered is only a proposal.
-    reason = PROPOSED_REASON[language]
-    # A field the model already left partial keeps its own reason, such as a figure to set.
-    partial = {item.field for item in merged.partial_fields}
+    # What the model drew for a field the user never answered is only a proposal; what it left
+    # open on it, such as a figure to set, stays in the reason.
+    reasons = {item.field: item.reason for item in merged.partial_fields}
     merged.partial_fields = [
-        *merged.partial_fields,
+        *(item for item in merged.partial_fields if item.field not in inferred),
         *(
-            PartialField(field=name, reason=reason)
-            for name in sorted(inferred - partial)
+            PartialField(field=name, reason=proposed_reason(language, reasons.get(name)))
+            for name in sorted(inferred)
             if concrete(getattr(merged.extracted_fields, name, None))
         ),
     ]
@@ -476,7 +477,7 @@ def _keep_proposed(merged: AssistantAnalysis, previous: StageState, *, replaced:
         reasons[name] = previous.partial_fields[name]
     for name in replaced:
         # Choosing a text, even the proposed one, is settling it.
-        if reasons.get(name) in PROPOSED_REASON.values():
+        if is_proposed(reasons.get(name)):
             del reasons[name]
     merged.partial_fields = [PartialField(field=key, reason=value) for key, value in reasons.items()]
 
@@ -1009,7 +1010,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             item.field: item.reason
             for item in patch.partial_fields
             if (item.field not in unconfirmed or item.field in patch.confirmed_fields)
-            and item.reason not in PROPOSED_REASON.values()
+            and not is_proposed(item.reason)
         },
     }
     patch.partial_fields = [PartialField(field=key, reason=value) for key, value in partial_fields.items()]
