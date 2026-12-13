@@ -234,3 +234,28 @@ it("tells why a research could not start", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 30 s.");
   expect(changed).not.toHaveBeenCalled();
 });
+
+it("tells when the benchmark cannot be read again after a refusal, and saves nothing until reloaded", async () => {
+  vi.mocked(api.getResearch)
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [twoFeatures([])] })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ enabled: true, benchmarks: [twoFeatures(["f2"])] });
+  vi.mocked(api.selectFeatures).mockRejectedValueOnce(
+    new ApiError(409, "selection_changed", "Another tab saved a different selection meanwhile."),
+  );
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  const [first] = await screen.findAllByRole("checkbox");
+  await userEvent.click(first);
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  // The failed reading is told, not swallowed: saving waits for a successful reload.
+  expect(await screen.findByText(/could not be read again/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep selected features" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Find similar products" })).toBeDisabled();
+  expect(first).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(await screen.findByText(/1 feature kept/)).toBeVisible();
+  expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument();
+  expect(first).toBeChecked();
+  expect(screen.getByRole("button", { name: "Keep selected features" })).toBeEnabled();
+});

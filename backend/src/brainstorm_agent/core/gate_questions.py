@@ -573,20 +573,6 @@ def proposal_detail(reason: str | None) -> str | None:
     return None
 
 
-def proposed_reason(language: Language, detail: str | None = None) -> str:
-    """Give the reason marking a proposal, with what the analysis left open on it if anything.
-
-    Args:
-        language (Language): Turn language.
-        detail (str | None): Reason the analysis gave for the field.
-
-    Returns:
-        str: Partial coverage reason of a proposal.
-    """
-    text = PROPOSED_REASON[language]
-    return f"{text}: {detail}" if detail and not is_proposed(detail) else text
-
-
 def is_proposal_question(question_id: str, question: str) -> bool:
     """Tell whether a question is the one confirming every proposal, not one worded the same way.
 
@@ -876,89 +862,22 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     return questions
 
 
-# Fields of its own stage each action of a rule question may write, in the order of its options;
-# a rule absent here writes its target, and choosing one of the conflicting statements may change
-# any field.
-ACTION_FIELDS: dict[str, tuple[frozenset[str], ...]] = {
-    # Adding MVP items to the capabilities writes both lists; removing them writes the MVP only.
-    "mvp_capabilities": (frozenset({"capabilities", "mvp_scope"}), frozenset({"mvp_scope"})),
-}
+def defers_contradictions(answer: ChosenAnswer) -> bool:
+    """Tell whether a chosen option puts the conflicting statements off for now.
 
-
-def _action(answer: ChosenAnswer) -> tuple[str, int] | None:
-    """Name the rule whose question offers the chosen option as one of its actions.
+    "Both, depending on the context: I will explain" names neither statement: the conflict stays
+    until the explanation comes.
 
     Args:
         answer (ChosenAnswer): Option chosen.
 
     Returns:
-        tuple[str, int] | None: Rule name and option position, or None for no action.
-    """
-    rule = gate_rule(answer.question_id)
-    key = statement_key(answer.option)
-    return next(
-        (
-            (name, position)
-            for name, wording in RULE_QUESTIONS.items()
-            if wording.options is not DEFAULT_OPTIONS and rule == gate_rule(gate_id(name))
-            for options in wording.options.values()
-            # Putting a conflict off ("Both, depending on the context") answers nothing yet.
-            for position, option in enumerate(options[:2] if name == "contradictions" else options)
-            if key == statement_key(option)
-        ),
-        None,
-    )
-
-
-def action_fields(answer: ChosenAnswer) -> frozenset[str] | None:
-    """Tell the fields of its stage the action of a rule question may write.
-
-    Args:
-        answer (ChosenAnswer): Option chosen.
-
-    Returns:
-        frozenset[str] | None: Fields it may write, empty for no action, None for any field.
-    """
-    action = _action(answer)
-    if action is None:
-        return frozenset()
-    name, position = action
-    if name in ACTION_FIELDS:
-        return ACTION_FIELDS[name][position]
-    target = RULE_QUESTIONS[name].target
-    return frozenset({target}) if target else None
-
-
-def settles_contradictions(answer: ChosenAnswer, *, suggested: bool = False) -> bool:
-    """Tell whether a chosen option settles the conflicting statements the gate asked about.
-
-    Only naming the correct statement settles them: "Both, depending on the context: I will
-    explain" waits for the explanation. A suggested answer to the question, such as one of the
-    statements, names it too. A question saved by an older version, whose `gate:` id names no
-    check, is recognized by the wording it was asked in.
-
-    Args:
-        answer (ChosenAnswer): Option chosen.
-        suggested (bool): Whether the option is an answer suggested for the question.
-
-    Returns:
-        bool: True when the option picks one of the conflicting statements.
+        bool: True for the option of the conflict question, or of a gate question saved by an
+            older version, that defers the choice.
     """
     wording = RULE_QUESTIONS["contradictions"]
-    rule = gate_rule(answer.question_id)
-    if rule is None:
-        # An older id names no check: the question asked must be the conflict one.
-        heads = (text.partition("{items}")[0] for text in wording.question.values())
-        if not answer.question_id.startswith(GATE_ID_PREFIX) or not any(
-            answer.asked.startswith(head) for head in heads
-        ):
-            return False
-    elif rule != gate_rule(gate_id("contradictions")):
+    older = answer.question_id.startswith(GATE_ID_PREFIX) and gate_check(answer.question_id) is None
+    if not older and gate_rule(answer.question_id) != gate_rule(gate_id("contradictions")):
         return False
     key = statement_key(answer.option)
-    if any(key == statement_key(option) for options in wording.options.values() for option in options[2:]):
-        # Putting the choice off is no choice, whichever list offered it, however it is written.
-        return False
-    return suggested or any(
-        key == statement_key(option) for options in wording.options.values() for option in options[:2]
-    )
+    return any(key == statement_key(option) for options in wording.options.values() for option in options[2:])

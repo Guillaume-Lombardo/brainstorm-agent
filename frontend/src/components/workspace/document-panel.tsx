@@ -174,7 +174,9 @@ export function DocumentPanel({
     return <ErrorState error={shown?.error} className="m-4" />;
   }
   const versions = shownVersions;
-  if (versions.length === 0 && !updating) {
+  // A stage with no version stays empty while it is read again, as after a turn that failed:
+  // only a version on its way is an update.
+  if (versions.length === 0 && (!updating || stagePushed.length === 0)) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
   const latest = versions.at(-1);

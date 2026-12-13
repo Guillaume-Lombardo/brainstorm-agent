@@ -70,7 +70,7 @@ export function StageStepper({
                     aria-label={t.stageDetails.checks(passed, readiness.length)}
                     title={t.stageDetails.checks(passed, readiness.length)}
                   >
-                    {passed}/{readiness.length}
+                    {t.stageDetails.checksShort(passed, readiness.length)}
                   </span>
                 ) : null}
                 <span className="sr-only">{t.stageStatus[status]}</span>

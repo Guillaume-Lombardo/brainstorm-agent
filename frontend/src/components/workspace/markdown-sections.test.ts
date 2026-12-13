@@ -220,6 +220,10 @@ describe("translateDocument", () => {
     expect(translateDocument(facts, MESSAGES.en)).toBe(
       "### Facts\n\n- What is clear: weekly plan\n- toString: kept\n- Budget: 15k",
     );
+    // French puts a non-breaking space before the colon of a label it writes, not of a fact said.
+    expect(translateDocument(facts, MESSAGES.fr)).toContain(
+      `- ${MESSAGES.fr.fields.clear_points}\u00a0: weekly plan\n- toString: kept\n- Budget: 15k`,
+    );
   });
 
   it("translates the delivery plan", () => {

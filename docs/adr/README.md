@@ -33,3 +33,4 @@
 - [0012: Optional sourced product benchmark](0012-similar-products-research.md)
 - [0013: Structured answers and question help](0013-structured-answers-and-question-help.md)
 - [0014: Typed conflicts and stage-guarded turns](0014-typed-conflicts-and-stage-guarded-turns.md)
+- [0015: Server-applied clicks](0015-server-applied-clicks.md)

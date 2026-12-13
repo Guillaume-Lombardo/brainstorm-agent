@@ -605,12 +605,11 @@ class SessionService:
             )
             output = AssistantTurnOutput.model_validate(graph_output["assistant_output"])
             previous = state.stage_states.get(output.processed_stage.value)
+            # Help, or a turn that says nothing, analyses nothing on a stage already analysed.
+            quiet = (turn.asks_only_help or bool(graph_output.get("said_nothing"))) and previous is not None
             processed_stage_state = StageState(
-                # Help, or a turn that says nothing, analyses nothing: a stage left stale by a
-                # reopening stays stale.
-                stale=(turn.asks_only_help or bool(graph_output.get("said_nothing")))
-                and previous is not None
-                and previous.stale,
+                # A stage left stale by a reopening stays stale.
+                stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
                 partial_fields={
@@ -629,15 +628,15 @@ class SessionService:
                 open_questions=graph_output["analysis"]["open_questions"],
                 question_help=graph_output.get("question_help", []),
                 risks=output.risks,
-                # Help writes no document version (see below): the latest one stays the stored one.
+                # Such a turn writes no document version (see below): the latest one stays stored.
                 latest_markdown=previous.latest_markdown
-                if turn.asks_only_help and previous is not None
+                if quiet and previous is not None
                 else output.step_markdown,
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            if turn.asks_only_help and previous is not None:
-                # The reply shows the stored document: help gives it no new content.
+            if quiet and previous is not None:
+                # The reply shows the stored document: the turn gives it no new content.
                 output.step_markdown = previous.latest_markdown
             elif output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
                 self.research.render_benchmark_stage(
@@ -721,9 +720,10 @@ class SessionService:
                 stage=output.processed_stage,
                 questions=processed_stage_state.open_questions,
             )
-            # A turn that only asks for help changes nothing the document or the gate records: the
-            # help lives in the questions, so neither a document version nor a decision is written.
-            if not turn.asks_only_help:
+            # A turn that only asks for help, or says nothing, changes nothing the document or the
+            # gate records: the help lives in the questions, so neither a document version nor a
+            # decision is written.
+            if not turn.asks_only_help and not quiet:
                 self._record_turn(session_id, output, graph_output, recorded)
             self.db_session.commit()
             return output

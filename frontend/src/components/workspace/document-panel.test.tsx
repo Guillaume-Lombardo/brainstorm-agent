@@ -300,6 +300,18 @@ describe("DocumentPanel", () => {
     );
   });
 
+  it("keeps a stage without a document empty while it is read again", async () => {
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const { rerender } = render(panel(0));
+    expect(await screen.findByText(/No document yet/i)).toBeVisible();
+    // A failed turn reads the session again: nothing is on its way to the document.
+    rerender(panel(1));
+    expect(screen.getByText(/No document yet/i)).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows a pushed version before the history is first read", async () => {
     vi.spyOn(api, "listDocuments").mockImplementation(() => new Promise(() => {}));
     const { rerender } = render(panel(0));

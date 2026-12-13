@@ -147,6 +147,7 @@ export const fr: Messages = {
     stale: "Une étape précédente a été rouverte. Revalidez celle-ci avant de vous y fier.",
     optional: "facultatif",
     checks: (passed, total) => `${passed} contrôles réussis sur ${total}`,
+    checksShort: (passed, total) => `${passed}/${total} contrôles`,
     coverage: { clear: "clair", partial: "partiel", missing: "manquant" },
     edit: (field) => `Modifier ${field}`,
     value: (field) => `Valeur de ${field}`,
@@ -194,6 +195,7 @@ export const fr: Messages = {
   document: {
     loading: "Chargement du document",
     updating: "Mise à jour du document…",
+    colon: "\u00a0:",
     empty: "Pas encore de document pour cette étape.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",
@@ -295,6 +297,7 @@ export const fr: Messages = {
       suggest: "Proposer des réponses",
       simpler: "Question plus simple",
     },
+    helpMenu: "Aide",
     helpAbout: (help, name) => `${help}\u00a0: ${name}`,
   },
   research: {
@@ -306,6 +309,8 @@ export const fr: Messages = {
     unavailable: "Recherche indisponible.",
     failed: "La recherche a échoué. Réessayez.",
     saveFailed: "Impossible d'enregistrer la sélection.",
+    reloadFailed: "Impossible de relire le benchmark. Rechargez-le avant d'enregistrer.",
+    reload: "Recharger",
     summary: (version) => `Benchmark v${version}`,
     kept: (count) =>
       count === 0

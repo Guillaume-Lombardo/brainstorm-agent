@@ -174,6 +174,19 @@ describe("ChatPanel", () => {
     expect(onRemoveQueued).toHaveBeenCalledWith("q1");
   });
 
+  it("shows a queued help request by its short label, in the language of the interface", () => {
+    render(
+      <Harness
+        running
+        streaming={{ turnId: "t", status: "document", text: "" }}
+        queue={[{ id: "q2", content: "Qui paie ?\nPropose-moi quelques réponses à choisir" }]}
+      />,
+    );
+    const waiting = screen.getByRole("region", { name: "Waiting answers" });
+    expect(waiting).toHaveTextContent("Qui paie ? Suggest answers");
+    expect(waiting).not.toHaveTextContent("Propose-moi");
+  });
+
   it("lets the user send a kept queue, unless input is paused", async () => {
     const onSendQueue = vi.fn();
     const { rerender } = render(<Harness queue={[queued]} onSendQueue={onSendQueue} />);

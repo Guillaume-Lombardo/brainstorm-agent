@@ -30,7 +30,7 @@ describe("StageStepper", () => {
     const session = stage2Session();
     render(<StageStepper session={session} selected={session.current_stage} onSelect={vi.fn()} />);
     const items = within(screen.getByRole("navigation", { name: "Stages" })).getAllByRole("button");
-    expect(items[2]).toHaveTextContent("1/4");
+    expect(items[2]).toHaveTextContent("1/4 checks");
     expect(within(items[2]).getByTitle("1 of 4 checks passed")).toBeInTheDocument();
   });
 });

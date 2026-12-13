@@ -19,6 +19,7 @@ from brainstorm_agent.core.enums import (
     Stage,
 )
 from brainstorm_agent.core.gate_questions import (
+    GATE_ID_PREFIX,
     gate_check,
     is_proposal_copy,
     is_proposal_question,
@@ -577,23 +578,48 @@ def is_suggested(answer: ChosenAnswer, helps: list[QuestionHelp]) -> bool:
     return _suggestion_help(answer, helps) is not None
 
 
+def offered_field(answer: ChosenAnswer, questions: list[OpenQuestionItem]) -> str | None:
+    """Tell the field of the question the analysis asked whose option the user clicked.
+
+    By the analysis contract, an option of a question about a text-list field is a candidate item
+    of it; an action is only offered on a question about no field. The options of a gate question
+    are help or actions, never items.
+
+    Args:
+        answer (ChosenAnswer): Option the user chose.
+        questions (list[OpenQuestionItem]): Stored open questions.
+
+    Returns:
+        str | None: Field of the question offering the option, or None.
+    """
+    if answer.question_id.startswith(GATE_ID_PREFIX):
+        return None
+    question = next((item for item in questions if item.id == answer.question_id), None)
+    if question is None or answer.option not in question.options:
+        return None
+    return question.field
+
+
 def suggested_fields(
     fields: StageFields,
     stored: StageFields,
     answers: list[ChosenAnswer],
     helps: list[QuestionHelp],
+    questions: list[OpenQuestionItem] | None = None,
 ) -> StageFields:
     """Fill the field of a question answered by a click on one of its suggested answers.
 
-    A suggested answer is a value of the question's field; another option of a question, such as
-    an action ("Add them to the capabilities"), is not and fills nothing. A field the turn already
-    set to a concrete value keeps it; only text fields and lists of texts are filled.
+    A suggested answer is a value of the question's field, and an option the analysis offered on
+    a question about a list field is an item of it (`offered_field`); an action ("Add them to the
+    capabilities") fills nothing. A field the turn already set to a concrete value keeps it; only
+    text fields and lists of texts are filled, and an offered option fills a list only.
 
     Args:
         fields (StageFields): Fields the turn set.
         stored (StageFields): Fields stored for the stage.
         answers (list[ChosenAnswer]): Options chosen as answers this turn.
         helps (list[QuestionHelp]): Help kept for the stage.
+        questions (list[OpenQuestionItem] | None): Stored open questions, with their options.
 
     Returns:
         StageFields: Fields of the turn, with the suggested answers chosen.
@@ -603,16 +629,12 @@ def suggested_fields(
     set_by_turn = {name for name, value in fields.model_dump(exclude_none=True).items() if concrete(value)}
     updates: dict[str, object] = {}
     for answer in answers:
-        name = answer_field(answer, helps)
-        if (
-            _suggestion_help(answer, helps) is None
-            or name is None
-            or name in set_by_turn
-            or name not in contract
-        ):
+        suggested = _suggestion_help(answer, helps) is not None
+        name = answer_field(answer, helps) if suggested else offered_field(answer, questions or [])
+        if name is None or name in set_by_turn or name not in contract:
             continue
         annotation = contract[name].annotation
-        if annotation == (str | None):
+        if annotation == (str | None) and suggested:
             updates.setdefault(name, answer.option)
         elif annotation == (list[str] | None):
             # The turn's own items when it listed any, else the stored ones: a blank or empty
