@@ -49,8 +49,11 @@ also called the model and wrote a duplicate document version.
 
 ## Consequences
 
-- Positives: the most common clicks are instant, deterministic and cost no model call; the
-  extract node lost about 500 lines of heuristics; a turn that says nothing leaves no trace.
+- Positives: the most common clicks are instant and deterministic, and need no analysis and no
+  conflict check; the extract node lost about 500 lines of heuristics; a turn that says nothing
+  leaves no trace. Until lot 25 their reply was still written by the model, so a model failure lost
+  the click: the server now writes that reply too, and only help asked beside the clicks still
+  calls a model (ADR 0016).
 - Negatives: interpretive clicks lose their protections; the analysis may change other fields on
   a conflict choice or a rule action, as it may on typed text.
 - Risks: a model that marks a question whose options are actions breaks the contract, and the

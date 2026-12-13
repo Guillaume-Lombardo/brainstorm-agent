@@ -16,6 +16,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
     ConversationTurn,
@@ -187,6 +188,7 @@ class SessionRepository:
             open_questions=open_questions,
             completed_stages=completed_stages,
             pending_human_review=state.pending_human_review,
+            language=session_language("", state.transcript),
         )
 
 

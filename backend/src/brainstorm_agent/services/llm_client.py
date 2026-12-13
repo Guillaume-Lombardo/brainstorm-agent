@@ -27,6 +27,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.quality_rules import reference_catalog
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
 from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.vocabulary import STAGE_NAMES, field_label
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.markdown import format_field_value
@@ -71,6 +72,23 @@ RISK_PART_COUNT = 5
 FAKE_SUGGESTION = {Language.EN: "Proposed answer {n}", Language.FR: "Réponse proposée {n}"}
 FAKE_SIMPLER = {Language.EN: "Simply put: {question}", Language.FR: "En bref : {question}"}
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
+# Deterministic summary and reply of the fake analysis.
+FAKE_SUMMARY = {
+    Language.EN: "{stage} covers so far: {fields}.",
+    Language.FR: "{stage} couvre pour l'instant : {fields}.",
+}
+FAKE_EMPTY_SUMMARY = {
+    Language.EN: "{stage} still needs clarification.",
+    Language.FR: "{stage} demande encore des précisions.",
+}
+FAKE_BLOCKED_REPLY = {
+    Language.EN: "Please answer the blocking questions so we can continue this stage.",
+    Language.FR: "Répondez aux questions bloquantes pour poursuivre cette étape.",
+}
+FAKE_CLEAR_REPLY = {
+    Language.EN: "{stage} is clear enough. We can move to the next stage.",
+    Language.FR: "{stage} est assez clair. Nous pouvons passer à l'étape suivante.",
+}
 
 
 def _split_items(raw: str) -> list[str]:
@@ -379,13 +397,8 @@ class FakeBrainstormLLM:
             for field_name in STAGE_CONTRACTS[stage].required_fields
             if field_name not in extracted_fields
         ]
-        open_questions = [
-            field_question(
-                name,
-                language=language or session_language(user_message, session_state.transcript),
-            )
-            for name in missing_fields
-        ]
+        language = language or session_language(user_message, session_state.transcript)
+        open_questions = [field_question(name, language=language) for name in missing_fields]
         uncertainties = []
         if "ambiguities" in extracted_fields:
             uncertainties.extend(self._as_list(extracted_fields["ambiguities"]))
@@ -394,23 +407,22 @@ class FakeBrainstormLLM:
         uncertainties.extend(
             [f"Required field `{field_name}` is still missing." for field_name in missing_fields],
         )
-        stage_is_clear_enough = not open_questions
         reason = (
-            "The fake analysis found no missing blocking field."
-            if stage_is_clear_enough
-            else "The fake analysis still needs mandatory clarifications."
+            "The fake analysis still needs mandatory clarifications."
+            if open_questions
+            else "The fake analysis found no missing blocking field."
         )
         assistant_message = (
-            "Please answer the blocking questions so we can continue this stage."
+            FAKE_BLOCKED_REPLY[language]
             if open_questions
-            else f"{stage.label} is clear enough. We can move to the next stage."
+            else FAKE_CLEAR_REPLY[language].format(stage=STAGE_NAMES[language][stage])
         )
         return AssistantAnalysis(
             resolved_question_ids=[item.id for item in current_stage_state.open_questions]
             if current_stage_state
             else [],
             stage=stage,
-            summary=self._build_summary(stage, extracted_fields),
+            summary=self._build_summary(stage, extracted_fields, language),
             assistant_message=assistant_message,
             facts=facts,
             assumptions=assumptions,
@@ -419,7 +431,7 @@ class FakeBrainstormLLM:
             open_questions=open_questions,
             risks=risks,
             extracted_fields=STAGE_MODELS[stage].model_validate(extracted_fields),
-            stage_is_clear_enough=stage_is_clear_enough,
+            stage_is_clear_enough=not open_questions,
             transition_decision_reason=reason,
         )
 
@@ -493,11 +505,22 @@ class FakeBrainstormLLM:
         ]
 
     @staticmethod
-    def _build_summary(stage: Stage, extracted_fields: dict[str, object]) -> str:
+    def _build_summary(stage: Stage, extracted_fields: dict[str, object], language: Language) -> str:
+        """Sum the stage up in the session language, naming the fields given by their labels.
+
+        Args:
+            stage (Stage): Processed stage.
+            extracted_fields (dict[str, object]): Fields the scripted analysis read.
+            language (Language): Session language.
+
+        Returns:
+            str: One-sentence summary.
+        """
+        name = STAGE_NAMES[language][stage]
         if extracted_fields:
-            field_names = ", ".join(sorted(extracted_fields))
-            return f"{stage.label} currently covers: {field_names}."
-        return f"{stage.label} still needs structured clarification."
+            labels = ", ".join(field_label(field, language) for field in extracted_fields)
+            return FAKE_SUMMARY[language].format(stage=name, fields=labels)
+        return FAKE_EMPTY_SUMMARY[language].format(stage=name)
 
     @staticmethod
     def _backlog_fields(stage: Stage, fields: dict[str, Any]) -> dict[str, Any]:

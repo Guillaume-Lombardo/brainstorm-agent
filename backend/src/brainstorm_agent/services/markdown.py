@@ -9,7 +9,7 @@ from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.stage_contracts import DeliveryFields
-from brainstorm_agent.services.delivery import render_delivery
+from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
@@ -43,6 +43,56 @@ def format_field_value(value: object) -> str:
             f"{key}: {format_field_value(item)}" for key, item in cast("dict[str, object]", value).items()
         )
     return str(value)
+
+
+def _document_value(value: object, *, nested: bool = False) -> str:
+    """Write a field value for the stage document, as `format_field_value` does.
+
+    A text holding a fenced code block inside a list or an item is set on its own lines, so the
+    block opens and closes on lines of its own instead of after a label or before a separator.
+
+    Args:
+        value (object): Field value, its empty parts left out.
+        nested (bool): Whether the value is a part of a list or an item.
+
+    Returns:
+        str: Readable text.
+    """
+    if isinstance(value, list):
+        texts = (_document_value(item, nested=True) for item in cast("list[object]", value))
+        return "; ".join(text for text in texts if text.strip())
+    if isinstance(value, dict):
+        parts = (
+            (key, _document_value(item, nested=True))
+            for key, item in cast("dict[str, object]", value).items()
+        )
+        # A code block set on its own lines leaves its label at the end of the line before.
+        return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
+    if nested and isinstance(value, str) and FENCE_LINE.search(value):
+        return f"\n{value.strip(chr(10))}\n"
+    return format_field_value(value)
+
+
+def _shown(value: object) -> object:
+    """Leave out of a field value what says nothing to people: the empty parts of its items.
+
+    Ids stay, generated or not: a slice refers to a story by its id.
+
+    Args:
+        value (object): Field value as stored in the stage contract.
+
+    Returns:
+        object: The value to write in the document.
+    """
+    if isinstance(value, list):
+        return [_shown(item) for item in cast("list[object]", value)]
+    if isinstance(value, dict):
+        return {
+            key: _shown(item)
+            for key, item in cast("dict[str, object]", value).items()
+            if format_field_value(item).strip()
+        }
+    return value
 
 
 def _indented(text: str) -> str:
@@ -126,7 +176,7 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
         # A fact naming no field that is word for word a field value or a list item repeats it.
         if field is None and (stated in texts.values() or stated in {key for _, key in items}):
             continue
-        lines.append(f"- {item.statement}")
+        lines.append(f"- {_indented(item.statement)}")
     return lines
 
 
@@ -202,9 +252,9 @@ class MarkdownRenderer:
     @staticmethod
     def _risk_lines(analysis: AssistantAnalysis) -> list[str]:
         return [
-            (
+            _indented(
                 f"- [{item.category}] {item.description} | impact: {item.impact} | "
-                f"probability: {item.probability} | mitigation: {item.mitigation} | action: {item.action}"
+                f"probability: {item.probability} | mitigation: {item.mitigation} | action: {item.action}",
             )
             for item in analysis.risks
         ]
@@ -300,14 +350,14 @@ class MarkdownRenderer:
             *self._part(
                 "### Assumptions",
                 [
-                    f"- {item.statement}{' (to confirm)' if item.to_confirm else ''}"
+                    f"- {_indented(item.statement)}{' (to confirm)' if item.to_confirm else ''}"
                     for item in analysis.assumptions
                 ],
             ),
             *self._part(
                 "### Decisions",
                 [
-                    f"- {item.statement}{f' ({item.rationale})' if item.rationale else ''}"
+                    f"- {_indented(item.statement)}{f' ({_indented(item.rationale)})' if item.rationale else ''}"
                     for item in analysis.decisions
                 ],
             ),
@@ -315,10 +365,11 @@ class MarkdownRenderer:
             *self._part(
                 "### Stage Fields",
                 [
-                    f"- {name}: {text}"
+                    # A value opening with a code block starts below its field name.
+                    f"- {name}:{'' if text.startswith(chr(10)) else ' '}{_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
-                    if (text := format_field_value(value)).strip()
+                    if (text := _document_value(_shown(value))).strip()
                 ],
             ),
             "### Readiness",

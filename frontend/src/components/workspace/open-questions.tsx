@@ -242,7 +242,11 @@ function HelpButtons({
     <span className="flex flex-wrap gap-1.5">
       <button
         type="button"
-        className={cn(quiet, "sm:hidden")}
+        // Open, it reads as pressed, so the actions below are known to come from it.
+        className={cn(
+          quiet,
+          "aria-expanded:border-solid aria-expanded:border-primary aria-expanded:bg-accent aria-expanded:text-foreground sm:hidden",
+        )}
         disabled={disabled}
         aria-expanded={open}
         aria-label={`${t.helpMenu}: ${name}`}

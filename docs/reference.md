@@ -109,7 +109,9 @@ column pushes the other down to its minimum. The conversation always keeps at le
 narrower window shrinks the columns, and a wider one restores the widths the browser remembers.
 The interface is in French or English and has a light and a dark theme: it follows the browser
 language and the system theme until the user picks another one (cookies `lang` and `theme`). The
-conversation keeps the language the user writes in; documents and exports do not change. The browser
+conversation keeps the language the user writes in. Documents are stored in English; the workspace
+shows them, and the Markdown export and archive write them, in the session language, with labels
+for people instead of field names (ADR 0016). The browser
 only calls the Next.js server, which proxies to the
 backend with a short-lived signed JWT per call; passwords are checked through the backend login
 bridge.
@@ -345,8 +347,10 @@ The OpenAI-compatible facade remains stateful.
 
 The facade processes the latest user message from `messages[]`.
 It does not attempt to reconstruct the full persistent state from client-side chat history alone.
-The assistant content is the reply, then the stage document, then one line per open question that
-offers help (`- <question> | Help: <option>; <option>`): the document leaves the help options out,
+The assistant content is the reply, then the stage document (written in the session language, as
+the Markdown export is), then one line per open question that
+offers help (`- <question> | Help: <option>; <option>`, `Aide :` in a French session): the
+document leaves the help options out,
 and a chat client shows only this text.
 
 ### Example `chat/completions` request
@@ -732,7 +736,7 @@ Domain checks enforce MVP assignment, contract ownership, cross-cutting work in 
 acyclic graph. Waves derive from explicit dependencies, contract owners and the slice-0 foundation.
 The stage document writes the slice table, the waves and the contract matrix only when they have
 rows, and a slice its contracts, scenarios and stubs only when it has some: a plan with no slice
-yet adds nothing.
+yet adds nothing. When the waves cannot be computed, the document says why, in the session language.
 `services.delivery.export_slice_specs(fields, previous_fields)` returns filename-to-Markdown contents;
 `export_backlog_json(fields, previous_fields)` returns JSON including backlog, dependencies and waves.
 Both reject invalid plans. `previous_fields` maps stage string identifiers to serialized fields.
@@ -848,7 +852,9 @@ is applied by the server, with no analysis and no conflict check, when every cli
 
 - the confirmation of every proposal, or its "I want to change some: I will say which";
 - "Both, depending on the context: I will explain" on a conflict question, also under an id saved
-  by an older version: the conflict stays until the explanation comes;
+  by an older version: the conflict stays until the explanation comes, also on a turn the analysis
+  reads and beside typed text; only naming one statement, or a later turn the analysis reads
+  without that option, settles it;
 - a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
   text-list field: a text field takes it, a list gets it added;
 - an option the analysis offered on a question about a text-list field that it marked
@@ -861,6 +867,20 @@ by the analysis: the server fills nothing in that field and closes neither quest
 analysis tells which one holds or what both say, and which questions that answers; the questions
 it leaves open keep their suggestions. Options the help replaced ("Put it more simply") are never
 items the analysis marked; a simpler wording around the same options keeps them as items.
+
+Such a turn calls no model for its analysis or its reply: the server writes the reply in the
+session language, listing each clicked question with the option chosen, then the help asked, or
+the stage verdict once the stage is clear, or the next open question. A model outage does not lose
+the click. Help asked beside the clicks still asks the model; if that fails, the clicks are kept
+and the reply says the help could not be prepared. A click that adds an item on the gap question a
+stage check asks about a list field closes that gap; an item already in the list (up to case,
+spacing and final punctuation, and never added twice), an item the analysis left out of the list
+it set, or another question on the same field, leaves it open, also beside typed text the analysis
+reads, unless that text adds an item neither stored nor clicked for the field, removes a stored
+one, or confirms the list as it is. Beside clicks, an
+analysis that repeats any list as it was (structured items compared by content) does not close
+its gap either, and a gap a click answered closes even when the analysis repeats its reason. Help asked on the conflict question
+picks no statement: the conflict stays.
 
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
@@ -974,7 +994,13 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
   exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
   delivery files are left out until the plan is ready. The chat and older versions stay in the
-  JSON export.
+  JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
+  `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
+  summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
+  named the same way, and the values of yes or no fields in that language; only
+  template words are translated (benchmark labels and recommendations included), never what was
+  said, sourced nor quoted as inline code (read as CommonMark reads it). The JSON exports keep the
+  stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.

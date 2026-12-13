@@ -15,11 +15,16 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 
 import { Workspace } from "./workspace";
 
+/** How the benchmark panel reads the session again after a change or a refusal. */
+const benchmarkPanel = vi.hoisted(() => ({
+  changed: undefined as (() => Promise<boolean>) | undefined,
+}));
 /** A benchmark panel holding what the user picked, as the real one holds its selection. */
 vi.mock("./research-panel", async () => {
   const { useState } = await import("react");
   return {
-    ResearchPanel: () => {
+    ResearchPanel: ({ onChanged }: { onChanged: () => Promise<boolean> }) => {
+      benchmarkPanel.changed = onChanged;
       const [picked, setPicked] = useState(false);
       return (
         <label>
@@ -314,6 +319,176 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
     expect(approve).toBeDisabled();
+  });
+
+  it("unlocks the benchmark only once a session read started meanwhile succeeded", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answerFirst: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession)
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockRejectedValueOnce(new ApiError(503, "backend_unavailable", "Down."));
+    // The benchmark was refused: it reads the session again...
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // ...and the document panel asks for its own read before the first one answers.
+    act(() => documentBehind.aheadNow?.());
+    answerFirst({ session: framing, messages: pitchTurns });
+    // The later read decides what is on screen: it failed, so the benchmark stays locked.
+    await expect(read).resolves.toBe(false);
+  });
+
+  it("unlocks the benchmark once a newer session read is shown, without waiting for a slow one", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    vi.mocked(api.getSession)
+      // The benchmark's read never answers.
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    act(() => documentBehind.aheadNow?.());
+    await expect(read).resolves.toBe(true);
+  });
+
+  it("keeps the benchmark locked when a failed change replaced its session read", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    vi.spyOn(api, "addComment").mockRejectedValue(
+      new ApiError(503, "backend_unavailable", "Down."),
+    );
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // A comment sent meanwhile makes that read out of date, then fails: no session is shown.
+    await act(async () => {
+      await documentBehind.comment?.("Facts", "Check this");
+    });
+    answer({ session: framing, messages: pitchTurns });
+    await expect(read).resolves.toBe(false);
+  });
+
+  it("unlocks the benchmark once a turn sent during its session read shows the stored session", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    let finish: () => void = () => undefined;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      await finished;
+      yield* turn(PROBLEM, PROBLEM, "Noted");
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      // The turn reads the stored session once it completes.
+      .mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    let shown: boolean | undefined;
+    void read?.then((value) => (shown = value));
+    await send("More details");
+    // The benchmark's read answers while the turn runs: the turn holds a newer session.
+    await act(async () => {
+      answer({ session: framing, messages: pitchTurns });
+      await Promise.resolve();
+    });
+    expect(shown).toBeUndefined();
+    await act(async () => {
+      finish();
+      await finished;
+    });
+    await expect(read).resolves.toBe(true);
+  });
+
+  it("unlocks the benchmark once a change shows the session, its session read still unanswered", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    // The benchmark's read never answers.
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    vi.spyOn(api, "addComment").mockResolvedValue(framing);
+    let read: Promise<boolean> | undefined;
+    act(() => {
+      read = benchmarkPanel.changed?.();
+    });
+    // A comment sent meanwhile answers with the stored session: it is on screen.
+    await act(async () => {
+      await documentBehind.comment?.("Facts", "Check this");
+    });
+    await expect(read).resolves.toBe(true);
+  });
+
+  it("reads the session for the benchmark only after a change already running answered", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+    const reads = vi.mocked(api.getSession).mock.calls.length;
+    let commented: (session: typeof framing) => void = () => undefined;
+    vi.spyOn(api, "addComment").mockReturnValue(new Promise((resolve) => (commented = resolve)));
+    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    // A comment sent just before the benchmark was saved...
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = documentBehind.comment?.("Facts", "Check this");
+    });
+    let shown: boolean | undefined;
+    act(() => {
+      void benchmarkPanel.changed?.().then((value) => (shown = value));
+    });
+    // ...answers with the session from before the benchmark: the benchmark reads it after.
+    expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads);
+    await act(async () => {
+      commented(framing);
+      await sent;
+    });
+    expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 1);
+    expect(shown).toBeUndefined();
+    await act(async () => {
+      answer({ session: framing, messages: pitchTurns });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(shown).toBe(true));
+  });
+
+  it("works in browsers without Promise.withResolvers, such as Safari 17.3", async () => {
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    stored({ session: framing, messages: pitchTurns });
+    const withResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers");
+    Reflect.deleteProperty(Promise, "withResolvers");
+    try {
+      render(<Workspace sessionId={pitching.session_id} />);
+      await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+      vi.mocked(api.getSession).mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+      let read: Promise<boolean> | undefined;
+      act(() => {
+        read = benchmarkPanel.changed?.();
+      });
+      await expect(read).resolves.toBe(true);
+    } finally {
+      if (withResolvers) {
+        Object.defineProperty(Promise, "withResolvers", withResolvers);
+      }
+    }
   });
 
   it("offers no benchmark tab where the deployment does not search the web", async () => {

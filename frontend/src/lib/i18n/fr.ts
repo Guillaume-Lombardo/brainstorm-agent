@@ -1,3 +1,5 @@
+import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
+
 import type { Messages } from "./en";
 
 /** A question line of a stage document, in French. */
@@ -10,6 +12,12 @@ const QUESTION_RULES: readonly (readonly [RegExp, string])[] = [
   [/ \| Recommended: none$/, ""],
   [/ \| Recommended: /, " | Recommandé\u00a0: "],
 ];
+
+/** A text matched as it is written. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Labels of the benchmark lines; what follows them was sourced. */
+const { Version: VERSION, ...SOURCED } = VOCABULARY.benchmark_labels_fr;
 
 /** French interface texts. */
 export const fr: Messages = {
@@ -66,55 +74,8 @@ export const fr: Messages = {
     titlePlaceholder: "Ex.\u00a0: planificateur de repas pour familles pressées",
     createSubmit: "Créer",
   },
-  stages: {
-    stage_0_pitch: "Pitch",
-    stage_1_problem_framing: "Cadrage du problème",
-    stage_2_user_story_mapping: "User story mapping",
-    stage_3_event_storming: "Event storming",
-    stage_4_impact_mapping: "Impact mapping",
-    stage_5_risk_storming: "Risk storming",
-    stage_6_backlog_synthesis: "Synthèse du backlog",
-    stage_7_delivery_slicing: "Découpage en lots",
-  },
-  fields: {
-    pitch_summary: "Résumé du pitch",
-    clear_points: "Points clairs",
-    ambiguities: "Ambiguïtés",
-    missing_information: "Informations manquantes",
-    problem_statement: "Problème",
-    users_actors: "Utilisateurs et acteurs",
-    measurable_objectives: "Objectifs mesurables",
-    constraints: "Contraintes",
-    non_goals: "Hors périmètre",
-    hypotheses: "Hypothèses",
-    initial_risks: "Risques initiaux",
-    five_w_one_h: "Qui, quoi, où, quand, pourquoi, comment",
-    actors_personas: "Acteurs et personas",
-    user_journeys: "Parcours utilisateurs",
-    capabilities: "Fonctionnalités",
-    mvp_scope: "Périmètre du MVP",
-    dependencies: "Dépendances",
-    functional_gaps: "Manques fonctionnels",
-    edge_cases: "Cas limites",
-    event_storming_relevant: "L'event storming est-il utile ici\u00a0?",
-    domain_events: "Événements métier",
-    commands: "Commandes",
-    actors: "Acteurs",
-    business_rules: "Règles métier",
-    complexity_hotspots: "Points de complexité",
-    aggregates: "Agrégats",
-    not_relevant_reason: "Pourquoi il n'est pas utile",
-    business_goal: "Objectif métier",
-    influential_actors: "Acteurs influents",
-    expected_behaviors: "Comportements attendus",
-    deliverables: "Livrables",
-    value_hypotheses: "Hypothèses de valeur",
-    risks_by_category: "Risques par catégorie",
-    mvp_user_stories: "User stories du MVP",
-    risk_spikes: "Spikes de risque",
-    cross_cutting_work: "Travaux transverses",
-    slices: "Lots",
-  },
+  stages: VOCABULARY.stages.fr,
+  fields: VOCABULARY.fields.fr as Record<string, string>,
   stageStatus: {
     locked: "Verrouillée",
     active: "En cours",
@@ -196,6 +157,8 @@ export const fr: Messages = {
     loading: "Chargement du document",
     updating: "Mise à jour du document…",
     colon: "\u00a0:",
+    yesNo: { yes: "oui", no: "non" },
+    itemFields: VOCABULARY.item_fields.fr,
     empty: "Pas encore de document pour cette étape.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",
@@ -211,46 +174,7 @@ export const fr: Messages = {
     addComment: "Ajouter le commentaire",
     consumed: "(pris en compte)",
     pending: "(utilisé à la prochaine réponse)",
-    lines: {
-      "Structured Summary": "Synthèse",
-      "Open Questions and Uncertainties": "Questions ouvertes et incertitudes",
-      "Open Questions": "Questions ouvertes",
-      "Open questions": "Questions ouvertes",
-      "Questions to Continue": "Questions pour continuer",
-      "Stage Deliverable": "Livrable de l'étape",
-      Facts: "Faits",
-      Assumptions: "Hypothèses",
-      Decisions: "Décisions",
-      Risks: "Risques",
-      Clarifications: "Précisions",
-      "Delivery slices": "Lots de livraison",
-      "Delivery waves": "Vagues de livraison",
-      "Contract matrix": "Matrice des contrats",
-      Goal: "Objectif",
-      "Backlog items": "Éléments du backlog",
-      "Owned domain": "Domaine porté",
-      "Provided contracts": "Contrats fournis",
-      "Consumed contracts": "Contrats consommés",
-      "Declared dependencies": "Dépendances déclarées",
-      "Integration scenarios": "Scénarios d'intégration",
-      "Required stubs": "Bouchons requis",
-      "Facts (sourced snippets)": "Faits (extraits sourcés)",
-      "Assumptions (to confirm)": "Hypothèses (à confirmer)",
-      "Decisions (owner selected)": "Décisions (choisies par vous)",
-      "None explicitly confirmed yet.": "Aucun fait confirmé.",
-      "None explicitly recorded.": "Aucune hypothèse notée.",
-      "None taken yet.": "Aucune décision prise.",
-      "No explicit risks recorded yet.": "Aucun risque noté.",
-      "None currently identified.": "Aucune incertitude identifiée.",
-      "No further question required to complete this stage.": "Plus de question pour cette étape.",
-      "None.": "Aucune.",
-      "Stage Fields": "Champs",
-      Readiness: "Contrôles",
-      "Transition Decision": "Décision de passage",
-      "Slice | Goal | Backlog |": "Lot | Objectif | Backlog |",
-      "Contract | Owner | Consumers | Specification |":
-        "Contrat | Porteur | Consommateurs | Spécification |",
-    },
+    lines: VOCABULARY.document_lines_fr as Record<string, string>,
     slice: "Lot ",
     sections: {
       "Open Questions": QUESTION_RULES,
@@ -272,9 +196,27 @@ export const fr: Messages = {
         [/^Stage clear enough: yes$/, "Étape assez claire\u00a0: oui"],
         [/^Stage clear enough: no$/, "Étape assez claire\u00a0: non"],
       ],
+      Benchmark: [[/^Version: /, `${VERSION}\u00a0: `]],
+      "Facts (sourced snippets)": Object.entries(SOURCED).map(
+        ([label, word]) =>
+          [new RegExp(`^(\\s*- )${literal(label)}: `), `$1${word}\u00a0: `] as const,
+      ),
+      // A feature the benchmark found is followed by its recommendation, then its justification:
+      // only the first recommendation is the template's.
+      "Assumptions (to confirm)": [
+        [
+          /^(.*?): (adopt|adapt|skip) — /,
+          (_: string, feature: string, value: string) =>
+            `${feature}\u00a0: ${VOCABULARY.recommendations.fr[value as "adopt" | "adapt" | "skip"]} — `,
+        ],
+      ],
       "Delivery waves": [
         [/^Wave (\d+): /, "Vague $1\u00a0: "],
-        [/^Unavailable: /, "Indisponible\u00a0: "],
+        [
+          /^Unavailable: (.*)$/,
+          (_: string, reason: string) =>
+            `Indisponible\u00a0: ${(VOCABULARY.wave_issues_fr as Record<string, string>)[reason] ?? reason}`,
+        ],
       ],
       "Backlog items": [[/^None$/, "Aucun"]],
       "Owned domain": [[/^Cross-cutting foundation$/, "Socle transverse"]],
@@ -326,7 +268,7 @@ export const fr: Messages = {
     seenIn: (products, justification) => `${products}\u00a0: ${justification}`,
     source: "Source",
     choose: "Fonctionnalités proposées",
-    recommendation: { adopt: "à reprendre", adapt: "à adapter", skip: "déconseillé" },
+    recommendation: VOCABULARY.recommendations.fr,
     save: "Retenir la sélection",
     stored: "retenue",
   },
@@ -426,42 +368,7 @@ export const fr: Messages = {
     "The backend is unavailable. Try again.": "Le service est indisponible. Réessayez.",
     "The request does not match the backend contract.": "La requête est invalide.",
     "Rate limit exceeded.": "Trop de requêtes.",
-    // Readiness rules
-    "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
-    "Unresolved contradictions": "Contradictions non résolues",
-    "Pitch must describe the idea in at least five words.":
-      "Le pitch doit décrire l'idée en au moins cinq mots.",
-    "Every objective needs an explicit numeric target or metric value.":
-      "Chaque objectif doit avoir une cible chiffrée.",
-    "MVP scope items must exist in capabilities.":
-      "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
-    "Event storming irrelevance must be justified explicitly.":
-      "Justifiez pourquoi l'event storming n'est pas pertinent.",
-    "Relevant event storming requires domain events.":
-      "Un event storming pertinent demande des événements métier.",
-    "Impact actors must exist in stage 1 users/actors.":
-      "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
-    "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.":
-      "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions.",
-    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.":
-      "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a.",
-    "Every MVP backlog capability must exist in stage 2 MVP scope.":
-      "Chaque fonctionnalité du backlog MVP doit figurer dans le périmètre de l'étape 2.",
-    "Include exactly one slice-0 walking skeleton with shared contracts.":
-      "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés.",
-    "Assign every MVP backlog item to exactly one slice.":
-      "Affectez chaque élément du backlog MVP à un seul lot.",
-    "Slice backlog references must exist in stage 6.":
-      "Les éléments cités par les lots doivent exister à l'étape 6.",
-    "Dependencies must reference existing slices and form an acyclic graph.":
-      "Les dépendances doivent viser des lots existants, sans cycle.",
-    "Every contract needs one owner; every consumed contract must exist.":
-      "Chaque contrat a un seul porteur et tout contrat consommé doit exister.",
-    "Every slice needs at least one complete GWT or EARS integration scenario.":
-      "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS).",
-    "Assign all cross-cutting backlog work exactly once to slice-0.":
-      "Affectez tous les travaux transverses une seule fois, à slice-0.",
-    "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
-      "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
+    // Readiness rules, worded by the backend.
+    ...VOCABULARY.checks_fr,
   },
 };

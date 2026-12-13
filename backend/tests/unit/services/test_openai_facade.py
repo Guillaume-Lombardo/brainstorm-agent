@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pytest
+
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, AssistantTurnOutput, OpenQuestionItem
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade
@@ -10,12 +12,17 @@ from brainstorm_agent.services.openai_facade import OpenAIChatFacade
 @dataclass
 class _FakeSessionOverview:
     session_id: str
+    language: Language = Language.EN
 
 
 class _FakeSessionService:
-    def __init__(self) -> None:
+    def __init__(self, language: Language = Language.EN) -> None:
         self.created_session_ids: list[str] = []
         self.processed_messages: list[tuple[str, str]] = []
+        self.language = language
+
+    def get_session(self, session_id: str) -> _FakeSessionOverview:
+        return _FakeSessionOverview(session_id, self.language)
 
     def create_session(self) -> _FakeSessionOverview:
         session_id = f"session-{len(self.created_session_ids) + 1}"
@@ -77,12 +84,13 @@ def test_openai_facade_reuses_metadata_session_id() -> None:
     assert session_service.processed_messages == [("existing-session", "Continue this brainstorm")]
 
 
-def test_openai_facade_names_the_help_a_question_offers() -> None:
-    session_service = _FakeSessionService()
+@pytest.mark.parametrize(("language", "label"), [(Language.EN, "Help: "), (Language.FR, "Aide\u00a0: ")])
+def test_openai_facade_names_the_help_a_question_offers(language: Language, label: str) -> None:
+    session_service = _FakeSessionService(language)
     asked = session_service.process_user_message
     help_only = OpenQuestionItem(
         question="Who buys it?",
-        options=[SUGGEST_OPTION[Language.EN], SIMPLER_OPTION[Language.EN]],
+        options=[SUGGEST_OPTION[language], SIMPLER_OPTION[language]],
     )
 
     def with_question(*, session_id: str, content: str) -> AssistantTurnOutput:
@@ -100,7 +108,21 @@ def test_openai_facade_names_the_help_a_question_offers() -> None:
     )
 
     # A chat client shows only this text: the help it may ask for must be in it.
-    assert (
-        f"- Who buys it? | Help: {SUGGEST_OPTION[Language.EN]}; {SIMPLER_OPTION[Language.EN]}"
-        in result.content
+    assert f"- Who buys it? | {label}{SUGGEST_OPTION[language]}; {SIMPLER_OPTION[language]}" in result.content
+
+
+def test_openai_facade_writes_the_deliverable_in_the_session_language() -> None:
+    facade = OpenAIChatFacade(
+        session_service=_FakeSessionService(Language.FR),
+        public_model_name="brainstorm-agent",
     )
+
+    result = facade.process_chat_completion(
+        model="brainstorm-agent",
+        messages=[("user", "Pitch")],
+        metadata={},
+    )
+
+    # The stored document stays canonical English; a chat client reads it in the session language.
+    assert "# Structured Summary" not in result.content
+    assert "Pitch clarified." in result.content

@@ -1,8 +1,10 @@
 import { STAGE_FIELDS } from "@/lib/backend/generated/stage-fields";
+import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
 import { STAGES, type CoverageStatus, type Stage } from "@/lib/backend/types";
 import { serverText, type Messages } from "@/lib/i18n";
 
 import { HELP_OPTIONS } from "./help-options";
+import { fenced, guardCode, NO_FENCE, restoreCode } from "./inline-code";
 
 export interface MarkdownSection {
   /** `null` for the text under a `#` heading, before its first `##` heading. */
@@ -17,17 +19,11 @@ interface Line {
 }
 
 function markdownLines(markdown: string): Line[] {
-  let fence = "";
+  let fence = NO_FENCE;
   return markdown.split("\n").map((text) => {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && text.trim() === marker) {
-        fence = "";
-      }
-      return { text, code: true };
-    }
-    fence = marker ?? "";
-    return { text, code: marker !== undefined };
+    const [next, code] = fenced(text, fence);
+    fence = next;
+    return { text, code };
   });
 }
 
@@ -177,6 +173,45 @@ const FIELD_LABELS = new Map(
   Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name, label }) => [name, label])),
 ) as ReadonlyMap<string, string>;
 
+/** Fields the renderer writes `yes` or `no`. */
+const BOOLEAN_FIELDS: ReadonlySet<string> = new Set(
+  Object.values(STAGE_FIELDS).flatMap((fields) =>
+    fields.filter(({ kind }) => kind === "boolean").map(({ name }) => name),
+  ),
+);
+
+/** Fields listing structured items, whose parts the renderer writes `name: value`. */
+const STRUCTURED_FIELDS: ReadonlySet<string> = new Set(
+  Object.values(STAGE_FIELDS).flatMap((fields) =>
+    fields.filter(({ kind }) => kind === "structured").map(({ name }) => name),
+  ),
+);
+/**
+ * A part of an item opens the value or a line of it, or follows a separator the renderer writes:
+ * `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
+ */
+// A part's label is followed by its text, or ends its line when its code block starts below.
+const ITEM_PART = new RegExp(
+  `(?:^|(?<=, )|(?<=; )|(?<=: ))(${Object.keys(VOCABULARY.item_fields.en)
+    // The longest first, so `ears_criteria` is not read as `ears`.
+    .sort((first, second) => second.length - first.length)
+    .join("|")}):( |$)`,
+  "g",
+);
+
+/** Names the parts of the structured items a field value, or one of its lines, lists. */
+function itemParts(value: string, messages: Messages): string {
+  const text = value.trimStart();
+  return (
+    value.slice(0, value.length - text.length) +
+    text.replace(
+      ITEM_PART,
+      (_, part: string, after: string) =>
+        `${messages.document.itemFields[part] ?? part}${messages.document.colon}${after}`,
+    )
+  );
+}
+
 /** Readable label of a stage field, in the interface language when it has one. */
 export function fieldLabel(name: string, messages: Messages): string {
   return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
@@ -205,10 +240,19 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     return missing ? messages.document.stillMissing(fieldLabel(missing[1], messages)) : text;
   }
   if (section === "Stage Fields") {
-    return text.replace(
-      /^(\w+): /,
-      (_, name: string) => `${fieldLabel(name, messages)}${messages.document.colon} `,
-    );
+    // A field name is followed by its value, or ends its line when its value starts below.
+    const field = /^(\w+):( |$)(.*)$/.exec(text);
+    if (!field) {
+      return text;
+    }
+    const [, name, gap, value] = field;
+    // Only a yes or no field is written `yes` or `no` by the renderer: a text keeps what was said.
+    const shown = STRUCTURED_FIELDS.has(name)
+      ? itemParts(value, messages)
+      : BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
+        ? messages.document.yesNo[value]
+        : value;
+    return `${fieldLabel(name, messages)}${messages.document.colon}${gap}${shown}`;
   }
   if (section === "Readiness") {
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);
@@ -241,13 +285,24 @@ export function translateDocument(
 ): string {
   const words = messages.document;
   let section = "";
-  return markdownLines(markdown)
+  // Whether the lines read last are those of a field listing structured items.
+  let items = false;
+  // Code quoted in the document stays as written, whatever the rules rewrite around it.
+  const translated = markdownLines(guardCode(markdown))
     .map(({ text: line, code }) => {
       const match = code ? null : /^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$/.exec(line);
       if (!match) {
         return line;
       }
-      const [, marker, text, end] = match;
+      const [, marker, , end] = match;
+      let text = match[2];
+      if (marker) {
+        const field = /^(\w+):( |$)/.exec(text);
+        items = section === "Stage Fields" && field !== null && STRUCTURED_FIELDS.has(field[1]);
+      } else if (items && text.startsWith("  ")) {
+        // The next lines of an item's text, indented under its bullet, may hold its parts.
+        text = itemParts(text, messages);
+      }
       if (marker.startsWith("#")) {
         section = text;
       }
@@ -267,7 +322,7 @@ export function translateDocument(
       // The options of the current questions are in the questions panel.
       const question = questionLine
         ? hideOptionsOf
-            .map(oneLine)
+            .map((asked) => guardCode(oneLine(asked)))
             .find((asked) => text.startsWith(asked) && QUESTION_END.test(text.slice(asked.length)))
         : undefined;
       // Older versions put the options of a reason on several lines on its last line.
@@ -275,18 +330,22 @@ export function translateDocument(
         questionLine || (marker === "" && section === "Open Questions")
           ? withoutLegacyHelp(text)
           : text;
-      const shown = assessmentText(
-        section,
+      const body =
         question === undefined
           ? answers
-          : question + withoutOptions(answers.slice(question.length)),
-        messages,
+          : question + withoutOptions(answers.slice(question.length));
+      // The generator writes its labels on list items: a value's own lines stay as written.
+      const shown = marker === "- " ? assessmentText(section, body, messages) : body;
+      return (
+        marker +
+        rules.reduce(
+          (result, [source, word]) =>
+            typeof word === "string" ? result.replace(source, word) : result.replace(source, word),
+          shown,
+        ) +
+        end
       );
-      const translated = rules.reduce(
-        (result, [source, word]) => result.replace(source, word),
-        shown,
-      );
-      return marker + translated + end;
     })
     .join("\n");
+  return restoreCode(translated);
 }

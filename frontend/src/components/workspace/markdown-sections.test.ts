@@ -189,11 +189,141 @@ describe("translateDocument", () => {
     expect(shown).toContain("(bloquante)\u00a0: It changes the scope. | Options\u00a0: [");
   });
 
+  it("keeps the keys of a code block in a slice stub", () => {
+    const stub = "    ```yaml\n    id: quote\n  \n    action: send\n    ```";
+    const shown = translateDocument(
+      `### Stage Fields\n\n- slices: id: slice-0, goal: Base, stubs: Stub config:\n  \n${stub}`,
+      MESSAGES.fr,
+    );
+    expect(shown).toContain(stub);
+    expect(shown).toContain("Identifiant\u00a0: slice-0");
+  });
+
+  it("keeps the keys of an indented code block in a slice stub", () => {
+    const stub = "      id: quote\n      action: send";
+    const shown = translateDocument(
+      `### Stage Fields\n\n- slices: id: slice-0, goal: Base, stubs: Stub config:\n  \n${stub}`,
+      MESSAGES.fr,
+    );
+    expect(shown).toContain(stub);
+    expect(shown).toContain("Identifiant\u00a0: slice-0");
+  });
+
+  it("names the part a fenced stub starts under, keeps its keys and reads the next slice", () => {
+    const stub = "  ```yaml\n  id: quote\n  action: send\n  ```";
+    const shown = translateDocument(
+      `### Stage Fields\n\n- slices: id: slice-0, goal: Base, stubs:\n${stub}\n  ; id: slice-1, goal: Next`,
+      MESSAGES.fr,
+    );
+    expect(shown).toContain(
+      `Bouchons\u00a0:\n${stub}\n  ; Identifiant\u00a0: slice-1, But\u00a0: Next`,
+    );
+  });
+
+  it("names a field whose list opens with a code block and keeps the block", () => {
+    const block = "  ```yaml\n  id: quote\n  ```\n  ; On premises";
+    expect(translateDocument(`### Stage Fields\n\n- constraints:\n${block}`, MESSAGES.fr)).toBe(
+      `### Champs\n\n- Contraintes\u00a0:\n${block}`,
+    );
+  });
+
+  it("says in French why the delivery waves are unavailable", () => {
+    expect(
+      translateDocument(
+        "### Delivery waves\n\n- Unavailable: Unknown slice dependency.",
+        MESSAGES.fr,
+      ),
+    ).toBe("### Vagues de livraison\n\n- Indisponible\u00a0: Un lot dépend d'un lot inconnu.");
+  });
+
   it("only rewrites template words in their own section", () => {
     const said =
       "### Facts\n\n- toString\n- Wave 2: later | Options: [a, b]\n\nGiven up.  \nEnd.\n\n### Open Questions\n\n- Is `?: ` fine";
     expect(translateDocument(said, MESSAGES.fr, { hideOptionsOf: ["Is `?: ` fine"] })).toBe(
       said.replace("Facts", "Faits").replace("Open Questions", "Questions ouvertes"),
+    );
+  });
+
+  it("leaves the code a question quotes as written", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format? (blocking): It reads `source | Options: raw`. | Options: CSV; JSON";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "* Which format? (bloquante)\u00a0: It reads `source | Options: raw`. | Options\u00a0: CSV; JSON",
+    );
+  });
+
+  it("reads a backtick escaped by a backslash as no code, and keeps a quoted separator", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format?: A \\` sign, then `source | Options: raw`. | Options: CSV";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "then `source | Options: raw`. | Options\u00a0: CSV",
+    );
+    // Shown in the conversation, the question keeps its reason whole: it has no options.
+    const asked =
+      "## Open Questions and Uncertainties\n\n* Which format?: It reads `source | Options: raw`.";
+    expect(translateDocument(asked, MESSAGES.en, { hideOptionsOf: ["Which format?"] })).toContain(
+      "* Which format?: It reads `source | Options: raw`.",
+    );
+  });
+
+  it("keeps code after two backslashes, over two lines, and private characters as written", () => {
+    const said =
+      "## Open Questions and Uncertainties\n\n* Which format?: A \\\\`source | Options: raw` sign \ue001. | Options: CSV\n- It reads `a |\nOptions: b` today";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("\\\\`source | Options: raw` sign \ue001. | Options\u00a0: CSV");
+    expect(shown).toContain("`a |\nOptions: b`");
+  });
+
+  it("reads yes and no fields and a passed conflict check in French", () => {
+    const said =
+      "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("\u00a0: non");
+    // A text field saying "yes" keeps what was said.
+    expect(shown).toContain("Résumé du pitch\u00a0: yes");
+    expect(shown).toContain("- [x] Contradictions non résolues\u00a0:");
+    expect(shown).not.toContain("Unresolved");
+  });
+
+  it("keeps code running onto a pipe line of a risk as written", () => {
+    const said = "### Risks\n\n- Data loss `sample\n  | sample | impact: kept` | impact: high";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "  | sample | impact: kept` | impact\u00a0: high",
+    );
+  });
+
+  it("reads the benchmark labels and recommendations in French, sourced text as written", () => {
+    const said =
+      "## Benchmark\n\nVersion: 2\n\n### Facts (sourced snippets)\n- [Quotr](<https://quotr.example>): Quotes: fast\n  - Evidence: https://quotr.example/a\n  - Pricing (as reported): 10 USD\n\n### Assumptions (to confirm)\n- Templates: adopt — Existing guidance: adapt — widely used";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("Version\u00a0: 2");
+    expect(shown).toContain("  - Source\u00a0: https://quotr.example/a");
+    expect(shown).toContain("  - Prix (annoncé)\u00a0: 10 USD");
+    expect(shown).toContain(
+      "- Templates\u00a0: à reprendre — Existing guidance: adapt — widely used",
+    );
+    expect(shown).toContain("Quotes: fast");
+  });
+
+  it("keeps template words inside code over two lines as written", () => {
+    const said =
+      "### Assumptions\n\n- Logs `message (to confirm)\n  more` (to confirm)\n\n### Risks\n\n- Data loss `sample\n| a | b | impact: kept\n| --- |\nend` | impact: high";
+    const shown = translateDocument(said, MESSAGES.fr);
+    expect(shown).toContain("`message (to confirm)\n  more` (à confirmer)");
+    expect(shown).toContain("| a | b | impact: kept\n| --- |\nend` | impact\u00a0: high");
+  });
+
+  it("keeps a numbered line inside code in its paragraph", () => {
+    const said = "### Assumptions\n\n- Steps `1. Start\n2. Wait (to confirm)\nend` (to confirm)";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "2. Wait (to confirm)\nend` (à confirmer)",
+    );
+  });
+
+  it("keeps what looks like a field name on the lines of a value", () => {
+    const said = "### Stage Fields\n\n- constraints: Keep this config:\nusers_actors: support";
+    expect(translateDocument(said, MESSAGES.fr)).toContain(
+      "- Contraintes\u00a0: Keep this config:\nusers_actors: support",
     );
   });
 
@@ -336,6 +466,63 @@ Alors it is saved`);
   it("leaves the options of the current questions to the questions panel", () => {
     expect(translateDocument(DOCUMENT, MESSAGES.en, { hideOptionsOf: ["Who pays?"] })).toContain(
       "- Who pays? (blocking): It changes the scope.\n",
+    );
+  });
+
+  it("opens no code block on a line of inline code between three backticks", () => {
+    const markdown = "### Assumptions\n\n```deploy --dry-run```\n\n- Sales sign (to confirm)\n";
+    expect(translateDocument(markdown, MESSAGES.fr)).toContain("- Sales sign (à confirmer)");
+  });
+
+  it("ends a code block opening a bullet where it closes", () => {
+    const rendered =
+      "### Facts\n\n- ```yaml\n  users_actors: support\n  ```\n\n### Stage Fields\n\n- pitch_summary: A quote tool\n\n### Readiness\n\n- 0/0 passed/total\n";
+    const shown = translateDocument(rendered, MESSAGES.fr);
+    expect(shown).toContain("- ```yaml\n  users_actors: support\n  ```");
+    expect(shown).toContain("### Champs\n\n- Résumé du pitch\u00a0: A quote tool");
+    expect(shown).toContain("### Contrôles");
+    expect(readableDocument(rendered).record).toContain("### Readiness");
+  });
+
+  it("ends a code block left open in a bullet with the bullet", () => {
+    const rendered =
+      "### Facts\n\n- ```yaml\n  users_actors: support\n- Sales sign\n\n### Readiness\n\n- 0/0 passed/total\n";
+    expect(translateDocument(rendered, MESSAGES.fr)).toContain("### Contrôles");
+    expect(readableDocument(rendered).record).toContain("### Readiness");
+  });
+
+  it("names the parts of a structured item by their labels", () => {
+    const rendered =
+      "### Stage Fields\n\n- mvp_user_stories: statement: As a seller, I send a quote, definition_of_done: Sent, ears_criteria: WHEN a quote is sent THE SYSTEM SHALL log it\n";
+    expect(translateDocument(rendered, MESSAGES.en)).toContain(
+      "Statement: As a seller, I send a quote, Definition of done: Sent, EARS criteria: WHEN a quote is sent THE SYSTEM SHALL log it",
+    );
+    const french = translateDocument(rendered, MESSAGES.fr);
+    expect(french).toContain(
+      "Énoncé\u00a0: As a seller, I send a quote, Définition de terminé\u00a0: Sent",
+    );
+    expect(french).not.toContain("definition_of_done");
+  });
+
+  it("keeps an indented code block outside a list as code up to its closing fence", () => {
+    const rendered =
+      "## Stage 0 - Pitch\n\nSee:\n  ```markdown\n### Readiness\n  ```\n\n### Stage Fields\n\n- pitch_summary: A quote tool\n\n### Readiness\n\n- 0/0 passed/total\n";
+    const shown = translateDocument(rendered, MESSAGES.fr);
+    expect(shown).toContain("  ```markdown\n### Readiness\n  ```");
+    expect(shown).toContain("### Champs");
+    expect(readableDocument(rendered).body).toContain("  ```markdown\n### Readiness\n  ```");
+  });
+
+  it("names the parts of nested items and of the next lines of an item", () => {
+    const slices =
+      "### Stage Fields\n\n- slices: id: slice-0, goal: Walk, provided_contracts: id: quote-api, specification: POST /quotes, integration_scenarios: given: a quote, when: sent, then: logged\n";
+    expect(translateDocument(slices, MESSAGES.en)).toContain(
+      "ID: slice-0, Goal: Walk, Provided contracts: ID: quote-api, Specification: POST /quotes, Integration scenarios: Given: a quote, When: sent, Then: logged",
+    );
+    const stories =
+      "### Stage Fields\n\n- mvp_user_stories: statement: As a seller,\n  I send a quote, objective: Win, definition_of_done: Sent\n";
+    expect(translateDocument(stories, MESSAGES.fr)).toContain(
+      "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent",
     );
   });
 });

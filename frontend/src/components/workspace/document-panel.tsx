@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
+import { MESSAGES, type Messages } from "@/lib/i18n";
+import type { Locale } from "@/lib/i18n/locale";
 import {
   type DocumentDiff,
   type SectionComment,
@@ -51,6 +53,7 @@ export function DocumentPanel({
   onBehind,
   onAhead,
   aheadDropped = 0,
+  language,
 }: {
   sessionId: string;
   stage: Stage;
@@ -76,9 +79,12 @@ export function DocumentPanel({
   onAhead?: () => void;
   /** Counts the reads asked by `onAhead` the workspace dropped: each one may be asked again. */
   aheadDropped?: number;
+  /** Language of the session: the document is written in it, whatever the interface language. */
+  language?: Locale;
 }) {
   const messages = useMessages();
   const t = messages.document;
+  const words = language ? MESSAGES[language] : messages;
   // Read again when what was read and pushed misses a version: once for each stored state.
   const [resync, setResync] = useState<{ base: string; stored?: number; count: number } | null>(
     null,
@@ -262,6 +268,7 @@ export function DocumentPanel({
                 (comment) => comment.stage === stage && comment.section === section.heading,
               )}
               hideOptionsOf={selectedVersion === latest ? asked : []}
+              words={words}
               readOnly={readOnly}
               onComment={onComment}
             />
@@ -271,7 +278,7 @@ export function DocumentPanel({
               <summary className="cursor-pointer text-[13px] text-muted-foreground">
                 {t.record}
               </summary>
-              <Markdown>{translateDocument(record, messages)}</Markdown>
+              <Markdown>{translateDocument(record, words)}</Markdown>
             </details>
           ) : null}
           {otherComments.length > 0 ? (
@@ -306,6 +313,7 @@ function DocumentSection({
   markdown,
   comments,
   hideOptionsOf,
+  words,
   readOnly,
   onComment,
 }: {
@@ -313,6 +321,8 @@ function DocumentSection({
   markdown: string;
   /** The conversation shows the options of these questions. */
   hideOptionsOf: string[];
+  /** Words of the document's language. */
+  words: Messages;
   comments: SectionComment[];
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
@@ -323,7 +333,7 @@ function DocumentSection({
   // The panel is about one stage: its name is not repeated as a heading.
   const named = headingStage(heading);
   const text = named ? markdown.slice(markdown.indexOf("\n") + 1) : markdown;
-  const title = named ? messages.stages[named] : heading && (t.lines[heading] ?? heading);
+  const title = named ? words.stages[named] : heading && (words.document.lines[heading] ?? heading);
   const label = t.commentOn(title ?? "");
 
   return (
@@ -340,7 +350,7 @@ function DocumentSection({
           <MessageSquarePlusIcon />
         </Button>
       ) : null}
-      <Markdown>{translateDocument(text, messages, { hideOptionsOf })}</Markdown>
+      <Markdown>{translateDocument(text, words, { hideOptionsOf })}</Markdown>
       {comments.length > 0 || draft !== null ? (
         <div className="my-2 flex flex-col gap-2">
           {comments.map((comment, index) => (

@@ -76,3 +76,14 @@ def test_a_slice_with_only_a_goal_writes_no_empty_part():
     assert "### Goal\n\nFoundation" in markdown
     for heading in ("### Provided contracts", "### Integration scenarios", "### Required stubs"):
         assert heading not in markdown
+
+
+def test_a_fenced_specification_and_stub_are_code_blocks_under_their_bullets(delivery_plan):
+    fields, previous = delivery_plan
+    fields["slices"][0]["provided_contracts"][0]["specification"] = "```yaml\npath: /reports\n```"
+    fields["slices"][0]["stubs"] = ["```yaml\nid: quote\n```"]
+    typed = DeliveryFields.model_validate(fields)
+    sheet = export_slice_specs(typed, previous)[f"{fields['slices'][0]['id']}.md"]
+    for markdown in (render_delivery(typed), sheet):
+        assert "- api:\n  ```yaml\n  path: /reports\n  ```" in markdown
+        assert "- ```yaml\n  id: quote\n  ```" in markdown

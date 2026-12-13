@@ -14,22 +14,27 @@ export interface StageFieldSpec {
 export const STAGE_FIELDS = {
   stage_0_pitch: [
     { name: "pitch_summary", label: "Pitch summary", required: true, kind: "text" },
-    { name: "clear_points", label: "Clear points", required: true, kind: "list" },
+    { name: "clear_points", label: "What is clear", required: true, kind: "list" },
     { name: "ambiguities", label: "Ambiguities", required: true, kind: "list" },
     { name: "missing_information", label: "Missing information", required: true, kind: "list" },
   ],
   stage_1_problem_framing: [
-    { name: "problem_statement", label: "Problem statement", required: true, kind: "text" },
-    { name: "users_actors", label: "Users actors", required: true, kind: "list" },
+    { name: "problem_statement", label: "Problem", required: true, kind: "text" },
+    { name: "users_actors", label: "Users and stakeholders", required: true, kind: "list" },
     { name: "measurable_objectives", label: "Measurable objectives", required: true, kind: "list" },
     { name: "constraints", label: "Constraints", required: true, kind: "list" },
-    { name: "non_goals", label: "Non goals", required: true, kind: "list" },
+    { name: "non_goals", label: "Out of scope", required: true, kind: "list" },
     { name: "hypotheses", label: "Hypotheses", required: true, kind: "list" },
     { name: "initial_risks", label: "Initial risks", required: true, kind: "list" },
-    { name: "five_w_one_h", label: "Five W one H", required: true, kind: "text" },
+    {
+      name: "five_w_one_h",
+      label: "Who, what, where, when, why, how",
+      required: true,
+      kind: "text",
+    },
   ],
   stage_2_user_story_mapping: [
-    { name: "actors_personas", label: "Actors personas", required: true, kind: "list" },
+    { name: "actors_personas", label: "Actors and personas", required: true, kind: "list" },
     { name: "user_journeys", label: "User journeys", required: true, kind: "list" },
     { name: "capabilities", label: "Capabilities", required: true, kind: "list" },
     { name: "mvp_scope", label: "MVP scope", required: true, kind: "list" },
@@ -40,7 +45,7 @@ export const STAGE_FIELDS = {
   stage_3_event_storming: [
     {
       name: "event_storming_relevant",
-      label: "Event storming relevant",
+      label: "Is event storming useful here?",
       required: true,
       kind: "boolean",
     },
@@ -50,7 +55,7 @@ export const STAGE_FIELDS = {
     { name: "business_rules", label: "Business rules", required: false, kind: "list" },
     { name: "complexity_hotspots", label: "Complexity hotspots", required: false, kind: "list" },
     { name: "aggregates", label: "Aggregates", required: false, kind: "list" },
-    { name: "not_relevant_reason", label: "Not relevant reason", required: false, kind: "text" },
+    { name: "not_relevant_reason", label: "Why it is not useful", required: false, kind: "text" },
   ],
   stage_4_impact_mapping: [
     { name: "business_goal", label: "Business goal", required: true, kind: "text" },
@@ -65,7 +70,7 @@ export const STAGE_FIELDS = {
   stage_6_backlog_synthesis: [
     { name: "mvp_user_stories", label: "MVP user stories", required: true, kind: "structured" },
     { name: "risk_spikes", label: "Risk spikes", required: true, kind: "structured" },
-    { name: "cross_cutting_work", label: "Cross cutting work", required: true, kind: "structured" },
+    { name: "cross_cutting_work", label: "Cross-cutting work", required: true, kind: "structured" },
   ],
   stage_7_delivery_slicing: [
     { name: "slices", label: "Slices", required: true, kind: "structured" },

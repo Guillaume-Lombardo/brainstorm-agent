@@ -9,11 +9,36 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from brainstorm_agent.core.application import BacklogExport, DocumentDiff, SliceSpecsExport
-from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import proposed_fields
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs
+from brainstorm_agent.services.document_language import localize_document, stage_heading
+
+# Header of the consolidated export, in each session language.
+EXPORT_WORDS = {
+    Language.EN: {
+        "session": "Session",
+        "current_stage": "Current stage",
+        "review": "Waiting for a human review",
+        "summary": "Conversation",
+        "messages": "Messages",
+        "questions": "Open questions",
+        "yes": "yes",
+        "no": "no",
+    },
+    Language.FR: {
+        "session": "Session",
+        "current_stage": "Étape en cours",
+        "review": "En attente d'une validation humaine",
+        "summary": "Conversation",
+        "messages": "Messages",
+        "questions": "Questions ouvertes",
+        "yes": "oui",
+        "no": "non",
+    },
+}
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import StepDocument
@@ -44,36 +69,38 @@ class ExportService:
         return [latest[stage] for stage in Stage.ordered() if stage in latest]
 
     def export_markdown(self, session_id: str) -> str:
-        """Export the latest session documents into one Markdown artifact.
+        """Export the latest session documents into one Markdown artifact, in the session language.
 
         Args:
             session_id (str): Owned session.
 
         Returns:
-            str: Consolidated Markdown export.
+            str: Consolidated Markdown export, with labels for people instead of field names.
         """
         overview = self.session.get_session(session_id)
+        language = overview.language
+        words = EXPORT_WORDS[language]
+        colon = ":" if language is Language.EN else "\u00a0:"
         messages = self.session.list_messages(session_id)
-        documents = self._latest_documents(session_id)
         sections = [
-            "# Brainstorm Session Export",
+            f"# {overview.title}",
             "",
-            f"- Session ID: `{overview.session_id}`",
-            f"- Current stage: `{overview.current_stage.value}`",
-            f"- Pending human review: `{bool(overview.pending_human_review)}`",
+            f"- {words['session']}{colon} `{overview.session_id}`",
+            f"- {words['current_stage']}{colon} {stage_heading(overview.current_stage, language)}",
+            f"- {words['review']}{colon} {words['yes'] if overview.pending_human_review else words['no']}",
             "",
-            "## Conversation Summary",
+            f"## {words['summary']}",
             "",
-            f"- Message count: `{len(messages)}`",
-            f"- Open questions: `{len(overview.open_questions)}`",
+            f"- {words['messages']}{colon} {len(messages)}",
+            f"- {words['questions']}{colon} {len(overview.open_questions)}",
             "",
         ]
-        for document in documents:
+        for document in self._latest_documents(session_id):
             sections.extend(
                 [
-                    f"## {document.stage.label}",
+                    f"## {stage_heading(document.stage, language)}",
                     "",
-                    document.markdown.strip(),
+                    localize_document(document.markdown.strip(), language),
                     "",
                 ],
             )
@@ -194,14 +221,18 @@ class ExportService:
             session_id (str): Owned session.
 
         Returns:
-            SliceSpecsExport: Slice filename to specification mapping.
+            SliceSpecsExport: Slice filename to specification mapping, each in the session language.
 
         Raises:
             ConflictError: The delivery plan fails its deterministic checks.
         """
         fields, previous = self._delivery_context(session_id)
+        language = self.session.get_session(session_id).language
         try:
-            return SliceSpecsExport(specs=export_slice_specs(fields, previous))
+            specs = export_slice_specs(fields, previous)
+            return SliceSpecsExport(
+                specs={name: localize_document(content, language) for name, content in specs.items()},
+            )
         except ValueError as exc:
             message = "Delivery plan is not ready for export."
             raise ConflictError(message) from exc
@@ -215,12 +246,16 @@ class ExportService:
             session_id (str): Owned session.
 
         Returns:
-            bytes: ZIP with the consolidated document, the latest document of each visited stage,
-                and the slice specifications and backlog of an exportable delivery plan.
+            bytes: ZIP with the consolidated document, the latest document of each visited stage, both
+                in the session language, and the slice specifications and backlog of an exportable
+                delivery plan.
         """
         files = {"framing.md": self.export_markdown(session_id)}
+        language = self.session.get_session(session_id).language
         for document in self._latest_documents(session_id):
-            files[f"stages/{document.stage.value}.md"] = document.markdown.strip() + "\n"
+            files[f"stages/{document.stage.value}.md"] = (
+                localize_document(document.markdown.strip(), language) + "\n"
+            )
         with suppress(ConflictError):
             backlog = self.export_backlog(session_id)
             specs = self.export_slice_specs(session_id).specs

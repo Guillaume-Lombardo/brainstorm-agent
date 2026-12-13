@@ -59,6 +59,15 @@ type View = (typeof VIEWS)[number];
 type Loaded =
   { sessionId: string; snapshot: SessionSnapshot } | { sessionId: string; error: unknown };
 
+/** A promise and what settles it, as `Promise.withResolvers` gives them (not in Safari 17.3). */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
   const t = useMessages().workspace;
@@ -194,17 +203,64 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    */
   async function reload(documentsKnown = false): Promise<SessionSnapshot | null> {
     const read = ++sessionReads.current;
-    try {
-      const snapshot = await api.getSession(sessionId);
-      // A later read or a change made meanwhile holds a newer session than this one.
-      if (read === sessionReads.current) {
-        dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
-      }
-      return snapshot;
-    } catch (error) {
-      setActionError(error);
-      return null;
+    const reading = api.getSession(sessionId).then(
+      (snapshot) => {
+        // A later read or a change made meanwhile holds a newer session than this one.
+        if (read === sessionReads.current) {
+          shownRead.current = read;
+          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
+        }
+        return snapshot;
+      },
+      (error: unknown) => {
+        setActionError(error);
+        return null;
+      },
+    );
+    started(reading, () => read === sessionReads.current);
+    return reading;
+  }
+
+  /** Reads and changes still running, each with whether it may still put a session on screen. */
+  const pending = useRef(new Set<{ settled: Promise<void>; live: () => boolean }>());
+  /** Settles when a read or a change starts: a wait follows it at once. */
+  const added = useRef(deferred());
+  /** Records a session read or change just started until it settles. */
+  const started = useCallback((work: Promise<unknown>, live: () => boolean) => {
+    const entry = { settled: Promise.resolve(), live };
+    entry.settled = work.then(
+      () => void pending.current.delete(entry),
+      () => void pending.current.delete(entry),
+    );
+    pending.current.add(entry);
+    added.current.resolve();
+    added.current = deferred();
+  }, []);
+  /** Changes still running: each answers with the session as it was when it was stored. */
+  const changes = useRef(new Set<Promise<void>>());
+  /** The `sessionReads` count whose session is on screen, read or answered by a change. */
+  const shownRead = useRef(0);
+  /**
+   * Reads the session again; true once that read, a read started meanwhile (the document
+   * panel's), a change or a turn ending put the stored session on screen. False once nothing
+   * still running can: the reads failed or were replaced, a change failed, or a turn ended
+   * without reading the session. A change already running is waited for first: it may answer
+   * with the session from before what changed.
+   */
+  async function refreshed(): Promise<boolean> {
+    while (changes.current.size > 0) {
+      await Promise.all(changes.current);
     }
+    void reload();
+    while (shownRead.current !== sessionReads.current) {
+      // A read replaced by a newer read or change cannot show its session any more.
+      const live = [...pending.current].filter((entry) => entry.live());
+      if (live.length === 0) {
+        return false;
+      }
+      await Promise.race([...live.map((entry) => entry.settled), added.current.promise]);
+    }
+    return true;
   }
 
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
@@ -212,18 +268,24 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /** Reads the stored session again when the document panel shows a version it does not know. */
   const reloadSession = useCallback(() => {
     const read = ++sessionReads.current;
-    void api
-      .getSession(sessionId)
-      .then((snapshot) => {
+    const reading = api.getSession(sessionId).then(
+      (snapshot) => {
         if (read === sessionReads.current) {
+          shownRead.current = read;
           dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
         } else {
           // A change answered meanwhile, maybe with a session older than the version on screen.
           setAheadDropped((count) => count + 1);
         }
-      })
-      .catch(setActionError);
-  }, [sessionId]);
+        return snapshot;
+      },
+      (error: unknown) => {
+        setActionError(error);
+        return null;
+      },
+    );
+    started(reading, () => read === sessionReads.current);
+  }, [sessionId, started]);
 
   async function refresh(): Promise<SessionOverview | null> {
     return (await reload())?.session ?? null;
@@ -335,7 +397,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
-      const stored = await runTurn(turn);
+      // A turn reads the stored session when it ends: a benchmark waiting for a read waits for it.
+      const ended = deferred();
+      started(ended.promise, () => true);
+      const stored = await runTurn(turn).finally(() => ended.resolve());
       next = null;
       if (stored && "message" in turn && canOpen(stored)) {
         // Queued answers were about the previous stage: they wait for the user.
@@ -379,11 +444,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
     // A read already running may answer after this change, with a session from before it.
     sessionReads.current += 1;
+    const done = deferred();
+    started(done.promise, () => true);
+    changes.current.add(done.promise);
     setActing(true);
     try {
       const changed = await run();
       // A read started while the change ran may have read the session from before it.
       sessionReads.current += 1;
+      shownRead.current = sessionReads.current;
       dispatch({ type: "session.updated", session: changed });
       setActionError(null);
       if (resetSelection) {
@@ -400,6 +469,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       }
       return false;
     } finally {
+      changes.current.delete(done.promise);
+      done.resolve();
       setActing(false);
     }
   }
@@ -651,6 +722,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 onBehind={setDocumentBehind}
                 onAhead={reloadSession}
                 aheadDropped={aheadDropped}
+                language={session.language}
               />
             </TabsContent>
             {researchShown ? (
@@ -659,7 +731,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 <ResearchPanel
                   sessionId={sessionId}
                   disabled={busy || archived}
-                  onChanged={async () => (await refresh()) !== null}
+                  onChanged={refreshed}
                 />
               </TabsContent>
             ) : null}

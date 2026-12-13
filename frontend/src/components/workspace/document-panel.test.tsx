@@ -147,6 +147,30 @@ describe("DocumentPanel", () => {
     ).toBeVisible();
   });
 
+  it("writes the document in the session language, whatever the interface language", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      {
+        ...version(1, "First take."),
+        markdown: "# Structured Summary\n\nFirst take.\n\n## Facts\n\n- Who buys?\n",
+      },
+    ]);
+    render(
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={vi.fn(async () => true)}
+        language="fr"
+      />,
+    );
+    // The headings follow the session; the controls stay in the interface language.
+    expect(await screen.findByRole("heading", { name: "Faits" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Comment on Faits" })).toBeVisible();
+  });
+
   it("stays behind when the stored session names a version the panel could not read", async () => {
     vi.spyOn(api, "listDocuments")
       .mockResolvedValueOnce([version(1, "First take.")])

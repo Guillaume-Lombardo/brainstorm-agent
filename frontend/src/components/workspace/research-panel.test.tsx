@@ -293,3 +293,81 @@ it("keeps saving locked while the session itself cannot be read again", async ()
   expect(await screen.findByRole("button", { name: "Keep selected features" })).toBeEnabled();
   expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument();
 });
+
+it("keeps a saved selection saved when reading it back fails, and locks the panel as stale", async () => {
+  vi.mocked(api.getResearch)
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [benchmark([])] })
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(api.selectFeatures).mockResolvedValue(benchmark(["f1"]));
+  const changed = vi.fn().mockResolvedValue(true);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("checkbox"));
+  await userEvent.click(screen.getByRole("button", { name: "Keep selected features" }));
+  const alert = await screen.findByRole("alert");
+  // The save went through: only the read after it failed.
+  expect(alert).toHaveTextContent("The benchmark could not be read again");
+  expect(screen.queryByText("The selection could not be saved.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Find similar products" })).toBeDisabled();
+});
+
+it("locks the panel as stale when the session cannot be read after a search", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [benchmark([])] });
+  vi.mocked(api.startResearch).mockImplementation(
+    async function* (): AsyncGenerator<ResearchEvent> {
+      yield { type: "research.completed", data: benchmark([]) };
+    },
+  );
+  const changed = vi.fn().mockResolvedValue(false);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The benchmark could not be read again",
+  );
+  expect(screen.getByRole("button", { name: "Keep selected features" })).toBeDisabled();
+  // A reload that reads both again unlocks it.
+  vi.mocked(changed).mockResolvedValue(true);
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("stops telling a search runs once the session changed, while it is read again", async () => {
+  vi.mocked(api.getResearch).mockResolvedValue({ enabled: true, benchmarks: [] });
+  vi.mocked(api.startResearch).mockImplementation(
+    async function* (): AsyncGenerator<ResearchEvent> {
+      yield {
+        type: "error",
+        data: { message: "This session is archived.", reason: "session_archived" },
+      };
+    },
+  );
+  let finish: (read: boolean) => void = () => undefined;
+  const changed = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)));
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  // The search is over: only the read runs, and nothing may be sent meanwhile.
+  expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Find similar products" })).toBeDisabled();
+  finish(true);
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Find similar products" })).toBeEnabled(),
+  );
+});
+
+it("reads a benchmark stored before the stream was cut", async () => {
+  vi.mocked(api.getResearch)
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [] })
+    .mockResolvedValueOnce({ enabled: true, benchmarks: [benchmark([])] });
+  vi.mocked(api.startResearch).mockImplementation(
+    async function* (): AsyncGenerator<ResearchEvent> {
+      yield { type: "research.completed", data: benchmark([]) };
+      throw new TypeError("network error");
+    },
+  );
+  const changed = vi.fn().mockResolvedValue(true);
+  render(<ResearchPanel sessionId="one" disabled={false} onChanged={changed} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Find similar products" }));
+  expect(await screen.findByText("Spliit")).toBeVisible();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

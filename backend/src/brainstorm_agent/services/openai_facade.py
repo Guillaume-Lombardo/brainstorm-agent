@@ -5,15 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from brainstorm_agent.core.vocabulary import HELP_LABEL
 from brainstorm_agent.exceptions import (
     MISSING_USER_MESSAGE_ERROR,
     InvalidOpenAIRequestError,
     UnsupportedOpenAIModelError,
 )
+from brainstorm_agent.services.document_language import COLON, localize_document
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from brainstorm_agent.core.enums import Language
     from brainstorm_agent.core.models import AssistantTurnOutput
 
 
@@ -33,6 +36,7 @@ class SessionOverviewLike(Protocol):
     """Protocol for the subset of session overview data used by the facade."""
 
     session_id: str
+    language: Language
 
 
 class SessionServiceLike(Protocol):
@@ -43,6 +47,9 @@ class SessionServiceLike(Protocol):
 
     def process_user_message(self, *, session_id: str, content: str) -> AssistantTurnOutput:
         """Process one user message for a session."""
+
+    def get_session(self, session_id: str) -> SessionOverviewLike:
+        """Read a session, with the language it is held in."""
 
 
 class OpenAIChatFacade:
@@ -97,7 +104,8 @@ class OpenAIChatFacade:
             session_id=session_id,
             content=user_message,
         )
-        content = self._render_content(output)
+        # The stored document stays canonical English: a chat client reads it in the session language.
+        content = self._render_content(output, self.session_service.get_session(session_id).language)
         return OpenAIChatFacadeResult(
             session_id=session_id,
             public_model_name=self.public_model_name,
@@ -140,11 +148,12 @@ class OpenAIChatFacade:
         raise InvalidOpenAIRequestError(message=MISSING_USER_MESSAGE_ERROR)
 
     @staticmethod
-    def _render_content(output: AssistantTurnOutput) -> str:
+    def _render_content(output: AssistantTurnOutput, language: Language) -> str:
         """Render assistant output into an OpenAI-compatible assistant message body.
 
         Args:
             output: Structured assistant turn output.
+            language: Language the session is held in; the document is written in it.
 
         The document leaves out the options asking for help: a chat client shows only this text,
         so the help each question offers is named after the document.
@@ -153,9 +162,14 @@ class OpenAIChatFacade:
             str: Assistant content returned by the OpenAI-compatible facade.
         """
         help_lines = [
-            f"- {question.question} | Help: {'; '.join(item.option for item in question.help_options)}"
+            f"- {question.question} | {HELP_LABEL[language]}{COLON[language]} "
+            f"{'; '.join(item.option for item in question.help_options)}"
             for question in output.open_questions
             if question.help_options
         ]
-        parts = [output.assistant_message.strip(), output.step_markdown.strip(), "\n".join(help_lines)]
+        parts = [
+            output.assistant_message.strip(),
+            localize_document(output.step_markdown.strip(), language),
+            "\n".join(help_lines),
+        ]
         return "\n\n".join(part for part in parts if part)

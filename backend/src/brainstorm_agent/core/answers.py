@@ -18,6 +18,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
     gate_check,
@@ -504,6 +505,33 @@ NOTHING_SAID_REPLY = {
     Language.FR: "Rien ne change pour l'instant : choisissez une réponse ci-dessous, ou dites-moi quoi changer.",
 }
 
+CLICK_REPLY = {
+    Language.EN: "Noted:",
+    Language.FR: "C'est noté :",
+}
+
+NEXT_QUESTION_REPLY = {
+    Language.EN: "Next question: **{question}**",
+    Language.FR: "Question suivante : **{question}**",
+}
+
+CLEAR_STAGE_REPLY = {
+    Language.EN: "This stage is clear enough.",
+    Language.FR: "Cette étape est assez claire.",
+}
+
+NOTHING_OPEN_REPLY = {
+    Language.EN: "Nothing else is open on this stage.",
+    Language.FR: "Plus rien n'est ouvert sur cette étape.",
+}
+
+HELP_FAILED_REPLY = {
+    Language.EN: "The help could not be prepared this time: your answers are saved. Ask for it again.",
+    Language.FR: (
+        "L'aide n'a pas pu être préparée cette fois : vos réponses sont enregistrées. Redemandez-la."
+    ),
+}
+
 NO_HELP_REPLY = {
     Language.EN: (
         "No help could be prepared for that question: it may have changed since it was shown. "
@@ -540,6 +568,42 @@ def help_reply(language: Language, given: list[tuple[AnswerKind, str]]) -> str:
             parts.append(SUGGEST_REPLY[language])
     # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
     return "\n\n".join(parts) or NO_HELP_REPLY[language]
+
+
+def click_reply(
+    language: Language,
+    chosen: list[ChosenAnswer],
+    *,
+    help_text: str | None,
+    next_question: str | None,
+    clear: bool,
+) -> str:
+    """Write the reply of a turn of clicks the server applied itself, without a model call.
+
+    The reply says what was recorded, then what comes next: the help asked for in the same turn,
+    else the stage verdict when it is clear enough, else the next question.
+
+    Args:
+        language (Language): Session language.
+        chosen (list[ChosenAnswer]): Options chosen as answers, in the order they were clicked.
+        help_text (str | None): Reply to the help asked for in the same turn, if any.
+        next_question (str | None): First open question after the turn, if any.
+        clear (bool): Whether the stage is clear enough after the turn.
+
+    Returns:
+        str: Markdown reply.
+    """
+    recorded = [f"- {item.asked} **{item.option}**" for item in chosen]
+    lines = [CLICK_REPLY[language], "", *recorded, ""] if recorded else []
+    if help_text:
+        lines.append(help_text)
+    elif clear:
+        lines.append(CLEAR_STAGE_REPLY[language])
+    elif next_question:
+        lines.append(NEXT_QUESTION_REPLY[language].format(question=next_question))
+    else:
+        lines.append(NOTHING_OPEN_REPLY[language])
+    return "\n".join(lines)
 
 
 def _suggestion_help(answer: ChosenAnswer, helps: list[QuestionHelp]) -> QuestionHelp | None:
@@ -681,7 +745,9 @@ def suggested_fields(
             # list from the model must not wipe the field the user just answered.
             listed = [item for item in getattr(fields, name, None) or [] if concrete(item)]
             items = cast("list[str]", updates.get(name, listed or list(getattr(stored, name, None) or [])))
-            updates[name] = items if answer.option in items else [*items, answer.option]
+            # An item already listed, up to case, spacing and final punctuation, is not added again.
+            known = {statement_key(item) for item in items}
+            updates[name] = items if statement_key(answer.option) in known else [*items, answer.option]
     return fields.model_copy(update=updates) if updates else fields
 
 

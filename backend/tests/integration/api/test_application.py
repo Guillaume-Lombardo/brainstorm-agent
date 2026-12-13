@@ -28,6 +28,7 @@ from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.persistence.models import DocumentRecord
 from brainstorm_agent.persistence.repositories import SessionRepository
+from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
@@ -339,15 +340,18 @@ def test_archive_holds_the_latest_document_of_every_visited_stage(tmp_path: Path
     latest = client.get(base + f"/stages/{STAGE}/documents").json()[-1]
     assert latest["version"] == 2
     assert set(files) == {"framing.md", f"stages/{STAGE}.md"}
-    assert files[f"stages/{STAGE}.md"] == latest["markdown"].strip() + "\n"
-    assert "Projet révisé" in files[f"stages/{STAGE}.md"]
+    # The stored document, read in the session language with labels for people.
+    assert files[f"stages/{STAGE}.md"] == localize_document(latest["markdown"].strip(), Language.EN) + "\n"
+    assert "- Pitch summary: Projet révisé" in files[f"stages/{STAGE}.md"]
+    assert "pitch_summary" not in files[f"stages/{STAGE}.md"]
     assert files["framing.md"] == client.get(base + "/export/markdown").json()["markdown"]
 
 
-def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: Path) -> None:
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: Path, language: str) -> None:
     client = client_for(tmp_path)
     assert isinstance(client.app, FastAPI)
-    sid = client.post("/api/v1/sessions").json()["session_id"]
+    sid = client.post("/api/v1/sessions", json={"language": language}).json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
     with client.app.state.session_factory() as db:
         repository = SessionRepository(db)
@@ -391,7 +395,16 @@ def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: 
         db.commit()
     specs = client.get(base + "/export/slice_specs").json()
     assert set(specs["specs"]) == {"slice-0.md", "reports.md"}
-    assert "Effective dependencies" in specs["specs"]["reports.md"]
+    # The slice sheets read in the session language, as the stage documents do.
+    sheet = specs["specs"]["reports.md"]
+    if language == "fr":
+        assert "## Lot reports" in sheet
+        assert "### Objectif\n\nExport reports" in sheet
+        assert "### Dépendances effectives\n\nslice-0" in sheet
+        assert "### Vague\n\n1" in sheet
+        assert "Effective dependencies" not in sheet
+    else:
+        assert "### Effective dependencies\n\nslice-0" in sheet
     backlog = client.get(base + "/export/backlog_json").json()
     assert backlog["waves"] == [["slice-0"], ["reports"]]
     assert backlog["slices"][1]["dependencies"] == ["slice-0"]

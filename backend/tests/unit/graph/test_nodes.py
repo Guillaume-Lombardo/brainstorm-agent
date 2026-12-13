@@ -8,7 +8,7 @@ import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 from sqlalchemy import String
 
-from brainstorm_agent.core.answers import NO_HELP_REPLY, NOTHING_SAID_REPLY, AnswerKind, ChosenAnswer
+from brainstorm_agent.core.answers import NO_HELP_REPLY, AnswerKind, ChosenAnswer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -27,13 +27,11 @@ from brainstorm_agent.core.models import (
     AssumptionItem,
     BrainstormSessionState,
     Clarification,
-    CoverageStatus,
     DecisionItem,
     FactItem,
     OpenQuestionItem,
     PartialField,
     QuestionHelp,
-    ReadinessItem,
     StageState,
     StageValidationResult,
 )
@@ -52,8 +50,6 @@ from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
     decide_transition,
     make_challenge_node,
-    make_extract_node,
-    make_help_node,
     make_render_node,
     merge_analysis,
     turn_language,
@@ -62,7 +58,16 @@ from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import format_field_value
-from brainstorm_agent.services.prompt_loader import PromptLoader
+from tests.unit.graph.support import (
+    TODAY,
+    click_on,
+    confirm_all,
+    conflict_stage,
+    copied_question_state,
+    run_extract,
+    run_help,
+    suggested_help,
+)
 
 
 def test_patch_preserves_fields_ids_and_resolves_questions():
@@ -817,7 +822,7 @@ def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
         "current_stage": Stage.STAGE_0_PITCH.value,
         "user_message": "",
         "typed_text": "",
-        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        "answers": [click_on(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
         # Reopened: the stage waits for an analysed turn to be found ready again.
         "session_state": {"stage_states": {"stage_0_pitch": {"stage_is_clear_enough": False}}},
         "analysis": analysis.model_dump(mode="json"),
@@ -828,29 +833,39 @@ def test_a_turn_that_only_asks_for_help_never_moves_the_session_on():
     assert (output.next_stage, output.current_stage) == (None, Stage.STAGE_0_PITCH)
 
 
-def test_a_turn_that_only_asks_for_help_keeps_the_stage_verdict_in_its_document():
+def _help_only_rules(stored: dict[str, object]) -> dict[str, object]:
     question = OpenQuestionItem(id="q-1", question="Optional detail?")
     analysis = AssistantAnalysis(stage=Stage.STAGE_1_PROBLEM_FRAMING, summary="", assistant_message="")
-    update = apply_stage_rules({
+    return apply_stage_rules({
         "session_id": "s",
         "current_stage": Stage.STAGE_1_PROBLEM_FRAMING.value,
         "user_message": "",
         "typed_text": "",
-        "answers": [_chosen(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
-        "session_state": {
-            "stage_states": {
-                "stage_1_problem_framing": {
-                    "stage_is_clear_enough": True,
-                    "transition_decision_reason": "Ready.",
-                },
-            },
-        },
+        "answers": [click_on(question, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+        "session_state": {"stage_states": {"stage_1_problem_framing": stored}},
         "analysis": analysis.model_dump(mode="json"),
+    })
+
+
+def test_a_turn_that_only_asks_for_help_keeps_the_stage_verdict_in_its_document():
+    update = _help_only_rules({
+        "stage_is_clear_enough": True,
+        "transition_decision_reason": "Ready.",
+        "readiness": [{"id": "users", "passed": True, "message": "Users are named."}],
     })
     # The document is rendered from this verdict: it must be the one the stage keeps.
     validation = StageValidationResult.model_validate(update["validation"])
     assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (True, "Ready.")
     assert AssistantAnalysis.model_validate(update["analysis"]).stage_is_clear_enough
+
+
+def test_a_stage_stored_before_its_checks_were_kept_shows_no_clear_verdict_beside_a_failing_check():
+    update = _help_only_rules({"stage_is_clear_enough": True, "transition_decision_reason": "Ready."})
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert not all(item.passed for item in validation.readiness)
+    assert not validation.stage_is_clear_enough
+    assert validation.transition_decision_reason != "Ready."
+    assert not AssistantAnalysis.model_validate(update["analysis"]).stage_is_clear_enough
 
 
 def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture) -> None:
@@ -864,7 +879,7 @@ def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture)
             "current_stage": Stage.STAGE_0_PITCH.value,
             "user_message": "",
             "typed_text": "",
-            "answers": [_chosen(question, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")],
+            "answers": [click_on(question, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")],
             "session_state": {},
             "analysis": AssistantAnalysis(summary="", assistant_message="").model_dump(mode="json"),
         })
@@ -876,7 +891,7 @@ def test_a_turn_that_only_asks_for_help_is_not_challenged(mocker: MockerFixture)
 
 def test_the_proposal_question_copied_alone_is_not_challenged(mocker: MockerFixture) -> None:
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     node = make_challenge_node(llm)
     wording = PROPOSAL_QUESTION.question[Language.EN]
 
@@ -939,60 +954,10 @@ def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) ->
 
 
 PROPOSED = PROPOSED_REASON[Language.FR]
-TODAY = "Nous voulons réduire le temps de qualification des prospects."
-
-
-def _extract(  # noqa: PLR0913 - one argument per turn input
-    patch: AssistantAnalysis,
-    *,
-    previous: StageState | None = None,
-    user_text: str = "",
-    opening: bool = False,
-    answers: list[ChosenAnswer] | None = None,
-    comment: str = "",
-) -> AssistantAnalysis:
-    """Run the extract node on a scripted provider answer.
-
-    Args:
-        patch (AssistantAnalysis): Provider answer.
-        previous (StageState | None): Accumulated state of the stage.
-        user_text (str): What the user typed.
-        opening (bool): Whether the assistant opens the stage.
-        answers (list[ChosenAnswer] | None): Options the user chose.
-        comment (str): Section comments the analysis reads this turn.
-
-    Returns:
-        AssistantAnalysis: Merged analysis.
-    """
-    llm = FakeBrainstormLLM(
-        prompt_loader=PromptLoader(),
-        scripted_responses=[patch],
-    )
-    session = BrainstormSessionState(
-        session_id="s",
-        current_stage=patch.stage,
-        stage_states={previous.stage.value: previous} if previous else {},
-        transcript=[{"role": "user", "content": TODAY}],
-    )
-
-    async def run() -> dict[str, object]:
-        return await make_extract_node(llm)({
-            "session_id": "s",
-            "session_state": session.model_dump(mode="json"),
-            "current_stage": patch.stage.value,
-            "user_message": user_text or "opening instructions",
-            "user_text": user_text,
-            "typed_text": user_text,
-            "answers": [item.model_dump(mode="json") for item in answers or []],
-            "comment_text": comment,
-            "opening": opening,
-        })
-
-    return AssistantAnalysis.model_validate(asyncio.run(run())["analysis"])
 
 
 def test_opening_keeps_only_proposals_to_confirm():
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
             summary="",
@@ -1086,7 +1051,7 @@ def _user_patch(**values: object) -> AssistantAnalysis:
     ],
 )
 def test_proposals_wait_for_the_user(patch: dict[str, object], user_text: str, remaining: set[str]):
-    analysis = _extract(
+    analysis = run_extract(
         _user_patch(**patch),
         previous=_proposed_state(problem_statement="Slow", users_actors=["Sales"]),
         user_text=user_text,
@@ -1103,12 +1068,12 @@ def test_proposals_are_confirmed_by_a_clicked_answer_next_to_others():
     )
     previous = _proposed_state(problem_statement="Slow", users_actors=["Sales"])
     previous.open_questions = [budget, confirm]
-    analysis = _extract(
+    analysis = run_extract(
         _user_patch(),
         previous=previous,
         answers=[
-            _chosen(budget, "Aucun"),
-            _chosen(confirm, PROPOSAL_QUESTION.options[Language.FR][0]),
+            click_on(budget, "Aucun"),
+            click_on(confirm, PROPOSAL_QUESTION.options[Language.FR][0]),
         ],
     )
     assert analysis.partial_fields == []
@@ -1277,34 +1242,14 @@ def test_merge_keeps_one_fact_per_statement():
     assert [item.id for item in first.facts] == ["fact-2", "fact-3"]
 
 
-def _chosen(question: OpenQuestionItem, option: str) -> ChosenAnswer:
-    """Build the answer a click on an option sends for a question.
-
-    Args:
-        question (OpenQuestionItem): Question answered.
-        option (str): Option chosen.
-
-    Returns:
-        ChosenAnswer: Matched answer.
-    """
-    return ChosenAnswer(
-        question_id=question.id,
-        question=question.question,
-        asked=question.question,
-        option=option,
-        kind=AnswerKind.of(option),
-        field=question.field,
-    )
-
-
 def test_a_clicked_answer_records_only_the_answer_to_each_question():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     goal = OpenQuestionItem(id="q-2", question="Which goal?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(who, "Sales teams"), _chosen(goal, "More leads")],
+        answers=[click_on(who, "Sales teams"), click_on(goal, "More leads")],
     )
     assert [(item.question, item.answer) for item in analysis.clarifications] == [
         ("Who uses it?", "Sales teams"),
@@ -1317,7 +1262,7 @@ def test_asking_for_help_never_answers_the_question():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     goal = OpenQuestionItem(id="q-2", question="Which goal?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1327,8 +1272,8 @@ def test_asking_for_help_never_answers_the_question():
         ),
         previous=previous,
         answers=[
-            _chosen(who, SUGGEST_OPTION[Language.FR]),
-            _chosen(goal, SIMPLER_OPTION[Language.EN]),
+            click_on(who, SUGGEST_OPTION[Language.FR]),
+            click_on(goal, SIMPLER_OPTION[Language.EN]),
         ],
     )
     assert analysis.clarifications == []
@@ -1344,7 +1289,7 @@ def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
         contradictions=["Sales or support?"],
         uncertainties=["Budget"],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="Guessed",
@@ -1353,7 +1298,7 @@ def test_a_turn_that_only_asks_for_help_changes_nothing_in_the_stage():
             extracted_fields=ProblemFields(users_actors=["Who uses it?"]),
         ),
         previous=previous,
-        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+        answers=[click_on(who, SUGGEST_OPTION[Language.EN])],
     )
     assert analysis.extracted_fields.model_dump(exclude_defaults=True) == {}
     assert (analysis.summary, [item.id for item in analysis.open_questions]) == ("Before", ["q-1"])
@@ -1369,10 +1314,10 @@ def test_a_turn_that_only_asks_for_help_keeps_decisions_worded_alike():
         DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
     ]
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who], decisions=decisions)
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(who, SIMPLER_OPTION[Language.EN])],
+        answers=[click_on(who, SIMPLER_OPTION[Language.EN])],
     )
     assert analysis.decisions == decisions
 
@@ -1423,7 +1368,7 @@ def test_an_item_returned_twice_unchanged_last_does_not_drop_one_worded_alike():
 def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
     who = OpenQuestionItem(id="q-1", question="Who uses it?", blocking=True)
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1432,7 +1377,7 @@ def test_a_help_request_keeps_its_question_open_whatever_the_model_returns():
             resolved_item_ids=["q-1"],
         ),
         previous=previous,
-        answers=[_chosen(who, SUGGEST_OPTION[Language.EN])],
+        answers=[click_on(who, SUGGEST_OPTION[Language.EN])],
     )
     assert [(item.id, item.status) for item in analysis.open_questions] == [("q-1", "open")]
 
@@ -1458,7 +1403,7 @@ def test_typed_text_answers_what_the_model_resolved_next_to_a_click():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     goal = OpenQuestionItem(id="q-2", question="Which goal?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who, goal])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1467,7 +1412,7 @@ def test_typed_text_answers_what_the_model_resolved_next_to_a_click():
         ),
         previous=previous,
         user_text="More qualified leads",
-        answers=[_chosen(who, "Sales teams")],
+        answers=[click_on(who, "Sales teams")],
     )
     assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
         ("q-1", "Sales teams"),
@@ -1485,7 +1430,7 @@ def test_a_typed_message_answers_each_question_with_what_it_said_about_its_field
         extracted_fields=ProblemFields(users_actors=["Ops"]),
     )
     typed = "Sales teams use it. Leads wait days for an answer. Adoption may be slow."
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1514,7 +1459,7 @@ def test_a_typed_answer_that_left_its_field_as_it_was_keeps_the_message():
         open_questions=[who],
         extracted_fields=ProblemFields(users_actors=["Ops"]),
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1528,26 +1473,6 @@ def test_a_typed_answer_that_left_its_field_as_it_was_keeps_the_message():
     assert [item.answer for item in analysis.clarifications] == ["Only Ops, as said."]
 
 
-def _suggested(question: OpenQuestionItem, *candidates: str) -> QuestionHelp:
-    """Build the help a request for suggested answers left on a question.
-
-    Args:
-        question (OpenQuestionItem): Question helped.
-        candidates (str): Answers suggested.
-
-    Returns:
-        QuestionHelp: Help kept for the question.
-    """
-    return QuestionHelp(
-        asked=question.question,
-        question=question.question,
-        options=[*candidates, SIMPLER_OPTION[Language.EN]],
-        suggested=list(candidates),
-        field=question.field,
-        question_id=question.id,
-    )
-
-
 def test_a_clicked_suggested_answer_fills_the_field_of_its_question():
     what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
     who = OpenQuestionItem(id="q-2", question="Who uses it?", field="users_actors")
@@ -1556,15 +1481,15 @@ def test_a_clicked_suggested_answer_fills_the_field_of_its_question():
         open_questions=[what, who],
         extracted_fields=ProblemFields(users_actors=["Ops"]),
         question_help=[
-            _suggested(what, "Leads wait days.", "Quotes get lost."),
-            _suggested(who, "Sales teams", "Managers"),
+            suggested_help(what, "Leads wait days.", "Quotes get lost."),
+            suggested_help(who, "Sales teams", "Managers"),
         ],
     )
-    analysis = _extract(
+    analysis = run_extract(
         # The model read the clicks as answers but set no field.
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(what, "Leads wait days."), _chosen(who, "Sales teams")],
+        answers=[click_on(what, "Leads wait days."), click_on(who, "Sales teams")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {
         "problem_statement": "Leads wait days.",
@@ -1578,9 +1503,9 @@ def test_a_clicked_suggested_answer_fills_a_field_the_model_left_blank_or_set_by
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what, who],
-        question_help=[_suggested(what, "Leads wait days."), _suggested(who, "Sales teams")],
+        question_help=[suggested_help(what, "Leads wait days."), suggested_help(who, "Sales teams")],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1590,7 +1515,7 @@ def test_a_clicked_suggested_answer_fills_a_field_the_model_left_blank_or_set_by
             assumptions=[AssumptionItem(statement="Leads are slow", default_field="problem_statement")],
         ),
         previous=previous,
-        answers=[_chosen(what, "Leads wait days."), _chosen(who, "Sales teams")],
+        answers=[click_on(what, "Leads wait days."), click_on(who, "Sales teams")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {
         "problem_statement": "Leads wait days.",
@@ -1607,9 +1532,9 @@ def test_a_clicked_suggested_answer_adds_to_the_stored_list_whatever_the_model_s
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[who],
         extracted_fields=ProblemFields(users_actors=["Managers"]),
-        question_help=[_suggested(who, "Ops", "Sales teams")],
+        question_help=[suggested_help(who, "Ops", "Sales teams")],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1617,7 +1542,7 @@ def test_a_clicked_suggested_answer_adds_to_the_stored_list_whatever_the_model_s
             extracted_fields=ProblemFields(users_actors=listed),
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Managers", "Ops"]}
 
@@ -1627,9 +1552,9 @@ def test_a_clicked_suggested_answer_writes_its_field_whatever_the_model_says():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what],
-        question_help=[_suggested(what, "Leads wait days.")],
+        question_help=[suggested_help(what, "Leads wait days.")],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1637,7 +1562,7 @@ def test_a_clicked_suggested_answer_writes_its_field_whatever_the_model_says():
             extracted_fields=ProblemFields(problem_statement="Leads wait days before a first call."),
         ),
         previous=previous,
-        answers=[_chosen(what, "Leads wait days.")],
+        answers=[click_on(what, "Leads wait days.")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {
         "problem_statement": "Leads wait days.",
@@ -1654,7 +1579,7 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
     # Another question on the same field asks something else: answering the first does not answer it.
     since = OpenQuestionItem(id="q-2", question="Since when does it happen?", field="problem_statement")
     who = OpenQuestionItem(id="q-3", question="Who uses it?", field="users_actors")
-    help_given = _suggested(what, "Leads wait days.").model_copy(
+    help_given = suggested_help(what, "Leads wait days.").model_copy(
         update={"asked": "What is the problem?", "question": what.question},
     )
     previous = StageState(
@@ -1666,8 +1591,8 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         uncertainties=["Required field `problem_statement` is still missing."],
         partial_fields={"problem_statement": "No problem given yet."},
     )
-    click = _chosen(what, "Leads wait days.").model_copy(update={"asked": "What is the problem?"})
-    analysis = _extract(
+    click = click_on(what, "Leads wait days.").model_copy(update={"asked": "What is the problem?"})
+    analysis = run_extract(
         # The server applies the click itself: whatever the model would say is never read.
         AssistantAnalysis(
             stage=previous.stage,
@@ -1703,14 +1628,14 @@ def _users_questions() -> tuple[OpenQuestionItem, OpenQuestionItem, StageState]:
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[who, validates],
-        question_help=[_suggested(who, "Ops", "Sales")],
+        question_help=[suggested_help(who, "Ops", "Sales")],
     )
     return who, validates, previous
 
 
 def test_a_click_alone_never_settles_another_question_whatever_the_model_extracted():
     who, _, previous = _users_questions()
-    analysis = _extract(
+    analysis = run_extract(
         # The model set the field itself, so the server fills nothing, and settles both questions.
         AssistantAnalysis(
             stage=previous.stage,
@@ -1721,7 +1646,7 @@ def test_a_click_alone_never_settles_another_question_whatever_the_model_extract
             resolved_item_ids=["q-2"],
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert [q.id for q in analysis.open_questions] == ["q-2"]
     assert [(item.question_id, item.answer) for item in analysis.clarifications] == [("q-1", "Ops")]
@@ -1729,7 +1654,7 @@ def test_a_click_alone_never_settles_another_question_whatever_the_model_extract
 
 def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
     who, _, previous = _users_questions()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1738,7 +1663,7 @@ def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
         ),
         previous=previous,
         user_text="Legal validates every request.",
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert analysis.open_questions == []
     # The click filled the field after the model read the text: it is not the second answer.
@@ -1752,7 +1677,7 @@ def test_a_click_alone_keeps_the_conflict_the_proposals_and_the_other_questions_
     who, validates, previous = _users_questions()
     previous.contradictions = ["Ops pay vs Sales pay"]
     previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1763,7 +1688,7 @@ def test_a_click_alone_keeps_the_conflict_the_proposals_and_the_other_questions_
             open_questions=[OpenQuestionItem(question="Who validates?", field="users_actors")],
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert analysis.contradictions == ["Ops pay vs Sales pay"]
     assert "problem_statement" in {item.field for item in analysis.partial_fields}
@@ -1780,30 +1705,17 @@ def test_a_click_on_the_conflict_question_lets_the_model_settle_the_conflict():
         open_questions=[conflict],
         contradictions=["Ops pay vs Sales pay"],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, "The most recent statement")],
+        answers=[click_on(conflict, "The most recent statement")],
     )
     assert analysis.contradictions == []
 
 
-def _conflict(question_id: str) -> tuple[OpenQuestionItem, StageState]:
-    conflict = OpenQuestionItem(
-        id=question_id,
-        question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
-    )
-    previous = StageState(
-        stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[conflict],
-        contradictions=["Ops pay vs Sales pay"],
-    )
-    return conflict, previous
-
-
 def test_a_promise_to_explain_the_conflict_fills_no_field():
-    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-    analysis = _extract(
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1812,7 +1724,7 @@ def test_a_promise_to_explain_the_conflict_fills_no_field():
             facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
         ),
         previous=previous,
-        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+        answers=[click_on(conflict, "Both, depending on the context: I will explain")],
     )
     assert "constraints" not in analysis.extracted_fields.model_dump(exclude_none=True)
     assert "constraints" not in {fact.field for fact in analysis.facts}
@@ -1820,8 +1732,8 @@ def test_a_promise_to_explain_the_conflict_fills_no_field():
 
 
 def test_a_promise_to_explain_an_older_conflict_question_fills_no_field():
-    conflict, previous = _conflict("gate:" + "b" * 31)
-    analysis = _extract(
+    conflict, previous = conflict_stage("gate:" + "b" * 31)
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1830,7 +1742,7 @@ def test_a_promise_to_explain_an_older_conflict_question_fills_no_field():
             facts=[FactItem(statement="constraints: Keep data 30 days", field="constraints")],
         ),
         previous=previous,
-        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+        answers=[click_on(conflict, "Both, depending on the context: I will explain")],
     )
     assert "constraints" not in analysis.extracted_fields.model_dump(exclude_none=True)
     assert "constraints" not in {fact.field for fact in analysis.facts}
@@ -1838,21 +1750,21 @@ def test_a_promise_to_explain_an_older_conflict_question_fills_no_field():
 
 
 def test_a_promise_to_explain_the_conflict_leaves_it_standing():
-    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-    analysis = _extract(
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, "Both, depending on the context: I will explain")],
+        answers=[click_on(conflict, "Both, depending on the context: I will explain")],
     )
     assert analysis.contradictions == ["Ops pay vs Sales pay"]
 
 
 def test_an_answer_to_a_conflict_question_saved_by_an_older_version_settles_it():
-    conflict, previous = _conflict("gate:contradictions")
-    analysis = _extract(
+    conflict, previous = conflict_stage("gate:contradictions")
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, "The most recent statement")],
+        answers=[click_on(conflict, "The most recent statement")],
     )
     assert analysis.contradictions == []
 
@@ -1861,7 +1773,7 @@ def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewri
     who, _, previous = _users_questions()
     previous.extracted_fields = ProblemFields(problem_statement="Leads wait.")
     previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -1869,7 +1781,7 @@ def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewri
             extracted_fields=ProblemFields(problem_statement="Leads wait for days."),
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert {item.field: item.reason for item in analysis.partial_fields}["problem_statement"] == (
         PROPOSED_REASON[Language.EN]
@@ -1889,10 +1801,10 @@ def _reasons(analysis: AssistantAnalysis) -> dict[str, str]:
 
 def test_a_suggested_answer_added_to_a_proposed_list_keeps_it_to_confirm():
     who, previous = _proposed_users()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(who, "Sales")],
+        answers=[click_on(who, "Sales")],
     )
     assert "Sales" in analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"]
     assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
@@ -1903,14 +1815,14 @@ def test_a_suggested_answer_replacing_a_proposed_text_settles_it():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what],
-        question_help=[_suggested(what, "Quotes get lost")],
+        question_help=[suggested_help(what, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(what, "Quotes get lost")],
+        answers=[click_on(what, "Quotes get lost")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Quotes get lost"
     assert "problem_statement" not in _reasons(analysis)
@@ -1924,10 +1836,10 @@ def test_a_click_confirming_every_proposal_settles_them_all():
     )
     _, previous = _proposed_users()
     previous.open_questions = [confirm]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert "users_actors" not in _reasons(analysis)
 
@@ -1937,47 +1849,47 @@ def test_a_clicked_suggestion_names_the_field_its_help_fills():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[who],
-        question_help=[_suggested(who, "Ops").model_copy(update={"field": "users_actors"})],
+        question_help=[suggested_help(who, "Ops").model_copy(update={"field": "users_actors"})],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert [(item.field, item.answer) for item in analysis.clarifications] == [("users_actors", "Ops")]
 
 
 def test_a_suggested_answer_naming_one_of_the_conflicting_statements_settles_them():
-    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-    previous.question_help = [_suggested(conflict, "Sales pay", "Ops pay")]
-    analysis = _extract(
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.question_help = [suggested_help(conflict, "Sales pay", "Ops pay")]
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, "Sales pay")],
+        answers=[click_on(conflict, "Sales pay")],
     )
     assert analysis.contradictions == []
 
 
 def test_putting_the_conflict_off_among_suggested_answers_leaves_it_standing():
-    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
     later = "Both, depending on the context: I will explain"
-    previous.question_help = [_suggested(conflict, later, "Sales pay")]
-    analysis = _extract(
+    previous.question_help = [suggested_help(conflict, later, "Sales pay")]
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, later)],
+        answers=[click_on(conflict, later)],
     )
     assert analysis.contradictions == ["Ops pay vs Sales pay"]
 
 
 def test_putting_the_conflict_off_in_other_words_leaves_it_standing():
-    conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
     later = "both, depending on the context: I will explain."
-    previous.question_help = [_suggested(conflict, later, "Sales pay")]
-    analysis = _extract(
+    previous.question_help = [suggested_help(conflict, later, "Sales pay")]
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", contradictions=[]),
         previous=previous,
-        answers=[_chosen(conflict, later)],
+        answers=[click_on(conflict, later)],
     )
     assert analysis.contradictions == ["Ops pay vs Sales pay"]
 
@@ -1993,21 +1905,21 @@ def test_a_suggested_answer_for_another_field_never_settles_a_proposed_text():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[confirm, who],
-        question_help=[_suggested(who, "Manual validation")],
+        question_help=[suggested_help(who, "Manual validation")],
         extracted_fields=ProblemFields(problem_statement="Manual validation"),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(confirm, "I would rather check"), _chosen(who, "Manual validation")],
+        answers=[click_on(confirm, "I would rather check"), click_on(who, "Manual validation")],
     )
     assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
 
 
 def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
     who, _, previous = _users_questions()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2015,7 +1927,7 @@ def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
             resolved_question_ids=["q-2"],
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
         comment="Legal validates every request.",
     )
     assert analysis.open_questions == []
@@ -2032,7 +1944,7 @@ def test_confirming_every_proposal_confirms_them_and_writes_nothing_else():
     )
     _, previous = _proposed_users()
     previous.open_questions = [confirm]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2040,33 +1952,18 @@ def test_confirming_every_proposal_confirms_them_and_writes_nothing_else():
             extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
         ),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops"]}
     assert _reasons(analysis) == {}
 
 
-def _confirm_all() -> tuple[OpenQuestionItem, StageState]:
-    confirm = OpenQuestionItem(
-        id=gate_id("proposal", "users_actors"),
-        question=PROPOSAL_QUESTION.question[Language.EN],
-        options=list(PROPOSAL_QUESTION.options[Language.EN]),
-    )
-    previous = StageState(
-        stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[confirm],
-        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
-        partial_fields={"users_actors": PROPOSED_REASON[Language.EN]},
-    )
-    return confirm, previous
-
-
 @pytest.mark.parametrize("how", ["clicked", "typed"])
 def test_confirming_every_proposal_keeps_each_value_as_it_was_shown(how: str):
     typed = how == "typed"
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     option = PROPOSAL_QUESTION.options[Language.EN][0]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2075,14 +1972,14 @@ def test_confirming_every_proposal_keeps_each_value_as_it_was_shown(how: str):
         ),
         previous=previous,
         user_text=option if typed else "",
-        answers=[] if typed else [_chosen(confirm, option)],
+        answers=[] if typed else [click_on(confirm, option)],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
     assert "users_actors" not in _reasons(analysis)
 
 
 def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answer():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     other = OpenQuestionItem(
         id="q-o",
         question="Who else uses it?",
@@ -2090,7 +1987,7 @@ def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answe
         options=["Support"],
     )
     previous.open_questions.append(other)
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2098,7 +1995,7 @@ def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answe
             extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
         ),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), click_on(other, "Support")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == [
         "Sales",
@@ -2108,8 +2005,8 @@ def test_confirming_every_proposal_next_to_another_answer_on_it_keeps_that_answe
 
 
 def test_a_typed_confirmation_next_to_a_comment_keeps_what_the_comment_adds():
-    _, previous = _confirm_all()
-    analysis = _extract(
+    _, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2128,8 +2025,8 @@ def test_a_typed_confirmation_next_to_a_comment_keeps_what_the_comment_adds():
 
 
 def test_a_bare_confirmation_states_nothing_but_the_value_shown():
-    confirm, previous = _confirm_all()
-    analysis = _extract(
+    confirm, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2138,15 +2035,15 @@ def test_a_bare_confirmation_states_nothing_but_the_value_shown():
             facts=[FactItem(statement="users_actors: Sales", field="users_actors")],
         ),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert "users_actors: Sales" not in {fact.statement for fact in analysis.facts}
 
 
 def test_a_confirmation_that_also_settles_what_was_open_leaves_nothing_open():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2155,7 +2052,7 @@ def test_a_confirmation_that_also_settles_what_was_open_leaves_nothing_open():
         ),
         previous=previous,
         user_text="Legal validates each request.",
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert "users_actors" not in _reasons(analysis)
 
@@ -2165,11 +2062,11 @@ def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[scope],
-        question_help=[_suggested(scope, "Quotes get lost.")],
+        question_help=[suggested_help(scope, "Quotes get lost.")],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
         partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2177,7 +2074,7 @@ def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
             extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
         ),
         previous=previous,
-        answers=[_chosen(scope, "Quotes get lost.")],
+        answers=[click_on(scope, "Quotes get lost.")],
     )
     assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
 
@@ -2200,7 +2097,7 @@ def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_w
         extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
         partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2209,8 +2106,8 @@ def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_w
         ),
         previous=previous,
         answers=[
-            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
-            _chosen(action, "Add them to the capabilities"),
+            click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            click_on(action, "Add them to the capabilities"),
         ],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["capabilities"] == [
@@ -2220,7 +2117,7 @@ def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_w
 
 
 def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
     other = OpenQuestionItem(
         id="q-o",
@@ -2230,7 +2127,7 @@ def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
         options_are_items=True,
     )
     previous.open_questions.append(other)
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2238,7 +2135,7 @@ def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
             extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
         ),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(other, "Support")],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), click_on(other, "Support")],
     )
     assert _reasons(analysis)["users_actors"] == "approver to name"
 
@@ -2257,7 +2154,7 @@ def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_a
         extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
         partial_fields={"users_actors": "approver to name"},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2265,7 +2162,7 @@ def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_a
             extracted_fields=ProblemFields(users_actors=["Sales", "Ops"], non_goals=["Keep the CRM"]),
         ),
         previous=previous,
-        answers=[_chosen(crm, "Keep the CRM")],
+        answers=[click_on(crm, "Keep the CRM")],
     )
     assert _reasons(analysis)["users_actors"] == "approver to name"
 
@@ -2293,7 +2190,7 @@ def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
         partial_fields={"problem_statement": "share of quotes to measure"},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2301,7 +2198,7 @@ def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
             extracted_fields=ProblemFields(problem_statement="Quotes get lost", non_goals=["Keep the CRM"]),
         ),
         previous=previous,
-        answers=[_chosen(crm, "Keep the CRM")],
+        answers=[click_on(crm, "Keep the CRM")],
     )
     assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
 
@@ -2311,11 +2208,11 @@ def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[scope],
-        question_help=[_suggested(scope, "Quotes get lost")],
+        question_help=[suggested_help(scope, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
         partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2323,7 +2220,7 @@ def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open
             extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
         ),
         previous=previous,
-        answers=[_chosen(scope, "Quotes get lost")],
+        answers=[click_on(scope, "Quotes get lost")],
     )
     assert _reasons(analysis)["problem_statement"] == "share of quotes to measure"
 
@@ -2337,9 +2234,9 @@ def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
         options_are_items=True,
     )
     hosting = OpenQuestionItem(id="q-h", question="Where must quotes be hosted?", field="constraints")
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.open_questions = [crm, hosting]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2349,7 +2246,7 @@ def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
         ),
         previous=previous,
         user_text=PROPOSAL_QUESTION.options[Language.EN][0],
-        answers=[_chosen(crm, "Keep the CRM")],
+        answers=[click_on(crm, "Keep the CRM")],
     )
     assert "q-h" in [q.id for q in analysis.open_questions]
 
@@ -2357,13 +2254,13 @@ def test_a_typed_confirmation_beside_a_click_settles_no_other_question():
 @pytest.mark.parametrize("how", ["suggested", "older"])
 def test_settling_a_conflict_states_what_it_settles(how: str):
     if how == "suggested":
-        conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-        previous.question_help = [_suggested(conflict, "Ops pay")]
+        conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+        previous.question_help = [suggested_help(conflict, "Ops pay")]
         option = "Ops pay"
     else:
-        conflict, previous = _conflict("gate:" + "c" * 31)
+        conflict, previous = conflict_stage("gate:" + "c" * 31)
         option = "The most recent statement"
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2372,7 +2269,7 @@ def test_settling_a_conflict_states_what_it_settles(how: str):
             facts=[FactItem(statement="constraints: Ops pay for the tool", field="constraints")],
         ),
         previous=previous,
-        answers=[_chosen(conflict, option)],
+        answers=[click_on(conflict, option)],
     )
     assert "constraints" not in _reasons(analysis)
     assert "constraints" in {fact.field for fact in analysis.facts}
@@ -2380,9 +2277,9 @@ def test_settling_a_conflict_states_what_it_settles(how: str):
 
 def test_a_typed_confirmation_with_a_blank_line_beside_a_click_confirms_every_proposal():
     crm = OpenQuestionItem(id="q-c", question="What stays out?", field="non_goals", options=["Keep the CRM"])
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.open_questions.append(crm)
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2391,13 +2288,13 @@ def test_a_typed_confirmation_with_a_blank_line_beside_a_click_confirms_every_pr
         ),
         previous=previous,
         user_text=f"{PROPOSAL_QUESTION.question[Language.EN]}\n\n{PROPOSAL_QUESTION.options[Language.EN][0]}",
-        answers=[_chosen(crm, "Keep the CRM")],
+        answers=[click_on(crm, "Keep the CRM")],
     )
     assert "users_actors" not in _reasons(analysis)
 
 
 def test_a_typed_confirmation_alone_confirms_only_the_proposals():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.extracted_fields = ProblemFields(
         users_actors=["Sales", "Ops"],
         problem_statement="Quotes get lost.",
@@ -2406,7 +2303,7 @@ def test_a_typed_confirmation_alone_confirms_only_the_proposals():
         "users_actors": PROPOSED_REASON[Language.EN],
         "problem_statement": "share of quotes to measure",
     }
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2428,12 +2325,12 @@ def test_choosing_a_conflicting_statement_settles_the_proposed_text_it_changes()
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[conflict],
-        question_help=[_suggested(conflict, "Quotes vanish after the transfer")],
+        question_help=[suggested_help(conflict, "Quotes vanish after the transfer")],
         contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
         extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2441,7 +2338,7 @@ def test_choosing_a_conflicting_statement_settles_the_proposed_text_it_changes()
             extracted_fields=ProblemFields(problem_statement="Quotes vanish after the transfer."),
         ),
         previous=previous,
-        answers=[_chosen(conflict, "Quotes vanish after the transfer")],
+        answers=[click_on(conflict, "Quotes vanish after the transfer")],
     )
     assert analysis.contradictions == []
     assert "problem_statement" not in _reasons(analysis)
@@ -2461,12 +2358,12 @@ def test_confirming_every_proposal_beside_the_conflict_choice_on_one_keeps_the_c
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[confirm, conflict],
-        question_help=[_suggested(conflict, "Quotes vanish after the transfer")],
+        question_help=[suggested_help(conflict, "Quotes vanish after the transfer")],
         contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
         extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2475,8 +2372,8 @@ def test_confirming_every_proposal_beside_the_conflict_choice_on_one_keeps_the_c
         ),
         previous=previous,
         answers=[
-            _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
-            _chosen(conflict, "Quotes vanish after the transfer"),
+            click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+            click_on(conflict, "Quotes vanish after the transfer"),
         ],
     )
     fields = analysis.extracted_fields.model_dump(exclude_none=True)
@@ -2485,10 +2382,10 @@ def test_confirming_every_proposal_beside_the_conflict_choice_on_one_keeps_the_c
 
 
 def test_a_typed_confirmation_alone_settles_no_other_question():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     who = OpenQuestionItem(id="q-1", question="Who uses it?", field="users_actors")
     previous.open_questions = [confirm, who]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2522,7 +2419,7 @@ def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
             ),
         ],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2530,7 +2427,7 @@ def test_a_click_keeps_the_facts_of_a_text_repeated_without_its_period():
             extracted_fields=ProblemFields(users_actors=["Ops"], problem_statement="Quotes get lost"),
         ),
         previous=previous,
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert "f-p" in {fact.id for fact in analysis.facts}
     assert analysis.extracted_fields.model_dump(exclude_none=True)["problem_statement"] == "Quotes get lost."
@@ -2560,12 +2457,15 @@ def _confirm_with_conflict(
             else Stage.STAGE_1_PROBLEM_FRAMING
         ),
         "open_questions": [confirm, conflict],
-        "question_help": [_suggested(conflict, chosen)],
+        "question_help": [suggested_help(conflict, chosen)],
         "contradictions": [conflict_text],
         "extracted_fields": stage_fields,
         "partial_fields": {proposed: PROPOSED_REASON[Language.EN]},
     })
-    return [_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0]), _chosen(conflict, chosen)], previous
+    return [
+        click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
+        click_on(conflict, chosen),
+    ], previous
 
 
 def test_a_conflict_choice_on_a_yes_or_no_field_beside_a_confirmation_keeps_the_choice():
@@ -2575,7 +2475,7 @@ def test_a_conflict_choice_on_a_yes_or_no_field_beside_a_confirmation_keeps_the_
         "Event storming is relevant vs Event storming is not relevant",
         "Event storming is not relevant",
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2595,7 +2495,7 @@ def test_a_conflict_choice_that_drops_an_item_beside_a_confirmation_keeps_the_ch
         "Sales and Ops use the tool vs Only Ops uses the tool",
         "Only Ops uses the tool",
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2609,11 +2509,11 @@ def test_a_conflict_choice_that_drops_an_item_beside_a_confirmation_keeps_the_ch
 
 
 def test_a_typed_confirmation_beside_a_help_request_settles_no_other_question():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
     approver = OpenQuestionItem(id="q-a", question="Who approves the quote?", field="constraints")
     previous.open_questions = [confirm, out, approver]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2622,14 +2522,14 @@ def test_a_typed_confirmation_beside_a_help_request_settles_no_other_question():
         ),
         previous=previous,
         user_text=PROPOSAL_QUESTION.options[Language.EN][0],
-        answers=[_chosen(out, SUGGEST_OPTION[Language.EN])],
+        answers=[click_on(out, SUGGEST_OPTION[Language.EN])],
     )
     assert "q-a" in [q.id for q in analysis.open_questions]
 
 
 def test_a_typed_confirmation_alone_is_kept_as_the_answer_to_its_question():
-    confirm, previous = _confirm_all()
-    analysis = _extract(
+    confirm, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         user_text=PROPOSAL_QUESTION.options[Language.EN][0],
@@ -2664,7 +2564,7 @@ def test_a_conflict_choice_that_resolves_a_structured_item_beside_a_confirmation
         "Quotes are hosted in the EU",
         stage=Stage.STAGE_5_RISK_STORMING,
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", resolved_item_ids=["r-us"]),
         previous=previous,
         answers=answers,
@@ -2674,9 +2574,9 @@ def test_a_conflict_choice_that_resolves_a_structured_item_beside_a_confirmation
 
 
 def test_a_typed_confirmation_beside_a_change_request_confirms_nothing():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2685,15 +2585,15 @@ def test_a_typed_confirmation_beside_a_change_request_confirms_nothing():
         ),
         previous=previous,
         user_text=options[0],
-        answers=[_chosen(confirm, options[1])],
+        answers=[click_on(confirm, options[1])],
     )
     assert "users_actors" not in analysis.confirmed_fields
     assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
 
 
 def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
-    confirm, previous = _confirm_all()
-    analysis = _extract(
+    confirm, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2710,10 +2610,10 @@ def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
 
 
 def test_the_proposal_question_copied_alone_changes_nothing():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     signer = OpenQuestionItem(id="q-s", question="Who signs the quote?", field="constraints")
     previous.open_questions = [confirm, signer]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2729,13 +2629,13 @@ def test_the_proposal_question_copied_alone_changes_nothing():
 
 
 def test_the_proposal_question_copied_beside_its_confirming_click_is_answered():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     option = PROPOSAL_QUESTION.options[Language.EN][0]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         user_text=PROPOSAL_QUESTION.question[Language.EN],
-        answers=[_chosen(confirm, option)],
+        answers=[click_on(confirm, option)],
     )
     assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
 
@@ -2748,7 +2648,7 @@ def test_a_conflict_choice_beside_a_confirmation_may_write_its_statement_on_an_i
         "Quotes are hosted in the EU",
         stage=Stage.STAGE_5_RISK_STORMING,
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2763,8 +2663,8 @@ def test_a_conflict_choice_beside_a_confirmation_may_write_its_statement_on_an_i
 
 
 def test_the_proposal_question_copied_alone_proposes_nothing():
-    _, previous = _confirm_all()
-    analysis = _extract(
+    _, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2779,21 +2679,21 @@ def test_the_proposal_question_copied_alone_proposes_nothing():
 
 
 def test_a_stored_copy_of_the_proposal_question_leaves_with_the_confirmation():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     copy = OpenQuestionItem(id="q-c", question=confirm.question, options=list(confirm.options))
     previous.open_questions = [confirm, copy]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert "q-c" not in [q.id for q in analysis.open_questions]
 
 
 def test_the_proposal_question_copied_alone_states_and_asks_nothing():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.facts = [FactItem(id="f-b", statement="The budget is 15k")]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2811,16 +2711,16 @@ def test_the_proposal_question_copied_alone_states_and_asks_nothing():
 
 
 def test_a_reworded_copy_of_the_proposal_question_leaves_with_the_confirmation():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     copy = OpenQuestionItem(id="q-c", question="Can you confirm what was prepared?")
     previous.open_questions = [confirm, copy]
     previous.question_help = [
         QuestionHelp(asked=confirm.question, question=copy.question, options=[], question_id="q-c"),
     ]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert "q-c" not in [q.id for q in analysis.open_questions]
 
@@ -2845,7 +2745,7 @@ def _backlog_conflict() -> tuple[list[ChosenAnswer], StageState]:
 
 def test_a_conflict_choice_beside_a_confirmation_keeps_each_collection_by_its_own_ids():
     answers, previous = _backlog_conflict()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2862,7 +2762,7 @@ def test_a_conflict_choice_beside_a_confirmation_keeps_each_collection_by_its_ow
 
 
 def test_the_proposal_question_copied_as_reworded_on_request_changes_nothing():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     previous.question_help = [
         QuestionHelp(
             asked=confirm.question,
@@ -2872,7 +2772,7 @@ def test_the_proposal_question_copied_as_reworded_on_request_changes_nothing():
         ),
     ]
     previous.summary = "Sales and Ops quote."
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="Finance quotes.",
@@ -2900,7 +2800,7 @@ def test_a_conflict_choice_keeps_a_fact_a_kept_item_still_states():
         update={"mitigation": "Review the EU contract"},
     )
     vendor = _risk("r-v", "Vendor lock-in").model_copy(update={"mitigation": "Review the EU contract"})
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2915,9 +2815,9 @@ def test_a_conflict_choice_keeps_a_fact_a_kept_item_still_states():
 
 
 def test_the_proposal_question_copied_alone_writes_no_partial_list():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.extracted_fields = ProblemFields(users_actors=["Sales", "TBD"])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2931,7 +2831,7 @@ def test_the_proposal_question_copied_alone_writes_no_partial_list():
 
 
 def test_the_analysis_may_not_ask_the_proposal_question_as_reworded_on_request():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     previous.question_help = [
         QuestionHelp(
             asked=confirm.question,
@@ -2940,7 +2840,7 @@ def test_the_analysis_may_not_ask_the_proposal_question_as_reworded_on_request()
             question_id=confirm.id,
         ),
     ]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2967,7 +2867,7 @@ def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it()
         extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
         partial_fields={"measurable_objectives": "The peak-time target is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -2975,30 +2875,30 @@ def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it()
             extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
         ),
         previous=previous,
-        answers=[_chosen(metric, "Turnaround time")],
+        answers=[click_on(metric, "Turnaround time")],
     )
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("measurable_objectives") == "The peak-time target is unknown."
 
 
 def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_blocks():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     options = PROPOSAL_QUESTION.options[Language.EN]
     twin = OpenQuestionItem(id="q-m", question=confirm.question, options=list(options))
     previous.open_questions = [confirm, twin]
-    clicked = _extract(
+    clicked = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message="", open_questions=[twin]),
         previous=previous,
-        answers=[_chosen(twin, options[0])],
+        answers=[click_on(twin, options[0])],
     )
     assert is_proposed({item.field: item.reason for item in clicked.partial_fields}.get("users_actors"))
     # The analysis may not ask the proposal question itself.
     assert [q.id for q in clicked.open_questions].count("q-m") == 0
-    typed = _extract(
+    typed = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         user_text=options[0],
-        answers=[_chosen(twin, options[1])],
+        answers=[click_on(twin, options[1])],
     )
     assert "users_actors" not in {item.field for item in typed.partial_fields}
 
@@ -3019,7 +2919,7 @@ def test_a_conflict_choice_beside_a_confirmation_settles_a_nested_acceptance_cri
         "A manager approves the quote",
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3042,26 +2942,26 @@ def test_a_conflict_choice_beside_a_confirmation_settles_a_nested_acceptance_cri
 
 
 def test_a_typed_confirmation_beside_another_click_is_kept_as_the_answer_to_its_question():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     out = OpenQuestionItem(id="q-o", question="Which tool stays out?", field="non_goals")
     previous.open_questions = [confirm, out]
     option = PROPOSAL_QUESTION.options[Language.EN][0]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         user_text=option,
-        answers=[_chosen(out, "The CRM")],
+        answers=[click_on(out, "The CRM")],
     )
     assert (confirm.id, option) in [(item.question_id, item.answer) for item in analysis.clarifications]
 
 
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert _reasons(analysis)["users_actors"] == "approver to name"
 
@@ -3074,7 +2974,7 @@ def test_confirming_every_proposal_from_an_older_question_writes_nothing_else():
     )
     _, previous = _proposed_users()
     previous.open_questions = [confirm]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3082,7 +2982,7 @@ def test_confirming_every_proposal_from_an_older_question_writes_nothing_else():
             extracted_fields=ProblemFields(hypotheses=["The CRM stays"]),
         ),
         previous=previous,
-        answers=[_chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
+        answers=[click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0])],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops"]}
     assert _reasons(analysis) == {}
@@ -3097,9 +2997,9 @@ def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[figures],
-        question_help=[_suggested(figures, "Halve the quote time")],
+        question_help=[suggested_help(figures, "Halve the quote time")],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3108,7 +3008,7 @@ def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
             facts=[FactItem(statement="initial_risks: Sales ignore the tool", field="initial_risks")],
         ),
         previous=previous,
-        answers=[_chosen(figures, "Halve the quote time")],
+        answers=[click_on(figures, "Halve the quote time")],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {
         "measurable_objectives": ["Halve the quote time"],
@@ -3119,7 +3019,7 @@ def test_a_suggested_answer_to_a_rule_question_fills_no_other_field():
 def test_an_answer_to_a_question_on_several_fields_fills_them():
     pilot = OpenQuestionItem(id="q-x", question="Who runs the pilot, and where is its data hosted?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[pilot])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3127,7 +3027,7 @@ def test_an_answer_to_a_question_on_several_fields_fills_them():
             extracted_fields=ProblemFields(users_actors=["Ops"], constraints=["EU hosting only"]),
         ),
         previous=previous,
-        answers=[_chosen(pilot, "Ops, EU hosting only")],
+        answers=[click_on(pilot, "Ops, EU hosting only")],
     )
     fields = analysis.extracted_fields.model_dump(exclude_none=True)
     assert fields["users_actors"] == ["Ops"]
@@ -3139,11 +3039,11 @@ def test_a_suggested_answer_the_model_rewords_still_replaces_the_proposed_text()
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what],
-        question_help=[_suggested(what, "Quotes get lost")],
+        question_help=[suggested_help(what, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3151,14 +3051,14 @@ def test_a_suggested_answer_the_model_rewords_still_replaces_the_proposed_text()
             extracted_fields=ProblemFields(problem_statement="The team loses track of quotes"),
         ),
         previous=previous,
-        answers=[_chosen(what, "Quotes get lost")],
+        answers=[click_on(what, "Quotes get lost")],
     )
     assert "problem_statement" not in _reasons(analysis)
 
 
 def test_a_comment_and_typed_text_beside_a_click_both_answer():
     who, _, previous = _users_questions()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3167,7 +3067,7 @@ def test_a_comment_and_typed_text_beside_a_click_both_answer():
         ),
         previous=previous,
         user_text="Keep an audit log.",
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
         comment="Legal validates every request.",
     )
     [answer] = [item.answer for item in analysis.clarifications if item.question_id == "q-2"]
@@ -3202,14 +3102,14 @@ def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what],
-        question_help=[_suggested(what, "Leads wait.", "Quotes get lost")],
+        question_help=[suggested_help(what, "Leads wait.", "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(what, "Leads wait.")],
+        answers=[click_on(what, "Leads wait.")],
     )
     assert "problem_statement" not in _reasons(analysis)
 
@@ -3219,11 +3119,11 @@ def test_a_suggested_answer_the_model_writes_without_its_final_period_still_repl
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[what],
-        question_help=[_suggested(what, "Quotes get lost.")],
+        question_help=[suggested_help(what, "Quotes get lost.")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3231,7 +3131,7 @@ def test_a_suggested_answer_the_model_writes_without_its_final_period_still_repl
             extracted_fields=ProblemFields(problem_statement="Quotes get lost"),
         ),
         previous=previous,
-        answers=[_chosen(what, "Quotes get lost.")],
+        answers=[click_on(what, "Quotes get lost.")],
     )
     assert "problem_statement" not in _reasons(analysis)
 
@@ -3249,7 +3149,7 @@ def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
         partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3257,7 +3157,7 @@ def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
             confirmed_fields=["problem_statement", "users_actors"],
         ),
         previous=previous,
-        answers=[_chosen(confirm, "Yes")],
+        answers=[click_on(confirm, "Yes")],
     )
     assert "problem_statement" not in {item.field for item in analysis.partial_fields}
 
@@ -3268,9 +3168,9 @@ def test_text_beside_a_click_whose_field_comes_from_its_help_answers_the_other_q
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[who, validates],
-        question_help=[_suggested(who, "Ops", "Sales").model_copy(update={"field": "users_actors"})],
+        question_help=[suggested_help(who, "Ops", "Sales").model_copy(update={"field": "users_actors"})],
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3280,7 +3180,7 @@ def test_text_beside_a_click_whose_field_comes_from_its_help_answers_the_other_q
         ),
         previous=previous,
         user_text="Legal validates every request.",
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
         ("q-1", "Ops"),
@@ -3290,7 +3190,7 @@ def test_text_beside_a_click_whose_field_comes_from_its_help_answers_the_other_q
 
 def test_a_question_typed_text_settles_on_the_clicked_field_is_answered_by_the_text():
     who, _, previous = _users_questions()
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3301,7 +3201,7 @@ def test_a_question_typed_text_settles_on_the_clicked_field_is_answered_by_the_t
         ),
         previous=previous,
         user_text="Legal validates every request.",
-        answers=[_chosen(who, "Ops")],
+        answers=[click_on(who, "Ops")],
     )
     assert {(item.question_id, item.answer) for item in analysis.clarifications} == {
         ("q-1", "Ops"),
@@ -3316,10 +3216,10 @@ def test_an_action_option_of_a_question_about_no_field_fills_no_field():
         options=["Add them to the capabilities", "Drop them from the scope"],
     )
     previous = StageState(stage=Stage.STAGE_2_USER_STORY_MAPPING, open_questions=[scope])
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(scope, "Add them to the capabilities")],
+        answers=[click_on(scope, "Add them to the capabilities")],
     )
     assert analysis.extracted_fields == StoryMapFields()
 
@@ -3328,65 +3228,13 @@ def test_an_answer_to_a_closed_question_resolves_nothing():
     who = OpenQuestionItem(id="q-1", question="Who uses it?")
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
     gone = OpenQuestionItem(id="q-9", question="Which goal?")
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
-        answers=[_chosen(gone, "More leads")],
+        answers=[click_on(gone, "More leads")],
     )
     assert analysis.clarifications == []
     assert [item.id for item in analysis.open_questions] == ["q-1"]
-
-
-def _help(
-    open_questions: list[OpenQuestionItem],
-    answers: list[ChosenAnswer],
-    *,
-    kept: list[QuestionHelp] | None = None,
-    language: str = "Je réponds en français.",
-    others: list[StageState] | None = None,
-) -> dict[str, Any]:
-    """Run the help node on the open questions a turn left.
-
-    Args:
-        open_questions (list[OpenQuestionItem]): Open questions after the stage rules.
-        answers (list[ChosenAnswer]): Options the user chose.
-        kept (list[QuestionHelp] | None): Help kept from earlier turns.
-        language (str): Text deciding the session language.
-        others (list[StageState] | None): States of the other stages.
-
-    Returns:
-        dict[str, Any]: Node update.
-    """
-    stage = Stage.STAGE_1_PROBLEM_FRAMING
-    session = BrainstormSessionState(
-        session_id="s",
-        current_stage=stage,
-        stage_states={
-            **{item.stage.value: item for item in others or []},
-            stage.value: StageState(stage=stage, question_help=kept or []),
-        },
-        transcript=[{"role": "user", "content": language}],
-    )
-    analysis = AssistantAnalysis(
-        stage=stage,
-        summary="",
-        assistant_message="",
-        open_questions=open_questions,
-    )
-    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
-
-    async def run() -> dict[str, Any]:
-        return await make_help_node(llm)({
-            "session_id": "s",
-            "session_state": session.model_dump(mode="json"),
-            "current_stage": stage.value,
-            "user_message": language,
-            "user_text": language,
-            "answers": [item.model_dump(mode="json") for item in answers],
-            "analysis": analysis.model_dump(mode="json"),
-        })
-
-    return asyncio.run(run())
 
 
 def _questions(update: dict[str, Any]) -> list[OpenQuestionItem]:
@@ -3407,7 +3255,7 @@ def test_suggesting_answers_offers_candidates_instead_of_the_help_options():
         question="Qui utilise le produit ?",
         options=[SUGGEST_OPTION[Language.FR], SIMPLER_OPTION[Language.FR]],
     )
-    update = _help([question], [_chosen(question, SUGGEST_OPTION[Language.FR])])
+    update = run_help([question], [click_on(question, SUGGEST_OPTION[Language.FR])])
     [helped] = _questions(update)
     assert helped.question == "Qui utilise le produit ?"
     assert helped.options == [
@@ -3433,9 +3281,9 @@ def test_a_simpler_question_rewrites_the_wording_and_keeps_the_options():
         options=["Sales", "Support"],
         recommended_option="Sales",
     )
-    update = _help(
+    update = run_help(
         [question],
-        [_chosen(question, SIMPLER_OPTION[Language.EN])],
+        [click_on(question, SIMPLER_OPTION[Language.EN])],
         language="I answer in English.",
     )
     [helped] = _questions(update)
@@ -3452,14 +3300,14 @@ def test_help_follows_a_gate_question_rebuilt_with_a_new_id_and_is_dropped_once_
         ),
     ]
     rebuilt = OpenQuestionItem(id="gate:2", question="Who uses it?", options=["A", "B"])
-    update = _help([rebuilt], [], kept=kept)
+    update = run_help([rebuilt], [], kept=kept)
     [helped] = _questions(update)
     assert (helped.id, helped.question, helped.options) == (
         "gate:2",
         "Simply put: Who uses it?",
         ["Sales", "Support"],
     )
-    assert _help([], [], kept=kept)["question_help"] == []
+    assert run_help([], [], kept=kept)["question_help"] == []
 
 
 def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
@@ -3473,7 +3321,7 @@ def test_a_second_rewrite_replaces_the_first_and_keeps_the_help():
         option=SIMPLER_OPTION[Language.EN],
         kind=AnswerKind.SIMPLER,
     )
-    update = _help([shown], [again], kept=kept, language="I answer in English.")
+    update = run_help([shown], [again], kept=kept, language="I answer in English.")
     [helped] = _questions(update)
     second = "Simply put: Simply put: Who uses it?"
     assert (helped.question, helped.options) == (second, ["A", "B"])
@@ -3490,7 +3338,11 @@ def test_help_follows_a_question_the_model_reworded_for_the_same_field():
         options=["A", "B"],
         field="users_actors",
     )
-    update = _help([reworded], [_chosen(asked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    update = run_help(
+        [reworded],
+        [click_on(asked, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
     [helped] = _questions(update)
     assert (helped.id, helped.question, helped.options) == ("gate:3", "Simply put: Who uses it?", ["A", "B"])
     assert [item["asked"] for item in update["question_help"]] == ["Who uses it?"]
@@ -3500,9 +3352,9 @@ def test_help_after_a_reopening_sees_only_the_stages_before(mocker: MockerFixtur
     # Stage 1 was reopened: the user stories of stage 2 rest on answers that may change.
     question = OpenQuestionItem(id="gate:1", question="Who uses it?")
     spy = mocker.spy(FakeBrainstormLLM, "help_questions")
-    _help(
+    run_help(
         [question],
-        [_chosen(question, SUGGEST_OPTION[Language.EN])],
+        [click_on(question, SUGGEST_OPTION[Language.EN])],
         others=[
             StageState(stage=Stage.STAGE_0_PITCH, summary="A CRM for field sales teams"),
             StageState(stage=Stage.STAGE_2_USER_STORY_MAPPING, summary="Old users", stale=True),
@@ -3516,7 +3368,7 @@ def test_help_asked_in_a_turn_that_changes_what_its_rule_was_checked_on_is_given
     # The user fills in the users while asking for suggestions on the objectives rule.
     clicked = OpenQuestionItem(id=gate_id("measurable_objectives", "before"), question="Which figure?")
     now = OpenQuestionItem(id=gate_id("measurable_objectives", "after"), question="Which figure?")
-    update = _help([now], [_chosen(clicked, SUGGEST_OPTION[Language.FR])])
+    update = run_help([now], [click_on(clicked, SUGGEST_OPTION[Language.FR])])
     [helped] = _questions(update)
     assert helped.options[0] == "Réponse proposée 1"
     assert [item["question_id"] for item in update["question_help"]] == [now.id]
@@ -3529,7 +3381,11 @@ def test_help_on_a_conflict_replaced_in_its_turn_is_prepared_for_the_new_one():
         question="Couriers: staff or freelance?",
     )
     now = OpenQuestionItem(id=gate_id("contradictions", "delay"), question="Delivery: 24 h or 48 h?")
-    update = _help([now], [_chosen(clicked, SIMPLER_OPTION[Language.EN])], language="I answer in English.")
+    update = run_help(
+        [now],
+        [click_on(clicked, SIMPLER_OPTION[Language.EN])],
+        language="I answer in English.",
+    )
     [helped] = _questions(update)
     assert helped.question == "Simply put: Delivery: 24 h or 48 h?"
     assert [item["asked"] for item in update["question_help"]] == ["Delivery: 24 h or 48 h?"]
@@ -3538,7 +3394,7 @@ def test_help_on_a_conflict_replaced_in_its_turn_is_prepared_for_the_new_one():
 def test_help_on_a_question_that_left_is_not_requested(mocker: MockerFixture) -> None:
     gone = OpenQuestionItem(id="gate:1", question="Who uses it?")
     spy = mocker.spy(FakeBrainstormLLM, "help_questions")
-    update = _help([], [_chosen(gone, SUGGEST_OPTION[Language.EN])])
+    update = run_help([], [click_on(gone, SUGGEST_OPTION[Language.EN])])
     assert update["question_help"] == []
     spy.assert_not_called()
 
@@ -3585,9 +3441,9 @@ def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
 def test_help_goes_to_the_question_clicked_when_two_share_a_wording():
     first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"], field="stakeholders")
     second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
-    update = _help(
+    update = run_help(
         [first, second],
-        [_chosen(second, SIMPLER_OPTION[Language.EN])],
+        [click_on(second, SIMPLER_OPTION[Language.EN])],
         language="I answer in English.",
     )
     assert [(item.id, item.question) for item in _questions(update)] == [
@@ -3600,9 +3456,9 @@ def test_help_goes_to_the_question_clicked_when_two_share_a_wording():
 def test_help_given_last_is_shown_first_even_after_three_others():
     questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", options=["A", "B"]) for n in range(4)]
     kept = [QuestionHelp(asked=f"Q{n}?", question=f"Simply put: Q{n}?", options=["A", "B"]) for n in range(3)]
-    update = _help(
+    update = run_help(
         questions,
-        [_chosen(questions[3], SIMPLER_OPTION[Language.EN])],
+        [click_on(questions[3], SIMPLER_OPTION[Language.EN])],
         kept=kept,
         language="In English.",
     )
@@ -3627,7 +3483,11 @@ def test_help_given_last_is_shown_first_even_after_three_others():
 def test_help_goes_to_the_question_clicked_and_not_to_an_earlier_one_worded_alike():
     first = OpenQuestionItem(id="q-1", question="Who decides?", options=["A", "B"])
     second = OpenQuestionItem(id="q-2", question="Who decides?", options=["C", "D"], field="constraints")
-    update = _help([first, second], [_chosen(second, SIMPLER_OPTION[Language.EN])], language="In English.")
+    update = run_help(
+        [first, second],
+        [click_on(second, SIMPLER_OPTION[Language.EN])],
+        language="In English.",
+    )
     assert [(item.id, item.question, item.options) for item in _questions(update)] == [
         ("q-1", "Who decides?", ["A", "B"]),
         ("q-2", "Simply put: Who decides?", ["C", "D"]),
@@ -3654,9 +3514,9 @@ def test_a_rewrite_keeps_the_options_of_its_own_question_beside_a_twin():
             question_id="q-1",
         ),
     ]
-    update = _help(
+    update = run_help(
         [first, second],
-        [_chosen(first, SIMPLER_OPTION[Language.EN])],
+        [click_on(first, SIMPLER_OPTION[Language.EN])],
         kept=kept,
         language="In English.",
     )
@@ -3689,7 +3549,7 @@ def test_the_help_of_an_answered_question_does_not_move_to_another_of_its_field(
             question_id="q-1",
         ),
     ]
-    update = _help([budget], [_chosen(support, "Operations")], kept=kept, language="In English.")
+    update = run_help([budget], [click_on(support, "Operations")], kept=kept, language="In English.")
     assert [(item.question, item.options) for item in _questions(update)] == [
         ("Which hosting budget?", ["Low", "High"]),
     ]
@@ -3699,16 +3559,16 @@ def test_the_help_of_an_answered_question_does_not_move_to_another_of_its_field(
 def test_help_on_a_gate_question_saved_by_an_older_version_is_given():
     legacy = OpenQuestionItem(id="gate:" + "b" * 31, question="Who uses it?", field="users_actors")
     rebuilt = legacy.model_copy(update={"id": gate_id("field:users_actors")})
-    update = _help([rebuilt], [_chosen(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
+    update = run_help([rebuilt], [click_on(legacy, SIMPLER_OPTION[Language.EN])], language="In English.")
     assert [item.question for item in _questions(update)] == ["Simply put: Who uses it?"]
 
 
 def test_help_on_several_questions_keeps_the_order_they_were_asked_in():
     first = OpenQuestionItem(id="gate:1", question="Who uses it?", options=["Sales", "Support"])
     second = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads", "Margin"])
-    update = _help(
+    update = run_help(
         [first, second],
-        [_chosen(first, SIMPLER_OPTION[Language.EN]), _chosen(second, SIMPLER_OPTION[Language.EN])],
+        [click_on(first, SIMPLER_OPTION[Language.EN]), click_on(second, SIMPLER_OPTION[Language.EN])],
         language="I answer in English.",
     )
     assert [item["asked"] for item in update["question_help"]] == ["Who uses it?", "Which goal?"]
@@ -3731,8 +3591,8 @@ def test_a_help_only_turn_is_answered_without_a_model_reply(mocker: MockerFixtur
     simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
     suggested = OpenQuestionItem(id="gate:2", question="Which goal?", options=["Leads"])
     answers = [
-        _chosen(simpler, SIMPLER_OPTION[Language.EN]),
-        _chosen(suggested, SUGGEST_OPTION[Language.EN]),
+        click_on(simpler, SIMPLER_OPTION[Language.EN]),
+        click_on(suggested, SUGGEST_OPTION[Language.EN]),
     ]
 
     async def render() -> dict[str, object]:
@@ -3782,7 +3642,7 @@ def test_help_on_a_question_that_is_gone_is_answered_without_a_model_reply(mocke
             "session_state": {},
             "user_message": "",
             "user_text": "",
-            "answers": [_chosen(gone, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
+            "answers": [click_on(gone, SUGGEST_OPTION[Language.EN]).model_dump(mode="json")],
             "help_given": [],
             "analysis": AssistantAnalysis(
                 stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -3851,7 +3711,7 @@ def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it()
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
         partial_fields={"clear_points": "Who signs the quotes is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3862,7 +3722,7 @@ def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it()
             ),
         ),
         previous=previous,
-        answers=[_chosen(clear, "Quotes are emailed")],
+        answers=[click_on(clear, "Quotes are emailed")],
     )
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("clear_points") == "Who signs the quotes is unknown."
@@ -3875,7 +3735,7 @@ def test_a_typed_confirmation_with_no_proposal_open_settles_no_question():
         open_questions=[who],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -3890,43 +3750,17 @@ def test_a_typed_confirmation_with_no_proposal_open_settles_no_question():
     assert analysis.extracted_fields.model_dump(exclude_none=True).get("users_actors") is None
 
 
-def _copied_question_state(previous: StageState) -> TurnGraphState:
-    wording = PROPOSAL_QUESTION.question[Language.EN]
-    previous.stage_is_clear_enough = False
-    previous.transition_decision_reason = "Reopened."
-    return {
-        "session_id": "s",
-        "current_stage": previous.stage.value,
-        "user_message": wording,
-        "typed_text": wording,
-        "answers": [],
-        "session_state": BrainstormSessionState(
-            session_id="s",
-            current_stage=previous.stage,
-            stage_states={previous.stage.value: previous},
-        ).model_dump(mode="json"),
-        "analysis": AssistantAnalysis(
-            stage=previous.stage,
-            summary="",
-            assistant_message="",
-            stage_is_clear_enough=True,
-        ).model_dump(mode="json"),
-        "markdown": "",
-        "validation": {"coverage": {}, "readiness": []},
-    }
-
-
 def test_the_proposal_question_copied_alone_never_moves_a_reopened_stage_on():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     output = AssistantTurnOutput.model_validate(
-        decide_transition(_copied_question_state(previous))["assistant_output"],
+        decide_transition(copied_question_state(previous))["assistant_output"],
     )
     assert (output.next_stage, output.current_stage) == (None, previous.stage)
 
 
 def test_the_proposal_question_copied_alone_keeps_the_stage_verdict():
-    _, previous = _confirm_all()
-    update = apply_stage_rules(_copied_question_state(previous))
+    _, previous = confirm_all()
+    update = apply_stage_rules(copied_question_state(previous))
     validation = StageValidationResult.model_validate(update["validation"])
     assert (validation.stage_is_clear_enough, validation.transition_decision_reason) == (False, "Reopened.")
 
@@ -3937,7 +3771,7 @@ def test_the_proposal_question_copied_alone_keeps_the_stage_verdict():
     ids=["question", "confirmation"],
 )
 def test_a_turn_that_says_nothing_on_a_stage_never_analysed_writes_nothing(said: str):
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=Stage.STAGE_0_PITCH,
             summary="A pitch.",
@@ -3992,7 +3826,7 @@ def test_a_click_is_not_asked_again_under_another_id():
         open_questions=[owner],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4003,7 +3837,7 @@ def test_a_click_is_not_asked_again_under_another_id():
             ],
         ),
         previous=previous,
-        answers=[_chosen(owner, "Sales team")],
+        answers=[click_on(owner, "Sales team")],
     )
     assert "Who owns the process?" not in [q.question for q in analysis.open_questions]
 
@@ -4022,7 +3856,7 @@ def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
         partial_fields={"clear_points": "Who signs the quotes is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4034,7 +3868,7 @@ def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
             confirmed_fields=["clear_points"],
         ),
         previous=previous,
-        answers=[_chosen(clear, "Quotes are emailed")],
+        answers=[click_on(clear, "Quotes are emailed")],
     )
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("clear_points") == "Who signs the quotes is unknown."
@@ -4050,11 +3884,11 @@ def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still
     previous = StageState(
         stage=Stage.STAGE_0_PITCH,
         open_questions=[clear],
-        question_help=[_suggested(clear, "Quotes are emailed")],
+        question_help=[suggested_help(clear, "Quotes are emailed")],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
         partial_fields={"clear_points": "Who signs the quotes is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4062,7 +3896,7 @@ def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still
             confirmed_fields=["clear_points"],
         ),
         previous=previous,
-        answers=[_chosen(clear, "Quotes are emailed")],
+        answers=[click_on(clear, "Quotes are emailed")],
     )
     assert "Quotes are emailed" in (analysis.extracted_fields.model_dump().get("clear_points") or [])
     reasons = {item.field: item.reason for item in analysis.partial_fields}
@@ -4070,18 +3904,18 @@ def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still
 
 
 def test_a_typed_confirmation_beside_help_on_the_proposal_question_is_not_recorded():
-    confirm, previous = _confirm_all()
-    analysis = _extract(
+    confirm, previous = confirm_all()
+    analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         user_text=PROPOSAL_QUESTION.options[Language.EN][0],
-        answers=[_chosen(confirm, SUGGEST_OPTION[Language.EN])],
+        answers=[click_on(confirm, SUGGEST_OPTION[Language.EN])],
     )
     assert confirm.id not in {item.question_id for item in analysis.clarifications}
 
 
 def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it():
-    confirm, previous = _confirm_all()
+    confirm, previous = confirm_all()
     other = OpenQuestionItem(
         id="q-o",
         question="Who else uses it?",
@@ -4090,7 +3924,7 @@ def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it
         options_are_items=True,
     )
     previous.open_questions = [confirm, other]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4099,7 +3933,7 @@ def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it
             confirmed_fields=["users_actors"],
         ),
         previous=previous,
-        answers=[_chosen(other, "Support")],
+        answers=[click_on(other, "Support")],
     )
     assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
 
@@ -4118,7 +3952,7 @@ def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it()
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
         partial_fields={"clear_points": "Who signs the quotes is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4126,7 +3960,7 @@ def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it()
             confirmed_fields=["clear_points"],
         ),
         previous=previous,
-        answers=[_chosen(team, "Sales use it")],
+        answers=[click_on(team, "Sales use it")],
     )
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("clear_points") == "Who signs the quotes is unknown."
@@ -4146,7 +3980,7 @@ def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_det
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
         partial_fields={"clear_points": "Who signs the quotes is unknown."},
     )
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4155,14 +3989,14 @@ def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_det
             confirmed_fields=["clear_points"],
         ),
         previous=previous,
-        answers=[_chosen(team, "Sales use it")],
+        answers=[click_on(team, "Sales use it")],
     )
     reasons = {item.field: item.reason for item in analysis.partial_fields}
     assert reasons.get("clear_points") == "Who signs the quotes is unknown."
 
 
 def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     patch = AssistantAnalysis(
         stage=previous.stage,
         summary="",
@@ -4177,7 +4011,7 @@ def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
 
 
 def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
-    _, previous = _confirm_all()
+    _, previous = confirm_all()
     previous.partial_fields["users_actors"] = f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown."
     patch = AssistantAnalysis(
         stage=previous.stage,
@@ -4207,7 +4041,7 @@ def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
     )
     previous.facts = [FactItem(id="f-us", statement="Quotes are hosted in the US")]
-    analysis = _extract(
+    analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
@@ -4223,332 +4057,3 @@ def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_
     assert [item["statement"] for item in spikes] == ["Quotes are hosted in the US"]
     assert "f-us" not in analysis.resolved_item_ids
     assert "f-us" in [fact.id for fact in analysis.facts]
-
-
-def _click_turn(previous: StageState, answers: list[ChosenAnswer]) -> TurnGraphState:
-    """Build the graph state of a turn of clicks alone on a stored stage.
-
-    Args:
-        previous (StageState): Stored stage.
-        answers (list[ChosenAnswer]): Options the user chose.
-
-    Returns:
-        TurnGraphState: Graph state the extract and challenge nodes read.
-    """
-    session = BrainstormSessionState(
-        session_id="s",
-        current_stage=previous.stage,
-        stage_states={previous.stage.value: previous},
-    )
-    return {
-        "session_id": "s",
-        "session_state": session.model_dump(mode="json"),
-        "current_stage": previous.stage.value,
-        "user_message": "clicks",
-        "user_text": "",
-        "typed_text": "",
-        "answers": [item.model_dump(mode="json") for item in answers],
-        "comment_text": "",
-        "opening": False,
-    }
-
-
-def _server_click(kind: str) -> tuple[StageState, ChosenAnswer]:
-    """Build a stored stage and a click on it the server applies itself.
-
-    Args:
-        kind (str): Which click: a suggested answer, an offered item, the confirmation, or putting
-            a conflict off.
-
-    Returns:
-        tuple[StageState, ChosenAnswer]: Stored stage and the click.
-    """
-    if kind == "confirmation":
-        confirm, previous = _confirm_all()
-        return previous, _chosen(confirm, PROPOSAL_QUESTION.options[Language.EN][0])
-    if kind == "defer":
-        conflict, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-        return previous, _chosen(conflict, "Both, depending on the context: I will explain")
-    who = OpenQuestionItem(
-        id="q-1",
-        question="Who uses it?",
-        field="users_actors",
-        options=["Ops", "Sales"],
-        options_are_items=True,
-    )
-    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[who])
-    if kind == "suggested":
-        previous.question_help = [_suggested(who, "Support")]
-        return previous, _chosen(who, "Support")
-    return previous, _chosen(who, "Sales")
-
-
-@pytest.mark.parametrize("kind", ["suggested", "offered", "confirmation", "defer"])
-def test_a_click_the_server_applies_asks_the_model_nothing(mocker: MockerFixture, kind: str) -> None:
-    previous, click = _server_click(kind)
-    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    llm.analyze = mocker.AsyncMock(side_effect=AssertionError("no analysis"))
-    llm.challenge = mocker.AsyncMock(side_effect=AssertionError("no challenge"))
-    state = _click_turn(previous, [click])
-
-    async def run() -> dict[str, object]:
-        update = await make_extract_node(llm)(state)
-        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
-        return await make_challenge_node(llm)(state)
-
-    assert asyncio.run(run()) == {}
-    llm.analyze.assert_not_called()
-    llm.challenge.assert_not_called()
-
-
-def test_an_option_the_analysis_offered_on_a_list_question_is_added_to_the_list():
-    previous, click = _server_click("offered")
-    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        answers=[click],
-    )
-    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
-    assert analysis.open_questions == []
-    assert [(item.question_id, item.answer) for item in analysis.clarifications] == [("q-1", "Sales")]
-
-
-@pytest.mark.parametrize(
-    "click",
-    [
-        # A conflict choice: which statement it keeps is for the analysis to apply.
-        "conflict",
-        # An option offered on a text field may be a value or a verdict ("Yes"): it is read.
-        "text",
-        # An answer the user picked on a question about no field.
-        "no_field",
-        # An option on a list question the analysis did not mark as an item: maybe an action.
-        "unmarked",
-        # Two different suggested values for one text field: which one, or both, is for it to say.
-        "two_texts",
-    ],
-)
-def test_a_click_the_server_cannot_apply_is_read_by_the_analysis(mocker: MockerFixture, click: str) -> None:
-    answers: list[ChosenAnswer] = []
-    if click == "conflict":
-        question, previous = _conflict(gate_id("contradictions", "Ops pay vs Sales pay"))
-        answers = [_chosen(question, "The most recent statement")]
-    elif click == "unmarked":
-        previous, answer = _server_click("offered")
-        previous.open_questions[0].options_are_items = False
-        answers = [answer]
-    elif click == "two_texts":
-        what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
-        why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
-        previous = StageState(
-            stage=Stage.STAGE_1_PROBLEM_FRAMING,
-            open_questions=[what, why],
-            question_help=[_suggested(what, "Leads wait"), _suggested(why, "Quotes get lost")],
-        )
-        answers = [_chosen(what, "Leads wait"), _chosen(why, "Quotes get lost")]
-    else:
-        question = OpenQuestionItem(
-            id="q-1",
-            question="Is the problem that leads wait?",
-            field="problem_statement" if click == "text" else None,
-            options=["Yes", "No"],
-        )
-        previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[question])
-        answers = [_chosen(question, "Yes")]
-    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    llm.analyze = mocker.AsyncMock(
-        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-    )
-    llm.challenge = mocker.AsyncMock(
-        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-    )
-    state = _click_turn(previous, answers)
-
-    async def run() -> None:
-        update = await make_extract_node(llm)(state)
-        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
-        await make_challenge_node(llm)(state)
-
-    asyncio.run(run())
-    llm.analyze.assert_awaited_once()
-    llm.challenge.assert_awaited_once()
-
-
-def test_an_offered_option_sent_back_stripped_is_still_an_item():
-    previous, click = _server_click("offered")
-    previous.open_questions[0].options = ["Ops", "Sales "]
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        answers=[click],
-    )
-    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Sales"]}
-    assert analysis.open_questions == []
-
-
-def test_an_item_added_to_a_proposed_list_states_no_fact_on_the_list():
-    previous, click = _server_click("offered")
-    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        answers=[click],
-    )
-    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
-    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
-
-
-def test_a_turn_that_says_nothing_keeps_the_checks_the_document_shows():
-    _, previous = _confirm_all()
-    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
-    previous.coverage = {"users_actors": CoverageStatus.CLEAR}
-    update = apply_stage_rules(_copied_question_state(previous))
-    validation = StageValidationResult.model_validate(update["validation"])
-    assert validation.readiness == previous.readiness
-    assert validation.coverage == previous.coverage
-
-
-def test_a_turn_that_says_nothing_is_answered_without_a_model_reply(mocker: MockerFixture) -> None:
-    _, previous = _confirm_all()
-    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    renderer = mocker.Mock()
-    renderer.render.return_value = "# Document"
-    state = _copied_question_state(previous)
-    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
-
-    async def render() -> dict[str, object]:
-        return await make_render_node(renderer, llm)(state)
-
-    result = asyncio.run(render())
-    message = AssistantAnalysis.model_validate(result["analysis"]).assistant_message
-    assert message == NOTHING_SAID_REPLY[Language.EN]
-    llm.reply.assert_not_called()
-    llm.stream_reply.assert_not_called()
-
-
-def _two_texts() -> tuple[StageState, list[ChosenAnswer]]:
-    what = OpenQuestionItem(id="q-1", question="What is the problem?", field="problem_statement")
-    why = OpenQuestionItem(id="q-2", question="Why does it matter?", field="problem_statement")
-    previous = StageState(
-        stage=Stage.STAGE_1_PROBLEM_FRAMING,
-        open_questions=[what, why],
-        question_help=[_suggested(what, "Leads wait"), _suggested(why, "Quotes get lost")],
-    )
-    return previous, [_chosen(what, "Leads wait"), _chosen(why, "Quotes get lost")]
-
-
-def test_two_suggestions_for_one_text_are_left_to_the_analysis():
-    previous, answers = _two_texts()
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        answers=answers,
-    )
-    # The analysis kept neither and resolved nothing: the field stays empty, both stay asked.
-    assert analysis.extracted_fields.model_dump(exclude_none=True) == {}
-    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
-    assert [fact for fact in analysis.facts if fact.field == "problem_statement"] == []
-
-
-def test_an_item_clicked_beside_typed_text_leaves_its_proposed_list_to_confirm():
-    previous, click = _server_click("offered")
-    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        user_text="The budget is 15k.",
-        answers=[click],
-    )
-    assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
-    assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
-
-
-def test_a_turn_that_says_nothing_keeps_the_questions_its_checks_asked():
-    _, previous = _confirm_all()
-    previous.readiness = [ReadinessItem(id="users", passed=True, message="Users are named.")]
-    asked = OpenQuestionItem(id=gate_id("consistency", "Ops"), question="Does Ops still apply?")
-    previous.open_questions = [*previous.open_questions, asked]
-    update = apply_stage_rules(_copied_question_state(previous))
-    analysis = AssistantAnalysis.model_validate(update["analysis"])
-    assert analysis.open_questions == previous.open_questions
-
-
-def test_a_turn_that_says_nothing_on_a_stage_stored_without_checks_checks_it_again():
-    _, previous = _confirm_all()
-    update = apply_stage_rules(_copied_question_state(previous))
-    assert StageValidationResult.model_validate(update["validation"]).readiness != []
-
-
-def test_help_asked_beside_the_copied_proposal_question_is_the_reply(mocker: MockerFixture) -> None:
-    _, previous = _confirm_all()
-    simpler = OpenQuestionItem(id="gate:1", question="Simply put: Who uses it?", options=["Sales"])
-    previous.open_questions = [*previous.open_questions, simpler]
-    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
-    renderer = mocker.Mock()
-    renderer.render.return_value = "# Document"
-    state = _copied_question_state(previous)
-    state["answers"] = [_chosen(simpler, SIMPLER_OPTION[Language.EN]).model_dump(mode="json")]
-    state["help_given"] = [{"question_id": "gate:1", "kind": "simpler"}]
-    state["analysis"] = AssistantAnalysis(
-        stage=previous.stage,
-        summary="",
-        assistant_message="",
-        open_questions=[simpler],
-    ).model_dump(mode="json")
-    state["validation"] = {"stage": previous.stage.value, "transition_decision_reason": "Reopened."}
-
-    async def render() -> dict[str, object]:
-        return await make_render_node(renderer, llm)(state)
-
-    message = AssistantAnalysis.model_validate(asyncio.run(render())["analysis"]).assistant_message
-    assert message.startswith("Put more simply:")
-    llm.reply.assert_not_called()
-    llm.stream_reply.assert_not_called()
-
-
-def test_competing_suggestions_left_open_keep_their_help():
-    previous, answers = _two_texts()
-    update = _help(
-        previous.open_questions,
-        answers,
-        kept=previous.question_help,
-        language="I answer in English.",
-    )
-    assert [item["question_id"] for item in update["question_help"]] == ["q-1", "q-2"]
-
-
-def test_an_ordinary_answer_beside_competing_suggestions_still_closes_its_question():
-    previous, answers = _two_texts()
-    when = OpenQuestionItem(id="q-3", question="How often?", field="problem_statement", options=["Daily"])
-    previous.open_questions.append(when)
-    analysis = _extract(
-        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
-        previous=previous,
-        answers=[*answers, _chosen(when, "Daily")],
-    )
-    assert [q.id for q in analysis.open_questions] == ["q-1", "q-2"]
-
-
-def test_a_gap_found_beside_a_clicked_item_stays_open_on_the_proposed_list():
-    previous, click = _server_click("offered")
-    previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
-    analysis = _extract(
-        AssistantAnalysis(
-            stage=previous.stage,
-            summary="",
-            assistant_message="",
-            partial_fields=[PartialField(field="users_actors", reason="Who validates quotes is unknown")],
-        ),
-        previous=previous,
-        user_text="I still do not know who validates quotes.",
-        answers=[click],
-    )
-    reason = {item.field: item.reason for item in analysis.partial_fields}["users_actors"]
-    assert is_proposed(reason)
-    assert "Who validates quotes is unknown" in reason

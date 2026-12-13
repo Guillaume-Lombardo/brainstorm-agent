@@ -540,3 +540,25 @@ ADR impact: ADR 0015 added.
 - [x] Queued help requests show their short localized label.
 - [x] The stepper says "N/M checks"; phones get one Help button per question opening both help
       actions; French field labels get a non-breaking space before ":".
+
+### Lot 25: Model-free clicks, session-language deliverable, benchmark reloads
+
+Validated scope: steps 1 to 5 proposed after the tenth project-state review. Clicks the server
+applies call no model, the deliverable and the exports follow the session language, and the
+benchmark tells a failed save from a failed reload.
+ADR impact: ADR 0015 corrected, ADR 0016 added.
+
+- [x] A conflict deferred with "I will explain" stays, also on a turn the analysis reads and
+      beside typed text.
+- [x] Server-applied clicks get a server-written reply: no model call, and the click survives a
+      model failure, also when help asked beside it fails. A click that adds an item on a list
+      field's gap question closes that gap.
+- [x] Markdown export and archive in the session language, with labels for people; the workspace
+      shows the document in the session language; one backend vocabulary generated for the
+      frontend; `SessionOverview.language`.
+- [x] Benchmark: a failed read after a successful save no longer says the save failed; a session
+      that cannot be read after a search or a save locks the panel as stale; an SSE conflict stops
+      the search spinner; a session read started meanwhile decides the unlock. The phone Help
+      button looks pressed while open.
+- [x] `read_turn` computes once whether a turn says nothing and whether the server applies it; the
+      extract node and the node tests are split.

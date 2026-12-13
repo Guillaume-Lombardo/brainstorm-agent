@@ -61,7 +61,10 @@ def test_session_api_round_trip(tmp_path: Path) -> None:
 
     markdown_export = client.get(f"/api/v1/sessions/{session_id}/export/markdown")
     assert markdown_export.status_code == 200
-    assert "# Brainstorm Session Export" in markdown_export.json()["markdown"]
+    exported = markdown_export.json()["markdown"]
+    assert "- Current stage: Stage 1 - Problem framing" in exported
+    assert "## Stage 0 - Pitch" in exported
+    assert "pitch_summary" not in exported
 
     json_export = client.get(f"/api/v1/sessions/{session_id}/export/json")
     assert json_export.status_code == 200

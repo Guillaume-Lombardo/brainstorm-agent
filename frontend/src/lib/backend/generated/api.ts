@@ -2461,6 +2461,8 @@ export interface components {
       document_versions?: {
         [key: string]: number;
       };
+      /** @default en */
+      language: components["schemas"]["Language"];
       /** Open Questions */
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       pending_human_review?: components["schemas"]["PendingHumanReview"] | null;
@@ -2529,6 +2531,8 @@ export interface components {
       document_versions?: {
         [key: string]: number;
       };
+      /** @default en */
+      language: components["schemas"]["Language"];
       /** Open Questions */
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       pending_human_review?: components["schemas"]["PendingHumanReview"] | null;
