@@ -322,7 +322,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             )
             _settle_filled(analysis, analysed, current_stage_state, set(values))
             if clicked is not None:
-                _keep_details_unconfirmed(analysis, current_stage_state)
+                _keep_details_unconfirmed(analysis, current_stage_state, clicked)
             # The question as it was first asked: a simpler wording given on request is help.
             asked = {item.question_id: item.asked for item in current_stage_state.question_help}
             clicked_fields = _clicked_fields(list(values.values()), current_stage_state)
@@ -368,25 +368,36 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     return extract_structured_state
 
 
-def _keep_details_unconfirmed(analysis: AssistantAnalysis, previous: StageState) -> None:
-    """Keep a click that writes a field from confirming the detail still open on it.
+def _keep_details_unconfirmed(
+    analysis: AssistantAnalysis,
+    previous: StageState,
+    clicked: list[ChosenAnswer],
+) -> None:
+    """Keep a click that writes a field from confirming what is still open or proposed on it.
 
     A click that writes a field, such as a suggested answer adding an item, answers its question,
-    not that detail: only one that leaves the value as stored, the chosen answer included, may
-    confirm it.
+    not the detail open on the field nor the rest of its proposal: only one that leaves the value
+    as stored, or makes it the option chosen, may confirm it.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, with the chosen answers written; updated in
             place.
         previous (StageState): Stored stage.
+        clicked (list[ChosenAnswer]): Options chosen.
     """
+    chosen = {
+        (name, statement_key(item.option)) for item in clicked for name in _clicked_fields([item], previous)
+    }
+
+    def confirms(name: str) -> bool:
+        value = getattr(analysis.extracted_fields, name, None)
+        if value is None or _same_value(value, getattr(previous.extracted_fields, name, None)):
+            return True
+        texts = value if isinstance(value, list) else [value]
+        return len(texts) == 1 and isinstance(texts[0], str) and (name, statement_key(texts[0])) in chosen
+
     analysis.confirmed_fields = [
-        name
-        for name in analysis.confirmed_fields
-        if name not in previous.partial_fields
-        or is_proposed(previous.partial_fields[name])
-        or (value := getattr(analysis.extracted_fields, name, None)) is None
-        or _same_value(value, getattr(previous.extracted_fields, name, None))
+        name for name in analysis.confirmed_fields if name not in previous.partial_fields or confirms(name)
     ]
 
 
@@ -950,6 +961,7 @@ def _keep_proposed_items(
     kept: set[str] = set()
     update = {}
     gone: set[tuple[str, str]] = set()
+    stored_gone: set[tuple[str, str]] = set()
     for name in names:
         stored = {item.id: item for item in getattr(previous.extracted_fields, name, None) or []}
         value = getattr(analysis.extracted_fields, name, None)
@@ -982,8 +994,27 @@ def _keep_proposed_items(
             for text in _item_texts(item.model_dump(mode="json"))
         }
         gone |= {(name, text) for text in texts}
+        # A stored fact stating a stored item the collection no longer holds goes too.
+        left = {
+            statement_key(text)
+            for item in stored.values()
+            for text in _item_texts(item.model_dump(mode="json"))
+        } & texts
+        stored_gone |= {(name, text) for text in left}
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=update)
     fields = type(analysis.extracted_fields).model_fields
+    analysis.resolved_item_ids = [
+        *analysis.resolved_item_ids,
+        *(
+            fact.id
+            for fact in previous.facts
+            if (fact.bound_to(fields).field, statement_key(fact.statement)) in stored_gone
+            or (
+                fact.bound_to(fields).field is None
+                and statement_key(fact.statement) in {text for _, text in stored_gone}
+            )
+        ),
+    ]
     analysis.facts = [
         fact
         for fact in analysis.facts
@@ -1126,7 +1157,10 @@ def _settle_filled(
     # Stored questions on a filled field that the user did not answer; the model may restate them.
     pending = {q.id for q in previous.open_questions if q.field in filled and q.id not in answered}
     analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled or q.id in pending]
-    analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in filled]
+    # Only a field that was empty: what the model found missing on one holding values is about
+    # those values, and stays beside what was open on it.
+    empty = {name for name in filled if not concrete(getattr(previous.extracted_fields, name, None))}
+    analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in empty]
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties

@@ -5013,3 +5013,87 @@ def test_a_typed_confirmation_beside_help_on_the_proposal_question_is_not_record
         answers=[_chosen(confirm, SUGGEST_OPTION[Language.EN])],
     )
     assert confirm.id not in {item.question_id for item in analysis.clarifications}
+
+
+def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it():
+    confirm, previous = _confirm_all()
+    other = OpenQuestionItem(
+        id="q-o",
+        question="Who else uses it?",
+        field="users_actors",
+        options=["Support"],
+    )
+    previous.open_questions = [confirm, other]
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=ProblemFields(users_actors=["Sales", "Ops", "Support"]),
+            confirmed_fields=["users_actors"],
+        ),
+        previous=previous,
+        answers=[_chosen(other, "Support")],
+    )
+    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+
+
+def test_a_suggestion_the_server_adds_keeps_the_gap_the_analysis_found_on_its_list():
+    clear = OpenQuestionItem(
+        id="q-c",
+        question="Which point is also clear?",
+        field="clear_points",
+        options=["Quotes are emailed", SIMPLER_OPTION[Language.EN]],
+    )
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[clear],
+        question_help=[_suggested(clear, "Quotes are emailed")],
+        extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
+        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+    )
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            partial_fields=[PartialField(field="clear_points", reason="The email template is unknown.")],
+        ),
+        previous=previous,
+        answers=[_chosen(clear, "Quotes are emailed")],
+    )
+    reason = {item.field: item.reason for item in analysis.partial_fields}.get("clear_points") or ""
+    assert "Who signs the quotes is unknown." in reason
+    assert "The email template is unknown." in reason
+
+
+def test_a_conflict_choice_drops_a_stored_fact_naming_no_field_that_a_dropped_item_stated():
+    answers, previous = _confirm_with_conflict(
+        RiskFields(
+            risks_by_category=[
+                _risk("r-us", "Quotes are hosted in the US").model_copy(
+                    update={"mitigation": "Replicate the US database"},
+                ),
+            ],
+        ),
+        "risks_by_category",
+        "Quotes are hosted in the EU vs Quotes are hosted in the US",
+        "Quotes are hosted in the EU",
+        stage=Stage.STAGE_5_RISK_STORMING,
+    )
+    previous.facts = [
+        FactItem(id="f-r", statement="Replicate the US database"),
+        FactItem(id="f-k", statement="Sales retype every quote."),
+    ]
+    eu = _risk("r-us", "Quotes are hosted in the EU").model_copy(update={"mitigation": "Use the EU region"})
+    analysis = _extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[eu]),
+        ),
+        previous=previous,
+        answers=answers,
+    )
+    assert [fact.id for fact in analysis.facts] == ["f-k"]

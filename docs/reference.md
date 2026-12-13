@@ -882,7 +882,8 @@ change or gain only the items they mention, in their stored or new text: the oth
 no other is added and what the analysis stated of those, on that collection, goes unless an item
 the collection ends up holding (not a version it replaced, nor a resolved item) still states it,
 as does what it stated of any version of an item, stored or returned, the collection no longer
-holds (a resolved item, or the old text of an item the choice revises);
+holds (a resolved item, or the old text of an item the choice revises), as does a stored fact
+stating a stored item that leaves;
 each collection
 keeps its own items, whatever ids another holds; an item kept under an id another
 stored item shares keeps the conflict open). The
@@ -908,9 +909,10 @@ asked again rather than the stage advancing on it), nor what is open on a field 
 and the turn leaves as it was (a text up to case, spacing and final punctuation), or on a list it
 only adds items to; a gap the analysis finds on such a field is added to that detail, never put in
 its place. The analysis may not ask a clicked question again under another id (on the
-same field, in its shown or first wording), nor confirm a field with a detail still open on it when
+same field, in its shown or first wording), nor confirm a field with a detail still open or a proposal on it when
 the click writes that field (adding an item, say, even one the analysis leaves out and the chosen
-suggestion adds); a click that leaves it as stored may. Typing only the
+suggestion adds): only a click that leaves it as stored, or makes it the option chosen, may. When a
+chosen suggestion fills a field that held values, the gap the analysis found on it stays. Typing only the
 confirmation beside clicks keeps the turn a turn of clicks. A gate question on no field, even under
 an older id, never counts as an answer about several fields. The conflicting statements stay unless a
 click names the correct one: one of the first two options, or a suggested answer that repeats one
