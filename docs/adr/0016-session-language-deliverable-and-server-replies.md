@@ -24,8 +24,8 @@ check asks about a short list did not close that check, so the gate asked it aga
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
-  closes it: one neither stored nor clicked for that field, as does a stored item the analysis
-  removed from the list it set. Clicks alone type nothing, nor does
+  closes it: one neither stored nor clicked for that field, as does a stored item the merged list
+  no longer holds (a patch repeating some items of a list merged by id removes none). Clicks alone type nothing, nor does
   the confirmation of the proposals typed instead of clicked: an item the analysis wrote from them,
   however reworded, closes no gap. A text chosen on the gate question that a stored item already
   holds adds nothing. In a turn with clicks this holds for
@@ -59,7 +59,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   once that change answered: the change answers with the session from before the benchmark.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
-  localized on the server (`services/document_language.py`) into the session language, with labels
+  localized on the server (`services/document_language.py`) into the session language, as is
+  the document in the OpenAI-compatible reply, with labels
   for people instead of field names. `SessionOverview.language` exposes that language, and the
   workspace shows the document in it, whatever the interface language.
 - One vocabulary (`core/vocabulary.py`: field labels, stage names, French document lines and check

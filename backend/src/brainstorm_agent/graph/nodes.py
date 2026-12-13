@@ -818,7 +818,7 @@ def _keep_clicked_gaps(
     structured items. Beside clicks, a gap closes only on a new item chosen on the gate question
     asking for it and kept in the list (a structured item holding the chosen text), or on a new or
     changed item the analysis read in the text: neither stored nor made of a click for that field,
-    or on a stored item the analysis removed from the list it set. Clicks alone type nothing: an
+    or on a stored item the merged list no longer holds. Clicks alone type nothing: an
     item the analysis wrote from them, reworded, answers no gap.
     A gap the click answered closes even when the analysis repeats its reason; a new gap the
     analysis found stays.
@@ -871,8 +871,9 @@ def _keep_clicked_gaps(
     def typed_item(name: str) -> bool:
         if not said:
             return False
-        # A stored item the analysis left out of the list it set was removed by the typed text.
-        read = getattr(analysed, name, None)
+        # A stored item the merge left out was removed by the typed text; a patch repeating some
+        # items of a list merged by id removes none.
+        read = getattr(merged.extracted_fields, name, None)
         kept = {_item_key(item) for item in read or []}
         if read is not None and any(
             concrete(item) and _item_key(item) not in kept

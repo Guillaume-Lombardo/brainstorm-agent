@@ -853,6 +853,8 @@ def _supplier_risk(description: str) -> RiskField:
         ("gate click", True),
         # A supplier risk read in the typed text.
         ("typed", True),
+        # A patch giving back one stored risk alone, unchanged: the merge keeps the others.
+        ("partial patch", False),
     ],
 )
 def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(
@@ -914,6 +916,8 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         clicks.append(click_on(gate, gate.options[0]))
         risks.append(_supplier_risk(gate.options[0]))
         partial = [PartialField(field="risks_by_category", reason=reason)]
+    elif case == "partial patch":
+        risks = [stored[0]]
     else:
         typed = "A supplier may deliver late."
         risks.append(_supplier_risk("Our supplier may deliver the devices late"))
