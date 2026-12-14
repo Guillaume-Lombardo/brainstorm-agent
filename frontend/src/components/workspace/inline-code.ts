@@ -133,8 +133,8 @@ export type Fence = {
 };
 export const NO_FENCE: Fence = { block: null, item: 0, before: "blank" };
 const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) +/;
-/** The quote markers opening a line, after its indent. */
-const QUOTE = /^( *)((?:> ?)+)/;
+/** The quote markers opening a line, after its indent; a nested marker may be indented three spaces. */
+const QUOTE = /^( *)(> ?(?: {0,3}> ?)*)/;
 
 /**
  * Takes the quote markers off a line (at most `limit`, all when null), as CommonMark reads the
@@ -147,6 +147,7 @@ function unquoted(line: string, item: number, limit: number | null): [string, nu
   let end = found[1].length;
   let depth = 0;
   while (end < last && (limit === null || depth < limit)) {
+    end += /^ */.exec(line.slice(end))?.[0].length ?? 0;
     end += line.startsWith("> ", end) ? 2 : 1;
     depth += 1;
   }

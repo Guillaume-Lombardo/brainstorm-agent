@@ -510,8 +510,13 @@ def test_a_code_block_indented_with_tabs_is_code_in_the_document() -> None:
             "Import:\n- > ~~~yaml\n  > CSV, objective: raw\n  > ~~~\nThen, objective: x",
             "\n    > CSV, objective: raw\n",
         ),
+        # A nested quote marker may be indented up to three spaces.
+        (
+            "Import:\n>   > ~~~yaml\n>   > CSV, objective: raw\n>   > ~~~\nThen, objective: x",
+            "\n  >   > CSV, objective: raw\n",
+        ),
     ],
-    ids=["quote", "quote-in-a-list-item"],
+    ids=["quote", "quote-in-a-list-item", "nested-quote"],
 )
 def test_a_code_block_in_a_quote_is_code_in_the_document(statement: str, code: str) -> None:
     markdown = _fields_document(

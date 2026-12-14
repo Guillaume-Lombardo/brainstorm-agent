@@ -172,8 +172,8 @@ def _opens_block(line: str, block: list[str]) -> bool:
 type Fence = tuple[tuple[str, int, int] | None, int, Literal["text", "blank", "code"]]
 NO_FENCE: Fence = (None, 0, "blank")
 _ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)]) +")
-# The quote markers opening a line, after its indent.
-_QUOTE = re.compile(r"^( *)((?:> ?)+)")
+# The quote markers opening a line, after its indent; a nested marker may be indented three spaces.
+_QUOTE = re.compile(r"^( *)(> ?(?: {0,3}> ?)*)")
 
 
 def _unquoted(line: str, item: int, limit: int | None) -> tuple[str, int]:
@@ -193,6 +193,7 @@ def _unquoted(line: str, item: int, limit: int | None) -> tuple[str, int]:
     end = found.start(2)
     depth = 0
     while end < found.end(2) and (limit is None or depth < limit):
+        end += len(line) - end - len(line[end:].lstrip(" "))
         end += 2 if line.startswith("> ", end) else 1
         depth += 1
     return found.group(1) + line[end:], depth

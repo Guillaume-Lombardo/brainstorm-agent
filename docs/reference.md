@@ -893,7 +893,8 @@ is rewritten by the server from the checks it just ran: the fields that are clea
 clarify and the other checks that fail, in the session language. A conflict deferred with "I will
 explain" stays open, on later turns too, until an option names a statement or the analysis marks
 its question resolved on a turn that may explain it (not clicks alone on other questions, nor help
-on the conflict question) (`StageState.deferred_contradictions` lists what was put off; `null` for a
+on the conflict question) and no longer lists it (`StageState.deferred_contradictions` lists what
+was put off; `null` for a
 stage stored before it existed, whose last conflict answer tells).
 The confirmation confirms every proposal; what was left open on a proposal stays as its partial
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
@@ -1013,11 +1014,11 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
   of another field's items stays as written, and the renderer escapes the colon of one written in the
   prose of an item's text (`objective\: `), never in its code (fenced, indented, inline or in a
-  quote, also one opening a list item), after doubling the backslashes the user wrote before it. A document diff compares the
+  quote, also one opening a list item or nested with an indented marker), after doubling the backslashes the user wrote before it. A document diff compares the
   stored Markdown, escapes included. A passed check an older version wrote with its failure
   message reads as what holds.
   Both exports, the backlog and the slice specifications are written from one reading of the
-  session; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
+  session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
   in the archive. The JSON
   exports keep the stored English documents.

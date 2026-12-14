@@ -389,17 +389,20 @@ def _deferred_conflicts(
     state: TurnGraphState,
     previous: StageState | None,
     resolved: Collection[str],
+    listed: Collection[str],
 ) -> list[str]:
     """Give the conflicting statements put off with "I will explain" that still wait for it.
 
     A deferral puts off the statements stored when it is chosen, and only those: a conflict found
     later is the analysis's to keep or drop. They wait until an option names a statement or the
-    analysis of a turn that may explain them resolves the conflict question (`_conflict_stands`).
+    analysis of a turn that may explain them resolves the conflict question (`_conflict_stands`)
+    and no longer lists them.
 
     Args:
         state (TurnGraphState): Current graph state.
         previous (StageState | None): Stored stage, if analysed before.
         resolved (Collection[str]): Questions the turn resolves.
+        listed (Collection[str]): Conflicts the analysis of the turn still lists.
 
     Returns:
         list[str]: Statements put off, among those stored.
@@ -424,9 +427,11 @@ def _deferred_conflicts(
             ),
         )
     }
+    put_off = [item for item in previous.contradictions if item in _put_off(previous, asked)]
     if asked & set(resolved) and not _conflict_stands(state, answers):
-        return []
-    return [item for item in previous.contradictions if item in _put_off(previous, asked)]
+        # Resolving the question explains only what the analysis no longer lists.
+        return [item for item in put_off if item in listed]
+    return put_off
 
 
 def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
@@ -495,7 +500,7 @@ def _kept_conflicts(
     # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
     if any(defers_contradictions(item) for item in chosen) or _conflict_stands(state, answers):
         return list(previous.contradictions)
-    return _deferred_conflicts(state, previous, resolved)
+    return _deferred_conflicts(state, previous, resolved, ())
 
 
 def _as_stored(previous: StageState) -> AssistantAnalysis:
@@ -660,7 +665,12 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         )
         return {
             "analysis": merged.model_dump(mode="json"),
-            "deferred_contradictions": _deferred_conflicts(state, current_stage_state, resolved),
+            "deferred_contradictions": _deferred_conflicts(
+                state,
+                current_stage_state,
+                resolved,
+                merged.contradictions,
+            ),
         }
 
     return extract_structured_state
@@ -1363,7 +1373,16 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
                 *challenged.contradictions,
             ]),
         )
-        return {"analysis": challenged.model_dump(mode="json")}
+        return {
+            "analysis": challenged.model_dump(mode="json"),
+            # What the challenge still lists was not explained either.
+            "deferred_contradictions": _deferred_conflicts(
+                state,
+                previous,
+                analysis.resolved_question_ids,
+                challenged.contradictions,
+            ),
+        }
 
     return challenge_contradictions
 

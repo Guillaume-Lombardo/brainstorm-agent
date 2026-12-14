@@ -49,7 +49,8 @@ export interface WorkspaceState {
   draftStage: Stage | null;
   /**
    * Message of an announced turn given back to the composer while nothing told whether the
-   * backend kept it: a later read showing it stored takes it back out of the composer.
+   * backend kept it: a later read showing it stored takes it back out of the composer, while the
+   * composer still starts with it (another turn, a click, leaves it there).
    */
   restored: { turnId: string; content: string } | null;
 }
@@ -230,8 +231,6 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         messages: [...state.messages, { ...action.message, local: true }],
         streaming: { turnId: null, text: "", status: "sending" },
         turnError: null,
-        // The given-back text is sent again or set aside: no read takes it out any more.
-        restored: null,
       };
     case "opening.started":
       return {

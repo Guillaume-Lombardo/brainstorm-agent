@@ -69,13 +69,13 @@ class ExportService:
             overview (SessionOverview): Session read for this export, with its document versions.
 
         Returns:
-            list[StepDocument]: At most one document per stage; a version written after the read is
-                left out.
+            list[StepDocument]: The version the read names for each stage, whatever the dates of
+                the versions; a version written after the read is left out.
         """
         latest = {
             item.stage: item
             for item in self.session.list_documents(overview.session_id)
-            if item.version <= overview.document_versions.get(item.stage.value, 0)
+            if item.version == overview.document_versions.get(item.stage.value)
         }
         return [latest[stage] for stage in Stage.ordered() if stage in latest]
 

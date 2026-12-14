@@ -500,6 +500,42 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
     llm.analyze.assert_awaited_once()
 
 
+@pytest.mark.parametrize("found_by", ["analysis", "challenge"])
+def test_a_conflict_put_off_stays_put_off_while_the_analysis_still_lists_it(
+    mocker: MockerFixture,
+    found_by: str,
+) -> None:
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.deferred_contradictions = ["Ops pay vs Sales pay"]
+    # The analysis marks the conflict question resolved, yet still lists the conflict.
+    listed = ["Ops pay vs Sales pay"]
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_question_ids=[conflict.id],
+        contradictions=listed if found_by == "analysis" else [],
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=patch)
+    llm.challenge = mocker.AsyncMock(
+        return_value=patch.model_copy(update={"contradictions": listed}),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        update = await make_extract_node(llm)(state)
+        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
+        return {**update, **await make_challenge_node(llm)(state)}
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == listed
+    # Still listed, it was not explained: a later turn omitting it does not settle it.
+    assert update["deferred_contradictions"] == listed
+
+
 def test_a_click_on_another_question_keeps_what_was_put_off_whatever_the_analysis_resolves(
     mocker: MockerFixture,
 ) -> None:

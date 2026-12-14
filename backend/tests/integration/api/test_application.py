@@ -115,6 +115,27 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     assert client.get(base + "/export/markdown").status_code == 200
 
 
+def test_exports_write_the_version_the_session_read_names_whatever_their_dates(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    assert isinstance(client.app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert client.post(base + f"/stages/{STAGE}/reopen").status_code == 200
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"pitch_summary": "A revised pitch"}})
+    assert edited.status_code == 200, edited.json()
+    assert client.get(base).json()["document_versions"][STAGE] == 2
+    # The clock moved back between the two versions: the latest is dated before the first.
+    with client.app.state.session_factory() as db:
+        for record in db.query(DocumentRecord).filter(DocumentRecord.session_id == sid):
+            record.created_at = datetime(2026, 1, 3 - record.version, tzinfo=UTC)
+        db.commit()
+    markdown = client.get(base + "/export/markdown").json()["markdown"]
+    assert "A revised pitch" in markdown
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        assert "A revised pitch" in archive.read(f"stages/{STAGE}.md").decode()
+
+
 def test_exports_mark_a_stage_a_reopening_left_stale(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]

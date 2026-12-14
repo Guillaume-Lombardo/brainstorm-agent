@@ -589,6 +589,41 @@ describe("Workspace layout", () => {
     expect(composer).toHaveValue("");
   });
 
+  it("takes back out of the composer a message the read after a click shows stored", async () => {
+    const question = questionFixture();
+    const asking: SessionOverview = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: pitchTurns });
+    vi.spyOn(api, "sendMessage")
+      // The backend announced the turn, then the reply hangs.
+      .mockImplementationOnce(async function* (_id, _body, signal) {
+        yield { type: "turn.started", turn_id: "t-kept", stage: PITCH } as const;
+        await new Promise((_resolve, reject) =>
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          ),
+        );
+      })
+      .mockImplementation(() => turn(PITCH, PITCH, "Noted"));
+    render(<Workspace sessionId={pitching.session_id} />);
+    await send("More details");
+    vi.mocked(api.getSession).mockReturnValueOnce(new Promise(() => undefined));
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop waiting for the reply" }));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(composer).toHaveValue("More details"));
+    vi.mocked(api.getSession).mockResolvedValue({
+      session: pitching,
+      messages: [...pitchTurns, turnFixture({ id: "t-kept", content: "More details" })],
+    });
+    // A click sends the answer only: the text stays in the composer until a read tells.
+    const options = screen.getByRole("region", { name: "Questions to answer" });
+    await userEvent.click(within(options).getByRole("button", { name: "No" }));
+    await waitFor(() => expect(composer).toHaveValue(""));
+  });
+
   it("reads the session at once for a benchmark waiting on a turn whose stopped read hung", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });
