@@ -2285,6 +2285,11 @@
             "$ref": "#/components/schemas/OpenQuestionStatus",
             "default": "open"
           },
+          "unknown": {
+            "default": false,
+            "title": "Unknown",
+            "type": "boolean"
+          },
           "why_it_matters": {
             "anyOf": [
               {
@@ -2834,7 +2839,7 @@
       },
       "QuestionAnswer": {
         "additionalProperties": false,
-        "description": "Option the user chose for one open question, as sent by a client.",
+        "description": "Send question and option for a choice, or unknown=true for a question left open.",
         "properties": {
           "field": {
             "anyOf": [
@@ -2850,17 +2855,31 @@
             "title": "Field"
           },
           "option": {
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Option",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option"
           },
           "question": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Wording shown with the option: it finds the question again once its id changed.",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Question",
-            "type": "string"
+            "title": "Question"
           },
           "question_id": {
             "maxLength": 64,
@@ -2878,12 +2897,14 @@
               }
             ],
             "description": "Stage the question was asked for: an answer kept from another stage answers nothing."
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "boolean"
           }
         },
         "required": [
-          "question_id",
-          "question",
-          "option"
+          "question_id"
         ],
         "title": "QuestionAnswer",
         "type": "object"
@@ -2972,6 +2993,30 @@
       "ReadinessItem": {
         "description": "One deterministic checklist outcome.",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable message code for this rule outcome.",
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Additional text to preserve verbatim.",
+            "title": "Detail"
+          },
           "id": {
             "title": "Id",
             "type": "string"

@@ -11,6 +11,13 @@ describe("user message", () => {
     );
   });
 
+  it("names the field of a stored unknown without exposing internal names", () => {
+    expect(shownUserText("Je ne sais pas encore: pitch_summary", "fr")).toBe(
+      "Je ne sais pas encore : Résumé du pitch",
+    );
+    expect(shownUserText("I don't know yet: Who pays?", "en")).toBe("I don't know yet: Who pays?");
+  });
+
   it("keeps the wording of a question without a field, and older help lines", () => {
     expect(shownUserText("Propose-moi quelques réponses à choisir: Qui paie ?", "fr")).toBe(
       "Proposer des réponses : Qui paie ?",

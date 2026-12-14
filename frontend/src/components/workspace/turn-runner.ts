@@ -11,6 +11,7 @@ import { errorToFailure } from "./turn";
 import {
   acceptsNext,
   mergeQueue,
+  queuedAnswerText,
   sharedFields,
   shownMessage,
   type TurnMessage,
@@ -69,6 +70,7 @@ export function useTurnRunner({
           content: shownMessage(
             input,
             sharedFields(session.stage_states?.[input.stage]?.open_questions ?? []),
+            session.language,
           ),
           draft: input.message,
           stage: input.stage,
@@ -82,7 +84,7 @@ export function useTurnRunner({
     const keepAnswers = (stored?: SessionOverview | null) => {
       if ("answers" in input) {
         for (const answer of stored ? stillOpen(stored, input.answers) : input.answers) {
-          add({ content: `${answer.question}\n${answer.option}`, answer });
+          add({ content: queuedAnswerText(answer, stored?.language ?? session.language), answer });
         }
       }
     };

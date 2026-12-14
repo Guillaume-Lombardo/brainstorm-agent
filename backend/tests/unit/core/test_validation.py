@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import CoverageStatus
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.models import CoverageStatus, ReadinessItem
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.vocabulary import check_text
 
 
 def test_problem_framing_requires_all_contract_fields() -> None:
@@ -141,3 +142,76 @@ def test_an_empty_pitch_does_not_pass_even_when_the_user_sent_a_long_message() -
         open_questions=[],
     )
     assert not any(check.passed for check in result.readiness)
+
+
+def test_localization_uses_codes_and_keeps_details_independent_of_english_copy() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields={"event_storming_relevant": True},
+        contradictions=["A: B", "C"],
+        open_questions=[],
+    )
+    checks = {item.id: item for item in result.readiness}
+    assert all(item.code for item in checks.values())
+    for item in checks.values():
+        item.message = "Reworded"
+    assert check_text(checks["contradictions"], Language.FR) == "Contradictions non résolues\u00a0: A: B; C"
+    assert check_text(checks["irrelevance_justified"], Language.FR).startswith(
+        "L'event storming n'est pas déclaré",
+    )
+    assert check_text(checks["relevant_events"], Language.FR).endswith("demande des événements métier.")
+    assert check_text(checks["field:domain_events"], Language.FR).endswith("(manquant)")
+
+
+@pytest.mark.parametrize(
+    ("identifier", "passed", "message", "expected"),
+    [
+        (
+            "field:constraints",
+            False,
+            "Required field constraints: partial (A: B)",
+            "Contraintes (partiel) (A: B)",
+        ),
+        (
+            "blocking_questions",
+            True,
+            "Blocking questions remain open.",
+            "Aucune question bloquante ne reste ouverte.",
+        ),
+        (
+            "contradictions",
+            False,
+            "Unresolved contradictions: A: B",
+            "Contradictions non résolues\u00a0: A: B",
+        ),
+        ("relevant_events", True, "Relevant event storming requires domain events.", "Contrôle validé."),
+        ("concrete_risks", True, "Old rule without ratings", "Contrôle validé."),
+        (
+            "backlog_references",
+            False,
+            "Fix duplicate backlog IDs in stage 6: B1",
+            "Corrigez les identifiants en double du backlog à l'étape 6\u00a0: B1",
+        ),
+        ("legacy", False, "Legacy text", "Legacy text"),
+    ],
+)
+def test_legacy_checks_preserve_details_and_do_not_claim_new_guarantees(
+    identifier: str,
+    *,
+    passed: bool,
+    message: str,
+    expected: str,
+) -> None:
+    item = ReadinessItem.model_validate({"id": identifier, "passed": passed, "message": message})
+    assert check_text(item, Language.FR) == expected
+    assert item.message == message
+
+
+def test_unknown_check_codes_use_the_fallback_verbatim() -> None:
+    item = ReadinessItem(
+        id="specific_pitch",
+        code="new.failed",
+        passed=False,
+        message="New: needs clarification",
+    )
+    assert check_text(item, Language.FR) == item.message

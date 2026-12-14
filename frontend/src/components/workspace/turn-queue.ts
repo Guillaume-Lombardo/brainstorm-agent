@@ -1,6 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 
-import type { OpenQuestionItem, QuestionAnswer, SessionOverview, Stage } from "@/lib/backend/types";
+import { MESSAGES } from "@/lib/i18n";
+import type {
+  Language,
+  OpenQuestionItem,
+  QuestionAnswer,
+  SessionOverview,
+  Stage,
+} from "@/lib/backend/types";
 
 import { HELP_OPTIONS, helpLine } from "./help-options";
 
@@ -15,6 +22,13 @@ export interface QueuedMessage {
   held?: boolean;
   /** Stage shown when the typed text was started: it only leaves by itself for that stage. */
   stage?: Stage;
+}
+
+/** Display text stays separate from the typed payload sent to the server. */
+export function queuedAnswerText(answer: QuestionAnswer, language: Language): string {
+  return [answer.question, answer.unknown ? MESSAGES[language].questions.unknown : answer.option]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** What one turn sends: the typed text and the options chosen. */
@@ -47,6 +61,7 @@ export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
 export function shownMessage(
   { message, answers }: TurnMessage,
   shared: ReadonlySet<string> = new Set(),
+  language: Language = "en",
 ): string {
   // The backend keeps the last answer chosen for each question, in the order last chosen.
   const last = new Map<string, QuestionAnswer>();
@@ -55,16 +70,19 @@ export function shownMessage(
     last.set(answer.question_id, answer);
   }
   const chosen = [...last.values()];
-  const isHelp = (answer: QuestionAnswer) => HELP_OPTIONS.has(answer.option.trim());
+  const namesQuestion = (answer: QuestionAnswer) =>
+    answer.unknown || HELP_OPTIONS.has(answer.option?.trim() ?? "");
   const helped = new Map<string, number>();
-  for (const { field } of chosen.filter(isHelp)) {
+  for (const { field } of chosen.filter(namesQuestion)) {
     if (field) helped.set(field, (helped.get(field) ?? 0) + 1);
   }
   // Each help request has its own line; options are counted.
   const counts = new Map<string, { line: string; count: number }>();
   chosen.forEach((answer, index) => {
-    const option = answer.option.trim();
-    if (!isHelp(answer)) {
+    const option = answer.unknown
+      ? MESSAGES[language].questions.unknown
+      : (answer.option?.trim() ?? "");
+    if (!namesQuestion(answer)) {
       const seen = counts.get(option);
       counts.set(option, { line: option, count: (seen?.count ?? 0) + 1 });
       return;
@@ -72,7 +90,7 @@ export function shownMessage(
     // A field shared by two help requests, or by open questions, names neither: use the wording.
     const field = answer.field ?? "";
     const named = Boolean(field) && ((helped.get(field) ?? 0) > 1 || shared.has(field));
-    const line = helpLine(option, named ? { question: answer.question } : answer);
+    const line = helpLine(option, { question: answer.question ?? "", field: named ? null : field });
     counts.set(`${index}\u0000${line}`, { line, count: 1 });
   });
   const lines = [...counts.values()].map(({ line, count }) =>

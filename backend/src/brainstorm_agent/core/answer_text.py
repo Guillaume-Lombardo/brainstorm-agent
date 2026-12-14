@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from brainstorm_agent.core.answers import ChosenAnswer
+    from brainstorm_agent.core.questions import OpenQuestionItem
 
 
 def answers_text(answers: list[ChosenAnswer], shared: Collection[str] = ()) -> str:
@@ -65,6 +66,7 @@ def answers_context(answers: list[ChosenAnswer]) -> str:
             + "\n".join(f"- Question: {item.question}\n  Answer: {item.option}" for item in values),
         )
     for kind, intro in (
+        (AnswerKind.UNKNOWN, "The user does not know these answers yet. Leave them open:"),
         (
             AnswerKind.SUGGEST,
             "The user asked for candidate answers to choose from (the server prepares them) for:",
@@ -105,6 +107,11 @@ NEXT_QUESTION_REPLY = {
 CLEAR_STAGE_REPLY = {
     Language.EN: "This stage is clear enough.",
     Language.FR: "Cette étape est assez claire.",
+}
+
+ANSWER_LATER_REPLY = {
+    Language.EN: "You can return to the open questions later.",
+    Language.FR: "Vous pourrez revenir aux questions ouvertes plus tard.",
 }
 
 NOTHING_OPEN_REPLY = {
@@ -162,7 +169,7 @@ def click_reply(
     chosen: list[ChosenAnswer],
     *,
     help_text: str | None,
-    next_question: str | None,
+    questions: list[OpenQuestionItem],
     clear: bool,
 ) -> str:
     """Write the reply of a turn of clicks the server applied itself, without a model call.
@@ -174,7 +181,7 @@ def click_reply(
         language (Language): Session language.
         chosen (list[ChosenAnswer]): Options chosen as answers, in the order they were clicked.
         help_text (str | None): Reply to the help asked for in the same turn, if any.
-        next_question (str | None): First open question after the turn, if any.
+        questions (list[OpenQuestionItem]): Open questions shown after this turn.
         clear (bool): Whether the stage is clear enough after the turn.
 
     Returns:
@@ -186,8 +193,10 @@ def click_reply(
         lines.append(help_text)
     elif clear:
         lines.append(CLEAR_STAGE_REPLY[language])
-    elif next_question:
+    elif next_question := next((q.question for q in questions if not q.unknown), None):
         lines.append(NEXT_QUESTION_REPLY[language].format(question=next_question))
+    elif questions:
+        lines.append(ANSWER_LATER_REPLY[language])
     else:
         lines.append(NOTHING_OPEN_REPLY[language])
     return "\n".join(lines)

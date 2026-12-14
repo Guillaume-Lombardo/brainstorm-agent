@@ -29,20 +29,30 @@ blank line after its content starts. Analysis fields, recognized help requests a
 confirmation questions add no words. Older sessions without `user_pitch` use the saved pitch
 summary. Assistant text pasted into a longer message and differently phrased help requests
 can still count, but a gap the assistant reports in the audience, problem, or outcome keeps
-the stage open.
+the stage open. File layout, separators and other implementation details can wait if the
+audience, problem and desired outcome are clear and consistent.
 
 Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
 errors per month, or a wait below 5 minutes. A common unit can follow a number without a
 space, as in `200ms`, `24h` or `10k`. Dates, fiscal years, quarters, half-years, marked
 versions such as `v2`, ordinals, and digits in names like `B2B`, `OAuth2` or `2FA` do not
-qualify. Plain numbers in product names or standards can still count. Counts that look like
-years can be missed.
+qualify. An incidental group size such as “the 4 accountants” is not a target. A standalone
+quantity with a unit or an explicit threshold can qualify. This heuristic can miss counts
+that resemble years.
 
-Relevant event storming requires both domain events and aggregates. A backlog link to a duplicated
+Relevant event storming requires both domain events and aggregates. At risk storming, supply
+impact and probability for each risk alongside mitigation and follow-up. Empty backlog items
+cannot satisfy the backlog checks. A backlog link to a duplicated
 risk ID names the ID to fix in stage 5. Each backlog item needs a distinct ID across MVP stories,
 risk spikes, and cross-cutting work. To fix a collision, retract the old ID and give the affected
 items distinct IDs. When several lists share the ID, only lists supplied in the update lose it.
 An ID confined to a single list can be retracted without resending the list.
+When correcting a risk, include its ID and label its attributes, for example
+`R2 impact: high; probability: low; Mitigation: Check revisions; Action: Test reopening`.
+Recognized English and French labels bind the supplied values to that ID. A later turn
+preserves them unless you give an explicit correction. Unlabelled prose or ambiguous IDs
+do not have the same guarantee. Check the stored register before approving it.
+
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 
@@ -344,11 +354,19 @@ user saw. A mismatched stage returns `stage_changed` before streaming or in the 
 if the session moves between acceptance and lock acquisition. Omit it to address whichever stage
 is current when the turn runs.
 
+Readiness checks carry an outcome `code` and optional `detail` alongside the existing
+`id`, `passed` and `message`. Translate the code and preserve detail verbatim. Display the
+message when an old or unknown check has no translation.
+
 In the stage state and turn output, a conflict question carries the full `conflict.statements`
 even when the wording is shortened. `conflict.defer_option` names the choice that leaves the
 conflict open. Only a click from a `gate:` question can act on a conflict. Session overview and
 list responses match top-level `open_questions` from SQL to stage questions by ID. Questions
 rebuilt from SQL alone have `conflict: null`, as do questions about other topics.
+
+To indicate an unknown, send an answer such as `{"question_id":"q1","unknown":true}` without
+an option. Use the actual ID of the open question. The question remains open with `unknown: true`
+until answered. This does not confirm a proposal, resolve a conflict or fill a required field.
 
 Use the question ID, wording, and chosen option from an open question. Send its `stage` and, when
 present, its `field`. If the ID has changed, the server can match a unique full wording for the same
@@ -424,7 +442,8 @@ The optional creation `language` (`en` or `fr`, default `en`) sets the welcome m
 uses the newest text with a detectable language, looking at typed user messages before previous
 replies. Structured clicks do not supply user language. When detection is inconclusive, the
 welcome message can provide the initial language. `GET /api/v1/sessions/{id}` exposes the current
-language. The workspace interface can use a different language from the conversation and documents.
+language. The active workspace follows the session language. Historical text and user-supplied
+answers are preserved in their original language.
 Question help and the help requests shown in the conversation use the session language. The
 workspace's fields and checks toggle, review notes, and stage comment action use the interface
 language.
@@ -603,7 +622,7 @@ LLM_MODE=fake uv run brainstorm-agent eval --output ../.evaluation-reports
 Offline replay uses recorded analysis and runs the same stage checks as production. The four
 bundled scenarios cover a vague pitch, contradictory confidentiality requirements, the complete
 workflow, and justified omission of event storming. Offline runs label their results
-`recorded-fixtures`. CI exercises replay. Live evaluation is opt-in.
+`recorded-fixtures`. CI exercises replay. Run the [live check](evaluation/README.md) separately at the end of each lot.
 
 For a live run, configure `OPENAI_BASE_URL` and `OPENAI_API_KEY`, set `LLM_MODE=openai`, and run
 `brainstorm-agent eval`. Repeat `--model` to compare aliases and use `--judge-model` to select the
@@ -618,7 +637,9 @@ requires `stage`, `answer`, `should_advance`, and `recorded_analysis`, including
 Offline replay always sends the written answers and adds no turns. In live mode, scripted
 checkpoints use the written answer and simulated checkpoints use the persona and hidden facts.
 The simulator receives the last assistant reply with its open questions, starting with a request
-for the pitch. Both complete workflows use simulated answers in live mode.
+for the pitch. Both complete workflows use simulated answers in live mode. Optional `stage_facts` supply
+topic-specific notes to the simulator. The target receives only the conversation and its
+normal state. Checkpoint `expected_risks` are reserved for comparison with the stored register.
 
 When a checkpoint expects advancement and the stage stays open, the first answer counts as a
 recall miss. In live mode the simulator then answers for up to three extra turns per stage,
@@ -636,9 +657,15 @@ Reports include transition precision and recall, turns per stage, schema failure
 token counts. Live judging reports specificity, traceability, and absence of invented facts on a
 0–4 scale with a rationale. Judge scores are separate from gate expectations. `actor_errors`
 records simulator and judge failures. A simulator failure leaves that target turn unattempted.
-A judge failure leaves the measured gate outcome available without a score.
+The judge requests JSON, accepts fenced JSON and retries an invalid response once. A final
+judge failure leaves the measured gate outcome available without a score. Reports contain
+user answers and documents. Use synthetic data for shared reports.
 
-The command returns `0` if all expectations pass and `1` if any fail. It overwrites `report.md`
+From `backend/`, run `uv run python -m brainstorm_agent.evaluation.check_lot ../docs/evaluation/report.json`
+to check both live targets, scenario coverage, stage 3 branches, risk fidelity, judge coverage
+and reported costs. It also accepts two paths if the targets ran separately.
+
+The evaluation command returns `0` if all expectations pass and `1` if any fail. It overwrites `report.md`
 and `report.json` in `--output`, which defaults to the ignored `.evaluation-reports/` directory.
 The maintained live baseline for the packaged scenarios lives in `docs/evaluation/`. Keep
 ad-hoc reports on private projects outside version control.

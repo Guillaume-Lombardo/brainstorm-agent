@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
 
+from brainstorm_agent.core.check_messages import legacy_check
 from brainstorm_agent.core.document_sections import DocumentSection  # noqa: TC001
 from brainstorm_agent.core.enums import (
     AuthMode,
@@ -65,6 +66,25 @@ class ReadinessItem(BaseModel):
     id: str
     passed: bool
     message: str
+    code: str | None = Field(
+        default_factory=lambda: None,
+        description="Stable message code for this rule outcome.",
+    )
+    detail: str | None = Field(
+        default_factory=lambda: None,
+        description="Additional text to preserve verbatim.",
+    )
+
+    @model_validator(mode="after")
+    def upgrade_check(self) -> ReadinessItem:
+        """Read a check stored before outcomes carried translation codes.
+
+        Returns:
+            ReadinessItem: The check with any recoverable outcome and detail.
+        """
+        if self.code is None:
+            self.code, self.detail = legacy_check(self.id, self.message, passed=self.passed)
+        return self
 
 
 class FactItem(BaseModel):

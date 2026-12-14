@@ -98,6 +98,8 @@ class OpenQuestionItem(BaseModel):
     # (ADR 0015). False for actions, and for questions saved before the flag existed.
     options_are_items: bool = False
     blocking: bool = True
+    # Only a matched user choice can set this flag. The question stays open.
+    unknown: bool = False
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
     conflict: ConflictQuestion | None = Field(default_factory=lambda: None)
     # Server-owned, derived from `options` on every validation: the options asking for help.

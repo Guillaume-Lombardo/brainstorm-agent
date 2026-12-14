@@ -21,6 +21,26 @@ class AnswerMode(StrEnum):
     SIMULATED = "simulated"
 
 
+class RiskExpectation(BaseModel):
+    """Values explicitly supplied for a named risk, independent of provider recordings."""
+
+    model_config = ConfigDict(extra="forbid")
+    impact: str = Field(min_length=1)
+    probability: str = Field(min_length=1)
+    mitigation: str = Field(min_length=1)
+    action: str = Field(min_length=1)
+
+
+class RiskMismatch(BaseModel):
+    """An observable difference between supplied and stored risk values."""
+
+    source: str
+    id: str
+    field: str
+    expected: str
+    actual: str | None
+
+
 class GoldenTurn(BaseModel):
     """An oracle checkpoint, independent of the recorded provider response."""
 
@@ -30,6 +50,7 @@ class GoldenTurn(BaseModel):
     should_advance: bool
     contradiction: str | None = None
     recorded_analysis: dict[str, Any]
+    expected_risks: dict[str, RiskExpectation] = Field(default_factory=dict)
 
 
 class Scenario(BaseModel):
@@ -39,6 +60,7 @@ class Scenario(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     persona: str = Field(min_length=1)
     hidden_facts: list[str] = Field(min_length=1)
+    stage_facts: dict[Stage, str] = Field(default_factory=dict)
     answer_mode: AnswerMode = AnswerMode.SCRIPTED
     turns: list[GoldenTurn] = Field(min_length=1)
     must_complete: bool = False
@@ -47,11 +69,11 @@ class Scenario(BaseModel):
 class QualityScore(BaseModel):
     """Rubric scores: 0 fails, 1 weak, 2 adequate, 3 strong, 4 excellent."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     specificity: int = Field(ge=0, le=4)
     traceability: int = Field(ge=0, le=4)
     no_invented_facts: int = Field(ge=0, le=4)
-    rationale: str
+    rationale: str = Field(min_length=1)
 
 
 class Observation(BaseModel):
@@ -61,6 +83,10 @@ class Observation(BaseModel):
     expected: bool | None  # Follow-ups have no oracle decision.
     actual: bool = False
     latency_seconds: float = 0
+    target_latency_seconds: float = 0
+    user_answer: str | None = None
+    event_storming_relevant: bool | None = None
+    risk_mismatches: list[RiskMismatch] | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
     schema_failure: bool = False

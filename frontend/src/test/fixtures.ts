@@ -112,6 +112,7 @@ export function questionFixture(overrides: Partial<OpenQuestionItem> = {}): Open
     field: null,
     options_are_items: false,
     blocking: true,
+    unknown: false,
     priority: "scope",
     status: "open",
     ...overrides,

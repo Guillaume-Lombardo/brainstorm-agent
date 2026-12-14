@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { STAGE_FIELDS } from "@/lib/backend/generated/stage-fields";
 
-import { MESSAGES, serverText } from ".";
+import { checkText, MESSAGES, serverText } from ".";
 import { resolveLocale } from "./locale";
 
 describe("resolveLocale", () => {
@@ -25,12 +25,43 @@ describe("field labels", () => {
 });
 
 describe("serverText", () => {
-  it("translates known texts, keeps their details and leaves the rest as received", () => {
+  it("translates known errors and leaves the rest as received", () => {
     expect(serverText("Unexpected error.", MESSAGES.fr)).toBe("Erreur inattendue.");
-    expect(serverText("Unresolved contradictions: A / B", MESSAGES.fr)).toBe(
-      "Contradictions non résolues\u00a0: A / B",
-    );
     expect(serverText("Something new: A", MESSAGES.fr)).toBe("Something new: A");
     expect(serverText("Unexpected error.", MESSAGES.en)).toBe("Unexpected error.");
+  });
+});
+
+describe("checkText", () => {
+  it("preserves uncoded checks from an older server", () => {
+    const check = {
+      id: "contradictions",
+      passed: false,
+      message: "Unresolved contradictions: A / B",
+    };
+    expect(checkText(check, MESSAGES.fr)).toBe(check.message);
+  });
+
+  it("uses the distinct wording for a rule that did not apply", () => {
+    const check = {
+      id: "relevant_events",
+      passed: true,
+      code: "relevant_events.not_applicable",
+      message: "Reworded",
+    };
+    expect(checkText(check, MESSAGES.fr)).toContain("aucun événement métier");
+  });
+
+  it("uses codes independently of the server wording and keeps the original detail", () => {
+    const check = {
+      id: "contradictions",
+      passed: false,
+      code: "contradictions.failed",
+      detail: "A: B; C",
+      message: "Reworded",
+    };
+    expect(checkText(check, MESSAGES.fr)).toBe("Contradictions non résolues\u00a0: A: B; C");
+    expect(checkText(check, MESSAGES.en)).toBe("Unresolved contradictions: A: B; C");
+    expect(checkText({ ...check, code: "future.failed" }, MESSAGES.fr)).toBe("Reworded");
   });
 });

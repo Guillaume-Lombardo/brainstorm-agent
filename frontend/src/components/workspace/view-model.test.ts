@@ -44,6 +44,19 @@ describe("stageStatus", () => {
     expect(stageStatus(stage2Session(), "stage_2_user_story_mapping")).toBe("active");
   });
 
+  it("marks the final stage complete once its checks pass", () => {
+    const stage = "stage_7_delivery_slicing";
+    expect(
+      stageStatus(
+        sessionFixture({
+          current_stage: stage,
+          stage_states: { [stage]: stageStateFixture(stage, { stage_is_clear_enough: true }) },
+        }),
+        stage,
+      ),
+    ).toBe("complete");
+  });
+
   it("puts the stale marker before any other status", () => {
     const session = stage2Session();
     session.stage_states!.stage_1_problem_framing = stageStateFixture("stage_1_problem_framing", {
@@ -285,6 +298,24 @@ describe("turn recovery", () => {
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
     // Options replaced meanwhile, by candidates for instance: the old choice is no answer.
     expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
+  });
+
+  it("recovers an unknown only for the same question id, until stored", () => {
+    const stage = "stage_0_pitch";
+    const question = questionFixture({ id: "q1", options: [] });
+    const session = sessionFixture({
+      stage_states: { [stage]: stageStateFixture(stage, { open_questions: [question] }) },
+    });
+    const answer = {
+      question_id: "q1",
+      question: question.question,
+      stage,
+      unknown: true,
+    } as const;
+    expect(stillOpen(session, [answer])).toEqual([answer]);
+    expect(stillOpen(session, [{ ...answer, question_id: "replaced" }])).toEqual([]);
+    question.unknown = true;
+    expect(stillOpen(session, [answer])).toEqual([]);
   });
 
   it("keeps an answer found by wording only where the backend finds it too", () => {

@@ -114,9 +114,9 @@ follow `color-scheme`; components use tokens only, never a per-theme variant. Te
 dictionaries in `lib/i18n/` (`fr` must have every key of `en`), without a library. Switching
 language renders the server components again and keeps the client state, a running turn included.
 
-Changing the interface language leaves the conversation, documents and exports in the session
-language. The workspace translates known readiness messages and errors for display. It preserves
-details after a recognized label and shows unknown text as received.
+[ADR 0020](0020-answer-provenance-and-checks.md) scopes the active workspace to the session
+language without changing the saved browser preference. It renders check codes with the shared
+vocabulary and preserves user details verbatim.
 
 The backend renders each new document version from a typed snapshot in the session language
 ([ADR 0018](0018-structured-stage-documents.md)). The document tab reads the typed sections

@@ -39,21 +39,23 @@ export function PreferenceControls() {
 
   return (
     <div className="flex items-center gap-2">
-      <button
-        type="button"
-        // The label is written in the language the button switches to.
-        lang={other}
-        title={t.switchLanguage}
-        aria-label={t.switchLanguage}
-        className={cn(GROUP, "cursor-pointer text-xs font-semibold hover:border-primary")}
-        onClick={() => setLocale(other)}
-      >
-        {LOCALES.map((option) => (
-          <span key={option} aria-hidden className={cn(OPTION, option === locale && SELECTED)}>
-            {option.toUpperCase()}
-          </span>
-        ))}
-      </button>
+      {setLocale ? (
+        <button
+          type="button"
+          // The label is written in the language the button switches to.
+          lang={other}
+          title={t.switchLanguage}
+          aria-label={t.switchLanguage}
+          className={cn(GROUP, "cursor-pointer text-xs font-semibold hover:border-primary")}
+          onClick={() => setLocale(other)}
+        >
+          {LOCALES.map((option) => (
+            <span key={option} aria-hidden className={cn(OPTION, option === locale && SELECTED)}>
+              {option.toUpperCase()}
+            </span>
+          ))}
+        </button>
+      ) : null}
       <div role="radiogroup" aria-label={t.theme} className={GROUP} onKeyDown={onThemeKey}>
         {THEMES.map((option) => {
           const Icon = THEME_ICON[option];

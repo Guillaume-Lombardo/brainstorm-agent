@@ -41,9 +41,15 @@ def test_provider_schema_leaves_out_server_owned_fields(mode):
     llm = make_llm([payload()], mode)
     analyze(llm)
     options = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs
-    prompt = options["messages"][-1]["content"]
+    prompt = " ".join(message["content"] for message in options["messages"])
     decoder = json.JSONDecoder()
-    schemas = [decoder.raw_decode(prompt[prompt.index('{"$defs"') :])[0]]
+    schemas = []
+    if mode is StructuredOutputMode.JSON_OBJECT:
+        schema, _ = decoder.raw_decode(prompt[prompt.index('{"$defs"') :])
+        assert '"title":' not in json.dumps(schema)
+        schemas.append(schema)
+    else:
+        assert '{"$defs"' not in prompt
     if mode is StructuredOutputMode.JSON_SCHEMA:
         schemas.append(options["response_format"]["json_schema"]["schema"])
     if mode is StructuredOutputMode.TOOL:
@@ -105,7 +111,12 @@ def test_analysis_context_replaces_older_messages_by_the_structured_state():
             session_state=BrainstormSessionState(
                 session_id="test",
                 transcript=[
-                    {"role": role, "content": f"{role} message {turn}", "stage": stage.value}
+                    {
+                        "role": role,
+                        "content": f"{role} message {turn}",
+                        "typed": f"{role} message {turn}",
+                        "stage": stage.value,
+                    }
                     for turn in range(4)
                     for role in ("user", "assistant")
                 ],
@@ -236,3 +247,41 @@ def test_analysis_provider_schema_has_no_open_objects():
                 check(child)
 
     check(schema)
+
+
+def test_pitch_defers_implementation_details_and_keeps_user_evidence():
+    stage = Stage.STAGE_0_PITCH
+    llm = make_llm(['{"summary":"CSV import","extracted_fields":{}}'], StructuredOutputMode.JSON_OBJECT)
+    run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="Import CSV",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=None,
+        ),
+    )
+    system, request = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"]
+    assert "delimiter" in request["content"]
+    assert "mitigations" in system["content"]
+    assert "backlog item" not in request["content"]
+
+
+def test_framing_distinguishes_targets_from_measurement_and_risk_plans():
+    llm = make_llm([payload()])
+    analyze(llm)
+    prompt = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"][-1]["content"]
+    assert "write numeric targets as digits" in prompt
+    assert "ratings and mitigations belong to stage 5" in prompt
+
+
+@pytest.mark.parametrize(
+    ("stage", "source"),
+    [
+        (Stage.STAGE_2_USER_STORY_MAPPING, "capabilities"),
+        (Stage.STAGE_4_IMPACT_MAPPING, "users_actors"),
+        (Stage.STAGE_7_DELIVERY_SLICING, "aggregates"),
+    ],
+)
+def test_stage_references_require_exact_labels(stage, source):
+    prompt = make_llm([]).prompt_loader.stage_prompt(stage)
+    assert f"exactly from {source}" in prompt

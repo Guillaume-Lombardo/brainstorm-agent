@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
+from brainstorm_agent.core.answers import mark_unknown
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.facts import (
     changed_fields,
@@ -236,9 +237,8 @@ class StageEditService:
                 message = "Reopen the stage before editing it."
                 raise ConflictError.stage_changed(message)
             current = state.stage_states.get(stage.value, StageState(stage=stage))
-            previous_fields = current.extracted_fields.model_dump()
             data = current.model_dump()
-            data["extracted_fields"] = previous_fields | patch.fields
+            data["extracted_fields"].update(patch.fields)
             allowed = {"facts", "assumptions", "decisions", "risks"}
             if patch.items.keys() - allowed:
                 message = "Unknown item collection."
@@ -275,6 +275,7 @@ class StageEditService:
             )
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
+            mark_unknown(analysis.open_questions, {q.id for q in current.open_questions if q.unknown})
             # Rebuilt gate questions get the help the user already asked for.
             current.question_help = apply_help(analysis.open_questions, current.question_help)
             current.open_questions = analysis.open_questions

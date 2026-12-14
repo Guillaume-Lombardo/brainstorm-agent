@@ -2,7 +2,7 @@
 
 ## Roadmap v2: working agent, delivery slicing, Next.js application (remaining work)
 
-- Status: `in progress` (lots 0 to 27 delivered)
+- Status: `in progress` (lots 0 to 28 delivered)
 - Context: the 2026-11-12 audit found a solid infrastructure layer (auth, rate limiting, metrics,
   migrations, deployment assets) but a product loop that does not work end to end:
   - in `openai` mode the prompt never states the required field names checked by the validator,
@@ -642,3 +642,15 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - [x] F. Live baseline: the four packaged scenarios run against `GLM-5.3-Flash` and
       `claude-opus-5-5`, and the report (turns per stage, gates passed or blocked wrongly,
       completion, judge scores) is kept in `docs/evaluation/`.
+
+## Lot 29 — Reliable framing from pitch through delivery (approved)
+
+- Fix the roadmap status, answer attribution, judge parsing and validation of quantified
+  objectives, rated risks and actionable backlog entries. Start with regression tests.
+- Keep the pitch focused on framing. Exercise realistic facts through stage 7 on both live
+  targets each lot, reporting failures and costs without relaxing gates or leaking the oracle.
+- Preserve explicit user answers, ratings and mitigations. Persist typed unknown answers
+  separately from facts, with required gaps still visible and blocking.
+- Use one UI language per workspace, one question surface and unambiguous status and mobile tabs.
+- Reduce turn cost and use stable validation codes with localized presentation. Keep legacy
+  documents readable. Verify contracts, journey, performance and screenshots before review.

@@ -38,3 +38,4 @@
 - [0017: Typed coverage and turn boundaries](0017-typed-coverage-and-turn-boundaries.md)
 - [0018: Structured stage documents](0018-structured-stage-documents.md)
 - [0019: Local MCP server](0019-local-mcp-server.md)
+- [0020: Answer provenance and localized stage checks](0020-answer-provenance-and-checks.md)

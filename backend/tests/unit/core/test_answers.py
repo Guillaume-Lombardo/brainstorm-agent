@@ -356,3 +356,27 @@ def test_help_counts_only_when_it_gives_something(kind, question, options, usabl
 )
 def test_suggestions_count_as_they_are_shown(options: list[str]):
     assert clean_suggestions(options) == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"unknown": "true"},
+        {"unknown": 1},
+        {"unknown": False},
+        {"unknown": True, "option": "Sales", "question": "Who?"},
+        {"option": "Sales"},
+    ],
+)
+def test_unknown_is_an_explicit_alternative_to_an_offered_option(payload):
+    with pytest.raises(ValidationError):
+        QuestionAnswer.model_validate({"question_id": "q", **payload})
+
+
+def test_unknown_matches_only_the_current_question_and_the_last_choice_wins():
+    question = OpenQuestionItem(id="q", question="Who?", options=["Sales"])
+    unknown = QuestionAnswer(question_id="q", unknown=True)
+    choice = _answer("q", "Who?", "Sales")
+    assert match_answers([unknown], [], [], PITCH) == []
+    assert match_answers([choice, unknown], [question], [], PITCH)[0].kind is AnswerKind.UNKNOWN
+    assert match_answers([unknown, choice], [question], [], PITCH)[0].kind is AnswerKind.VALUE

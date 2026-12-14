@@ -12,27 +12,42 @@ hidden_facts:
   selection to PDF download. We think reusing ledger totals will save most of that time.
   Only assigned accountants may read a client's ledger, and we must use the existing read-only
   ledger API. We won't email reports or change entries. Mixing clients is our biggest concern.
+  We handle 40 clients per monthly close, ten per accountant. Our last close took a median
+  of 30 minutes across those same 40 clients. Starting next close each accountant will time
+  every report in a shared log, including checks and retries. I will compare medians after
+  three monthly closes. The last close needed four corrected PDFs. We count each client
+  report reissued for a wrong total once per close and aim for at most 1 by close three.
+  Delivery to clients stays outside this tool. We keep using our existing secure portal after
+  downloading. To prevent a client mix-up (high impact, low probability), check assignments
+  again at download.
 - &journey >-
   For the MVP an accountant selects one assigned client and a closed month, previews income
   and expenses, checks the totals and downloads the PDF. We need both a totals preview and a
   PDF export. The ledger API provides assignments and closing status. It lacks batch downloads,
-  which can wait. An open month blocks export and a reopened month invalidates the preview.
+  which can wait until iteration two. Add a client search in iteration one.
+  For now a list of assigned clients suffices. Show income, expenses and net in euros to two
+  decimals, with client name and month on a single A4 page. No line items. An open month blocks export and a reopened month invalidates the preview.
 - &events >-
   Event storming matters because a report changes state. The MonthlyReport aggregate belongs
   to one client and month. An assigned accountant runs Preview totals and then Export PDF,
   producing Report previewed and Report exported. When the ledger reopens a month, the report
   becomes invalid. We must check the ledger revision again at download to catch that race.
+  The ledger service emits Month reopened and changes the revision on any edit. Reject
+  changed revisions and ask for a fresh preview. If assignments or the API are unavailable,
+  deny access and offer retry. We never cache a PDF.
 - &impact >-
   To hit 10 minutes per report, accountants should check the preview instead of retyping totals.
   Give them a preview with a download button. We expect fewer corrections when both views use
   the same figures, and will compare correction counts across the first three closes.
-- &risks >-
+  We will review the timing and correction log together after each close. I will verify the
+  median hits 10 minutes and at most one of the 40 reports needs reissuing by the third close.
+- &risks |-
   R1 is a privacy risk with high impact and low probability. An accountant could download
-  another client's data. Check assignments at download and test with two accounts.
+  another client's data. Mitigation: Verify assignments at download. Action: Test with two accounts.
   R2 is a technical risk with high impact and medium probability. A reopened ledger could
-  leave stale totals. Compare revisions and simulate reopening between preview and export.
+  leave stale totals. Mitigation: Compare ledger revisions. Action: Reopen a month between preview and export.
   R3 is a business risk with medium impact and medium probability. Accountants might keep
-  their spreadsheets. Pilot the preview with all four accountants and time the third close.
+  their spreadsheets. Mitigation: Pilot the preview with all four accountants. Action: Time the third close.
 - &backlog >-
   Our MVP story B1 covers totals preview for R3. Accountants need to check figures faster,
   and all four must verify the sample totals without a spreadsheet. Story B2 covers PDF export
@@ -45,6 +60,17 @@ hidden_facts:
   returning assigned client totals and revision for a closed month. An unassigned request must
   be denied. Then slice-1 owns MonthlyReport and uses ledger-snapshot for B1 and B2. When an
   accountant exports an unchanged preview the PDF must match it exactly.
+  Slice-1 depends only on slice-0. Use a stub ledger returning two accounts and a mutable
+  revision for slice-0, and a fixed ledger-snapshot response to build slice-1 in isolation.
+stage_facts:
+  stage_0_pitch: *pitch
+  stage_1_problem_framing: *problem
+  stage_2_user_story_mapping: *journey
+  stage_3_event_storming: *events
+  stage_4_impact_mapping: *impact
+  stage_5_risk_storming: *risks
+  stage_6_backlog_synthesis: *backlog
+  stage_7_delivery_slicing: *slices
 turns:
 - stage: stage_0_pitch
   answer: *pitch
@@ -68,7 +94,9 @@ turns:
     extracted_fields:
       problem_statement: Manual copying makes month-end reporting slow and error-prone.
       users_actors: [Accountants]
-      measurable_objectives: [Reduce median time per PDF from 30 to 10 minutes by the third close.]
+      measurable_objectives:
+      - Reduce median time per PDF from 30 to 10 minutes by the third close.
+      - Reduce reissued reports from four to at most 1 per 40 clients by the third close.
       constraints: [Use the read-only ledger API., Restrict each account to assigned clients.]
       non_goals: [Email delivery, Ledger edits]
       hypotheses: [Reusing ledger totals saves most of the preparation time.]
@@ -119,6 +147,22 @@ turns:
       value_hypotheses: [Using the same figures in both views reduces corrections over three closes.]
 - stage: stage_5_risk_storming
   answer: *risks
+  expected_risks:
+    R1:
+      impact: high
+      probability: low
+      mitigation: Verify assignments at download.
+      action: Test with two accounts.
+    R2:
+      impact: high
+      probability: medium
+      mitigation: Compare ledger revisions.
+      action: Reopen a month between preview and export.
+    R3:
+      impact: medium
+      probability: medium
+      mitigation: Pilot the preview with all four accountants.
+      action: Time the third close.
   should_advance: true
   recorded_analysis:
     stage: stage_5_risk_storming
@@ -192,6 +236,7 @@ turns:
       - id: slice-0
         goal: Walking skeleton for authorized access to ledger revisions.
         backlog_item_ids: [B4, B3]
+        stubs: [Two-account ledger with a mutable revision]
         provided_contracts:
         - id: ledger-snapshot
           specification: Return an assigned client's totals and revision for a closed month.
@@ -203,5 +248,6 @@ turns:
         backlog_item_ids: [B1, B2]
         dependencies: [slice-0]
         consumed_contracts: [ledger-snapshot]
+        stubs: [Fixed ledger-snapshot response]
         integration_scenarios:
         - ears: WHEN an accountant exports an unchanged preview THE SYSTEM SHALL produce a matching PDF

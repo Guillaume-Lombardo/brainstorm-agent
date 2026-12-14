@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isConflict } from "@/lib/backend/errors";
 import type { Language, Stage } from "@/lib/backend/types";
+import { MESSAGES } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import type { StreamingTurn, TurnFailure } from "./state";
@@ -200,17 +201,31 @@ export function ChatPanel({
           scrollTopRef.current = scrollTop;
         }}
       >
-        {messages.length === 0 && !streaming ? (
+        {messages.length === 0 &&
+        !streaming &&
+        stage === "stage_0_pitch" &&
+        !blockedReason &&
+        !error ? (
           <p className="m-auto text-muted-foreground">{t.empty}</p>
         ) : null}
         {messages.map((message, index) => {
           const previous = messages[index - 1]?.stage ?? message.stage;
+          // The stock welcome is stored in the initial interface language, before the first pitch.
+          const welcome =
+            index === 0 &&
+            message.role === "assistant" &&
+            message.stage === "stage_0_pitch" &&
+            Object.values(MESSAGES).some((copy) => copy.chat.welcome === message.content);
           return (
             <Fragment key={message.id}>
               {previous === message.stage ? null : (
                 <StageDivider from={previous} to={message.stage} />
               )}
-              <MessageBubble role={message.role} content={message.content} language={language} />
+              <MessageBubble
+                role={message.role}
+                content={welcome ? t.welcome : message.content}
+                language={language}
+              />
             </Fragment>
           );
         })}

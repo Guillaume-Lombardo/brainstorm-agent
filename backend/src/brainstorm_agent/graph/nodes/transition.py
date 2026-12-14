@@ -184,7 +184,7 @@ def apply_stage_rules(state: TurnGraphState, *, pitch_text: str | None = None) -
                 if item.id.startswith("field:") and not item.passed
             ],
             [
-                _sentence(check_text(item.message, turn_language(state)))
+                _sentence(check_text(item, turn_language(state)))
                 for item in validation.readiness
                 # The questions themselves follow the summary: they are what is asked, not a fix.
                 if not item.id.startswith(("field:", "blocking_questions")) and not item.passed

@@ -25,7 +25,11 @@ Ask about that gap even when the pitch is a full sentence. For example, “We wa
 something better” supplies none of these details. Also list the gap in `partial_fields`;
 filling `missing_information` alone is not enough.
 
-The output should prepare the next stage, not prematurely complete it.
+Once the audience, problem and desired outcome are grounded and consistent, ask no further
+pitch questions. Defer file columns, delimiter, bad-row handling, implementation choices and
+measurement details to later stages. Record them as nonblocking uncertainties if useful.
+Do not mark pitch fields partial for these details. Resolve earlier pitch questions when the
+answer supplies the missing framing.
 
 The injected stage JSON schema defines the exact field names, types and descriptions.
 Use the current accumulated values and coverage to return only grounded updates.

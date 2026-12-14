@@ -21,3 +21,6 @@ Report as partial, with the reason, and ask about it when (the server decides th
 The injected stage JSON schema defines the exact field names, types and descriptions.
 Use the current accumulated values and coverage to return only grounded updates.
 Use null for unchanged or unanswered fields; do not manufacture values to satisfy completeness.
+
+Copy each influential_actors entry exactly from users_actors in stage 1. Describe their
+influence in the behavior changes. Ask for clarification if a new actor is needed.

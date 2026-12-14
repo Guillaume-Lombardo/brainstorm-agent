@@ -40,9 +40,9 @@ async function createSession(page: Page, title: string): Promise<string> {
   return id!;
 }
 
-async function send(page: Page, message: string) {
+async function send(page: Page, message: string, button = "Send") {
   await page.getByLabel("Message").fill(message);
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: button, exact: true }).click();
 }
 
 /** The sign-in form error (Next.js also renders an empty route announcer `alert`). */
@@ -126,6 +126,7 @@ test("login, new session, streamed turn, updated document, review and approval",
 
   // A complete pitch requires human validation: input pauses until the review.
   await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+  await expect(page.getByText(/We can move to the next stage/)).toHaveCount(0);
   await expect(page.getByPlaceholder("Review the stage to continue.")).toBeVisible();
   await expect(page.getByLabel("Message")).toBeDisabled();
   await expect(
@@ -500,7 +501,9 @@ test("the pushed French pitch is ready for review while older versions reload", 
 }) => {
   await signIn(page, "francais@example.com");
   const sessionId = await createSession(page, `Translated review ${Date.now()}`);
-  await expect(page.getByText("No document yet for this stage.")).toBeVisible();
+  await expect(
+    page.getByText("The first reply in this stage will create its document."),
+  ).toBeVisible();
   await send(page, "pitch: Meal planner.");
   const version = page.getByRole("combobox", { name: "Version" });
   await expect(version).toHaveValue("1");
@@ -520,14 +523,14 @@ test("the pushed French pitch is ready for review while older versions reload", 
     );
     await read;
 
-    await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+    await expect(page.getByText("L’étape « Pitch » attend votre décision.")).toBeVisible();
     await expect(version).toHaveValue("2");
     await expect(page.getByTestId("stage-document")).toContainText("planificateur de repas");
-    await expect(page.getByText("Updating the document…")).toBeVisible();
-    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(page.getByText("Mise à jour du document…")).toBeVisible();
+    const approve = page.getByRole("button", { name: "Valider", exact: true });
     await expect(approve).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Reject" })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Request changes" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Refuser" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Faire corriger" })).toBeEnabled();
 
     await version.selectOption("1");
     await expect(approve).toBeDisabled();
@@ -536,13 +539,15 @@ test("the pushed French pitch is ready for review while older versions reload", 
   } finally {
     resolve();
   }
-  await expect(page.getByText("Updating the document…")).toBeHidden();
+  await expect(page.getByText("Mise à jour du document…")).toBeHidden();
 });
 
 test("a French pitch gets actionable questions and help in French", async ({ page }) => {
   await signIn(page, "francais@example.com");
   await createSession(page, `Cadrage ${Date.now()}`);
-  await expect(page.getByText("No document yet for this stage.")).toBeVisible();
+  await expect(
+    page.getByText("The first reply in this stage will create its document."),
+  ).toBeVisible();
   // The turns push the version they write: the document is not read again after them.
   const reads: string[] = [];
   page.on("request", (request) => {
@@ -555,7 +560,11 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
 
   await expect(
     page.getByTestId("stage-details").locator('[data-field="pitch_summary"]'),
-  ).toContainText("partial");
+  ).toContainText("partiel");
+  await expect(page.locator('[data-role="assistant"]').first()).toContainText(
+    "Présentez votre projet",
+  );
+  await expect(page.locator('[data-field="missing_information"]')).not.toContainText("clair");
   const reply = page.locator('[data-role="assistant"]').last();
   await expect(reply.locator("li")).toHaveCount(1);
   await expect(reply.locator("strong")).toHaveText(/décrire l'idée.*quoi, pour qui et pourquoi/);
@@ -564,13 +573,14 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
 
   const panel = page
     .getByRole("region", { name: "Conversation" })
-    .getByRole("region", { name: "Questions to answer" });
+    .getByRole("region", { name: "Questions à traiter" });
   const row = panel.getByRole("group", { name: "Résumé du pitch" });
   await expect(panel.getByText(/Besoin d'aide sur une question/)).toBeVisible();
   await expect(row.getByRole("button")).toHaveText([
     "Résumé du pitch",
     "Proposer des réponses",
     "Question plus simple",
+    "Je ne sais pas encore",
   ]);
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
@@ -579,19 +589,14 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
   await expect(
     page.getByTestId("stage-document").getByRole("heading", { name: "Synthèse" }),
   ).toBeVisible();
-  const documentQuestions = page
-    .getByTestId("stage-document")
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Questions ouvertes et incertitudes" }) })
-    .last();
   const question = await reply.locator("strong").innerText();
-  await expect(documentQuestions.getByRole("listitem")).toHaveText(question);
-  await expect(documentQuestions.getByRole("button")).toHaveCount(0);
+  await expect(page.getByTestId("stage-document")).not.toContainText(question);
+  await expect(page.getByText(question, { exact: true })).toHaveCount(1);
   const stages = page.getByTestId("stage-details");
-  await expect(stages).toContainText("Answer blocking questions in chat.");
+  await expect(stages).toContainText("Répondez aux questions bloquantes dans la conversation.");
   await expect(stages).not.toContainText(question);
-  await expect(page.getByRole("button", { name: "Comment on this stage" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Stop waiting for the reply" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Commenter cette étape" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ne plus attendre la réponse" })).toHaveCount(0);
   expect(reads).toEqual([]);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 
@@ -610,10 +615,11 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
     "Réponse proposée 2",
     "Réponse proposée 3",
     "Question plus simple",
+    "Je ne sais pas encore",
   ]);
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
   await expect(version.locator("option")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Envoyer" })).toBeVisible();
   await page.screenshot({ path: `${SCREENSHOTS}/07b-suggested-answers-fr.png` });
 
   // A simpler wording keeps the candidates of the question.
@@ -623,8 +629,45 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
   await expect(page.locator('[data-role="assistant"]').last()).toContainText("Plus simplement :");
   await expect(panel.getByRole("button", { name: "Réponse proposée 1" })).toBeVisible();
   await expect(version.locator("option")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Stop waiting for the reply" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ne plus attendre la réponse" })).toHaveCount(0);
   expect(reads).toEqual([]);
+});
+
+test("an unknown answer stays open and blocking across reloads", async ({ page }) => {
+  await signIn(page, "journey@example.com");
+  const sessionId = await createSession(page, `Unknown ${Date.now()}`);
+  await send(page, "pitch: Meal planner.");
+  const questions = page.getByRole("region", { name: "Questions to answer" });
+  await expect(questions).toBeVisible();
+  const turn = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/sessions/${sessionId}/turns`) &&
+      response
+        .request()
+        .postDataJSON()
+        .answers?.some((answer: { unknown?: boolean }) => answer.unknown),
+  );
+  await questions
+    .getByRole("button", { name: /^I don't know yet/ })
+    .first()
+    .click();
+  const response = await turn;
+  const { message, answers } = response.request().postDataJSON();
+  expect(message).toBe("");
+  expect(answers).toHaveLength(1);
+  expect(answers[0]).toMatchObject({
+    unknown: true,
+    question_id: expect.any(String),
+    stage: "stage_0_pitch",
+  });
+  expect(answers[0]).not.toHaveProperty("option");
+  await expect(questions.getByText("Still unknown · required to continue")).toBeVisible();
+  await page.reload();
+  await expect(questions.getByText("Still unknown · required to continue")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await send(page, PITCH);
+  await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(questions.getByText("Still unknown · required to continue")).toHaveCount(0);
 });
 
 test("questions are answered while a turn runs and leave together in the next one", async ({
@@ -636,10 +679,10 @@ test("questions are answered while a turn runs and leave together in the next on
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await pitch).text();
   const opening = page.waitForResponse((response) => response.url().endsWith("/opening"));
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Valider", exact: true }).click();
   await (await opening).text();
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
-  const panel = page.getByRole("region", { name: "Questions to answer" });
+  await expect(page.getByRole("button", { name: "Envoyer" })).toBeVisible();
+  const panel = page.getByRole("region", { name: "Questions à traiter" });
   await expect(panel.getByRole("group")).toHaveCount(3);
   const initiallyAsked = await panel
     .getByRole("group")
@@ -662,22 +705,22 @@ test("questions are answered while a turn runs and leave together in the next on
     }
     await route.continue();
   });
-  await send(page, "Une précision de plus");
-  await expect(panel).toContainText("sent together when it ends");
+  await send(page, "Une précision de plus", "Envoyer");
+  await expect(panel).toContainText("partiront ensemble à la fin");
   // The chosen questions leave the panel, making room for the rest of stage 1.
   for (const name of initiallyAsked) {
     const row = panel.getByRole("group", { name, exact: true });
     await row.getByRole("button", { name: /^Proposer des réponses/ }).click();
     await expect(row).toHaveCount(0);
   }
-  const queue = page.getByRole("region", { name: "Waiting answers" });
+  const queue = page.getByRole("region", { name: "Réponses en attente" });
   await expect(queue.getByRole("listitem")).toHaveCount(3);
   await page.screenshot({ path: `${SCREENSHOTS}/08-queued-answers.png` });
 
   release();
   await expect(queue).toHaveCount(0);
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Envoyer" })).toBeVisible();
   expect(sent).toHaveLength(2);
   // Each turn names the stage it was written for: the server refuses it once the session moved.
   expect(sent[0]).toEqual({
@@ -738,10 +781,10 @@ test("a failed turn keeps the queued answers until the user sends them", async (
   // A successful resend does not send the kept answer on its own.
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByTestId("stage-details")).toContainText("Planificateur");
-  await expect(page.getByRole("button", { name: "Send now" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Envoyer maintenant" })).toBeEnabled();
   expect(sent).toHaveLength(3);
-  await page.getByRole("button", { name: "Send now" }).click();
-  await expect(queue).toHaveCount(0);
+  await page.getByRole("button", { name: "Envoyer maintenant" }).click();
+  await expect(page.getByRole("region", { name: "Réponses en attente" })).toHaveCount(0);
   await expect.poll(() => sent.at(-1)).toBe(detail);
 });
 
@@ -800,27 +843,27 @@ test("the theme follows the system until one is chosen, and the choice is kept",
   expect(await background()).toBe(dark);
 });
 
-test("the interface switches language in place and remembers it", async ({ page }) => {
+test("the workspace follows the session language without changing the saved preference", async ({
+  page,
+}) => {
   await signIn(page, "journey@example.com");
   const title = `Langue ${Date.now()}`;
   await createSession(page, title);
-  await send(page, "pitch: Meal planner.");
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
-  await page.getByLabel("Message").fill("An unsent draft");
-
-  await page.getByRole("button", { name: "Passer en français" }).click();
-  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await send(page, "pitch: Planificateur de repas pour les familles qui cuisinent chaque semaine.");
+  await expect(page.getByRole("button", { name: "Valider", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /1\. Cadrage du problème/ })).toBeVisible();
-  await expect(page.getByText("Champs et contrôles")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Notes de validation" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Commenter cette étape" })).toBeVisible();
-  // Nothing on screen was reloaded: the unsent draft is still there.
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("An unsent draft");
-
+  await expect(page.getByRole("heading", { name: "Commentaires du document" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Passer en français|Switch to English/ }),
+  ).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", { name: "Exporter" })).toBeVisible();
-  await page.getByRole("button", { name: "Switch to English" }).click();
-  await expect(page.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Sessions", exact: true }).click();
+  await expect(page.getByRole("button", { name: "New session" })).toBeVisible();
+  await page.getByRole("button", { name: "Passer en français" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Nouvelle session" })).toBeVisible();
 });
 
 test("on a phone one panel shows at a time and the composer stays in view", async ({ page }) => {
@@ -841,7 +884,8 @@ test("on a phone one panel shows at a time and the composer stays in view", asyn
 
   const panels = page.getByRole("group", { name: "Panels" });
   const conversation = page.getByRole("region", { name: "Conversation" });
-  await panels.getByRole("button", { name: "Document" }).click();
+  await panels.getByRole("button", { name: "Outputs" }).click();
+  await expect(page.getByText("Document", { exact: true })).toHaveCount(1);
   await expect(conversation).toBeHidden();
   await expect(page.getByTestId("stage-document")).toBeInViewport();
   await panels.getByRole("button", { name: "Stages" }).click();
@@ -862,7 +906,8 @@ test("on a phone the review opens the document it asks to validate", async ({ pa
   // The review bar leads to what is being validated, even from the delivery tab.
   await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
   const panels = page.getByRole("group", { name: "Panels" });
-  await panels.getByRole("button", { name: "Document" }).click();
+  await panels.getByRole("button", { name: "Outputs" }).click();
+  await expect(page.getByText("Document", { exact: true })).toHaveCount(1);
   const delivery = page.getByRole("tab", { name: "Delivery" });
   const documentTab = page.getByRole("tab", { name: "Document" });
   await delivery.click();

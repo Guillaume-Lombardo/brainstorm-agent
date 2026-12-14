@@ -141,6 +141,10 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     state = edited.json()["stage_states"][STAGE]
     assert state["coverage"]["pitch_summary"] == "partial"
     assert not next(item["passed"] for item in state["readiness"] if item["id"] == "specific_pitch")
+    persisted = client.get(base).raise_for_status().json()["stage_states"][STAGE]
+    codes = {item["id"]: item["code"] for item in persisted["readiness"]}
+    assert codes["specific_pitch"] == "specific_pitch.failed"
+    assert codes["field:pitch_summary"] == "field.partial"
     assert state["facts"][0]["id"] == "fact-1"
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
     assert len(versions) == 2
@@ -1643,3 +1647,34 @@ def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
     assert "Pitch summary: A tool for teams to frame projects." in versions[0]["markdown"]
     assert "Pitch summary: A tool for teams" not in versions[-1]["markdown"]
+
+
+def test_unknown_is_persisted_on_the_open_question_only(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    _start_framing_in_french(client, base)
+    before = client.get(base).json()["stage_states"][FRAMING]
+    question = next(q for q in before["open_questions"] if q["field"] == "users_actors")
+    answer = {"question_id": question["id"], "unknown": True}
+    response = client.post(base + "/messages", json={"answers": [answer]})
+    assert response.status_code == 200
+    after = client.get(base).json()["stage_states"][FRAMING]
+    assert [q["field"] for q in after["open_questions"] if q["unknown"]] == ["users_actors"]
+    for key in ("facts", "extracted_fields", "clarifications", "question_help"):
+        assert after[key] == before[key]
+    assert not after["stage_is_clear_enough"]
+    assert "Je ne sais pas encore" in client.get(base + "/messages").json()["items"][-2]["content"]
+    assert (
+        client.post(base + "/messages", json={"answers": [{**answer, "question_id": "gone"}]}).status_code
+        == 409
+    )
+    # An unrelated answer must not become a clarification of the missing users.
+    client.post(base + "/messages", json={"content": "constraints: Données en France."})
+    updated = client.get(base).json()["stage_states"][FRAMING]
+    assert [q["field"] for q in updated["open_questions"] if q["unknown"]] == ["users_actors"]
+    assert not [item for item in updated["clarifications"] if item["field"] == "users_actors"]
+    client.post(base + "/messages", json={"content": "users: Comptables"})
+    answered = client.get(base).json()["stage_states"][FRAMING]
+    assert not any(q["unknown"] for q in answered["open_questions"])
+    assert answered["extracted_fields"]["users_actors"] == ["Comptables"]

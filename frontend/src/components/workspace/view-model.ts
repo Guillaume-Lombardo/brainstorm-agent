@@ -23,7 +23,8 @@ import type { Messages } from "@/lib/i18n";
  * (completion, review, staleness); the UI never re-validates a stage.
  */
 
-export type StageStatus = "locked" | "active" | "awaiting_review" | "validated" | "stale";
+export type StageStatus =
+  "locked" | "active" | "awaiting_review" | "validated" | "complete" | "stale";
 
 export function stageState(session: SessionOverview, stage: Stage): StageState | undefined {
   return session.stage_states?.[stage];
@@ -39,7 +40,7 @@ export function stageStatus(session: SessionOverview, stage: Stage): StageStatus
     return "awaiting_review";
   }
   if (stage === session.current_stage) {
-    return "active";
+    return stage === STAGES.at(-1) && state?.stage_is_clear_enough ? "complete" : "active";
   }
   if (state && STAGES.indexOf(stage) < STAGES.indexOf(session.current_stage)) {
     return "validated";
@@ -250,12 +251,13 @@ function answeredQuestion(
   answer: QuestionAnswer,
 ): OpenQuestionItem | undefined {
   const byId = open.find((question) => question.id === answer.question_id);
-  if (byId || !answer.stage) {
+  if (byId || !answer.stage || answer.unknown || !answer.question) {
     return byId;
   }
+  const wording = answer.question.trim();
   const same = open.filter(
     (question) =>
-      question.question.trim() === answer.question.trim() &&
+      question.question.trim() === wording &&
       (question.field ?? null) === (answer.field ?? null) &&
       // Counted in characters, as the backend does, not in UTF-16 units.
       [...question.question].length < QUESTION_TEXT_LIMIT,
@@ -276,7 +278,9 @@ export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): 
       return false;
     }
     const question = answeredQuestion(open, answer);
-    return (question?.options ?? []).some((option) => option.trim() === answer.option.trim());
+    if (!question) return false;
+    if (answer.unknown) return !question.unknown;
+    return (question.options ?? []).some((option) => option.trim() === answer.option?.trim());
   });
 }
 

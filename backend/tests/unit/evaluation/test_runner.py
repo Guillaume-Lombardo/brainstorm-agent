@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from brainstorm_agent.async_runner import run_async
-from brainstorm_agent.core.enums import Language, LLMMode
+from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
@@ -255,3 +255,56 @@ def test_offline_replay_never_adds_follow_ups():
     assert result["metrics"]["turns_per_stage"] == {"stage_0_pitch": 1}
     assert all(o["expected"] is True for o in result["observations"])
     assert not result["observations"][1]["target_attempted"]
+
+
+@pytest.mark.parametrize("attribute", ["impact", "probability", "mitigation", "action"])
+def test_replay_detects_drift_even_when_the_risk_gate_passes(attribute):
+    scenario = load_scenarios(default_scenarios())[0]
+    original = getattr(scenario.turns[5].expected_risks["R1"], attribute)
+    changed = "medium" if attribute in {"impact", "probability"} else "Review logs on Fridays."
+
+    setattr(scenario.turns[5].expected_risks["R1"], attribute, changed)
+    result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), None))
+
+    assert result["completed"]
+    assert result["metrics"]["transition_recall"] == 1
+    assert not result["passed"]
+    assert result["metrics"]["risk_fidelity_failures"] == 1
+    assert result["observations"][5]["risk_mismatches"] == [
+        {
+            "source": "risks_by_category",
+            "id": "R1",
+            "field": attribute,
+            "expected": changed,
+            "actual": original,
+        },
+    ]
+
+
+@pytest.mark.parametrize("scenario_id", ["complete-report-workflow", "event-storming-not-relevant"])
+def test_simulation_reaches_delivery_with_only_current_brief_and_disclosed_evidence(scenario_id):
+    scenario = next(s for s in load_scenarios(default_scenarios()) if s.id == scenario_id)
+    assert scenario.answer_mode is AnswerMode.SIMULATED
+    answers = [turn.answer for turn in scenario.turns]
+    for turn in scenario.turns:
+        turn.answer = "private replay sentinel"
+    actors = MagicMock(spec=EvaluationActors)
+    actors.answer = AsyncMock(side_effect=answers)
+    actors.judge = AsyncMock(return_value=None)
+    with patch(
+        "brainstorm_agent.evaluation.runner.build_llm",
+        return_value=FakeBrainstormLLM(
+            prompt_loader=PromptLoader(),
+            scripted_responses=[
+                AssistantAnalysis.model_validate(turn.recorded_analysis) for turn in scenario.turns
+            ],
+        ),
+    ):
+        result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors))
+    assert result["passed"]
+    assert result["completed"]
+    assert [call.kwargs["stage"] for call in actors.answer.await_args_list] == list(Stage.ordered())
+    assert [item["user_answer"] for item in result["observations"]] == answers
+    assert actors.judge.await_args_list[0].args[0] == answers[:1]
+    assert result["metrics"]["risk_fidelity_checks"] == 1
+    assert result["metrics"]["risk_fidelity_failures"] == 0

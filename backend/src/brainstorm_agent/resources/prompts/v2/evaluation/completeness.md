@@ -40,9 +40,7 @@ Default assumptions must carry default_field and to_confirm=true. Only functiona
 edge_cases (stage 2) and complexity_hotspots (stage 3) may default; never invent critical values.
 Defaults do not populate stage fields or bypass completeness.
 Use the supplied previous_fields and reference_catalog for consistency and backlog links.
-A year alone does not make an objective measurable. Ask for a numeric target with a unit,
-a percentage, a change from one value to another, or a threshold.
-Stage 5 risk ids must be unique. At stage 6 use distinct item ids across all three lists.
-Every stage 6 item needs objective, definition_of_done, link to a catalog id; MVP stories also
-need capability equal to an existing stage 2 mvp_scope entry. Optional ears_criteria must use
-WHEN ... THE SYSTEM SHALL ... . Preserve ids when revising items.
+Only ask about gaps that matter to the active stage. When none remain, return no questions.
+Distinguish unknown required information from optional refinements. Do not invent additional
+requirements for the next stage. Quote contradictory statements verbatim in contradictions.
+Use a concise patch. Do not repeat unchanged items or include explanations outside the JSON.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from brainstorm_agent.core.check_messages import CHECK_TEXTS_EN
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
 from brainstorm_agent.core.models import CoverageStatus, ReadinessItem, StageValidationResult
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus, proposed_fields
@@ -17,6 +18,7 @@ from brainstorm_agent.core.stage_contracts import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from brainstorm_agent.core.quality_rules import Rule
     from brainstorm_agent.core.questions import OpenQuestionItem
 
 
@@ -73,21 +75,13 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
     for rule in rules:
         if rule.applies(extracted_fields):
             required.extend(name for name in rule.required_fields if name not in required)
-        passed = rule.condition(rule_fields, previous)
-        if not passed:
+        check = _rule_check(rule, rule_fields, previous)
+        checks.append(check)
+        if not check.passed:
             affected = rule.affected(extracted_fields, previous) if rule.affected else rule.required_fields
             for name in affected:
                 if coverage[name] is CoverageStatus.CLEAR:
                     coverage[name] = CoverageStatus.PARTIAL
-        checks.append(
-            ReadinessItem(
-                id=rule.id,
-                passed=passed,
-                message=rule.passed_message(extracted_fields)
-                if passed
-                else rule.failed_message(extracted_fields, previous),
-            ),
-        )
     # Later stages read optional fields too: a proposal never leaves its stage unconfirmed.
     proposed = proposed_fields(partial)
     if stage is Stage.STAGE_0_PITCH:
@@ -97,30 +91,28 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         for name, status in coverage.items()
         if status is CoverageStatus.PARTIAL and name in proposed and name not in required
     )
-    checklist = [
-        ReadinessItem(
-            id=f"field:{name}",
-            passed=coverage[name] is CoverageStatus.CLEAR,
-            message=f"Required field {name}: {coverage[name].value}"
-            + (
-                f" ({partial[name].reason})"
-                if coverage[name] is CoverageStatus.PARTIAL and name in partial
-                else ""
+    checklist = []
+    for name in required:
+        status = coverage[name]
+        detail = partial[name].reason if status is CoverageStatus.PARTIAL and name in partial else None
+        checklist.append(
+            ReadinessItem(
+                id=f"field:{name}",
+                code=f"field.{status.value}",
+                passed=status is CoverageStatus.CLEAR,
+                detail=detail,
+                message=f"Required field {name}: {status.value}" + (f" ({detail})" if detail else ""),
             ),
         )
-        for name in required
-    ]
     checklist.extend(checks)
     # Before the first field is filled, show real blockers but no automatic passes.
     started = any(status is not CoverageStatus.MISSING for status in coverage.values())
     general = [
         _blocking_check(stage, open_questions),
-        ReadinessItem(
-            id="contradictions",
+        _check(
+            "contradictions",
             passed=not contradictions,
-            message="Unresolved contradictions: " + "; ".join(contradictions)
-            if contradictions
-            else "No unresolved contradictions.",
+            detail="; ".join(contradictions) if contradictions else None,
         ),
     ]
     checklist.extend(item for item in general if started or not item.passed)
@@ -149,10 +141,59 @@ def _blocking_check(stage: Stage, open_questions: list[OpenQuestionItem]) -> Rea
         and (stage is not Stage.STAGE_0_PITCH or q.field not in PITCH_ANALYSIS_FIELDS)
         for q in open_questions
     )
+    return _check("blocking_questions", passed=not blocked)
+
+
+def _rule_check(rule: Rule, fields: dict[str, Any], previous: dict[str, Any]) -> ReadinessItem:
+    """Distinguish a passing rule from a rule that did not apply.
+
+    Args:
+        rule (Rule): Business rule to evaluate.
+        fields (dict[str, Any]): Values to check.
+        previous (dict[str, Any]): Earlier stages referenced by this rule.
+
+    Returns:
+        ReadinessItem: Outcome with any duplicate identifiers kept separately.
+    """
+    if not rule.condition(fields, previous):
+        duplicates = rule.duplicate_references(fields, previous)
+        return _check(
+            rule.id,
+            passed=False,
+            variant="duplicate_ids" if duplicates else None,
+            detail=duplicates,
+        )
+    skipped = rule.not_applicable and not rule.applies(fields)
+    return _check(rule.id, passed=True, variant="not_applicable" if skipped else None)
+
+
+def _check(
+    identifier: str,
+    *,
+    passed: bool,
+    variant: str | None = None,
+    detail: str | None = None,
+) -> ReadinessItem:
+    """Build the public code alongside the original English fallback.
+
+    Args:
+        identifier (str): Stable check identifier.
+        passed (bool): Whether the requirement is satisfied.
+        variant (str | None): More specific outcome, when needed.
+        detail (str | None): Free text or references to preserve in both languages.
+
+    Returns:
+        ReadinessItem: A translatable rule or general check.
+    """
+    outcome = variant or ("passed" if passed else "failed")
+    code = f"{identifier}.{outcome}"
+    message = CHECK_TEXTS_EN[code]
     return ReadinessItem(
-        id="blocking_questions",
-        passed=not blocked,
-        message="Blocking questions remain open." if blocked else "No blocking question remains open.",
+        id=identifier,
+        code=code,
+        passed=passed,
+        detail=detail,
+        message=f"{message}: {detail}" if detail else message,
     )
 
 
@@ -169,9 +210,7 @@ def _verdict(checklist: list[ReadinessItem]) -> dict[str, Any]:
     return {
         "blocking_reasons": reasons,
         "stage_is_clear_enough": not reasons,
-        "transition_decision_reason": "; ".join(reasons)
-        if reasons
-        else "All coded stage requirements are satisfied and no blocking questions remain.",
+        "transition_decision_reason": "; ".join(reasons) if reasons else CHECK_TEXTS_EN["stage.passed"],
     }
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.answer_text import NOTHING_SAID_REPLY, help_reply
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, clean_suggestions
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, clean_suggestions, mark_unknown
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import gate_check, gate_rule
 from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState
@@ -229,6 +229,21 @@ async def _prepared_help(
     return {item.question_id: item for item in items}
 
 
+def _mark_unknown(state: TurnGraphState, analysis: AssistantAnalysis, answers: list[ChosenAnswer]) -> None:
+    """Keep unknown choices on the same open question across gate ID renewals.
+
+    Args:
+        state (TurnGraphState): Session before this turn.
+        analysis (AssistantAnalysis): Current questions after validation, updated in place.
+        answers (list[ChosenAnswer]): Choices on the previous questions.
+    """
+    previous = state["session_state"].get("stage_states", {}).get(state["current_stage"], {})
+    unknown = {q["id"] for q in previous.get("open_questions", []) if q.get("unknown")}
+    unknown.update(item.question_id for item in answers if item.kind is AnswerKind.UNKNOWN)
+    unknown.difference_update(analysis.resolved_question_ids)
+    mark_unknown(analysis.open_questions, unknown)
+
+
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
     """Create the node giving the open questions the help the user asked for.
 
@@ -243,12 +258,13 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         language = turn_language(state)
         answers = [ChosenAnswer.model_validate(raw) for raw in state.get("answers", [])]
+        _mark_unknown(state, analysis, answers)
         given = _kept_help(state, analysis, answers)
         carried = {question.id: item for item, question in assign_help(analysis.open_questions, given)}
         targets = {
             item.question_id: question
             for item in answers
-            if item.kind is not AnswerKind.VALUE
+            if item.kind.requests_help
             and (question := _help_target(item, analysis.open_questions)) is not None
         }
         requests = [

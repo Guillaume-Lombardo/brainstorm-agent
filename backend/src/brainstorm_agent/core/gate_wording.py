@@ -203,8 +203,8 @@ FIELD_QUESTIONS: dict[str, Wording] = {
     ),
     "risks_by_category": Wording(
         _text(
-            "Which risks threaten the project, and how will you reduce each one?",
-            "Quels risques menacent le projet, et comment réduire chacun d'eux ?",
+            "Which risks threaten the project? Give each risk's impact, probability, mitigation and follow-up action.",
+            "Quels risques menacent le projet ? Précisez pour chacun son impact, sa probabilité, sa parade et l'action à mener.",
         ),
     ),
     "mvp_user_stories": Wording(
@@ -324,8 +324,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
     ),
     "concrete_risks": Wording(
         _text(
-            "Which other risks should be listed, in at least two categories, each with a mitigation and an action?",
-            "Quels autres risques faut-il lister, dans au moins deux catégories, chacun avec une mitigation et une action ?",
+            "What are at least three risks across two categories, each with its impact, probability, mitigation and action?",
+            "Pouvez-vous décrire au moins trois risques dans deux catégories et préciser pour chacun l'impact, la probabilité, la parade et l'action à mener ?",
         ),
         _text(
             "At least three concrete risks across two categories are needed to plan their mitigation.",
@@ -335,8 +335,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
     ),
     "backlog_traceability": Wording(
         _text(
-            "For each backlog item, what are its objective, its definition of done and the goal, risk or assumption it serves (any EARS criteria written as WHEN ... THE SYSTEM SHALL ...)?",
-            "Pour chaque élément du backlog, quels sont son objectif, sa définition de terminé et l'objectif, le risque ou l'hypothèse qu'il sert (critères EARS éventuels au format WHEN ... THE SYSTEM SHALL ...) ?",
+            "For each backlog item, what are its statement, its objective, its definition of done and the goal, risk or assumption it serves (any EARS criteria written as WHEN ... THE SYSTEM SHALL ...)?",
+            "Pour chaque élément du backlog, quels sont son énoncé, son objectif, sa définition de terminé et l'objectif, le risque ou l'hypothèse qu'il sert (critères EARS éventuels au format WHEN ... THE SYSTEM SHALL ...) ?",
         ),
         _text(
             "Every backlog item must trace back to an earlier goal, risk or assumption.",

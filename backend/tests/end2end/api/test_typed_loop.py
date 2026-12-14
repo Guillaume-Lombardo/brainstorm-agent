@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 
 from brainstorm_agent.core.answers import QuestionAnswer
+from brainstorm_agent.core.application import StagePatch
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
-from brainstorm_agent.core.models import AssistantAnalysis, FactItem
+from brainstorm_agent.core.models import AssistantAnalysis, FactItem, RiskItem
 from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
 from brainstorm_agent.persistence.session import (
@@ -17,6 +18,7 @@ from brainstorm_agent.persistence.session import (
     create_session_factory,
 )
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM
+from brainstorm_agent.services.markdown import format_field_value
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.settings import Settings
@@ -333,3 +335,72 @@ def test_pitch_choice_counts_on_the_following_turn(tmp_path):
         second = service.process_user_message(session_id=session_id, content="", answers=[choice])
         assert not second.stage_clear_enough
         assert service.process_user_message(session_id=session_id, content="exporting").stage_clear_enough
+
+
+def test_an_unknown_gate_answer_stays_open_until_the_user_answers(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'unknown.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    fake.scripted_responses.append(AssistantAnalysis(summary="", assistant_message=""))
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        first = service.process_user_message(session_id=session_id, content="An app")
+        question = next(q for q in first.open_questions if q.field == "pitch_summary")
+        assert question.id.startswith("gate:")
+        unknown = QuestionAnswer(question_id=question.id, unknown=True)
+        second = service.process_user_message(session_id=session_id, content="", answers=[unknown])
+        assert not second.stage_clear_enough
+        assert second.open_questions[0].unknown
+        assert second.open_questions[0].blocking
+        assert not second.facts
+        assert "I don't know yet" in second.step_markdown
+        assert second.assistant_message.count(question.question) == 1
+        edited = service.edits.edit_stage(
+            session_id,
+            Stage.STAGE_0_PITCH,
+            StagePatch(fields={"clear_points": ["App"]}),
+        )
+        assert edited.stage_states[Stage.STAGE_0_PITCH].open_questions[0].unknown
+        final = service.process_user_message(
+            session_id=session_id,
+            content="pitch: Nurses flag missing handoff notes before the next shift.",
+        )
+        assert final.next_stage is Stage.STAGE_1_PROBLEM_FRAMING
+        assert not final.open_questions
+
+
+def test_saved_risk_document_keeps_explicit_ratings_and_measures(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'risks.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    stage = Stage.STAGE_5_RISK_STORMING
+    fields = _complete_fields(stage)
+    risks = fields["risks_by_category"][:1]
+    patch = AssistantAnalysis(
+        stage=stage,
+        summary="Data loss",
+        assistant_message="",
+        extracted_fields=STAGE_MODELS[stage].model_validate({"risks_by_category": risks}),
+        risks=[RiskItem.model_validate(risks[0])],
+        facts=[FactItem(statement=f"risks_by_category: {format_field_value(risks)}")],
+    )
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader(), scripted_responses=[patch])
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        state = service.sessions.to_state(service.sessions.require(session_id))
+        state.current_stage = stage
+        service.sessions.save_state(session_id, state)
+        db.commit()
+        service.process_user_message(
+            session_id=session_id,
+            content="risk-0: medium impact and 3% probability. Mitigation: Encrypt, verify and archive. Action: Test twice.",
+        )
+        stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
+        assert stored.risks[0].probability == "3%"
+        assert "Encrypt, verify and archive." in stored.latest_markdown
+        assert "Test twice." in stored.latest_markdown
+        assert "Backup" not in stored.latest_markdown
+        assert "Restore drill" not in stored.latest_markdown

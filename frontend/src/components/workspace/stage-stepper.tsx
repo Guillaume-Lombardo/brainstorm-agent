@@ -11,6 +11,7 @@ const MARKER: Record<StageStatus, string> = {
   active: "bg-primary text-primary-foreground",
   awaiting_review: "bg-warn-soft text-warn",
   validated: "bg-good-soft text-good",
+  complete: "bg-good-soft text-good",
   stale: "bg-warn-soft text-warn",
 };
 
@@ -52,7 +53,7 @@ export function StageStepper({
                     MARKER[status],
                   )}
                 >
-                  {status === "validated" ? (
+                  {status === "validated" || status === "complete" ? (
                     <CheckIcon className="size-3" />
                   ) : status === "stale" ? (
                     <RotateCcwIcon className="size-3" />
@@ -60,20 +61,30 @@ export function StageStepper({
                     index
                   )}
                 </span>
-                <span className="flex-1 truncate">
-                  <span className="sr-only">{index}. </span>
-                  {t.stages[id]}
-                </span>
-                {status !== "validated" && readiness.length > 0 ? (
-                  <span
-                    className="text-xs font-normal text-muted-foreground tabular-nums"
-                    aria-label={t.stageDetails.checks(passed, readiness.length)}
-                    title={t.stageDetails.checks(passed, readiness.length)}
-                  >
-                    {t.stageDetails.checksShort(passed, readiness.length)}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate">
+                    <span className="sr-only">{index}. </span>
+                    {t.stages[id]}
                   </span>
-                ) : null}
-                <span className="sr-only">{t.stageStatus[status]}</span>
+                  <span className="flex flex-wrap items-center gap-x-2 text-xs font-normal text-muted-foreground">
+                    <span
+                      className={
+                        status === "locked" || status === "validated" ? "sr-only" : undefined
+                      }
+                    >
+                      {t.stageStatus[status]}
+                    </span>
+                    {status !== "validated" && status !== "stale" && readiness.length > 0 ? (
+                      <span
+                        className="text-xs font-normal text-muted-foreground tabular-nums"
+                        aria-label={t.stageDetails.checks(passed, readiness.length)}
+                        title={t.stageDetails.checks(passed, readiness.length)}
+                      >
+                        {t.stageDetails.checksShort(passed, readiness.length)}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
               </button>
             </li>
           );

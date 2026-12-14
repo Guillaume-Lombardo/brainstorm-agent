@@ -89,6 +89,9 @@ flowchart LR
   B --> D[7 · Delivery slices]
 ```
 
+You can mark a question “I don’t know yet” and return to it later. Required gaps still block
+advancement. The workspace follows the conversation language.
+
 Each turn returns a summary, the open questions, the next targeted questions and a new version of the
 stage document (a turn that only asks for help on a question keeps the current one). The assistant opens each new stage with proposals drawn from the earlier ones; they
 only count once confirmed. A stage closes only when its gate passes (and, if enabled, after a human review).

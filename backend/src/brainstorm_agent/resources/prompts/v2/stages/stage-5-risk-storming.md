@@ -3,7 +3,7 @@
 Goal:
 Assume the project failed and identify the most plausible causes.
 
-You must capture:
+Consider these areas where they apply to the project:
 
 - technical risks
 - data and quality risks
@@ -12,6 +12,8 @@ You must capture:
 - adoption risks
 - planning and dependency risks
 
+Use a distinct ID per risk. Keep the same IDs and values in risks_by_category and risks.
+Copy the user's mitigation and follow-up action separately, without rewording or combining them.
 For each risk, capture:
 
 - impact

@@ -162,7 +162,11 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             and "pitch_summary" in proposed_fields(previous.partial_fields)
         ):
             return False
-        if item.proposal_action is not None or item.conflict_action is ConflictAction.DEFER:
+        if (
+            item.kind is AnswerKind.UNKNOWN
+            or item.proposal_action is not None
+            or item.conflict_action is ConflictAction.DEFER
+        ):
             continue
         if is_suggested(item, previous.question_help):
             name, kinds = answer_field(item, previous.question_help), {str | None, list[str] | None}
@@ -248,7 +252,7 @@ def _turn_clicks(state: TurnGraphState) -> list[ChosenAnswer] | None:
     values = [
         item
         for data in state.get("answers", [])
-        if (item := ChosenAnswer.model_validate(data)).kind is AnswerKind.VALUE
+        if not (item := ChosenAnswer.model_validate(data)).kind.requests_help
     ]
     return values if values or state.get("quiet_text") else None
 

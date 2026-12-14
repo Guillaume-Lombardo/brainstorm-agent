@@ -1994,6 +1994,11 @@ export interface components {
       /** @default open */
       status: components["schemas"]["OpenQuestionStatus"];
       /**
+       * Unknown
+       * @default false
+       */
+      unknown: boolean;
+      /**
        * Why It Matters
        * @default Required to resolve a stage uncertainty.
        */
@@ -2220,7 +2225,7 @@ export interface components {
     };
     /**
      * QuestionAnswer
-     * @description Option the user chose for one open question, as sent by a client.
+     * @description Send question and option for a choice, or unknown=true for a question left open.
      */
     QuestionAnswer: {
       /**
@@ -2229,16 +2234,18 @@ export interface components {
        */
       field?: string | null;
       /** Option */
-      option: string;
+      option?: string | null;
       /**
        * Question
        * @description Wording shown with the option: it finds the question again once its id changed.
        */
-      question: string;
+      question?: string | null;
       /** Question Id */
       question_id: string;
       /** @description Stage the question was asked for: an answer kept from another stage answers nothing. */
       stage?: components["schemas"]["Stage"] | null;
+      /** Unknown */
+      unknown?: boolean;
     };
     /**
      * QuestionHelp
@@ -2280,6 +2287,16 @@ export interface components {
      * @description One deterministic checklist outcome.
      */
     ReadinessItem: {
+      /**
+       * Code
+       * @description Stable message code for this rule outcome.
+       */
+      code?: string | null;
+      /**
+       * Detail
+       * @description Additional text to preserve verbatim.
+       */
+      detail?: string | null;
       /** Id */
       id: string;
       /** Message */

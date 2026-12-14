@@ -77,6 +77,7 @@ src/
 ```
 
 - Theme and language come from the `theme` and `lang` cookies, else from the system and the browser.
+  An open workspace follows the session language without changing that preference.
   Components take texts from `useMessages()` (`getMessages()` on the server) and colors from tokens:
   no literal text, no `dark:` variant.
 - The browser only calls `/api/backend/*` on the Next.js server. Credentials, the backend URL and

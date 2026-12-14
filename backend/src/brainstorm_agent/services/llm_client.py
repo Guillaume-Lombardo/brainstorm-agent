@@ -185,16 +185,16 @@ class OpenAICompatibleBrainstormLLM:
             LLMResponseError: If output is still invalid after repair.
             AssertionError: If the bounded retry loop terminates unexpectedly.
         """
-        messages: list[ChatCompletionMessageParam] = [
-            {"role": "system", "content": self.prompt_loader.system_prompt()},
-            {"role": "user", "content": prompt},
-        ]
+        system = self.prompt_loader.system_prompt()
+        mode = self.settings.llm_output_mode
         schema = provider_schema(
-            cast("dict[str, Any]", pydantic_function_tool(model)["function"]["parameters"]),
+            model.model_json_schema()
+            if mode is StructuredOutputMode.JSON_OBJECT
+            else cast("dict[str, Any]", pydantic_function_tool(model)["function"]["parameters"]),
             model,
         )
         options: Any
-        if self.settings.llm_output_mode is StructuredOutputMode.TOOL:
+        if mode is StructuredOutputMode.TOOL:
             options = {
                 "tools": [
                     {
@@ -204,8 +204,9 @@ class OpenAICompatibleBrainstormLLM:
                 ],
                 "tool_choice": {"type": "function", "function": {"name": "submit_analysis"}},
             }
-        elif self.settings.llm_output_mode is StructuredOutputMode.JSON_OBJECT:
+        elif mode is StructuredOutputMode.JSON_OBJECT:
             options = {"response_format": {"type": "json_object"}}
+            system += "\nJSON contract: " + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
         else:
             options = {
                 "response_format": {
@@ -213,6 +214,10 @@ class OpenAICompatibleBrainstormLLM:
                     "json_schema": {"name": model.__name__, "strict": True, "schema": schema},
                 },
             }
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ]
         for attempt in range(2):
             async with asyncio.timeout(self.settings.openai_timeout_seconds):
                 completion = await self.client.chat.completions.create(
@@ -226,7 +231,7 @@ class OpenAICompatibleBrainstormLLM:
                 usage.completion_tokens += completion.usage.completion_tokens
             message = completion.choices[0].message
             content = message.content or ""
-            if self.settings.llm_output_mode is StructuredOutputMode.TOOL and message.tool_calls:
+            if mode is StructuredOutputMode.TOOL and message.tool_calls:
                 content = cast("Any", message.tool_calls[0]).function.arguments
             try:
                 parsed = self._parse_structured_response(
@@ -256,7 +261,7 @@ class OpenAICompatibleBrainstormLLM:
                     ) from exc
                 messages.append({
                     "role": "user",
-                    "content": f"Validation error: {exc}. Return a corrected JSON object using this schema: {json.dumps(schema)}",
+                    "content": f"Validation error: {exc}. Return a corrected JSON object using the supplied contract.",
                 })
             else:
                 return parsed
@@ -327,8 +332,7 @@ class OpenAICompatibleBrainstormLLM:
         prompt = "\n\n".join([
             self.prompt_loader.stage_prompt(stage),
             self.prompt_loader.completeness_prompt(),
-            json.dumps(provider_schema(model.model_json_schema(), model)),
-            json.dumps(context),
+            json.dumps(context, ensure_ascii=False, separators=(",", ":")),
             *language_rule(language),
             user_message,
         ])
@@ -421,7 +425,7 @@ class OpenAICompatibleBrainstormLLM:
             model=QuestionHelpBatch,
             prompt="\n\n".join([
                 self.prompt_loader.question_help_prompt(),
-                json.dumps(context),
+                json.dumps(context, ensure_ascii=False, separators=(",", ":")),
                 *language_rule(language),
             ]),
             usage=analysis,
@@ -448,6 +452,19 @@ class OpenAICompatibleBrainstormLLM:
             str: Provider text delta.
         """
         del stage
+        if (
+            analysis.stage_is_clear_enough
+            and analysis.summary.strip()
+            and not analysis.open_questions
+            and not analysis.contradictions
+            and not analysis.uncertainties
+        ):
+            yield analysis.summary
+            return
+        context = analysis.model_dump_json(
+            include={"stage", "summary", "contradictions", "uncertainties", "open_questions"},
+            exclude_none=True,
+        )
         async with asyncio.timeout(self.settings.openai_timeout_seconds):
             stream = await self.client.chat.completions.create(
                 model=self.settings.model_name,
@@ -465,7 +482,7 @@ class OpenAICompatibleBrainstormLLM:
                     {
                         "role": "user",
                         "content": f"User message:\n{user_message}\n\n"
-                        f"Internal analysis (context only, never quote it):\n{analysis_context(analysis, exclude={'clarifications'})}",
+                        f"Internal analysis (context only, never quote it):\n{context}",
                     },
                 ],
             )

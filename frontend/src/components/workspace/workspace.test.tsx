@@ -329,7 +329,7 @@ describe("Workspace layout", () => {
     await send("More details");
     const approve = await screen.findByRole("button", { name: "Approve" });
     const panels = screen.getByRole("group", { name: "Panels" });
-    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    await userEvent.click(within(panels).getByRole("button", { name: "Outputs" }));
 
     expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
@@ -954,6 +954,68 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("tab", { name: "Benchmark" })).not.toBeInTheDocument();
   });
 
+  it("localizes only the initial stock welcome after the session changes language", async () => {
+    const welcome =
+      "Describe your project in a few sentences: what it is, who it is for and why now. Free-form notes are fine.";
+    stored({
+      session: { ...pitching, language: "fr" },
+      messages: [
+        turnFixture({ role: "assistant", content: welcome }),
+        turnFixture({ id: "u2", content: welcome }),
+        turnFixture({ id: "a3", role: "assistant", content: "Welcome to my project." }),
+      ],
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    expect(await screen.findByText(/^Présentez votre projet en quelques phrases/)).toBeVisible();
+    expect(screen.getByText(welcome)).toHaveAttribute("data-role", "user");
+    expect(screen.getByText("Welcome to my project.")).toBeVisible();
+  });
+
+  it("uses the session language throughout the workspace without changing preferences", async () => {
+    stored({ session: { ...pitching, language: "fr" }, messages: pitchTurns });
+    render(<Workspace sessionId={pitching.session_id} />);
+    const stages = await screen.findByRole("navigation", { name: "Étapes" });
+    expect(stages.closest("[lang]")).toHaveAttribute("lang", "fr");
+    expect(screen.getByRole("button", { name: "Envoyer" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Exporter" })).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "Thème" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Switch to English|Passer en français/ }),
+    ).toBeNull();
+  });
+
+  it("keeps an unknown answer typed and attributed when resending a failed turn", async () => {
+    const question = questionFixture({ field: "pitch_summary", options: [] });
+    const asking = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: pitchTurns }, { session: asking, messages: pitchTurns });
+    const sendMessage = vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "error", code: "turn_failed", message: "Failed", reason: null } as const;
+    });
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("button", { name: /I don't know yet/ }));
+    const expected = {
+      message: "",
+      stage: PITCH,
+      answers: [
+        {
+          question_id: question.id,
+          question: question.question,
+          field: question.field,
+          stage: PITCH,
+          unknown: true,
+        },
+      ],
+    };
+    expect(sendMessage.mock.calls[0][1]).toEqual(expected);
+    const queue = await screen.findByRole("region", { name: "Waiting answers" });
+    expect(queue).toHaveTextContent("I don't know yet");
+    await userEvent.click(within(queue).getByRole("button", { name: "Send now" }));
+    expect(sendMessage.mock.calls[1][1]).toEqual(expected);
+  });
+
   it("offers the answer options in the conversation and answers with one", async () => {
     const question = questionFixture({ field: "target_users" });
     const asking: SessionOverview = {
@@ -1339,6 +1401,8 @@ describe("Workspace layout", () => {
     expect(pendingApprove).toBeDisabled();
     expect(documentBehind.pushed).toEqual([]);
     expect(documentBehind.review).toBe("waiting-for-document");
+    expect(screen.queryByText("Ready for review: Pitch")).toBeNull();
+    expect(screen.getByText("Preparing Pitch for review…")).toBeVisible();
 
     await act(async () => completion.resolve());
 
@@ -1638,7 +1702,7 @@ describe("Workspace layout", () => {
     expect(approve).toBeEnabled();
 
     const panels = screen.getByRole("group", { name: "Panels" });
-    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    await userEvent.click(within(panels).getByRole("button", { name: "Outputs" }));
     expect(approve).toBeDisabled();
   });
 
@@ -1651,7 +1715,7 @@ describe("Workspace layout", () => {
     expect(chat).toHaveAttribute("aria-pressed", "true");
     expect(conversation).not.toHaveClass("max-lg:hidden");
 
-    await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    await userEvent.click(within(panels).getByRole("button", { name: "Outputs" }));
     expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
     expect(chat).toHaveAttribute("aria-pressed", "false");
     expect(conversation).toHaveClass("max-lg:hidden");

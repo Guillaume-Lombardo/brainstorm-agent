@@ -58,6 +58,8 @@ export const en = {
     createSubmit: "Create",
   },
   stages,
+  checkLabels: VOCABULARY.checks.en as Record<string, string>,
+  detailSeparator: ": ",
   /** Field labels, written for people rather than generated from the contract names. */
   fields: VOCABULARY.fields.en as Record<string, string>,
   stageStatus: {
@@ -65,6 +67,7 @@ export const en = {
     active: "In progress",
     awaiting_review: "To review",
     validated: "Validated",
+    complete: "Complete",
     stale: "Stale",
   },
   workspace: {
@@ -74,7 +77,7 @@ export const en = {
     stagesPanel: "Stages",
     conversation: "Conversation",
     panels: "Panels",
-    views: { conversation: "Chat", stages: "Stages", document: "Document" },
+    views: { conversation: "Chat", stages: "Stages", document: "Outputs" },
     tabs: { document: "Document", benchmark: "Benchmark", delivery: "Delivery" },
     blocked: {
       archived: "Archived session, read-only.",
@@ -94,7 +97,7 @@ export const en = {
     optional: "optional",
     checks: (passed: number, total: number) => `${passed} of ${total} checks passed`,
     /** The same count, short enough for the stage list. */
-    checksShort: (passed: number, total: number) => `${passed}/${total} checks`,
+    checksShort: (passed: number, total: number) => `${passed}/${total} checks passed`,
     blockingQuestions: "Answer blocking questions in chat.",
     coverage: { clear: "clear", partial: "partial", missing: "missing" },
     edit: (field: string) => `Edit ${field}`,
@@ -108,6 +111,8 @@ export const en = {
   review: {
     region: "Review",
     ready: (stage: string) => `Ready for review: ${stage}`,
+    preparing: (stage: string) => `Preparing ${stage} for review…`,
+    latest: (stage: string) => `Review ${stage} on the latest document version.`,
     approve: "Approve",
     requestChanges: "Request changes",
     reject: "Reject",
@@ -119,6 +124,8 @@ export const en = {
     read: "Read the document",
   },
   chat: {
+    welcome:
+      "Describe your project in a few sentences: what it is, who it is for and why now. Free-form notes are fine.",
     empty: "Pitch your project.",
     start: "Start this stage",
     message: "Message",
@@ -144,7 +151,8 @@ export const en = {
   document: {
     loading: "Loading document",
     updating: "Updating the document…",
-    empty: "No document yet for this stage.",
+    empty: "The first reply in this stage will create its document.",
+    unavailable: "The latest document is unavailable. Reload the session to try again.",
     historyFailed:
       "The version history could not be read: the versions already received are shown.",
     version: "Version",
@@ -152,8 +160,8 @@ export const en = {
     compare: (version: number) => `Compare with v${version}`,
     loadingDiff: "Loading diff",
     noChange: "No change between these versions.",
-    reviewNotes: "Review notes",
-    addReviewNote: "Add review note",
+    reviewNotes: "Document comments",
+    addReviewNote: "Add a document comment",
     record: "Fields and checks",
     checks: "Checks",
     commentStage: "Comment on this stage",
@@ -164,6 +172,10 @@ export const en = {
   },
   questions: {
     region: "Questions to answer",
+    number: (index: number) => `Question ${index}`,
+    unknown: "I don't know yet",
+    stillUnknown: "Still unknown",
+    requiredUnknown: "Still unknown · required to continue",
     queueing: "Analysis running. The answers you pick now are sent together when it ends.",
     recommended: "recommended",
     together: (count: number) => `One answer for these ${count} questions:`,

@@ -295,9 +295,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
             question = _question(
                 wording,
                 language=language,
-                why=check_text(item.message, language)
-                if item.id == "backlog_references"
-                else wording.why[language],
+                why=check_text(item, language) if item.id == "backlog_references" else wording.why[language],
                 target=wording.target,
                 items="; ".join(contradictions),
             )
