@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -30,12 +32,18 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
+# The readiness ping runs here so the probe can stop waiting: a Redis that stops answering
+# mid-reply can hold redis-py past its socket timeout (handshake replies, then each reply chunk).
+_REDIS_READINESS_PING = ThreadPoolExecutor(max_workers=1, thread_name_prefix="redis-readiness")
+
+
 def _redis_status(app: FastAPI, *, ping: bool) -> str:
     """Tell whether the application runs with Redis, and with `ping`, whether it answers now.
 
     Args:
         app (FastAPI): Application.
-        ping (bool): Ask Redis, bounded by `REDIS_SOCKET_TIMEOUT_SECONDS`; only the readiness probe does.
+        ping (bool): Ask Redis, waiting at most `REDIS_SOCKET_TIMEOUT_SECONDS` in all; only the
+            readiness probe does.
 
     Returns:
         str: `ok`, or `degraded` when the application runs without Redis or it stopped answering.
@@ -44,8 +52,13 @@ def _redis_status(app: FastAPI, *, ping: bool) -> str:
         return "degraded"
     if not ping:
         return "ok"
+    answer = _REDIS_READINESS_PING.submit(app.state.redis.ping)
     try:
-        app.state.redis.ping()
+        answer.result(timeout=app.state.settings.redis_socket_timeout_seconds)
+    except FutureTimeoutError:
+        # A ping still queued behind a stuck one never runs.
+        answer.cancel()
+        return "degraded"
     except Exception:
         return "degraded"
     return "ok"

@@ -197,9 +197,9 @@ Core configuration:
   answering (the production stacks set it). `false` runs without session locks and with login
   limits per worker, with a warning.
 - `REDIS_SOCKET_TIMEOUT_SECONDS` (default 1): bounds each Redis network step, so a Redis that
-  stops answering fails the probe instead of hanging it. A ping on a new connection takes up to
-  three steps: keep three times this value under the image's 4 s probe. `socket_timeout` or
-  `socket_connect_timeout` set in `REDIS_URL` take precedence.
+  stops answering does not hang startup or a request. `/readyz` waits at most this long in all
+  for Redis: keep it under the image's 4 s probe. `socket_timeout` or `socket_connect_timeout`
+  set in `REDIS_URL` take precedence over the per-step bound.
 - `LLM_MODE`
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`

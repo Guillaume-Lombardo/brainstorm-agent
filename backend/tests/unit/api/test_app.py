@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 import jwt
@@ -203,3 +205,23 @@ def test_required_redis_lost_after_start_fails_readiness(tmp_path: Path, mocker)
     assert ready.json()["redis"] == "degraded"
     # A Redis that stops answering must not hang the probe or the startup check.
     assert connect.call_args.kwargs == {"socket_connect_timeout": 1.0, "socket_timeout": 1.0}
+
+
+def test_readiness_stops_waiting_for_a_redis_that_stops_mid_reply(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    settings = _build_settings(tmp_path).model_copy(
+        update={"redis_required": True, "redis_socket_timeout_seconds": 0.2},
+    )
+    client = TestClient(create_app(settings=settings))
+    release = threading.Event()
+    redis.ping.side_effect = lambda: release.wait(5)
+
+    started = perf_counter()
+    ready = client.get("/readyz")
+    elapsed = perf_counter() - started
+    release.set()
+
+    assert ready.status_code == 503
+    assert ready.json()["redis"] == "degraded"
+    assert elapsed < 1

@@ -100,9 +100,9 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
     # Without Redis, locks and login limits only hold inside one worker: production refuses that.
     redis_required: bool = Field(default=False, validation_alias="REDIS_REQUIRED")
-    # Bounds each Redis network step: a Redis that accepts connections but stops answering must not
-    # hang the startup check, the readiness probe or a request. A ping on a new connection takes up
-    # to three steps (connect, handshake, ping): 1 s keeps it under the 4 s probe of the image.
+    # Bounds each Redis network step, so a Redis that accepts connections but stops answering does
+    # not hang the startup check or a request. The readiness probe waits at most this long in all,
+    # under the 4 s probe of the image.
     redis_socket_timeout_seconds: float = Field(
         default=1.0,
         gt=0,
