@@ -98,6 +98,8 @@ class Settings(BaseSettings):
         validation_alias="DATABASE_URL",
     )
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
+    # Without Redis, locks and login limits only hold inside one worker: production refuses that.
+    redis_required: bool = Field(default=False, validation_alias="REDIS_REQUIRED")
     redis_lock_timeout_seconds: float = Field(
         default=240.0,
         validation_alias="REDIS_LOCK_TIMEOUT_SECONDS",

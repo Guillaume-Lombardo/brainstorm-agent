@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -11,7 +12,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from brainstorm_agent.async_runner import run_async
-from brainstorm_agent.core.enums import LLMMode
+from brainstorm_agent.core.enums import LLMMode, Stage
 from brainstorm_agent.exceptions import NotFoundError
 from brainstorm_agent.persistence.models import UserRecord
 from brainstorm_agent.persistence.session import (
@@ -59,7 +60,12 @@ def test_shared_service_requires_owner_on_every_operation(tmp_path: Path, mocker
         with pytest.raises(NotFoundError):
             run_async(other.aprocess_user_message(session_id=session_id, content="Unauthorized async"))
         with pytest.raises(NotFoundError):
-            other.review_pending_transition(session_id=session_id, approved=True)
+            other.review_pending_transition(
+                session_id=session_id,
+                approved=True,
+                expected_stage=Stage.STAGE_0_PITCH,
+                expected_requested_at=datetime.now(UTC),
+            )
         assert len(service.list_messages(session_id)) == 1
         first.active = False
         db.commit()

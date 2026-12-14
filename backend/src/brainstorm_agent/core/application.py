@@ -81,8 +81,7 @@ class ReviewInput(BaseModel):
     stage: Stage
     action: ReviewAction
     note: str | None = Field(default=None, max_length=10000)
-    requested_at: datetime | None = Field(
-        default=None,
+    requested_at: datetime = Field(
         description="`requested_at` of the pending review that was shown; refused once it was replaced.",
     )
 

@@ -4,11 +4,12 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import AuthMode, LLMMode
-from brainstorm_agent.exceptions import LLMResponseError
+from brainstorm_agent.exceptions import LLMResponseError, RedisUnavailableError
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID
 from brainstorm_agent.services.auth import hash_api_key
 from brainstorm_agent.services.users import UserService
@@ -167,3 +168,33 @@ def test_healthcheck_reports_degraded_database_when_connectivity_fails(tmp_path:
 
     assert health.status_code == 200
     assert health.json()["database"] == "degraded"
+
+
+def test_optional_redis_falls_back_and_stays_ready(tmp_path: Path) -> None:
+    client = TestClient(create_app(settings=_build_settings(tmp_path)))
+
+    ready = client.get("/readyz")
+
+    assert ready.status_code == 200
+    assert ready.json()["redis"] == "degraded"
+
+
+def test_required_redis_refuses_to_start_without_it(tmp_path: Path) -> None:
+    settings = _build_settings(tmp_path).model_copy(update={"redis_required": True})
+
+    with pytest.raises(RedisUnavailableError, match="REDIS_REQUIRED"):
+        create_app(settings=settings)
+
+
+def test_required_redis_lost_after_start_fails_readiness(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    app = create_app(settings=_build_settings(tmp_path).model_copy(update={"redis_required": True}))
+    client = TestClient(app)
+    assert client.get("/readyz").status_code == 200
+
+    redis.ping.side_effect = ConnectionError
+    ready = client.get("/readyz")
+
+    assert ready.status_code == 503
+    assert ready.json()["redis"] == "degraded"

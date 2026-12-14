@@ -1,6 +1,7 @@
 # Completeness Evaluation Prompt
 
-Evaluate whether the active stage is clear enough to transition.
+Analyse the active stage so the server can decide whether it may close. The server decides which
+fields are missing, whether the stage is clear enough and whether it moves on: do not judge these.
 
 Inputs:
 
@@ -9,23 +10,18 @@ Inputs:
 - current document draft
 - latest user message
 
-You must return a bounded structured assessment that:
+Report:
 
-- identifies missing required fields
-- identifies ambiguous or weakly supported statements
-- identifies contradictions
-- identifies blocking holes
-- states whether the stage appears clear enough
-- explains the transition decision in plain operational language
+- statements that are ambiguous or weakly supported (partial_fields)
+- contradictions
+- the smallest next questions that would unblock the stage
 
 Rules:
 
 - do not decide from tone or confidence alone
-- prefer conservative blocking when key fields are underspecified
 - never fill missing business facts
-- highlight the smallest next questions that would unblock the stage
 
-Quality coverage: the server is authoritative for missing fields. Propose partial_fields
+Quality coverage: propose partial_fields
 only as a list of {field, reason} objects with a concrete reason for ambiguity; never mark an absent field clear.
 List unresolved contradictions in contradictions; return the complete remaining list each turn.
 Questions use priority scope, security/compliance, ux, technical in this order, with a concrete

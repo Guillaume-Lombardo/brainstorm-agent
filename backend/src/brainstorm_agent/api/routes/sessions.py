@@ -15,7 +15,6 @@ from brainstorm_agent.api.schemas import (
     DocumentsResponse,
     ExportJsonResponse,
     ExportMarkdownResponse,
-    HumanReviewRequest,
     HumanReviewsResponse,
     PostMessageRequest,
     PostMessageResponse,
@@ -240,28 +239,3 @@ def list_human_reviews(
         HumanReviewsResponse: Human review history.
     """
     return HumanReviewsResponse(items=session_service.list_human_reviews(session_id))
-
-
-@router.post("/{session_id}/reviews", response_model=SessionResponse)
-def review_pending_transition(
-    session_id: str,
-    payload: HumanReviewRequest,
-    session_service: Annotated[SessionService, Depends(get_session_service)],
-) -> SessionResponse:
-    """Approve or reject a pending human-reviewed transition.
-
-    Args:
-        session_id: Session identifier.
-        payload: Review payload.
-        session_service: Session application service.
-
-    Returns:
-        SessionResponse: Updated session overview.
-    """
-    overview = session_service.review_pending_transition(
-        session_id=session_id,
-        approved=payload.decision.value == "approved",
-        request_changes=payload.decision.value == "request_changes",
-        note=payload.note,
-    )
-    return SessionResponse.model_validate(overview.model_dump(mode="json"))

@@ -30,6 +30,24 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
+def _redis_status(app: FastAPI) -> str:
+    """Tell whether Redis answers now.
+
+    Args:
+        app (FastAPI): Application.
+
+    Returns:
+        str: `ok`, or `degraded` when the application runs without Redis or it stopped answering.
+    """
+    if app.state.redis is None:
+        return "degraded"
+    try:
+        app.state.redis.ping()
+    except Exception:
+        return "degraded"
+    return "ok"
+
+
 def _build_health_payload(app: FastAPI) -> dict[str, object]:
     """Build the shared health payload.
 
@@ -48,7 +66,7 @@ def _build_health_payload(app: FastAPI) -> dict[str, object]:
     return {
         "status": "ok",
         "database": database_status,
-        "redis": "ok" if app.state.redis is not None else "degraded",
+        "redis": _redis_status(app),
         "auth_enabled": app.state.settings.enable_auth,
         "human_review_required": app.state.settings.require_human_validation_for_transitions,
     }
@@ -97,7 +115,8 @@ def _register_health_routes(app: FastAPI) -> None:
     @app.get("/readyz")
     def readyz(response: Response) -> dict[str, object]:
         payload = _build_health_payload(app)
-        if payload["database"] != "ok":
+        redis_down = app.state.settings.redis_required and payload["redis"] != "ok"
+        if payload["database"] != "ok" or redis_down:
             response.status_code = 503
         return payload
 

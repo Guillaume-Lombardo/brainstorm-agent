@@ -322,7 +322,7 @@ def test_reading_a_session_reads_none_of_its_messages(
         ("patch", f"/stages/{STAGE}", {"fields": {}}),
         ("patch", f"/stages/{STAGE}/fields/pitch_summary", {"value": "bad"}),
         ("post", "/comments", {"stage": STAGE, "section": "Facts", "body": "bad"}),
-        ("post", "/review", {"stage": STAGE, "action": "approve"}),
+        ("post", "/review", {"stage": STAGE, "action": "approve", "requested_at": "2026-01-01T00:00:00Z"}),
         ("get", f"/stages/{STAGE}/documents", None),
         ("get", f"/stages/{STAGE}/documents/diff?from_version=1&to_version=2", None),
         ("get", "/export/slice_specs", None),
@@ -370,7 +370,8 @@ def test_every_change_answers_with_the_stored_document_versions(tmp_path: Path) 
     assert client.patch(base, json={"title": "Renamed"}).json()["document_versions"] == stored
     comment = {"stage": STAGE, "section": "Facts", "body": "Name the teams."}
     assert client.post(base + "/comments", json=comment).json()["document_versions"] == stored
-    reviewed = client.post(base + "/review", json={"stage": STAGE, "action": "reject"})
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
+    reviewed = client.post(base + "/review", json={"stage": STAGE, "action": "reject", "requested_at": shown})
     assert reviewed.json()["document_versions"] == stored
     assert client.delete(base).status_code == 204
 
@@ -384,11 +385,11 @@ def test_explicit_reviews_persist_action_and_note(tmp_path: Path, action: str) -
     base = f"/api/v1/sessions/{sid}"
     assert client.post(base + "/messages", json={"content": PITCH}).json()["requires_human_review"]
     assert client.post(base + "/turns", json={"content": "continue"}).status_code == 409
-    assert (
-        client.post(base + "/review", json={"stage": "stage_1_problem_framing", "action": action}).status_code
-        == 409
-    )
-    result = client.post(base + "/review", json={"stage": STAGE, "action": action, "note": "Review feedback"})
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
+    other_stage = {"stage": "stage_1_problem_framing", "action": action, "requested_at": shown}
+    assert client.post(base + "/review", json=other_stage).status_code == 409
+    decision = {"stage": STAGE, "action": action, "note": "Review feedback", "requested_at": shown}
+    result = client.post(base + "/review", json=decision)
     assert result.status_code == 200
     assert result.json()["pending_human_review"] is None
     assert result.json()["comments"][-1]["body"] == "Review feedback"
@@ -755,7 +756,8 @@ def test_stage_opening_is_refused_while_a_review_is_pending(tmp_path: Path) -> N
     assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
     opening = base + "/stages/stage_1_problem_framing/opening"
     assert client.post(opening).status_code == 409
-    client.post(base + "/review", json={"stage": STAGE, "action": "approve"})
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
+    client.post(base + "/review", json={"stage": STAGE, "action": "approve", "requested_at": shown})
     assert client.post(opening).status_code == 200
 
 

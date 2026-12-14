@@ -152,6 +152,7 @@ describe("workspaceReducer", () => {
           to_stage: "stage_3_event_storming",
           summary: "Ready",
           transition_decision_reason: "Gates passed",
+          requested_at: "2026-01-01T00:00:00Z",
         },
       },
       {

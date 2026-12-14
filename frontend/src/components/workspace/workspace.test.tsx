@@ -1226,6 +1226,7 @@ describe("Workspace layout", () => {
       to_stage: PROBLEM,
       summary: "Pitch clear.",
       transition_decision_reason: "All gates passed.",
+      requested_at: "2026-01-01T00:00:00Z",
     } as const;
     stored({ session: { ...pitching, pending_human_review: review }, messages: pitchTurns });
     render(<Workspace sessionId={pitching.session_id} />);

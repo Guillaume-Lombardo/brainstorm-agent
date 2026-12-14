@@ -981,15 +981,15 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
         self.require_owned(session_id)
         return self.documents.list_all(session_id)
 
-    def review_pending_transition(  # noqa: PLR0913 - Legacy and application review routes share it
+    def review_pending_transition(  # noqa: PLR0913 - one decision, named by its stage and request time
         self,
         *,
         session_id: str,
         approved: bool,
+        expected_stage: Stage,
+        expected_requested_at: datetime,
         note: str | None = None,
-        expected_stage: Stage | None = None,
         request_changes: bool = False,
-        expected_requested_at: datetime | None = None,
     ) -> SessionOverview:
         """Approve or reject the pending human-reviewed transition.
 
@@ -1016,10 +1016,10 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             pending = state.pending_human_review
             if pending is None:
                 raise ConflictError.no_pending_human_review()
-            if expected_stage is not None and pending.from_stage != expected_stage:
+            if pending.from_stage != expected_stage:
                 message = "Review does not match the pending stage."
                 raise ConflictError.stage_changed(message)
-            if expected_requested_at is not None and pending.requested_at != expected_requested_at:
+            if pending.requested_at != expected_requested_at:
                 # An edit or a turn replaced the review: deciding now would validate unread content.
                 message = "The stage changed since this review was shown. Read it again before deciding."
                 raise ConflictError.stage_changed(message)

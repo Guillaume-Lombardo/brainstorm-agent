@@ -100,6 +100,7 @@ describe("turn queue", () => {
       to_stage: "stage_3_event_storming" as const,
       summary: "",
       transition_decision_reason: "",
+      requested_at: "2026-01-01T00:00:00Z",
     };
     expect(acceptsNext(stage2Session({ pending_human_review: review }), stage)).toBe(false);
   });

@@ -96,9 +96,15 @@ def test_human_review_gate_blocks_transition_until_approved(tmp_path: Path) -> N
     assert session_state.status_code == 200
     assert session_state.json()["pending_human_review"]["to_stage"] == "stage_1_problem_framing"
 
+    pending = session_state.json()["pending_human_review"]
     review = client.post(
-        f"/api/v1/sessions/{session_id}/reviews",
-        json={"decision": "approved", "note": "Transition accepted."},
+        f"/api/v1/sessions/{session_id}/review",
+        json={
+            "stage": pending["from_stage"],
+            "action": "approve",
+            "note": "Transition accepted.",
+            "requested_at": pending["requested_at"],
+        },
     )
     assert review.status_code == 200
     assert review.json()["current_stage"] == "stage_1_problem_framing"

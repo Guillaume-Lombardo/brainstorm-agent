@@ -547,19 +547,7 @@ export interface paths {
      */
     get: operations["list_human_reviews_api_v1_sessions__session_id__reviews_get"];
     put?: never;
-    /**
-     * Review Pending Transition
-     * @description Approve or reject a pending human-reviewed transition.
-     *
-     *     Args:
-     *         session_id: Session identifier.
-     *         payload: Review payload.
-     *         session_service: Session application service.
-     *
-     *     Returns:
-     *         SessionResponse: Updated session overview.
-     */
-    post: operations["review_pending_transition_api_v1_sessions__session_id__reviews_post"];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1542,15 +1530,6 @@ export interface components {
       session_id: string;
     };
     /**
-     * HumanReviewRequest
-     * @description Request payload for approving or rejecting a pending transition.
-     */
-    HumanReviewRequest: {
-      decision: components["schemas"]["HumanReviewDecision"];
-      /** Note */
-      note?: string | null;
-    };
-    /**
      * HumanReviewsResponse
      * @description List of human review decisions for a session.
      */
@@ -1976,7 +1955,7 @@ export interface components {
        * Requested At
        * Format: date-time
        */
-      requested_at?: string;
+      requested_at: string;
       /** Summary */
       summary: string;
       to_stage: components["schemas"]["Stage"] | null;
@@ -2328,9 +2307,10 @@ export interface components {
       note?: string | null;
       /**
        * Requested At
+       * Format: date-time
        * @description `requested_at` of the pending review that was shown; refused once it was replaced.
        */
-      requested_at?: string | null;
+      requested_at: string;
       stage: components["schemas"]["Stage"];
     };
     /**
@@ -3669,44 +3649,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HumanReviewsResponse"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  review_pending_transition_api_v1_sessions__session_id__reviews_post: {
-    parameters: {
-      query?: never;
-      header?: {
-        "X-API-Key"?: string | null;
-        Authorization?: string | null;
-      };
-      path: {
-        session_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["HumanReviewRequest"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SessionResponse"];
         };
       };
       /** @description Validation Error */

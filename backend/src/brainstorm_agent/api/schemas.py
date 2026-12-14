@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - Pydantic resolves it at runtime
-from brainstorm_agent.core.enums import ConflictReason, HumanReviewDecision, Modality, Stage
+from brainstorm_agent.core.enums import ConflictReason, Modality, Stage
 from brainstorm_agent.core.models import (
     AssumptionItem,
     ConversationTurn,
@@ -148,13 +148,6 @@ class DocumentsResponse(BaseModel):
     """Versioned documents response."""
 
     items: list[StepDocument]
-
-
-class HumanReviewRequest(BaseModel):
-    """Request payload for approving or rejecting a pending transition."""
-
-    decision: HumanReviewDecision
-    note: str | None = None
 
 
 class HumanReviewsResponse(BaseModel):

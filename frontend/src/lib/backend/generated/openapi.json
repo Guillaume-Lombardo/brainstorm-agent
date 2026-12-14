@@ -1341,30 +1341,6 @@
         "title": "HumanReviewRecord",
         "type": "object"
       },
-      "HumanReviewRequest": {
-        "description": "Request payload for approving or rejecting a pending transition.",
-        "properties": {
-          "decision": {
-            "$ref": "#/components/schemas/HumanReviewDecision"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          }
-        },
-        "required": [
-          "decision"
-        ],
-        "title": "HumanReviewRequest",
-        "type": "object"
-      },
       "HumanReviewsResponse": {
         "description": "List of human review decisions for a session.",
         "properties": {
@@ -2230,7 +2206,8 @@
           "from_stage",
           "to_stage",
           "summary",
-          "transition_decision_reason"
+          "transition_decision_reason",
+          "requested_at"
         ],
         "title": "PendingHumanReview",
         "type": "object"
@@ -3049,17 +3026,10 @@
             "title": "Note"
           },
           "requested_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "description": "`requested_at` of the pending review that was shown; refused once it was replaced.",
-            "title": "Requested At"
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
@@ -3067,7 +3037,8 @@
         },
         "required": [
           "stage",
-          "action"
+          "action",
+          "requested_at"
         ],
         "title": "ReviewInput",
         "type": "object"
@@ -5930,89 +5901,6 @@
           }
         },
         "summary": "List Human Reviews",
-        "tags": [
-          "sessions"
-        ]
-      },
-      "post": {
-        "description": "Approve or reject a pending human-reviewed transition.\n\nArgs:\n    session_id: Session identifier.\n    payload: Review payload.\n    session_service: Session application service.\n\nReturns:\n    SessionResponse: Updated session overview.",
-        "operationId": "review_pending_transition_api_v1_sessions__session_id__reviews_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-API-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Api-Key"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HumanReviewRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Review Pending Transition",
         "tags": [
           "sessions"
         ]

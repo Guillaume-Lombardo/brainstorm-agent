@@ -35,6 +35,7 @@ describe("stageStatus", () => {
         to_stage: "stage_3_event_storming",
         summary: "",
         transition_decision_reason: "",
+        requested_at: "2026-01-01T00:00:00Z",
       },
     });
     expect(stageStatus(session, "stage_0_pitch")).toBe("validated");
@@ -77,6 +78,7 @@ describe("canOpen", () => {
             to_stage: "stage_4_impact_mapping",
             summary: "",
             transition_decision_reason: "",
+            requested_at: "2026-01-01T00:00:00Z",
           },
         }),
       ),

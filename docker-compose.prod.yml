@@ -14,6 +14,7 @@ x-backend-env: &backend-env
   APP_ENV: prod
   DATABASE_URL: postgresql+psycopg://brainstorm:${BRAINSTORM_POSTGRES_PASSWORD:?BRAINSTORM_POSTGRES_PASSWORD is required}@postgres:5432/brainstorm
   REDIS_URL: redis://redis:6379/0
+  REDIS_REQUIRED: "true"
   AUTO_CREATE_SCHEMA: "false"
   RUN_DB_MIGRATIONS_ON_STARTUP: "false"
   ENABLE_AUTH: "true"
