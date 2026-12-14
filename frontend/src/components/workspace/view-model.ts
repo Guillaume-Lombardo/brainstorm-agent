@@ -271,6 +271,7 @@ function answeredQuestion(
   const same = open.filter((question) => {
     if (
       question.risk_choice ||
+      question.risk_ref ||
       (!answer.unknown && question.unknown && question.field === "risks_by_category")
     )
       return false;

@@ -197,3 +197,18 @@ def test_reapplying_help_keeps_one_localized_risk_acknowledgement():
     assert q.options == [option, RISK_ACKNOWLEDGEMENT[Language.EN]]
     apply_help([q], [], language=Language.FR)
     assert q.options == [option, RISK_ACKNOWLEDGEMENT[Language.FR]]
+
+
+def test_register_coverage_help_never_transfers_to_another_risk_question():
+    field = "risks_by_category"
+    help_item = QuestionHelp(
+        question_id=gate_id(f"field:{field}"),
+        asked="Check coverage?",
+        question="All covered?",
+        options=["Resolved · R1 · impact · Owner missing"],
+        field=field,
+    )
+    other = OpenQuestionItem(field=field, question="Who owns R2?", unknown=True)
+    assert not apply_help([other], [help_item])
+    assert other.question == "Who owns R2?"
+    assert other.options == [RISK_ACKNOWLEDGEMENT[Language.EN]]

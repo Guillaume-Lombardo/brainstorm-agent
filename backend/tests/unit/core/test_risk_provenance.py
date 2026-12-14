@@ -3,12 +3,12 @@
 import pytest
 from pydantic import ValidationError
 
-from brainstorm_agent.core.answers import chosen_answer
+from brainstorm_agent.core.answers import QuestionAnswer, chosen_answer, match_answers
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import gate_id, gate_questions
 from brainstorm_agent.core.models import AssistantAnalysis, FactItem
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
-from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEvidence, RiskGap
+from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEvidence, RiskGap, RiskRef
 from brainstorm_agent.core.risk_answers import preserve_risk_answers, reconcile_manual_risks
 from brainstorm_agent.core.risk_provenance import confirmations, coverage_choices
 from brainstorm_agent.core.stage_contracts import ProblemFields, RiskFields
@@ -149,10 +149,17 @@ def test_wrong_stage_reference_does_not_swallow_the_fact():
     assert result.facts == [fact.model_copy(update={"risk_ref": None})]
 
 
-def test_manual_revision_settles_question_after_last_gap():
+@pytest.mark.parametrize("detail", [None, "   "])
+def test_manual_revision_settles_question_after_last_gap(detail):
     previous = _state("R1")
-    previous.partial_fields[FIELD] = PartialCoverage(risk_gaps=[_gap("R1")])
-    previous.open_questions = [OpenQuestionItem(question="What is R1 impact?", field=FIELD)]
+    previous.partial_fields[FIELD] = PartialCoverage(detail=detail, risk_gaps=[_gap("R1")])
+    previous.open_questions = [
+        OpenQuestionItem(
+            question="What is R1 impact?",
+            field=FIELD,
+            risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+        ),
+    ]
     after = previous.model_copy(deep=True)
     _register(after)[0].impact = "high"
     reconcile_manual_risks(previous, after)
@@ -309,9 +316,10 @@ def test_only_gaps_for_existing_risks_are_admitted():
     assert result.partial_fields[0].risk_gaps == [_gap("R1")]
 
 
-def test_expired_choices_are_removed_after_help():
+@pytest.mark.parametrize("qid", [gate_id("field:risks_by_category"), "ordinary"])
+def test_expired_choices_are_removed_after_help(qid):
     q = OpenQuestionItem(
-        id=gate_id("field:risks_by_category"),
+        id=qid,
         field=FIELD,
         question="Which risks?",
         options=["Other", "Resolved · R1 · impact · Owner missing"],
@@ -328,3 +336,78 @@ def test_scoped_evidence_does_not_generate_redundant_register_fact():
     [q] = previous.open_questions = proposal.open_questions
     result = run_extract(_patch(previous), previous=previous, answers=[chosen_answer(q, q.options[1])])
     assert result.facts == previous.facts
+
+
+def test_pending_register_combines_each_reason_once_through_confirmation():
+    previous = _state("R1", "R10")
+    previous.partial_fields[FIELD] = PartialCoverage(status=PartialStatus.PROPOSED, detail="Check suppliers")
+    expected = ["Check suppliers"]
+    for reason in ("Owner missing for R10", "Owner missing for R1", "Owner missing for R10"):
+        patch = _patch(_state("R1", "R10"))
+        patch.partial_fields = [PartialField(field=FIELD, detail=reason)]
+        result = run_extract(patch, previous=previous, user_text=reason)
+        [coverage] = result.partial_fields
+        if reason not in expected:
+            expected.append(reason)
+        assert coverage.status is PartialStatus.PROPOSED
+        assert coverage.detail == "\n".join(expected)
+        previous.partial_fields[FIELD] = PartialCoverage(status=coverage.status, detail=coverage.detail)
+
+    patch = _patch(previous)
+    patch.confirmed_fields = [FIELD]
+    result = run_extract(patch, previous=previous, user_text="Yes, confirm the proposal")
+    [coverage] = result.partial_fields
+    assert coverage.status is PartialStatus.PARTIAL
+    assert coverage.detail == "\n".join(expected)
+    assert list(confirmations(coverage, Language.EN)) == ["Resolved · Register · " + "\n".join(expected)]
+
+
+def test_summary_withdrawal_cannot_confirm_unchanged_proposal():
+    previous = _state("R1", "R2", "R3", "R4")
+    _register(previous).pop()
+    previous.partial_fields[FIELD] = PartialCoverage(status=PartialStatus.PROPOSED, risk_gaps=[_gap("R4")])
+    after = previous.model_copy(deep=True)
+    after.risks.pop()
+    reconcile_manual_risks(previous, after)
+    StageEditService.settle_edited_fields(previous, after)
+    assert after.partial_fields[FIELD] == PartialCoverage(status=PartialStatus.PROPOSED)
+
+
+def test_manual_gap_resolution_preserves_unassigned_blocking_question():
+    previous = _state("R1", "R2", "R3")
+    previous.partial_fields[FIELD] = PartialCoverage(risk_gaps=[_gap("R1")])
+    previous.open_questions = [OpenQuestionItem(question="Who owns R2?", field=FIELD)]
+    after = previous.model_copy(deep=True)
+    _register(after)[0].impact = "high"
+    reconcile_manual_risks(previous, after)
+    StageEditService.settle_edited_fields(previous, after)
+    assert after.open_questions == previous.open_questions
+
+
+def test_rejected_collision_does_not_hide_valid_copy():
+    previous = _state("R1", "R2")
+    previous.facts = [_fact("R1")]
+    patch = _patch(previous)
+    patch.facts = [_fact("R2").model_copy(update={"id": previous.facts[0].id}), _fact("R2")]
+    result = run_extract(patch, previous=previous, user_text="R2 is also low")
+    assert _fact("R2") in result.facts
+    assert _fact("R1") in result.facts
+
+
+def test_new_risk_question_cannot_inherit_a_queued_answer_by_wording():
+    state = _state("R1", "R2")
+    q = OpenQuestionItem(
+        question="Which impact?",
+        field=FIELD,
+        options=["High"],
+        risk_ref=RiskRef(risk_id="R2", attribute=RiskAttribute.IMPACT),
+    )
+    answer = QuestionAnswer(
+        question_id="original",
+        question=q.question,
+        field=q.field,
+        stage=state.stage,
+        option="High",
+    )
+    assert not match_answers([answer], [q], [], state.stage)
+    assert match_answers([answer.model_copy(update={"question_id": q.id})], [q], [], state.stage)

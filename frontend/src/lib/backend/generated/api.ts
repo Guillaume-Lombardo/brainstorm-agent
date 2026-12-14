@@ -1993,6 +1993,7 @@ export interface components {
        */
       recommended_option: string | null;
       risk_choice?: components["schemas"]["RiskChoice"] | null;
+      risk_ref?: components["schemas"]["RiskRef"] | null;
       /** @default open */
       status: components["schemas"]["OpenQuestionStatus"];
       /**
@@ -2519,6 +2520,15 @@ export interface components {
       mitigation: string;
       /** Probability */
       probability: string;
+    };
+    /**
+     * RiskRef
+     * @description Stable identity of a single attribute, never inferred from prose.
+     */
+    RiskRef: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Risk Id */
+      risk_id: string;
     };
     /**
      * SearchResult

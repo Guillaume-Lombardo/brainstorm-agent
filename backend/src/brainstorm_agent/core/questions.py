@@ -154,6 +154,7 @@ class OpenQuestionItem(BaseModel):
     # Only a matched user choice can set this flag. The question stays open.
     unknown: bool = False
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
+    risk_ref: RiskRef | None = Field(default_factory=lambda: None, exclude_if=lambda ref: ref is None)
     risk_choice: RiskChoice | None = Field(default_factory=lambda: None)
     conflict: ConflictQuestion | None = Field(default_factory=lambda: None)
     # Server-owned, derived from `options` on every validation: the options asking for help.

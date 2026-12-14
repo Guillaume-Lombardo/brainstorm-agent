@@ -10,7 +10,7 @@ from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import gate_check, rule_check
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.questions import QUESTION_TEXT_LIMIT, clipped
+from brainstorm_agent.core.questions import QUESTION_TEXT_LIMIT, RiskAttribute, clipped
 from brainstorm_agent.core.risk_answers import RISK_ATTRIBUTE_FR, _register, _snapshot
 
 if TYPE_CHECKING:
@@ -19,6 +19,20 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.questions import OpenQuestionItem, RiskGap
 
 REGISTER = "risks_by_category"
+
+
+def register_detail(stored: str | None, incoming: str | None) -> str:
+    """Combine unassigned reasons by whole line, keeping distinct risk IDs.
+
+    Args:
+        stored (str | None): Previously recorded reasons.
+        incoming (str | None): Reasons returned this turn.
+
+    Returns:
+        str: Distinct nonempty reasons in their original order.
+    """
+    lines = (stored or "").splitlines() + (incoming or "").splitlines()
+    return "\n".join(dict.fromkeys(line.strip() for line in lines if line.strip()))
 
 
 def confirmations(coverage: PartialCoverage, language: Language) -> dict[str, RiskGap | None]:
@@ -78,17 +92,27 @@ def retained_gaps(before: StageState, after: StageState | AssistantAnalysis) -> 
     coverage = before.partial_fields.get(REGISTER)
     if not coverage or not coverage.risk_gaps:
         return []
+    settled = settled_attributes(before, after)
+    return [gap for gap in coverage.risk_gaps if (gap.risk_id, gap.attribute) not in settled]
+
+
+def settled_attributes(
+    before: StageState,
+    after: StageState | AssistantAnalysis,
+) -> set[tuple[str, RiskAttribute]]:
+    """Identify withdrawn risks and attributes changed to concrete values.
+
+    Args:
+        before (StageState): Stored state.
+        after (StageState | AssistantAnalysis): Updated risk lists.
+
+    Returns:
+        set[tuple[str, RiskAttribute]]: References an edit can settle.
+    """
     old, new = _snapshot(before), _snapshot(after)
-    removed = _withdrawn(before, after)
-    result = []
-    for gap in coverage.risk_gaps:
-        key = (gap.risk_id, gap.attribute)
-        if gap.risk_id in removed:
-            continue
-        if key in old and key in new and concrete(new[key]) and new[key] != old[key]:
-            continue
-        result.append(gap)
-    return result
+    settled = {(key, attr) for key in _withdrawn(before, after) for attr in RiskAttribute}
+    settled.update(key for key in old.keys() & new.keys() if concrete(new[key]) and new[key] != old[key])
+    return settled
 
 
 def scoped_facts(state: StageState | AssistantAnalysis, candidates: list[FactItem]) -> list[FactItem]:
@@ -176,9 +200,7 @@ class RiskProvenance:
                 if detail == old.detail.strip():
                     detail = None
             else:
-                detail = "\n".join(
-                    dict.fromkeys(old.detail.strip().splitlines() + (detail or "").splitlines()),
-                )
+                detail = register_detail(old.detail, detail)
         merged.partial_fields = [p for p in merged.partial_fields if p.field != REGISTER]
         if gaps or detail or field.status is PartialStatus.PROPOSED:
             merged.partial_fields.append(field.model_copy(update={"risk_gaps": gaps, "detail": detail}))
@@ -207,10 +229,16 @@ class RiskProvenance:
         stored = scoped_facts(merged, stored)
         reserved = {f.id for f in stored} | {f.id for f in kept} | set(merged.resolved_item_ids)
         additions = []
-        for fact in scoped_facts(merged, self.facts):
+        values = _snapshot(merged)
+        for fact in self.facts:
             ref = fact.risk_ref
             prior = prior_refs.get(fact.id)
-            if not ref or ref.risk_id in removed:
+            if (
+                not ref
+                or ref.risk_id in removed
+                or values.get((ref.risk_id, ref.attribute)) != ref.value
+                or not concrete(ref.value)
+            ):
                 continue
             if prior and (prior.risk_id, prior.attribute) != (ref.risk_id, ref.attribute):
                 continue
@@ -233,10 +261,13 @@ def coverage_choices(
         language (Language): Session language.
     """
     for q in questions:
-        if q.field == REGISTER and gate_check(q.id) and not rule_check(q.id, q.field):
-            options = confirmations(coverage, language) if coverage else {}
-            q.options = [o for o in q.options if not o.startswith(("Resolved · ", "Résolu · "))]
-            q.options.extend(options)
+        if q.field != REGISTER:
+            continue
+        q.options = [o for o in q.options if not o.startswith(("Resolved · ", "Résolu · "))]
+        if coverage and gate_check(q.id) and not rule_check(q.id, q.field):
+            q.options.extend(confirmations(coverage, language))
+        if q.recommended_option not in q.options:
+            q.recommended_option = None
 
 
 def coverage_clicks(

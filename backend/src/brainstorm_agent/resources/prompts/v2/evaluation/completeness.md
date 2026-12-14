@@ -60,6 +60,10 @@ the exact risk_id, attribute and recorded value the fact explains. Never state
 a proposed change as a fact. For each missing risk detail, return a separate
 partial_fields entry with field risks_by_category, a reason and risk_ref with
 the exact risk_id and attribute. Keep different risks and attributes separate
-even if their reasons are identical. Use null for risk_ref on unrelated facts
+even if their reasons are identical. For an open question answered directly
+by setting one risk attribute, include that same risk_ref (risk_id and
+attribute) and field risks_by_category. Leave the reference null for questions
+about owners, explanations or anything else that changing the attribute
+alone cannot answer. Use null for risk_ref on unrelated facts
 and register-wide gaps. Never infer a missing ID or copy a reference from a
 different risk. Do not repeat existing gaps or settled facts.

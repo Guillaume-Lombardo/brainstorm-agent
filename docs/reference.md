@@ -64,6 +64,11 @@ an option leaves the question open. A replacement question needs a fresh choice.
 Direct stage edits remain available. Check initial records and new risks before
 approval, as their first values still depend on extraction.
 
+A register question can carry a `risk_ref` identifying its `risk_id` and
+`attribute`. Answer using the current question ID. Editing that attribute
+directly can settle the question. Unassigned questions and explicit unknowns
+still require an answer.
+
 Risk facts can include `risk_ref` with `risk_id`, `attribute` and the recorded
 `value`. A fact about R1's impact survives a change to its probability or
 the removal of R4. In `partial_fields.risks_by_category`, each `risk_gaps`

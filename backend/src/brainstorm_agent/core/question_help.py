@@ -49,9 +49,9 @@ def _moves(item: QuestionHelp) -> bool:
         item (QuestionHelp): Help kept for the stage.
 
     Returns:
-        bool: False for help given to a rule question.
+        bool: Risk questions and rule checks require an exact anchor.
     """
-    return rule_check(item.question_id, item.field) is None
+    return item.field != "risks_by_category" and rule_check(item.question_id, item.field) is None
 
 
 def _worded(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:

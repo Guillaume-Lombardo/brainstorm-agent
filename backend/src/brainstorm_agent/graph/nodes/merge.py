@@ -26,6 +26,7 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.risk_provenance import REGISTER, register_detail
 from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
@@ -99,17 +100,23 @@ def _item_texts(item: object) -> list[str]:
     return [item] if isinstance(item, str) else []
 
 
-def _join_proposal(stored: PartialCoverage, found: str) -> PartialCoverage:
+def _join_proposal(name: str, stored: PartialCoverage, found: str) -> PartialCoverage:
     """Add a newly found gap to a proposal's remaining detail.
 
     Args:
+        name (str): Field under review.
         stored (PartialCoverage): Proposal waiting for confirmation.
         found (str): Gap found this turn.
 
     Returns:
         PartialCoverage: Proposal with the combined detail.
     """
-    return stored.model_copy(update={"detail": _with_detail(stored.detail or "", found).strip()})
+    detail = (
+        register_detail(stored.detail, found)
+        if name == REGISTER
+        else _with_detail(stored.detail or "", found).strip()
+    )
+    return stored.model_copy(update={"detail": detail})
 
 
 def _by_id(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -245,7 +252,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         },
         # A gap found on a proposal still to confirm is added to what is left open on it.
         **{
-            item.field: _join_proposal(previous.partial_fields[item.field], found)
+            item.field: _join_proposal(item.field, previous.partial_fields[item.field], found)
             for item in patch.partial_fields
             if (item.field in unconfirmed or (item.field in proposed and item.field not in updates))
             and item.field not in patch.confirmed_fields

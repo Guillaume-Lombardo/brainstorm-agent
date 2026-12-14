@@ -245,7 +245,8 @@ def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem])
         same = [
             q
             for q in questions
-            if gate_check(q.id) == check
+            if q.risk_ref is None
+            and gate_check(q.id) == check
             and (answer.question is None or q.question.strip() == answer.question)
             and (answer.field is None or q.field == answer.field)
         ]
@@ -255,6 +256,7 @@ def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem])
             q
             for q in questions
             if q.risk_choice is None
+            and q.risk_ref is None
             and not (q.unknown and q.field == "risks_by_category")
             and q.question.strip() == answer.question
             and q.field == answer.field

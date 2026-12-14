@@ -347,6 +347,9 @@ describe("turn recovery", () => {
     };
     expect(stillOpen(session, [answer])).toEqual([]);
     open.risk_choice = null;
+    open.risk_ref = { risk_id: "R2", attribute: "impact" };
+    expect(stillOpen(session, [answer])).toEqual([]);
+    open.risk_ref = null;
     // Without its stage, the wording may come from another stage: only the id finds it.
     expect(stillOpen(session, [{ ...answer, stage: undefined }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);

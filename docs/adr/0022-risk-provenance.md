@@ -61,3 +61,10 @@ Open gaps are questions, so a proposal can carry them while its evidence
 remains unconfirmed. A direct edit replaces the proposal status with partial
 coverage if questions remain. Clearing the register retires its rows but does
 not confirm any unassigned detail. New gaps require an existing risk ID.
+
+Manual edits settle ordinary questions only when their explicit `risk_ref`
+points to the changed attribute or withdrawn risk. An older question without
+a reference stays open for an explicit answer, even if its wording mentions
+the edited attribute. An explicit unknown still requires acknowledgement.
+A pending proposal does not store evidence for later promotion. Withdrawing
+a summary-only row leaves confirmation of an unchanged proposal pending.

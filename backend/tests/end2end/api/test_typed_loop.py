@@ -11,7 +11,14 @@ from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis, FactItem, RiskAnalysis, RiskItem
 from brainstorm_agent.core.partial_coverage import PartialField
-from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEdit, RiskEvidence, RiskGap
+from brainstorm_agent.core.questions import (
+    OpenQuestionItem,
+    RiskAttribute,
+    RiskEdit,
+    RiskEvidence,
+    RiskGap,
+    RiskRef,
+)
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
 from brainstorm_agent.persistence.session import (
     create_all,
@@ -595,3 +602,57 @@ def test_scoped_gaps_survive_reload_and_only_the_selected_gap_closes(tmp_path):
                 assert stored.partial_fields[key].risk_gaps == remaining
                 assert not turn.stage_clear_enough
         assert turn.stage_clear_enough
+
+
+def test_manual_risk_edit_only_settles_explicitly_targeted_questions(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'refs.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    stage = Stage.STAGE_5_RISK_STORMING
+    key = "risks_by_category"
+    fields = _complete_fields(stage)
+    targeted = OpenQuestionItem(
+        field=key,
+        question="Which impact?",
+        risk_ref=RiskRef(risk_id="risk-0", attribute=RiskAttribute.IMPACT),
+    )
+    owner = OpenQuestionItem(field=key, question="Who owns risk-1?")
+    fake = FakeBrainstormLLM(
+        prompt_loader=PromptLoader(),
+        scripted_responses=[
+            AssistantAnalysis(
+                stage=stage,
+                summary="",
+                assistant_message="",
+                extracted_fields=STAGE_MODELS[stage].model_validate(fields),
+                open_questions=[targeted, owner],
+                partial_fields=[
+                    PartialField(
+                        field=key,
+                        risk_gaps=[
+                            RiskGap(risk_id="risk-0", attribute=RiskAttribute.IMPACT, reason="Check impact"),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    )
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        state = service.sessions.to_state(service.sessions.require(session_id))
+        state.current_stage = stage
+        service.sessions.save_state(session_id, state)
+        db.commit()
+        service.process_user_message(session_id=session_id, content="Review all three risks")
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        previous = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
+        owner_id = next(q.id for q in previous.open_questions if q.question == owner.question)
+        assert any(q.risk_ref == targeted.risk_ref for q in previous.open_questions)
+        fields[key][0]["impact"] = "medium"
+        edited = service.edits.edit_stage(session_id, stage, StagePatch(fields=fields))
+        stored = edited.stage_states[stage]
+        assert key not in stored.partial_fields
+        assert [q.id for q in stored.open_questions if q.blocking] == [owner_id]
+        assert not stored.stage_is_clear_enough

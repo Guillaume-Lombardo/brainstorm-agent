@@ -2301,6 +2301,16 @@
               }
             ]
           },
+          "risk_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/OpenQuestionStatus",
             "default": "open"
@@ -3522,6 +3532,26 @@
           "action"
         ],
         "title": "RiskItem",
+        "type": "object"
+      },
+      "RiskRef": {
+        "additionalProperties": false,
+        "description": "Stable identity of a single attribute, never inferred from prose.",
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/RiskAttribute"
+          },
+          "risk_id": {
+            "minLength": 1,
+            "title": "Risk Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_id",
+          "attribute"
+        ],
+        "title": "RiskRef",
         "type": "object"
       },
       "SearchResult": {

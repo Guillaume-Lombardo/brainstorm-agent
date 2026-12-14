@@ -10,13 +10,14 @@ import { OpenQuestions } from "./open-questions";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 describe("OpenQuestions", () => {
-  it("keeps acknowledgements of separate risk questions independent", async () => {
+  it.each([true, false])("keeps risk questions independent when unknown is %s", async (unknown) => {
     const questions = ["R1", "R2"].map((id) =>
       questionFixture({
         id,
         question: id + " impact?",
         field: "risks_by_category",
-        unknown: true,
+        unknown,
+        risk_ref: unknown ? null : { risk_id: id, attribute: "impact" },
         options: ["Resolved"],
         recommended_option: null,
       }),

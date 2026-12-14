@@ -24,11 +24,17 @@ from brainstorm_agent.core.models import (
     StageState,
     StageValidationResult,
 )
-from brainstorm_agent.core.partial_coverage import PartialCoverage
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.question_help import apply_help
 from brainstorm_agent.core.risk_answers import reconcile_manual_risks
-from brainstorm_agent.core.risk_provenance import REGISTER, coverage_choices, retained_gaps, scoped_facts
+from brainstorm_agent.core.risk_provenance import (
+    REGISTER,
+    coverage_choices,
+    retained_gaps,
+    scoped_facts,
+    settled_attributes,
+)
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections
@@ -173,31 +179,31 @@ class StageEditService:
         }
         if gap := before.partial_fields.get(REGISTER):
             gaps = retained_gaps(before, after)
-            if gaps or gap.detail:
-                after.partial_fields[REGISTER] = (
-                    PartialCoverage(detail=gap.detail, risk_gaps=gaps)
-                    if old.get(REGISTER) != new.get(REGISTER)
-                    else gap.model_copy(update={"risk_gaps": gaps})
-                )
-                rewritten.discard(REGISTER)
-            elif gap.risk_gaps:
+            detail = (gap.detail or "").strip() or None
+            unchanged = old.get(REGISTER) == new.get(REGISTER)
+            if unchanged and gap.status is PartialStatus.PROPOSED:
+                after.partial_fields[REGISTER] = gap.model_copy(update={"risk_gaps": gaps, "detail": detail})
+            elif gaps or detail:
+                after.partial_fields[REGISTER] = PartialCoverage(detail=detail, risk_gaps=gaps)
+            else:
                 after.partial_fields.pop(REGISTER, None)
-                rewritten.add(REGISTER)
+
+        # The register is a collection. Only an explicit attribute reference
+        # can associate an ordinary question with the edit that answered it.
+        settled = settled_attributes(before, after)
+        answered = (filled | rewritten) - {REGISTER}
+        helped = {item.question_id: item.field for item in after.question_help}
         after.open_questions = [
             q
             for q in after.open_questions
-            if (q.field == REGISTER and q.unknown)
-            or (
-                q.field not in rewritten
-                and {item.field for item in after.question_help if item.question_id == q.id}.isdisjoint(
-                    rewritten,
-                )
+            if q.field not in answered
+            and helped.get(q.id) not in answered
+            and not (
+                q.field == REGISTER
+                and q.risk_ref
+                and not q.unknown
+                and (q.risk_ref.risk_id, q.risk_ref.attribute) in settled
             )
-        ]
-        # A question reworded on request may know its field only through its help.
-        helped = {item.question_id: item.field for item in after.question_help}
-        after.open_questions = [
-            q for q in after.open_questions if q.field not in filled and helped.get(q.id) not in filled
         ]
         after.uncertainties = [
             note
