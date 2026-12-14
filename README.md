@@ -118,7 +118,9 @@ Run the frontend without Docker (real backend, stub model, SQLite) with `pnpm de
 
 ## 📚 Documentation
 
-- [Reference](docs/reference.md): configuration, API, OpenAI-compatible facade, LiteLLM, deployment, evaluation
+- [Reference](docs/reference.md) · [Configuration](docs/reference.md#configuration) ·
+  [API](docs/reference.md#api) · [Production deployment](docs/reference.md#production-deployment) ·
+  [Evaluation](docs/reference.md#evaluation)
 - [Frontend](frontend/README.md) · [Self-hosted deployment](deploy/docker-box/README.md)
 - [Architecture decisions](docs/adr/README.md) · [Engineering standards](docs/engineering/README.md)
 - [Contributing](CONTRIBUTING.md)
