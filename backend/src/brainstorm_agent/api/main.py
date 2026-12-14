@@ -53,8 +53,9 @@ def _redis_status(app: FastAPI, *, ping: bool) -> str:
     # A Redis that stops answering mid-reply can hold redis-py past its socket timeout (handshake
     # replies, then each reply chunk). Each probe pings on its own daemon thread and stops waiting
     # at the deadline: a stuck ping neither delays the next probe nor holds the process at exit.
-    # Stuck pings are capped per process; with every slot taken, Redis is not answering anyway.
-    if not _REDIS_READINESS_SLOTS.acquire(blocking=False):
+    # Stuck pings are capped per process: a probe waits for a slot within the same deadline.
+    deadline = perf_counter() + app.state.settings.redis_socket_timeout_seconds
+    if not _REDIS_READINESS_SLOTS.acquire(timeout=app.state.settings.redis_socket_timeout_seconds):
         return "degraded"
     finished = threading.Event()
     answered: list[bool] = []
@@ -68,9 +69,13 @@ def _redis_status(app: FastAPI, *, ping: bool) -> str:
             _REDIS_READINESS_SLOTS.release()
             finished.set()
 
-    threading.Thread(target=ping_redis, name="redis-readiness", daemon=True).start()
-    finished.wait(app.state.settings.redis_socket_timeout_seconds)
-    return "ok" if answered else "degraded"
+    try:
+        threading.Thread(target=ping_redis, name="redis-readiness", daemon=True).start()
+    except RuntimeError:
+        _REDIS_READINESS_SLOTS.release()
+        return "degraded"
+    in_time = finished.wait(max(deadline - perf_counter(), 0))
+    return "ok" if in_time and answered else "degraded"
 
 
 def _build_health_payload(app: FastAPI, *, ping_redis: bool = False) -> dict[str, object]:

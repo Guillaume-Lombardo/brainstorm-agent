@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import jwt
@@ -292,3 +293,34 @@ def test_stuck_readiness_pings_are_capped_per_process(tmp_path: Path, mocker) ->
 
     assert statuses == [503, 503, 503, 503]
     assert pings == 2
+
+
+def test_a_readiness_ping_that_cannot_start_gives_its_slot_back(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    app = create_app(settings=_build_settings(tmp_path).model_copy(update={"redis_required": True}))
+    client = TestClient(app)
+    # Only the readiness ping loses its threads: the test client still needs its own.
+    no_threads = SimpleNamespace(Event=threading.Event, Thread=mocker.Mock(side_effect=RuntimeError))
+    patched = mocker.patch("brainstorm_agent.api.main.threading", no_threads)
+    assert [client.get("/readyz").status_code for _ in range(3)] == [503, 503, 503]
+    mocker.stop(patched)
+
+    assert client.get("/readyz").status_code == 200
+
+
+def test_a_probe_waits_for_a_slot_freed_within_its_deadline(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    settings = _build_settings(tmp_path).model_copy(
+        update={"redis_required": True, "redis_socket_timeout_seconds": 0.5},
+    )
+    client = TestClient(create_app(settings=settings))
+    release = threading.Event()
+    redis.ping.side_effect = lambda: release.wait(5)
+    assert [client.get("/readyz").status_code for _ in range(2)] == [503, 503]
+
+    redis.ping.side_effect = None
+    threading.Timer(0.1, release.set).start()
+
+    assert client.get("/readyz").status_code == 200
