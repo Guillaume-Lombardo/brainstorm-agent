@@ -22,7 +22,7 @@ _LEVEL = (
 )
 _ATTRIBUTE = r"(?:impact|probability|probabilité|likelihood)"
 _RATING = re.compile(
-    rf"\b({_ATTRIBUTE})\s*(?:(?:from|de)\s+{_LEVEL}\s+)?"
+    rf"\b({_ATTRIBUTE})\s*(?:(?:passe\s+)?(?:from|de)\s+{_LEVEL}\s+)?"
     rf"(?:(?:is|est|to|passe à|à)\s+|[:=]\s*)?({_LEVEL})(?!\w)"
     rf"|(?<!\w)({_LEVEL})\s+({_ATTRIBUTE})\b",
     re.IGNORECASE,
@@ -166,11 +166,11 @@ def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | Risk
     clauses = [
         part
         for part in re.split(r"(?<=[.!?;])\s+|\n+|,\s*(?=but\b|mais\b)", prose, flags=re.IGNORECASE)
-        if not _NEGATED.search(part)
+        if not _NEGATED.search(re.split(r"\b(?:devient|becomes)\b", part, maxsplit=1, flags=re.IGNORECASE)[0])
     ]
     for key, label in labels.items():
         matches = {
-            value
+            value.strip().rstrip(".").casefold(): value
             for risk in candidates
             if concrete(value := getattr(risk, key))
             and any(
@@ -184,7 +184,7 @@ def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | Risk
             )
         }
         if len(matches) == 1:
-            values[key] = matches.pop()
+            values[key] = next(iter(matches.values()))
     return values | _answers(_plain_labels(text), "\n".join(clauses))
 
 

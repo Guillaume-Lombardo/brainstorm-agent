@@ -166,7 +166,8 @@ def test_unknown_register_keeps_invented_risks_out_of_both_sections():
     assert result.extracted_fields == RiskFields()
 
 
-def test_unrelated_text_does_not_settle_unknown_vague_objective():
+@pytest.mark.parametrize("confirm", [True, False])
+def test_unrelated_text_does_not_settle_unknown_vague_objective(confirm):
     question = OpenQuestionItem(id="goal", question="How much?", field="measurable_objectives", unknown=True)
     previous = StageState(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -174,7 +175,11 @@ def test_unrelated_text_does_not_settle_unknown_vague_objective():
         extracted_fields=ProblemFields(measurable_objectives=["Faster"]),
     )
     result = run_extract(
-        _user_patch(extracted_fields=ProblemFields(constraints=["SSO"]), resolved_question_ids=["goal"]),
+        _user_patch(
+            extracted_fields=ProblemFields(constraints=["SSO"]),
+            confirmed_fields=["measurable_objectives"] if confirm else [],
+            resolved_question_ids=["goal"],
+        ),
         previous=previous,
         user_text="constraints: SSO",
     )
@@ -184,7 +189,12 @@ def test_unrelated_text_does_not_settle_unknown_vague_objective():
 
 @pytest.mark.parametrize(
     "text",
-    ["Staff. We cannot run offline.", "Staff. offline? No.", "Staff. Never\nrun offline."],
+    [
+        "Staff. We cannot run offline.",
+        "Staff. offline? No.",
+        "Staff. Run offline. Not at all.",
+        "Staff. Never\nrun offline.",
+    ],
 )
 def test_excerpt_cannot_drop_a_negation(text):
     questions = [

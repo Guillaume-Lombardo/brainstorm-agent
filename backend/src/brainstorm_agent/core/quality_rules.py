@@ -58,12 +58,13 @@ def _has_target(objective: str) -> bool:
         bool: Whether the number has a target context.
     """
     # A fraction after an explicit score comparison is a ratio, even if it resembles a date.
-    if re.search(
-        r"(?:[<>=≤≥]|\b(?:at least|at most|au moins|au plus|atteindre|reach|satisfaction de|score cible|target score))"
-        r"\s*\d{1,3}(?:[.,]\d+)?/[1-9]\d{0,2}\b(?!/)",
+    ratio = re.search(
+        r"(?:[<>=≤≥]|\b(?:at least|at most|au moins|au plus|atteindre|reach|satisfaction de|score cible|target score|(?:cible|target)\s*:))"
+        r"\s*(\d{1,3}(?:[.,]\d+)?)/([1-9]\d{0,2})\b(?!/)",
         objective,
         re.IGNORECASE,
-    ):
+    )
+    if ratio and float(ratio[1].replace(",", ".")) <= int(ratio[2]):
         return True
     cleaned = _NON_TARGET.sub(" ", objective)
     if _TARGET.search(cleaned):
@@ -72,7 +73,7 @@ def _has_target(objective: str) -> bool:
         return True
     return (
         re.search(
-            rf"\b(?:réduire|passer|augmenter|diminuer|ramener|porter)\b[^.;]*\bde\s+{_NUMBER}\s+à\s+{_NUMBER}\b",
+            rf"\b(?:réduire|passer|augmenter|diminuer|ramener|porter)\b[^.;]*\bde\s+{_NUMBER}(?:k|m|bn)?\s+à\s+{_NUMBER}(?:k|m|bn)?\b",
             cleaned,
             re.IGNORECASE,
         )

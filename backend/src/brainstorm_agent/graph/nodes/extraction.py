@@ -191,8 +191,9 @@ def _clarifications(
             if len(written) > 1 and written[field] == 1 and field not in clicked_fields:
                 excerpt = field_answer(analysed, stored, field)
                 if excerpt and "?" not in said and "\n" not in said:
-                    sentences = [part for part in re.split(r"(?<=[.!?])\s+|\n+", said) if excerpt in part]
-                    if len(sentences) == 1:
+                    parts = re.split(r"(?<=[.!?])\s+", said)
+                    sentences = [part for part in parts if excerpt in part]
+                    if len(parts) == len(written) and len(sentences) == 1:
                         answer = sentences[0].strip()
         else:
             continue
@@ -228,6 +229,7 @@ def _leave_unknown(
     if any(is_proposal_question(item.question_id, item.asked) for item in unknown):
         fields.update(proposed_fields(previous.partial_fields) & contract.keys())
     chosen = {item.question_id for item in answers if item.kind is AnswerKind.VALUE}
+    proposed = proposed_fields(previous.partial_fields)
     pending = {
         q.id: q.field
         for q in previous.open_questions
@@ -236,6 +238,7 @@ def _leave_unknown(
         and q.field in contract
         and (
             q.field not in analysis.confirmed_fields
+            or q.field not in proposed
             or not concrete(getattr(previous.extracted_fields, q.field))
         )
         and (

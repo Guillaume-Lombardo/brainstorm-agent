@@ -51,8 +51,13 @@ hidden_facts:
   I am the only influential actor. Clients receive the same paper copies and need
   no behavior change. I will check headers automatically and use the PDF directly for
   printing. I expect matching by name to eliminate all misplaced amounts.
-  The CSV validation capability owns the conversion dialog. It presents both file selection
-  and the PDF output controls. The template is part of PDF formatting.
+  The dialog is the single screen. CSV validation owns file selection and error display.
+  PDF formatting owns all output controls, including overwrite confirmation and the template.
+  My three goals are average time of 2 minutes, 100% matching rows and zero clipped names.
+  For accuracy I will use automatic header matching instead of manually ordering columns
+  and check every output row against its source. For clipping I will use the wrapped A4
+  output directly without hand-adjusting widths. I will tick off both changes per file
+  on my checklist. Printing itself stays unchanged and outside the app.
   The deliverables are the single conversion dialog with CSV validation and the A4
   template with built-in name wrapping. Our reprint target for clipping is zero out
   of 20. The dialog saves six minutes by replacing all manual column adjustments.

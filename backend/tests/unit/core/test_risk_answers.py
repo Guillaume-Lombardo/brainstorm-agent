@@ -290,3 +290,23 @@ def test_change_from_old_to_new_selects_the_destination_for_both_registers():
     assert analysis.risks == [new]
     assert isinstance(analysis.extracted_fields, RiskFields)
     assert [r.mitigation for r in analysis.extracted_fields.risks_by_category or []] == ["daily backups"]
+
+
+def test_equivalent_candidate_spellings_are_one_edit():
+    old = _risk("R1")
+    previous = StageState(stage=Stage.STAGE_5_RISK_STORMING, risks=[old])
+    for text, value in [
+        ("Pour R1, la parade devient Ne jamais stocker de PDF.", "Ne jamais stocker de PDF"),
+        ("R1 mitigation becomes Encrypt disks.", "Encrypt disks"),
+    ]:
+        new = old.model_copy(update={"mitigation": value})
+        register = RiskField.model_validate({**new.model_dump(), "mitigation": value + "."})
+        analysis = AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            risks=[new],
+            extracted_fields=RiskFields(risks_by_category=[register]),
+        )
+        preserve_risk_answers(analysis, previous, text)
+        assert analysis.risks[0].mitigation.rstrip(".") == value
