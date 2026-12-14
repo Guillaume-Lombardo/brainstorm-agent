@@ -285,6 +285,124 @@ describe("workspaceReducer", () => {
     expect(loaded(last, user("t-1", "First")).draft).toBe("Typed");
   });
 
+  it("takes out the very text given back, never the same words typed or given back beside it", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    const loaded = (state: WorkspaceState, ...ids: string[]) =>
+      workspaceReducer(state, {
+        type: "snapshot.loaded",
+        snapshot: {
+          session: sessionFixture(),
+          messages: ids.map((id) => turnFixture({ id, role: "user", content: id })),
+        },
+      }).draft;
+    // The user typed "Pilot" too, then edited the copy given back: their paragraph stays.
+    let typed = workspaceReducer(start, { type: "draft.changed", draft: "Pilot" });
+    typed = workspaceReducer(typed, { type: "draft.restored", content: "Pilot", turnId: "t-1" });
+    expect(typed.draft).toBe("Pilot\n\nPilot");
+    typed = workspaceReducer(typed, { type: "draft.changed", draft: "Pilot confirmed\n\nPilot" });
+    expect(loaded(typed, "t-1")).toBe("Pilot confirmed\n\nPilot");
+    // A later message that opens with the same paragraph keeps it.
+    let both = workspaceReducer(start, { type: "draft.restored", content: "Pilot", turnId: "t-1" });
+    both = workspaceReducer(both, {
+      type: "draft.restored",
+      content: "Pilot\n\nIn June",
+      turnId: "t-2",
+    });
+    expect(both.draft).toBe("Pilot\n\nIn June\n\nPilot");
+    expect(loaded(both, "t-1")).toBe("Pilot\n\nIn June");
+    // Text typed before, between or after given-back messages moves them, and stays.
+    let moved = workspaceReducer(both, {
+      type: "draft.changed",
+      draft: "Note\n\nPilot\n\nIn June\n\nPilot",
+    });
+    moved = workspaceReducer(moved, {
+      type: "draft.changed",
+      draft: "Note\n\nPilot\n\nIn June\n\nPilot\n\nEnd",
+    });
+    expect(loaded(moved, "t-1", "t-2")).toBe("Note\n\nEnd");
+    moved = workspaceReducer(moved, {
+      type: "snapshot.loaded",
+      snapshot: {
+        session: sessionFixture(),
+        messages: [turnFixture({ id: "t-2", role: "user", content: "x" })],
+      },
+    });
+    expect(moved.draft).toBe("Note\n\nPilot\n\nEnd");
+    expect(loaded(moved, "t-1")).toBe("Note\n\nEnd");
+  });
+
+  it("follows a given-back message through text typed key by key around it", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    /** Types `text` at `at` one key at a time, or deletes `-count` keys before `at`. */
+    const typed = (state: WorkspaceState, at: number, text: string | number) => {
+      let next = state;
+      if (typeof text === "number") {
+        for (let key = 0; key < -text; key += 1) {
+          const draft = next.draft.slice(0, at - key - 1) + next.draft.slice(at - key);
+          next = workspaceReducer(next, { type: "draft.changed", draft, editEnd: at - key - 1 });
+        }
+        return next;
+      }
+      [...text].forEach((key, index) => {
+        const draft = next.draft.slice(0, at + index) + key + next.draft.slice(at + index);
+        next = workspaceReducer(next, { type: "draft.changed", draft, editEnd: at + index + 1 });
+      });
+      return next;
+    };
+    const loaded = (state: WorkspaceState) =>
+      workspaceReducer(state, {
+        type: "snapshot.loaded",
+        snapshot: {
+          session: sessionFixture(),
+          messages: [turnFixture({ id: "t-1", role: "user", content: "In June" })],
+        },
+      }).draft;
+    const given = workspaceReducer(start, {
+      type: "draft.restored",
+      content: "In June",
+      turnId: "t-1",
+    });
+    // Before it, even starting with its first letter; after it, as a paragraph of its own.
+    expect(loaded(typed(given, 0, "I think\n\n"))).toBe("I think");
+    expect(loaded(typed(given, 7, "\n\nThen"))).toBe("Then");
+    // Against it or inside it, the text is the user's now.
+    expect(loaded(typed(given, 7, " or July"))).toBe("In June or July");
+    expect(loaded(typed(given, 7, -2))).toBe("In Ju");
+    expect(loaded(typed(given, 3, "mid-"))).toBe("In mid-June");
+    // Typed before it with the same words, then the given-back copy deleted with its blank line:
+    // what is left is the user's.
+    let twice = typed(given, 0, "In June\n\n");
+    expect(twice.draft).toBe("In June\n\nIn June");
+    twice = workspaceReducer(twice, { type: "draft.changed", draft: "In June", editEnd: 7 });
+    expect(loaded(twice)).toBe("In June");
+    // Typed, then deleted key by key right before it: it was never edited.
+    const backspaced = typed(typed(given, 0, "P\n\n"), 3, -3);
+    expect(backspaced.draft).toBe("In June");
+    expect(loaded(backspaced)).toBe("");
+    // Typed between two messages given back, starting with the first letter of the next one.
+    let between = workspaceReducer(start, {
+      type: "draft.restored",
+      content: "Alpha",
+      turnId: "t-0",
+    });
+    between = workspaceReducer(between, {
+      type: "draft.restored",
+      content: "In June",
+      turnId: "t-1",
+    });
+    between = typed(between, 9, "Also\n\n");
+    expect(between.draft).toBe("In June\n\nAlso\n\nAlpha");
+    expect(loaded(between)).toBe("Also\n\nAlpha");
+    expect(between.restored.map((item) => item.turnId)).toEqual(["t-1", "t-0"]);
+    // A paste over the start of the composer, the copy given back left whole after it.
+    const pasted = workspaceReducer(given, {
+      type: "draft.changed",
+      draft: "Pasted\n\nIn June",
+      editEnd: 8,
+    });
+    expect(loaded(pasted)).toBe("Pasted");
+  });
+
   it("takes a stored message out of the composer after a refused one was given back before it", () => {
     let state = initialWorkspaceState({ session, messages: history });
     state = workspaceReducer(state, { type: "draft.restored", content: "Kept", turnId: "t-1" });

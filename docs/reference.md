@@ -858,8 +858,8 @@ is applied by the server, with no analysis and no conflict check, when every cli
   by an older version (also when "Simpler question" reworded it): the conflict stays until the
   explanation comes, also on a turn the analysis reads and beside typed text; only naming one
   statement, or a later turn the analysis reads that resolves the conflict question and no longer
-  lists it (neither the extraction nor the conflict check), settles it. Clicks alone, or help asked
-  on the conflict question, never do;
+  lists it (neither the extraction nor the conflict check), settles it. Clicks alone that name no
+  statement, or help asked on the conflict question, never do;
 - a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
   text-list field: a text field takes it, a list gets it added;
 - an option the analysis offered on a question about a text-list field that it marked
