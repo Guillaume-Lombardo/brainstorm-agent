@@ -18,7 +18,21 @@ from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+
+
+@pytest.fixture(autouse=True)
+def _readiness_pings_finish() -> Iterator[None]:
+    """Let each test's released readiness pings end, so they hold no slot in the next test.
+
+    Yields:
+        None: Control to the test.
+    """
+    yield
+    for thread in threading.enumerate():
+        if thread.name == "redis-readiness":
+            thread.join(5)
 
 
 def _build_settings(tmp_path: Path) -> Settings:
@@ -243,3 +257,38 @@ def test_a_stuck_readiness_ping_does_not_delay_the_next_probe(tmp_path: Path, mo
     release.set()
 
     assert ready.status_code == 200
+
+
+def test_a_failing_readiness_ping_answers_at_once(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    settings = _build_settings(tmp_path).model_copy(
+        update={"redis_required": True, "redis_socket_timeout_seconds": 5.0},
+    )
+    client = TestClient(create_app(settings=settings))
+    redis.ping.side_effect = ConnectionError
+
+    started = perf_counter()
+    ready = client.get("/readyz")
+
+    assert ready.status_code == 503
+    assert perf_counter() - started < 1
+
+
+def test_stuck_readiness_pings_are_capped_per_process(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    settings = _build_settings(tmp_path).model_copy(
+        update={"redis_required": True, "redis_socket_timeout_seconds": 0.1},
+    )
+    client = TestClient(create_app(settings=settings))
+    release = threading.Event()
+    redis.ping.side_effect = lambda: release.wait(5)
+    pings_at_start = redis.ping.call_count
+
+    statuses = [client.get("/readyz").status_code for _ in range(4)]
+    pings = redis.ping.call_count - pings_at_start
+    release.set()
+
+    assert statuses == [503, 503, 503, 503]
+    assert pings == 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import suppress
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -31,6 +32,9 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
+_REDIS_READINESS_SLOTS = threading.BoundedSemaphore(2)
+
+
 def _redis_status(app: FastAPI, *, ping: bool) -> str:
     """Tell whether the application runs with Redis, and with `ping`, whether it answers now.
 
@@ -49,17 +53,24 @@ def _redis_status(app: FastAPI, *, ping: bool) -> str:
     # A Redis that stops answering mid-reply can hold redis-py past its socket timeout (handshake
     # replies, then each reply chunk). Each probe pings on its own daemon thread and stops waiting
     # at the deadline: a stuck ping neither delays the next probe nor holds the process at exit.
-    answered = threading.Event()
+    # Stuck pings are capped per process; with every slot taken, Redis is not answering anyway.
+    if not _REDIS_READINESS_SLOTS.acquire(blocking=False):
+        return "degraded"
+    finished = threading.Event()
+    answered: list[bool] = []
 
     def ping_redis() -> None:
         try:
-            app.state.redis.ping()
-        except Exception:
-            return
-        answered.set()
+            with suppress(Exception):
+                app.state.redis.ping()
+                answered.append(True)
+        finally:
+            _REDIS_READINESS_SLOTS.release()
+            finished.set()
 
     threading.Thread(target=ping_redis, name="redis-readiness", daemon=True).start()
-    return "ok" if answered.wait(app.state.settings.redis_socket_timeout_seconds) else "degraded"
+    finished.wait(app.state.settings.redis_socket_timeout_seconds)
+    return "ok" if answered else "degraded"
 
 
 def _build_health_payload(app: FastAPI, *, ping_redis: bool = False) -> dict[str, object]:
