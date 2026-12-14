@@ -1,7 +1,8 @@
-"""Deterministic, localized wording for the questions raised by the coded stage gate.
+"""Build the open questions raised by the coded stage gate, with their stable ids.
 
-The gate decision stays in `core/validation.py`; this module only phrases each failed
-requirement as a question a user can answer, in the session language (decision D3).
+The gate decision stays in `core/validation.py` and the localized wording in
+`core/gate_wording.py`; this module turns each failed requirement into a question a user
+can answer, in the session language (decision D3).
 """
 
 from __future__ import annotations

@@ -61,7 +61,11 @@ class _CommittedTurn:
 
 
 class TurnProcessor:
-    """Validate, execute and commit a turn for a session."""
+    """Validate, execute and commit a turn for a session.
+
+    Internal turn pipeline: it is only used as the base of `SessionTurns`, which adds the
+    public turn and review entry points.
+    """
 
     def __init__(self, session: SessionService, *, owns_llm: bool) -> None:
         """Bind turn processing to the session and its provider.

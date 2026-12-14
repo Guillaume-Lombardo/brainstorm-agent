@@ -101,7 +101,7 @@ def _drop_server_fields(schema: dict[str, Any], model: type[BaseModel]) -> dict[
     }
 
 
-def _held_transcript(
+def held_transcript(
     transcript: list[dict[str, str]],
     stage: Stage,
     earlier: dict[str, StageState],
@@ -124,7 +124,7 @@ def _held_transcript(
     return [item for item in transcript if item.get("stage") in held and INVALIDATED not in item]
 
 
-def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:
+def provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:
     """Give a provider the schema of what it must write, and nothing the server owns.
 
     Args:
@@ -139,7 +139,7 @@ def _provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str
     return limited
 
 
-def _language_rule(language: Language | None) -> list[str]:
+def language_rule(language: Language | None) -> list[str]:
     """State the session language: context in another language must not change it.
 
     Args:
@@ -159,7 +159,7 @@ def _language_rule(language: Language | None) -> list[str]:
     ]
 
 
-def _unfenced(content: str) -> str:
+def unfenced(content: str) -> str:
     """Drop the Markdown code fence some providers put around their JSON.
 
     Args:
@@ -174,7 +174,7 @@ def _unfenced(content: str) -> str:
     return text.removeprefix("```").removeprefix("json").removesuffix("```")
 
 
-def _analysis_context(analysis: AssistantAnalysis, *, exclude: set[str] | None = None) -> str:
+def analysis_context(analysis: AssistantAnalysis, *, exclude: set[str] | None = None) -> str:
     """Serialize analysis for prompts that use textual partial reasons.
 
     Args:

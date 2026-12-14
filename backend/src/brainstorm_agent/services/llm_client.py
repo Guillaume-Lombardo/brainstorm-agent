@@ -29,12 +29,12 @@ from brainstorm_agent.services.llm_contracts import (
     Findings,
     ProviderPartialField,
     QuestionHelpBatch,
-    _analysis_context,
-    _held_transcript,
-    _language_rule,
-    _provider_schema,
-    _unfenced,
+    analysis_context,
     decode_provider_partial_fields,
+    held_transcript,
+    language_rule,
+    provider_schema,
+    unfenced,
 )
 
 if TYPE_CHECKING:
@@ -154,7 +154,7 @@ class OpenAICompatibleBrainstormLLM:
         """
         if finish_reason not in {"stop", "tool_calls"}:
             cls._invalid_response(cls._truncated_error())
-        parsed = model.model_validate_json(_unfenced(content))
+        parsed = model.model_validate_json(unfenced(content))
         if isinstance(parsed, AssistantAnalysis) and parsed.stage is not stage:
             cls._invalid_response(cls._stage_error())
         return parsed
@@ -189,7 +189,7 @@ class OpenAICompatibleBrainstormLLM:
             {"role": "system", "content": self.prompt_loader.system_prompt()},
             {"role": "user", "content": prompt},
         ]
-        schema = _provider_schema(
+        schema = provider_schema(
             cast("dict[str, Any]", pydantic_function_tool(model)["function"]["parameters"]),
             model,
         )
@@ -317,7 +317,7 @@ class OpenAICompatibleBrainstormLLM:
             # Only earlier stages that still hold ground the analysis (`earlier_stage_states`).
             "reference_catalog": reference_catalog(previous),
             "previous_fields": previous,
-            "transcript": _held_transcript(session_state.transcript, stage, earlier)[
+            "transcript": held_transcript(session_state.transcript, stage, earlier)[
                 -self.settings.llm_context_turns :
             ]
             if self.settings.llm_context_turns
@@ -327,9 +327,9 @@ class OpenAICompatibleBrainstormLLM:
         prompt = "\n\n".join([
             self.prompt_loader.stage_prompt(stage),
             self.prompt_loader.completeness_prompt(),
-            json.dumps(_provider_schema(model.model_json_schema(), model)),
+            json.dumps(provider_schema(model.model_json_schema(), model)),
             json.dumps(context),
-            *_language_rule(language),
+            *language_rule(language),
             user_message,
         ])
         usage = AssistantAnalysis(stage=stage, summary="", assistant_message="")
@@ -361,7 +361,7 @@ class OpenAICompatibleBrainstormLLM:
             result = await self._structured(
                 stage=stage,
                 model=Findings,
-                prompt=self.prompt_loader.contradiction_prompt() + _analysis_context(analysis),
+                prompt=self.prompt_loader.contradiction_prompt() + analysis_context(analysis),
                 usage=analysis,
             )
             analysis.contradictions.extend(Findings.model_validate(result).findings)
@@ -422,7 +422,7 @@ class OpenAICompatibleBrainstormLLM:
             prompt="\n\n".join([
                 self.prompt_loader.question_help_prompt(),
                 json.dumps(context),
-                *_language_rule(language),
+                *language_rule(language),
             ]),
             usage=analysis,
         )
@@ -460,12 +460,12 @@ class OpenAICompatibleBrainstormLLM:
                         "content": self.prompt_loader.system_prompt()
                         + " Respond conversationally in the user's language. Ask only the supplied selected questions (at most three) and preserve their priority and reasons. Do not list their answer options: the interface shows them as buttons under your reply. When the user asked for candidate answers or a simpler wording, the questions already carry them: say so briefly, without choosing for the user. Do not invent answers or claim an unapproved transition."
                         + " This is a conversational reply, not a structured task: write prose only, never output JSON, code blocks or the internal analysis itself."
-                        + "".join(f" {rule}" for rule in _language_rule(language)),
+                        + "".join(f" {rule}" for rule in language_rule(language)),
                     },
                     {
                         "role": "user",
                         "content": f"User message:\n{user_message}\n\n"
-                        f"Internal analysis (context only, never quote it):\n{_analysis_context(analysis, exclude={'clarifications'})}",
+                        f"Internal analysis (context only, never quote it):\n{analysis_context(analysis, exclude={'clarifications'})}",
                     },
                 ],
             )
