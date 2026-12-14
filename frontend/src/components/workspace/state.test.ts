@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { TurnEvent } from "@/lib/backend/types";
-import { sessionFixture, stage2Session, stageStateFixture, turnFixture } from "@/test/fixtures";
+import {
+  questionFixture,
+  sessionFixture,
+  stage2Session,
+  stageStateFixture,
+  turnFixture,
+} from "@/test/fixtures";
 
 import { initialWorkspaceState, workspaceReducer, type WorkspaceState } from "./state";
 
@@ -30,6 +36,7 @@ function apply(state: WorkspaceState, ...events: TurnEvent[]): WorkspaceState {
 const completed: TurnEvent = {
   type: "turn.completed",
   turn_id: "t1",
+  language: "fr",
   output: {
     session_id: session.session_id,
     assistant_message: "Hi there",
@@ -74,6 +81,7 @@ describe("workspaceReducer", () => {
 
     state = apply(state, completed);
     expect(state.streaming).toBeNull();
+    expect(state.session.language).toBe("fr");
     expect(state.messages.at(-1)).toEqual({
       id: "t1",
       role: "assistant",
@@ -161,15 +169,34 @@ describe("workspaceReducer", () => {
         to_stage: "stage_3_event_storming",
       },
     );
-    expect(state.documentRevision).toBe(1);
+    expect(state.pushedDocuments).toEqual([]);
+    const committed = apply(state, completed);
+    expect(committed.session.language).toBe("fr");
+    expect(committed.documentRevision).toBe(1);
     // The pushed version is shown as is: the panels do not read the documents again.
     expect(state.documentFetch).toBe(0);
-    expect(state.pushedDocuments.map((document) => document.version)).toEqual([3]);
+    expect(committed.pushedDocuments.map((document) => document.version)).toEqual([3]);
     expect(state.streaming?.status).toBe("document");
-    expect(state.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
+    expect(committed.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
     expect(state.session.stage_states?.stage_0_pitch).toBe(session.stage_states?.stage_0_pitch);
     expect(state.session.pending_human_review?.from_stage).toBe("stage_2_user_story_mapping");
     expect(state.session.current_stage).toBe("stage_3_event_storming");
+  });
+
+  it("publishes new questions with their language only when the turn completes", () => {
+    const before = submitted();
+    const stage = stageStateFixture(STAGE, {
+      open_questions: [
+        questionFixture({ id: "fr-question", question: "Qui utilise ce service ?" }),
+      ],
+    });
+    const received = apply(before, { type: "coverage.updated", stage });
+    expect(received.session.language).toBe("en");
+    expect(received.session.stage_states?.[STAGE]).toBe(before.session.stage_states?.[STAGE]);
+
+    const committed = apply(received, completed);
+    expect(committed.session.language).toBe("fr");
+    expect(committed.session.stage_states?.[STAGE]?.open_questions).toEqual(stage.open_questions);
   });
 
   it("restores the draft and drops the optimistic message when the turn fails", () => {
@@ -466,7 +493,7 @@ describe("workspaceReducer", () => {
   });
 
   it("reads the documents again after a reload only when no turn pushed them", () => {
-    const pushed = apply(submitted(), {
+    const received = apply(submitted(), {
       type: "document.updated",
       document: {
         session_id: session.session_id,
@@ -476,7 +503,8 @@ describe("workspaceReducer", () => {
         summary: "",
       },
     });
-    const snapshot = { session: sessionFixture(), messages: [] };
+    const pushed = apply(received, completed);
+    const snapshot = { session: sessionFixture({ language: "fr" }), messages: [] };
     const known = workspaceReducer(pushed, {
       type: "snapshot.loaded",
       snapshot,
@@ -504,6 +532,8 @@ describe("workspaceReducer", () => {
       workspaceReducer(state, { type: "snapshot.loaded", snapshot, documentsKnown: true })
         .documentFetch,
     ).toBe(fetches);
+    const opening = workspaceReducer(state, { type: "opening.started" });
+    expect(apply(opening, completed).documentFetch).toBe(fetches);
   });
 
   it("keeps the stage a draft was started on until it is sent or given back", () => {

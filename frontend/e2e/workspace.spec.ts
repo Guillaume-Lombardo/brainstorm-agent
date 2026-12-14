@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 
@@ -69,11 +70,15 @@ test("rejects a wrong password and hides SSO when OIDC is not configured", async
 });
 
 test("the backend login limit is shown as too many attempts", async ({ page }) => {
+  test.setTimeout(45_000);
   await page.goto("/login");
   const alert = formAlert(page);
-  // The backend allows five attempts per e-mail and minute, then answers 429.
+  const email = `limited-${Date.now()}@example.com`;
+  // All six attempts must land in the same fixed window.
+  const remaining = 60_000 - (Date.now() % 60_000);
+  if (remaining < 15_000) await delay(remaining + 100);
   for (let attempt = 1; attempt <= 6; attempt += 1) {
-    await page.getByLabel("Email").fill("limited@example.com");
+    await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(`guess-${attempt}`);
     // Wait for each server action: the alert text alone does not change between failures.
     const answered = page.waitForResponse(
@@ -488,7 +493,51 @@ test("the side columns resize by dragging their inner edge, within bounds", asyn
   expect(await width("left")).toBe(before + 30);
 });
 
-test("a French pitch gets readable gate questions and a formatted reply", async ({ page }) => {
+test("the pushed French pitch is ready for review while older versions reload", async ({
+  page,
+}) => {
+  await signIn(page, "francais@example.com");
+  const sessionId = await createSession(page, `Translated review ${Date.now()}`);
+  await expect(page.getByText("No document yet for this stage.")).toBeVisible();
+  await send(page, "pitch: Meal planner.");
+  const version = page.getByRole("combobox", { name: "Version" });
+  await expect(version).toHaveValue("1");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  const history = `**/api/backend/sessions/${sessionId}/stages/stage_0_pitch/documents`;
+  const { promise: resume, resolve } = Promise.withResolvers<void>();
+  await page.route(history, async (route) => {
+    await resume;
+    await route.continue();
+  });
+  try {
+    const read = page.waitForRequest(history);
+    await send(
+      page,
+      "pitch: Un planificateur de repas pour les familles qui prépare la liste de courses.",
+    );
+    await read;
+
+    await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+    await expect(version).toHaveValue("2");
+    await expect(page.getByTestId("stage-document")).toContainText("planificateur de repas");
+    await expect(page.getByText("Updating the document…")).toBeVisible();
+    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Reject" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Request changes" })).toBeEnabled();
+
+    await version.selectOption("1");
+    await expect(approve).toBeDisabled();
+    await version.selectOption("2");
+    await expect(approve).toBeEnabled();
+  } finally {
+    resolve();
+  }
+  await expect(page.getByText("Updating the document…")).toBeHidden();
+});
+
+test("a French pitch gets actionable questions and help in French", async ({ page }) => {
   await signIn(page, "francais@example.com");
   await createSession(page, `Cadrage ${Date.now()}`);
   await expect(page.getByText("No document yet for this stage.")).toBeVisible();
@@ -498,41 +547,26 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
     if (request.url().includes("/documents")) reads.push(request.url());
   });
   const turn = page.waitForResponse((response) => response.url().endsWith("/turns"));
-  await send(page, "pitch: Un planificateur de repas pour les familles pressées");
+  await send(page, "pitch: Planificateur de repas\nJe veux préciser l'idée de mon projet.");
   await (await turn).text();
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
 
-  // The reply is rendered Markdown: one bold item per question, no literal asterisks, and
-  // no options written out: they are buttons below it.
   const reply = page.locator('[data-role="assistant"]').last();
-  await expect(reply.locator("li")).toHaveCount(3);
-  await expect(reply.locator("strong")).toHaveCount(3);
+  await expect(reply.locator("li")).toHaveCount(1);
+  await expect(reply.locator("strong")).toHaveText(/décrire l'idée.*quoi, pour qui et pourquoi/);
   await expect(reply).not.toContainText("*");
-  await expect(reply).not.toContainText("recommandé");
   await page.screenshot({ path: `${SCREENSHOTS}/06-markdown-reply.png` });
 
-  // Questions are phrased in the session language, in the reply. The three gate questions
-  // offer no answer to pick yet, only help, one question at a time: the panel names each by
-  // its field, since the reply just asked them.
-  await expect(reply).toContainText("Quels points de l'idée sont déjà clairs et arrêtés ?");
   const panel = page
     .getByRole("region", { name: "Conversation" })
     .getByRole("region", { name: "Questions to answer" });
-  await expect(panel).not.toContainText("One answer for these");
-  await expect(panel).not.toContainText("Please clarify");
-  await expect(panel).not.toContainText("scope");
-  await expect(panel).toContainText("Need help with a question?");
-  const rows = panel.getByRole("group");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toHaveAccessibleName("What is clear");
-  // The short label opens the full wording; then come the two kinds of help.
-  await expect(rows.first().getByRole("button")).toHaveText([
-    "What is clear",
-    "Suggest answers",
-    "Simpler question",
+  const row = panel.getByRole("group", { name: "Résumé du pitch" });
+  await expect(row.getByRole("button")).toHaveText([
+    "Résumé du pitch",
+    "Proposer des réponses",
+    "Question plus simple",
   ]);
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
-  await expect(panel).not.toContainText("★");
   await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
   const version = page.getByRole("combobox", { name: "Version" });
   await expect(version).toHaveValue("1");
@@ -543,44 +577,31 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   expect(reads).toEqual([]);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 
-  // Asking for suggestions on one question offers candidate answers for it alone; the server
-  // words the reply, and the document gets no new version for a turn that brought nothing.
+  // Asking for help writes no new version and keeps the existing question open.
   const help = page.waitForResponse((response) => response.url().endsWith("/turns"));
-  await rows.first().getByRole("button", { name: "Suggest answers" }).click();
+  await row.getByRole("button", { name: "Proposer des réponses", exact: false }).click();
   await (await help).text();
-  await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
-  // The help request names its question, in the interface language.
   await expect(page.locator('[data-role="user"]').last()).toHaveText(
-    "Suggest answers: What is clear",
+    "Proposer des réponses : Résumé du pitch",
   );
   await expect(page.locator('[data-role="assistant"]').last()).toHaveText(
     "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
   );
-  // The question answered on its own offers its remaining help under its candidates.
   await expect(panel.getByRole("button")).toHaveText([
     "Réponse proposée 1",
     "Réponse proposée 2",
     "Réponse proposée 3",
-    "Simpler question",
-    "Ambiguities",
-    "Suggest answers",
-    "Simpler question",
-    "Missing information",
-    "Suggest answers",
-    "Simpler question",
+    "Question plus simple",
   ]);
   await expect(panel.locator('[data-recommended="true"]')).toHaveCount(0);
-  await expect(version).toHaveValue("1");
   await expect(version.locator("option")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   await page.screenshot({ path: `${SCREENSHOTS}/07b-suggested-answers-fr.png` });
 
-  // A simpler wording of another question leaves the candidates of the first one in place.
+  // A simpler wording keeps the candidates of the question.
   const simpler = page.waitForResponse((response) => response.url().endsWith("/turns"));
-  await expect(rows).toHaveCount(2);
-  await rows.first().getByRole("button", { name: "Simpler question" }).click();
+  await panel.getByRole("button", { name: /^Question plus simple/ }).click();
   await (await simpler).text();
-  await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
   await expect(page.locator('[data-role="assistant"]').last()).toContainText("Plus simplement :");
   await expect(panel.getByRole("button", { name: "Réponse proposée 1" })).toBeVisible();
   await expect(version.locator("option")).toHaveCount(1);
@@ -596,8 +617,15 @@ test("questions are answered while a turn runs and leave together in the next on
   const pitch = page.waitForResponse((response) => response.url().endsWith("/turns"));
   await send(page, "pitch: Un planificateur de repas pour les familles pressées");
   await (await pitch).text();
+  const opening = page.waitForResponse((response) => response.url().endsWith("/opening"));
+  await page.getByRole("button", { name: "Approve" }).click();
+  await (await opening).text();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   const panel = page.getByRole("region", { name: "Questions to answer" });
   await expect(panel.getByRole("group")).toHaveCount(3);
+  const initiallyAsked = await panel
+    .getByRole("group")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")!));
 
   // Hold the next turn open, as a slow model would.
   let release = () => {};
@@ -618,12 +646,12 @@ test("questions are answered while a turn runs and leave together in the next on
   });
   await send(page, "Une précision de plus");
   await expect(panel).toContainText("sent together when it ends");
-  // Help is asked on each question; each request waits in the queue on its own.
-  for (let index = 0; index < 3; index += 1) {
-    await panel.getByRole("button", { name: "Suggest answers" }).first().click();
+  // The chosen questions leave the panel, making room for the rest of stage 1.
+  for (const name of initiallyAsked) {
+    const row = panel.getByRole("group", { name, exact: true });
+    await row.getByRole("button", { name: /^Proposer des réponses/ }).click();
+    await expect(row).toHaveCount(0);
   }
-  // Every question is answered: nothing is left to choose from.
-  await expect(panel).toHaveCount(0);
   const queue = page.getByRole("region", { name: "Waiting answers" });
   await expect(queue.getByRole("listitem")).toHaveCount(3);
   await page.screenshot({ path: `${SCREENSHOTS}/08-queued-answers.png` });
@@ -637,11 +665,11 @@ test("questions are answered while a turn runs and leave together in the next on
   expect(sent[0]).toEqual({
     message: "Une précision de plus",
     answers: [],
-    stage: "stage_0_pitch",
+    stage: "stage_1_problem_framing",
   });
   // The queued clicks leave as answers, one per question, with no text to parse.
   expect(sent[1].message).toBe("");
-  expect(sent[1].stage).toBe("stage_0_pitch");
+  expect(sent[1].stage).toBe("stage_1_problem_framing");
   expect(sent[1].answers).toHaveLength(3);
   expect(new Set(sent[1].answers.map((answer) => answer.option)).size).toBe(1);
 });
@@ -674,27 +702,29 @@ test("a failed turn keeps the queued answers until the user sends them", async (
       await route.continue();
     }
   });
-  await send(page, "pitch: Un planificateur de repas pour les familles");
-  await page.getByLabel("Message").fill("clear: plan hebdomadaire");
+  const pitch = "pitch: Planificateur de repas";
+  const detail = "Pour les familles qui cuisinent chaque semaine.";
+  await send(page, pitch);
+  await page.getByLabel("Message").fill(detail);
   await page.getByRole("button", { name: "Queue", exact: true }).click();
   release();
   const input = page.getByLabel("Message");
   const queue = page.getByRole("region", { name: "Waiting answers" });
-  await expect(input).toHaveValue("pitch: Un planificateur de repas pour les familles");
-  await expect(queue).toContainText("clear: plan hebdomadaire");
+  await expect(input).toHaveValue(pitch);
+  await expect(queue).toContainText(detail);
 
   // An interrupted stream gives the message back too.
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(input).toHaveValue("pitch: Un planificateur de repas pour les familles");
+  await expect(input).toHaveValue(pitch);
 
   // A successful resend does not send the kept answer on its own.
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByTestId("stage-details")).toContainText("planificateur");
+  await expect(page.getByTestId("stage-details")).toContainText("Planificateur");
   await expect(page.getByRole("button", { name: "Send now" })).toBeEnabled();
   expect(sent).toHaveLength(3);
   await page.getByRole("button", { name: "Send now" }).click();
   await expect(queue).toHaveCount(0);
-  await expect.poll(() => sent.at(-1)).toBe("clear: plan hebdomadaire");
+  await expect.poll(() => sent.at(-1)).toBe(detail);
 });
 
 test("research products and retain two benchmark features", async ({ page }) => {
@@ -779,7 +809,9 @@ test("on a phone one panel shows at a time and the composer stays in view", asyn
   await (await turn).text();
 
   // The page itself never scrolls: the conversation does, above a composer pinned in view.
-  await page.getByLabel("Message").fill("Line\n".repeat(40));
+  const composer = page.getByLabel("Message");
+  await composer.fill("Line\n".repeat(40));
+  expect((await composer.boundingBox())!.height).toBeLessThanOrEqual(667 * 0.25 + 1);
   const button = page.getByRole("button", { name: "Send", exact: true });
   await expect(button).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
@@ -814,6 +846,7 @@ test("on a phone the review opens the document it asks to validate", async ({ pa
   await expect(page.getByRole("region", { name: "Conversation" })).toBeHidden();
   // The document is on screen: the bar no longer offers to open it.
   await expect(page.getByRole("button", { name: "Read the document" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Document" })).toHaveCount(0);
   await expect(page.getByTestId("stage-document")).toBeInViewport();
   await expect(page.getByTestId("document-stage")).toHaveText("Pitch");
   await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();

@@ -2382,8 +2382,7 @@
               }
             ],
             "default": null,
-            "description": "Ambiguities",
-            "gate_required": true,
+            "description": "Ambiguities the assistant identifies in the pitch and conversation",
             "title": "Ambiguities"
           },
           "clear_points": {
@@ -2399,8 +2398,7 @@
               }
             ],
             "default": null,
-            "description": "Clear points",
-            "gate_required": true,
+            "description": "Points the assistant can establish from the pitch and conversation",
             "title": "Clear Points"
           },
           "missing_information": {
@@ -2416,8 +2414,7 @@
               }
             ],
             "default": null,
-            "description": "Missing information",
-            "gate_required": true,
+            "description": "Missing information the assistant identifies from the pitch and conversation",
             "title": "Missing Information"
           },
           "pitch_summary": {
@@ -4152,6 +4149,9 @@
       "TurnCompleted": {
         "description": "Terminal success, emitted only after commit.",
         "properties": {
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
           "output": {
             "$ref": "#/components/schemas/AssistantTurnOutput"
           },
@@ -4168,6 +4168,7 @@
         },
         "required": [
           "turn_id",
+          "language",
           "output"
         ],
         "title": "TurnCompleted",

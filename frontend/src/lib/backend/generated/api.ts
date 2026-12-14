@@ -2039,19 +2039,19 @@ export interface components {
     PitchFields: {
       /**
        * Ambiguities
-       * @description Ambiguities
+       * @description Ambiguities the assistant identifies in the pitch and conversation
        * @default null
        */
       ambiguities: string[] | null;
       /**
        * Clear Points
-       * @description Clear points
+       * @description Points the assistant can establish from the pitch and conversation
        * @default null
        */
       clear_points: string[] | null;
       /**
        * Missing Information
-       * @description Missing information
+       * @description Missing information the assistant identifies from the pitch and conversation
        * @default null
        */
       missing_information: string[] | null;
@@ -2857,6 +2857,7 @@ export interface components {
      * @description Terminal success, emitted only after commit.
      */
     TurnCompleted: {
+      language: components["schemas"]["Language"];
       output: components["schemas"]["AssistantTurnOutput"];
       /** Turn Id */
       turn_id: string;

@@ -55,6 +55,9 @@ class RiskField(BaseModel):
     action: str
 
 
+PITCH_ANALYSIS_FIELDS = frozenset({"clear_points", "ambiguities", "missing_information"})
+
+
 class PitchFields(StageFields):
     """Stage 0 Pitch contract."""
 
@@ -65,18 +68,15 @@ class PitchFields(StageFields):
     )
     clear_points: list[str] | None = Field(
         default=None,
-        description="Clear points",
-        json_schema_extra={"gate_required": True},
+        description="Points the assistant can establish from the pitch and conversation",
     )
     ambiguities: list[str] | None = Field(
         default=None,
-        description="Ambiguities",
-        json_schema_extra={"gate_required": True},
+        description="Ambiguities the assistant identifies in the pitch and conversation",
     )
     missing_information: list[str] | None = Field(
         default=None,
-        description="Missing information",
-        json_schema_extra={"gate_required": True},
+        description="Missing information the assistant identifies from the pitch and conversation",
     )
 
 

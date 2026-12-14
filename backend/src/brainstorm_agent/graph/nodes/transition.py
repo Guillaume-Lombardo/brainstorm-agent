@@ -19,6 +19,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
+from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
 from brainstorm_agent.core.validation import validate_stage, with_open_questions
 from brainstorm_agent.core.vocabulary import check_text, covered_summary
 from brainstorm_agent.graph.nodes.questions import _helped
@@ -44,14 +45,17 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     """Apply deterministic stage validation rules.
 
     Args:
-        state: Current graph state.
+        state (TurnGraphState): Current graph state.
 
     Returns:
         dict[str, object]: Validation payload update.
     """
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
-    analysis.open_questions = [q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX)]
+    derived = PITCH_ANALYSIS_FIELDS if stage is Stage.STAGE_0_PITCH else frozenset()
+    analysis.open_questions = [
+        q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX) and q.field not in derived
+    ]
     partial_fields = {item.field: item for item in analysis.partial_fields}
     session_state = state["session_state"]
     stage_states = session_state.get("stage_states", {})
@@ -96,12 +100,15 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         # A stage stored before its checks were kept is checked again now: a check failing today
         # is never shown beside a stored "clear enough" it contradicts.
         contradicted = stored.get("stage_is_clear_enough") and not validation.stage_is_clear_enough
-        if stored.get("readiness") or not contradicted:
+        obsolete = any(item.get("field") in derived for item in stored.get("open_questions", [])) or any(
+            item["id"].removeprefix("field:") in derived for item in stored.get("readiness", [])
+        )
+        if not obsolete and (stored.get("readiness") or not contradicted):
             validation.stage_is_clear_enough = bool(stored.get("stage_is_clear_enough", False))
             validation.transition_decision_reason = str(
                 stored.get("transition_decision_reason", validation.transition_decision_reason),
             )
-        if stored.get("readiness"):
+        if stored.get("readiness") and not obsolete:
             # The checks and the questions they asked too, as the kept document shows them:
             # earlier stages changed since are checked again by the next turn that says
             # something. A stage stored before its checks were kept is checked again now.

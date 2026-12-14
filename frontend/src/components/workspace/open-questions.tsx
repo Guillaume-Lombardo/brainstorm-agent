@@ -1,10 +1,10 @@
 import { useState } from "react";
 
 import { useMessages } from "@/components/preferences/provider";
-import type { HelpOption, OpenQuestionItem } from "@/lib/backend/types";
+import type { Language, OpenQuestionItem } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
-import { fieldLabel } from "@/lib/i18n";
+import { helpLabel, sessionFieldLabel } from "./help-options";
 
 /** Questions that offer the same answers, answered with one click. */
 interface OptionGroup {
@@ -65,11 +65,13 @@ export function askedIn(questions: OpenQuestionItem[], reply: string | null): bo
 export function OpenQuestions({
   questions,
   reply = null,
+  language = "en",
   disabled,
   queueing = false,
   onAnswer,
 }: {
   questions: OpenQuestionItem[];
+  language?: Language;
   /** The assistant reply the questions sit under. */
   reply?: string | null;
   disabled: boolean;
@@ -77,8 +79,7 @@ export function OpenQuestions({
   queueing?: boolean;
   onAnswer: (questions: OpenQuestionItem[], option: string) => void;
 }) {
-  const messages = useMessages();
-  const t = messages.questions;
+  const t = useMessages().questions;
   const groups = groupByOptions(questions);
   // A question answered on its own offers its help under its answers; the others, apart.
   const alone = new Set(
@@ -97,7 +98,7 @@ export function OpenQuestions({
   const label = (question: OpenQuestionItem) =>
     question.field &&
     questions.every((other) => other === question || other.field !== question.field)
-      ? fieldLabel(question.field, messages)
+      ? sessionFieldLabel(question.field, language)
       : question.question;
   return (
     <section aria-label={t.region} className="flex max-w-[75ch] flex-col gap-3 border-l-2 pl-3">
@@ -158,6 +159,7 @@ export function OpenQuestions({
               {group.questions.length === 1 ? (
                 <HelpButtons
                   question={group.questions[0]}
+                  language={language}
                   name={label(group.questions[0])}
                   disabled={disabled}
                   onAnswer={onAnswer}
@@ -181,6 +183,7 @@ export function OpenQuestions({
                 <QuestionLabel question={question} label={label(question)} />
                 <HelpButtons
                   question={question}
+                  language={language}
                   name={label(question)}
                   disabled={disabled}
                   onAnswer={onAnswer}
@@ -221,57 +224,35 @@ function QuestionLabel({ question, label }: { question: OpenQuestionItem; label:
 /** The help a question offers, quieter than its answers: it answers nothing. */
 function HelpButtons({
   question,
+  language,
   name,
   disabled,
   onAnswer,
 }: {
   question: OpenQuestionItem;
+  language: Language;
   /** Names the question, so each button tells which one it helps with. */
   name: string;
   disabled: boolean;
   onAnswer: (questions: OpenQuestionItem[], option: string) => void;
 }) {
-  const t = useMessages().questions;
-  // On phones the two help actions wait behind one button, so the answers keep the room.
-  const [open, setOpen] = useState(false);
   const help = question.help_options ?? [];
   if (help.length === 0) return null;
-  const quiet =
-    "min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
   return (
     <span className="flex flex-wrap gap-1.5">
-      <button
-        type="button"
-        // Open, it reads as pressed, so the actions below are known to come from it.
-        className={cn(
-          quiet,
-          "aria-expanded:border-solid aria-expanded:border-primary aria-expanded:bg-accent aria-expanded:text-foreground sm:hidden",
-        )}
-        disabled={disabled}
-        aria-expanded={open}
-        aria-label={`${t.helpMenu}: ${name}`}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {t.helpMenu}
-      </button>
-      <span
-        data-testid="help-actions"
-        className={cn("flex-wrap gap-1.5", open ? "flex" : "hidden sm:flex")}
-      >
-        {help.map((item: HelpOption) => (
-          <button
-            key={item.kind}
-            type="button"
-            className={quiet}
-            disabled={disabled}
-            aria-label={`${t.help[item.kind]}: ${name}`}
-            // The server recognises the help by the option text it offered.
-            onClick={() => onAnswer([question], item.option)}
-          >
-            {t.help[item.kind]}
-          </button>
-        ))}
-      </span>
+      {help.map((item) => (
+        <button
+          key={item.kind}
+          type="button"
+          className="min-h-8 cursor-pointer rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground hover:border-primary hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          disabled={disabled}
+          aria-label={helpLabel(item.kind, language, name)}
+          // The server recognises the help by the option text it offered.
+          onClick={() => onAnswer([question], item.option)}
+        >
+          {helpLabel(item.kind, language)}
+        </button>
+      ))}
     </span>
   );
 }

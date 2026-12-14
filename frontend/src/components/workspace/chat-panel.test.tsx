@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { Stage } from "@/lib/backend/types";
+import { Textarea } from "@/components/ui/textarea";
+import type { Language, Stage } from "@/lib/backend/types";
 
 import { ChatPanel } from "./chat-panel";
 import type { StreamingTurn, TurnFailure } from "./state";
@@ -21,6 +22,7 @@ function message(
 function Harness({
   messages = [],
   stage = "stage_0_pitch",
+  language = "en",
   streaming = null,
   error = null,
   blockedReason = null,
@@ -34,6 +36,7 @@ function Harness({
 }: {
   messages?: ChatMessage[];
   stage?: Stage;
+  language?: Language;
   streaming?: StreamingTurn | null;
   error?: TurnFailure | null;
   blockedReason?: string | null;
@@ -50,6 +53,7 @@ function Harness({
     <ChatPanel
       messages={messages}
       stage={stage}
+      language={language}
       streaming={streaming}
       error={error}
       blockedReason={blockedReason}
@@ -79,6 +83,23 @@ function timeline(): (string | null)[] {
 }
 
 describe("ChatPanel", () => {
+  it("caps only the composer lower on phones", () => {
+    render(
+      <>
+        <Harness />
+        <Textarea aria-label="Review note" />
+      </>,
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveClass(
+      "max-md:max-h-[25dvh]",
+      "max-h-[40vh]",
+    );
+    const note = screen.getByRole("textbox", { name: "Review note" });
+    expect(note).toHaveClass("max-h-[40vh]");
+    expect(note).not.toHaveClass("max-md:max-h-[25dvh]");
+    expect(note).not.toHaveClass("max-h-[25dvh]");
+  });
+
   it("marks every stage change in the conversation, also when going back", () => {
     render(
       <Harness
@@ -157,6 +178,7 @@ describe("ChatPanel", () => {
     render(
       <Harness
         running
+        language="fr"
         streaming={{ turnId: "t", status: "document", text: "" }}
         queue={[queued]}
         onSend={onSend}
@@ -174,16 +196,17 @@ describe("ChatPanel", () => {
     expect(onRemoveQueued).toHaveBeenCalledWith("q1");
   });
 
-  it("shows a queued help request by its short label, in the language of the interface", () => {
+  it("shows a queued help request by its short label, in the session language", () => {
     render(
       <Harness
         running
+        language="fr"
         streaming={{ turnId: "t", status: "document", text: "" }}
         queue={[{ id: "q2", content: "Qui paie ?\nPropose-moi quelques réponses à choisir" }]}
       />,
     );
     const waiting = screen.getByRole("region", { name: "Waiting answers" });
-    expect(waiting).toHaveTextContent("Qui paie ? Suggest answers");
+    expect(waiting).toHaveTextContent("Qui paie ? Proposer des réponses");
     expect(waiting).not.toHaveTextContent("Propose-moi");
   });
 

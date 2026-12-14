@@ -692,10 +692,14 @@ Every turn returns authoritative `coverage` (`clear`, `partial`, `missing`) and 
 checklist; the Markdown document shows how many checks passed. Blank values and explicit
 placeholders (such as `TBD`) are missing regardless of provider approval. The provider may
 propose `partial_fields` as a list of `{field, reason}` objects. Required partial fields, unresolved contradictions and
-blocking questions prevent advancement. A pitch needs at least five words; objectives need
-numeric targets. These deterministic checks are bounded structural checks, not semantic proof.
+blocking questions prevent advancement. At stage 0 the assistant derives what is clear, ambiguous
+or missing from the pitch and conversation, and records the three fields in the document for the
+user to correct. The pitch must have at least five words. Blocking questions ask for specific
+project information that the user can supply. Older questions about the three analysis fields
+are retired when the workspace reads the session. Objectives in stage 1 need numeric targets.
+These deterministic checks cover the structure of the inputs.
 
-When a stage starts, the assistant prepares it from the earlier stages before the user writes
+When a stage after the pitch starts, the assistant prepares it from the earlier stages before the user writes
 (see the opening endpoint below). Every prepared field, optional ones included, is partial until the user confirms it, so an
 opening never passes the gate: facts, decisions and resolutions returned by the provider are
 dropped, and one question asks to confirm the whole proposal. A proposal is settled by that
@@ -840,11 +844,13 @@ nothing is stored. Without it, the turn goes to the current stage. The endpoint 
 `text/event-stream`. Named events carry JSON with a `type` discriminator: `turn.started`,
 `analysis.status`, live `message.delta`, committed `document.updated` (with the new version;
 absent on a turn that only asks for help, which writes none), `coverage.updated`,
-optional `stage.changed`/`review.required`, then `turn.completed` or a sanitized `error` (code
+optional `stage.changed`/`review.required`, then `turn.completed` (with the session `language`, `en|fr`) or a sanitized `error` (code
 `turn_failed`, or `conflict` when the request cannot succeed as sent, such as answers to questions
 that are no longer open, with its `reason`). `coverage.updated` and `stage.changed` name the stage the turn processed,
 even if another request moved the session between `turn.started` and the turn taking the lock. The user message is stored under the `turn_id` of `turn.started`, so a
-client whose stream broke can tell from the session whether its turn was kept.
+client whose stream broke can tell from the session whether its turn was kept. The workspace
+applies the pushed document with the completed turn's language and enables review as soon as the
+turn completes, while the final session read runs.
 Answers are matched with the open (not resolved) questions of the current stage by id, then, for
 an answer that names its stage, by the wording shown when exactly one open question of the same
 `field` has it and that wording was not cut to the display limit. An answer counts only on the stage it names and with an
@@ -943,8 +949,9 @@ left it as it was). The document lists each distinct answer once, after the ques
 The stored user message is the typed text plus one line per chosen option (`option (N questions)`)
 and one line per help request naming its question: `<help option>: <field>`, or the question's
 wording on one line when it has no field, another help request of the turn shares that field, or
-another open question asks about it. The interface shows it as the short help label and the
-field's label ("Simpler question: What is clear").
+another open question asks about it. The workspace uses the shared vocabulary in the session
+language for the help buttons and for the short help and field labels in the conversation
+("Question plus simple : Résumé du pitch").
 Deltas are tentative until completion. While the turn is silent, the stream sends a
 `: keepalive` SSE comment every 15 seconds; clients ignore it. Reconnect/replay is not supported. Legacy message endpoints
 are unchanged. OpenAPI documents the full event union.

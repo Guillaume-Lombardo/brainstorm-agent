@@ -11,6 +11,7 @@ import type { components } from "./generated/api";
 type Schemas = components["schemas"];
 
 export type Stage = Schemas["Stage"];
+export type Language = Schemas["Language"];
 export type CoverageStatus = Schemas["CoverageStatus"];
 export type SessionOverview = Schemas["SessionOverview"];
 export type SessionPage = Schemas["SessionPage"];

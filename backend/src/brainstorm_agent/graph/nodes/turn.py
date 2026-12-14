@@ -15,9 +15,11 @@ from brainstorm_agent.core.answers import (
     is_suggested,
     offered_field,
 )
+from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.gate_questions import defers_contradictions
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import StageState
+from brainstorm_agent.core.partial_coverage import proposed_fields
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Language
@@ -154,13 +156,22 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
     """
     contract = type(previous.extracted_fields).model_fields
     for item in clicked:
+        if (
+            previous.stage is Stage.STAGE_0_PITCH
+            and item.proposal_action is ProposalAction.CONFIRM
+            and "pitch_summary" in proposed_fields(previous.partial_fields)
+        ):
+            return False
         if item.proposal_action is not None or defers_contradictions(item):
             continue
         if is_suggested(item, previous.question_help):
             name, kinds = answer_field(item, previous.question_help), {str | None, list[str] | None}
         else:
             name, kinds = offered_field(item, previous.open_questions), {list[str] | None}
-        if name not in contract or contract[name].annotation not in kinds:
+        # A proposed pitch needs the analysis of what is clear, ambiguous and still missing.
+        if (previous.stage is Stage.STAGE_0_PITCH and name == "pitch_summary") or (
+            name not in contract or contract[name].annotation not in kinds
+        ):
             return False
     return not competing_texts(previous.extracted_fields, clicked, previous.question_help)
 

@@ -94,6 +94,14 @@ def test_every_stage_accumulates_multiple_free_form_turns(tmp_path):
             fields = _complete_fields(stage)
             first_name = next(iter(fields))
             initial_fields = {first_name: fields.pop(first_name)}
+            if stage is Stage.STAGE_0_PITCH:
+                initial_fields = {"pitch_summary": "Monthly report exporter"}
+                fields = {
+                    "pitch_summary": "A tool to export monthly reports",
+                    "clear_points": ["Report export"],
+                    "ambiguities": ["Which report formats are needed"],
+                    "missing_information": ["How many teams will use it"],
+                }
             if stage is Stage.STAGE_5_RISK_STORMING:
                 risk_list = initial_fields["risks_by_category"]
                 assert isinstance(risk_list, list)

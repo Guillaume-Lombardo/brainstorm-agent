@@ -368,23 +368,6 @@ class DocumentRepository:
             return None
         return self._to_model(record)
 
-    def get_version(self, session_id: str, document_id: str) -> StoredDocument | None:
-        """Load a single document version by its recorded id.
-
-        Args:
-            session_id (str): Owned session identifier.
-            document_id (str): Document version identifier.
-
-        Returns:
-            StoredDocument | None: The version when it belongs to the session.
-        """
-        query = select(DocumentRecord).where(
-            DocumentRecord.session_id == session_id,
-            DocumentRecord.id == document_id,
-        )
-        record = self.db_session.execute(query).scalar_one_or_none()
-        return self._to_model(record) if record is not None else None
-
     def latest_versions(self, session_id: str) -> dict[str, int]:
         """Give the number of the latest document version of each stage.
 
@@ -425,6 +408,12 @@ class DocumentRepository:
         risks, snapshot = (
             (payload["risks"], payload["snapshot"]) if isinstance(payload, dict) else (payload, None)
         )
+        created_at = record.created_at
+        # SQLite drops the timezone; PostgreSQL uses the connection's timezone.
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=UTC)
+        else:
+            created_at = created_at.astimezone(UTC)
         return StoredDocument.model_validate(
             {
                 "id": record.id,
@@ -440,7 +429,7 @@ class DocumentRepository:
                 "open_questions": record.open_questions_payload,
                 "risks": risks,
                 "snapshot": snapshot,
-                "created_at": record.created_at,
+                "created_at": created_at,
             },
         )
 

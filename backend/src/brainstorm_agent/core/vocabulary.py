@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.models import HELP_KINDS
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 
 # Field labels written for people rather than generated from the contract names.
@@ -348,6 +349,17 @@ ITEM_FIELD_LABELS: dict[Language, dict[str, str]] = {
 HELP_LABEL: dict[Language, str] = {Language.EN: "Help", Language.FR: "Aide"}
 
 
+# Short labels of help actions in the workspace.
+QUESTION_HELP_LABELS = {
+    Language.EN: {"suggest": "Suggest answers", "simpler": "Simpler question", "separator": ": "},
+    Language.FR: {
+        "suggest": "Proposer des réponses",
+        "simpler": "Question plus simple",
+        "separator": "\u00a0: ",
+    },
+}
+
+
 # Why the delivery waves cannot be computed, worded as `core.delivery` raises it, in French.
 WAVE_ISSUES_FR: dict[str, str] = {
     "Each contract must have exactly one owner.": "Chaque contrat doit avoir un seul propriétaire.",
@@ -496,10 +508,13 @@ def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
     Returns:
-        dict[str, object]: Field labels, stage names, coverage, checks and benchmark recommendations.
+        dict[str, object]: Field labels, stage names, coverage, checks, benchmark recommendations,
+            and question help labels and options.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
+        "question_help": QUESTION_HELP_LABELS,
+        "help_options": HELP_KINDS,
         "stages": {
             language.value: {stage.value: name for stage, name in names.items()}
             for language, names in STAGE_NAMES.items()

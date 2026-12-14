@@ -13,7 +13,7 @@ from brainstorm_agent.core.models import (
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus, proposed_fields
 from brainstorm_agent.core.quality_rules import STAGE_RULES, concrete
-from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
+from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS, STAGE_CONTRACTS, STAGE_MODELS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -63,10 +63,13 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         ),
     )
     # Later stages read optional fields too: a proposal never leaves its stage unconfirmed.
+    proposed = proposed_fields(partial)
+    if stage is Stage.STAGE_0_PITCH:
+        proposed -= PITCH_ANALYSIS_FIELDS
     required += tuple(
         name
         for name, status in coverage.items()
-        if status is CoverageStatus.PARTIAL and name in proposed_fields(partial) and name not in required
+        if status is CoverageStatus.PARTIAL and name in proposed and name not in required
     )
     checklist = [
         ReadinessItem(
@@ -89,7 +92,7 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         )
     # A passed check says what holds: its failure wording would read as a problem beside its tick.
     checklist.extend([
-        _blocking_check(open_questions),
+        _blocking_check(stage, open_questions),
         ReadinessItem(
             id="contradictions",
             passed=not contradictions,
@@ -107,16 +110,22 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
     )
 
 
-def _blocking_check(open_questions: list[OpenQuestionItem]) -> ReadinessItem:
+def _blocking_check(stage: Stage, open_questions: list[OpenQuestionItem]) -> ReadinessItem:
     """Check that no blocking question is still open.
 
     Args:
+        stage (Stage): Stage whose gate is being evaluated.
         open_questions (list[OpenQuestionItem]): Questions of the stage.
 
     Returns:
         ReadinessItem: The check, saying what holds when it passes.
     """
-    blocked = any(q.blocking and q.status is OpenQuestionStatus.OPEN for q in open_questions)
+    blocked = any(
+        q.blocking
+        and q.status is OpenQuestionStatus.OPEN
+        and (stage is not Stage.STAGE_0_PITCH or q.field not in PITCH_ANALYSIS_FIELDS)
+        for q in open_questions
+    )
     return ReadinessItem(
         id="blocking_questions",
         passed=not blocked,
@@ -160,7 +169,7 @@ def with_open_questions(
         StageValidationResult: The checks, the one on blocking questions read again.
     """
     checklist = [
-        _blocking_check(open_questions) if item.id == "blocking_questions" else item
+        _blocking_check(result.stage, open_questions) if item.id == "blocking_questions" else item
         for item in result.readiness
     ]
     return result.model_copy(update={"readiness": checklist, **_verdict(checklist)})

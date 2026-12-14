@@ -25,9 +25,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.partial_coverage import PartialField
-from brainstorm_agent.core.stage_contracts import (
-    EventFields,
-)
+from brainstorm_agent.core.stage_contracts import EventFields, PitchFields
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
     decide_transition,
@@ -62,6 +60,38 @@ def test_gate_questions_fit_the_persisted_open_question_id():
     assert gate_ids
     assert all(item.startswith("gate:") and len(item) <= max_length for item in gate_ids)
     assert len(set(gate_ids)) == len(gate_ids)
+
+
+def test_pitch_discards_questions_about_its_analysis_but_keeps_business_questions() -> None:
+    pitch = Stage.STAGE_0_PITCH
+    audience = OpenQuestionItem(question="Who uses the planner?", field="pitch_summary", blocking=True)
+    analysis = AssistantAnalysis(
+        stage=pitch,
+        summary="A weekly planner",
+        assistant_message="Who uses it?",
+        extracted_fields=PitchFields(pitch_summary="A tool to plan weekly meals."),
+        open_questions=[
+            OpenQuestionItem(
+                id=gate_id("field:clear_points"),
+                question="Which parts are clear?",
+                field="clear_points",
+                blocking=True,
+            ),
+            OpenQuestionItem(question="What's missing?", field="missing_information", blocking=True),
+            audience,
+        ],
+    )
+    result = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": pitch.value,
+        "user_message": "We want to build a weekly meal planner.",
+        "session_state": {},
+        "analysis": analysis.model_dump(mode="json"),
+    })
+
+    updated = AssistantAnalysis.model_validate(result["analysis"])
+    assert updated.open_questions == [audience]
+    assert not updated.stage_is_clear_enough
 
 
 def _gate_run(user_message: str, questions: list[OpenQuestionItem] | None = None) -> AssistantAnalysis:

@@ -79,24 +79,6 @@ FIELD_QUESTIONS: dict[str, Wording] = {
             "En quelques phrases, quelle est l'idée et à qui s'adresse-t-elle ?",
         ),
     ),
-    "clear_points": Wording(
-        _text(
-            "Which points of the idea are already settled?",
-            "Quels points de l'idée sont déjà clairs et arrêtés ?",
-        ),
-    ),
-    "ambiguities": Wording(
-        _text(
-            "Which points of the idea are still vague or open to interpretation?",
-            "Quels points de l'idée restent flous ou sujets à interprétation ?",
-        ),
-    ),
-    "missing_information": Wording(
-        _text(
-            "What information is still missing to describe the idea?",
-            "Quelles informations manquent encore pour décrire l'idée ?",
-        ),
-    ),
     "problem_statement": Wording(
         _text(
             "What problem does the project solve, and for whom?",

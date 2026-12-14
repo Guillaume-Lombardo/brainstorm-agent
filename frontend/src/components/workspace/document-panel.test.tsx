@@ -27,6 +27,7 @@ function panel(
   pushed: StepDocument[] = [],
   stored?: number,
   onAhead?: () => void,
+  pushedBeforeFetch?: number,
 ) {
   return (
     <DocumentPanel
@@ -34,6 +35,7 @@ function panel(
       stage="stage_0_pitch"
       revision={revision}
       pushed={pushed}
+      pushedBeforeFetch={pushedBeforeFetch}
       stored={stored}
       asked={[]}
       comments={[]}
@@ -110,6 +112,32 @@ describe("DocumentPanel", () => {
       event: { type: "document.updated", document: french },
     });
     rerender(display());
+    expect(screen.queryByText("Synthèse française.")).not.toBeInTheDocument();
+
+    state = workspaceReducer(state, {
+      type: "turn.event",
+      event: {
+        type: "turn.completed",
+        turn_id: "opening",
+        language: "fr",
+        output: {
+          session_id: SESSION,
+          assistant_message: "",
+          current_stage: french.stage,
+          processed_stage: french.stage,
+          next_stage: null,
+          pending_review: null,
+          requires_human_review: false,
+          stage_clear_enough: false,
+          step_markdown: french.markdown,
+          summary: french.summary,
+          transition_decision_reason: "",
+          prompt_tokens: 0,
+          completion_tokens: 0,
+        },
+      },
+    });
+    rerender(display());
     expect(screen.getByText("Synthèse française.")).toBeVisible();
 
     state = workspaceReducer(state, {
@@ -148,6 +176,33 @@ describe("DocumentPanel", () => {
     rerender(panel(0, undefined, [version(3, "Third take.")]));
     expect(await screen.findByRole("option", { name: "v2" })).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the expected pushed version as current while older versions reload", async () => {
+    const english = version(1, "First take.");
+    const french = version(2, "Synthèse française.");
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce([english])
+      .mockImplementation(() => new Promise(() => {}));
+    const onBehind = vi.fn();
+    const { rerender } = render(panel(0, onBehind, [], 1));
+    await screen.findByText(english.summary);
+
+    rerender(panel(1, onBehind, [french], 2));
+    expect(screen.getByText(french.summary)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the document…");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "1");
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+    await userEvent.selectOptions(screen.getByLabelText("Version"), "2");
+    expect(onBehind).toHaveBeenLastCalledWith(false);
+
+    rerender(panel(1, onBehind, [french], 3));
+    expect(onBehind).toHaveBeenLastCalledWith(true);
+
+    rerender(panel(2, onBehind, [french], 2, undefined, 1));
+    expect(onBehind).toHaveBeenLastCalledWith(true);
   });
 
   it("reads the documents again when the stored session holds a version not read", async () => {

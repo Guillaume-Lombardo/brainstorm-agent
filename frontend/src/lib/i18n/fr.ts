@@ -163,11 +163,7 @@ export const fr: Messages = {
     together: (count) => `Une réponse pour ces ${count}\u00a0questions\u00a0:`,
     help: {
       title: "Besoin d'aide sur une question\u00a0?",
-      suggest: "Proposer des réponses",
-      simpler: "Question plus simple",
     },
-    helpMenu: "Aide",
-    helpAbout: (help, name) => `${help}\u00a0: ${name}`,
   },
   research: {
     region: "Benchmark",

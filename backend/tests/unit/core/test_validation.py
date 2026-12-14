@@ -18,6 +18,17 @@ def test_problem_framing_requires_all_contract_fields() -> None:
     assert "constraints" in result.missing_fields
 
 
+def test_pitch_analysis_fields_never_block_the_gate() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields={"pitch_summary": "A weekly meal planner for families."},
+        open_questions=[],
+    )
+
+    assert result.stage_is_clear_enough
+    assert {item.id for item in result.readiness if item.id.startswith("field:")} == {"field:pitch_summary"}
+
+
 def test_stage_with_blocking_open_questions_stays_blocked() -> None:
     result = validate_stage(
         stage=Stage.STAGE_0_PITCH,

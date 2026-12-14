@@ -19,7 +19,7 @@ from brainstorm_agent.core.answers import (
     chosen_answer,
     match_answers,
 )
-from brainstorm_agent.core.enums import Language, OpenQuestionStatus
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
     gate_id,
@@ -27,6 +27,7 @@ from brainstorm_agent.core.gate_questions import (
     proposal_question_wordings,
 )
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
 from brainstorm_agent.exceptions import ConflictError
 
 if TYPE_CHECKING:
@@ -157,18 +158,19 @@ class TurnText:
             questions_closed: The turn only answers questions that are no longer open.
         """
         stage_state = state.stage_states.get(state.current_stage.value)
+        questions = stage_state.open_questions if stage_state else []
+        if state.current_stage is Stage.STAGE_0_PITCH:
+            questions = [q for q in questions if q.field not in PITCH_ANALYSIS_FIELDS]
         chosen = match_answers(
             answers,
-            stage_state.open_questions if stage_state else [],
+            questions,
             stage_state.question_help if stage_state else [],
             state.current_stage,
         )
         typed = (content or "").strip()
         # Fields several open questions ask about: a help line names its question by its wording.
         fields = Counter(
-            item.field
-            for item in (stage_state.open_questions if stage_state else [])
-            if item.field and item.status is not OpenQuestionStatus.RESOLVED
+            item.field for item in questions if item.field and item.status is not OpenQuestionStatus.RESOLVED
         )
         shared = {field for field, count in fields.items() if count > 1}
         shown = "\n\n".join(part for part in (typed, answers_text(chosen, shared)) if part)

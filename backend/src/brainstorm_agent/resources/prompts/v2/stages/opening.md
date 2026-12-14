@@ -1,6 +1,7 @@
 # Stage Opening Prompt
 
-The active stage has just started and the user has not written anything about it yet.
+This prompt opens stages after the pitch. The active stage has just started and the user has
+not written anything about it yet.
 Take the initiative: prepare the stage from what the earlier stages already established.
 
 You must:

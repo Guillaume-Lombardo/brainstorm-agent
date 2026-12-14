@@ -14,9 +14,9 @@ export interface StageFieldSpec {
 export const STAGE_FIELDS = {
   stage_0_pitch: [
     { name: "pitch_summary", label: "Pitch summary", required: true, kind: "text" },
-    { name: "clear_points", label: "What is clear", required: true, kind: "list" },
-    { name: "ambiguities", label: "Ambiguities", required: true, kind: "list" },
-    { name: "missing_information", label: "Missing information", required: true, kind: "list" },
+    { name: "clear_points", label: "What is clear", required: false, kind: "list" },
+    { name: "ambiguities", label: "Ambiguities", required: false, kind: "list" },
+    { name: "missing_information", label: "Missing information", required: false, kind: "list" },
   ],
   stage_1_problem_framing: [
     { name: "problem_statement", label: "Problem", required: true, kind: "text" },

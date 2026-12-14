@@ -35,6 +35,7 @@ export function DocumentPanel({
   stage,
   revision,
   pushed = [],
+  pushedBeforeFetch = 0,
   stored,
   asked,
   comments,
@@ -51,6 +52,8 @@ export function DocumentPanel({
   revision: number;
   /** Versions the turns pushed while the workspace is open, of any stage. */
   pushed?: StepDocument[];
+  /** Number of pushes preceding this revision, which may have an older rendering. */
+  pushedBeforeFetch?: number;
   /**
    * Number of the stage's latest version, as the stored session holds it once no turn runs:
    * 0 when the stage has no document yet, undefined while a turn runs.
@@ -130,18 +133,28 @@ export function DocumentPanel({
   // A pushed version shows at once, even before the history is read for the first time.
   const updating = shown === null ? hasStagePush : shown.key !== key;
   const shownVersions = [...byVersion.values()].sort((a, b) => a.version - b.version);
-  const shownLatest = shownVersions.at(-1)?.version ?? 0;
+  const latest = shownVersions.at(-1);
+  const shownLatest = latest?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;
   const unreadable = failed && shownVersions.length === 0;
   const readingOlder =
     selection !== null &&
     selection.key === shown?.key &&
-    selection.version !== shownVersions.at(-1)?.version &&
+    selection.version !== shownLatest &&
     shownVersions.some((version) => version.version === selection.version);
   // The stored session names a version not on screen: a read failed or is still to come.
   const expected = stored !== undefined && shownLatest !== stored;
-  const behind = shown === null || shown.key !== key || unreadable || readingOlder || expected;
+  // The expected pushed document can be reviewed while older versions reload.
+  const showingExpectedPush =
+    latest !== undefined &&
+    latest.version === stored &&
+    pushed.indexOf(latest) >= pushedBeforeFetch;
+  const behind =
+    ((shown === null || shown.key !== key) && !showingExpectedPush) ||
+    unreadable ||
+    readingOlder ||
+    expected;
   // The panel shows a version the stored session does not know yet: that session is older.
   const ahead = stored !== undefined && shownLatest > stored;
   // Once for each stage and stored version (the same number on another stage is another state),
@@ -184,7 +197,6 @@ export function DocumentPanel({
   if (versions.length === 0 && (!updating || !hasStagePush)) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
-  const latest = versions.at(-1);
   if (!latest) {
     return <Updating />;
   }

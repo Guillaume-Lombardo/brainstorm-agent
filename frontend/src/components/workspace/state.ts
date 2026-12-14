@@ -2,6 +2,7 @@ import { codeForConflict } from "@/lib/backend/errors";
 import type {
   SessionOverview,
   Stage,
+  StageState,
   SessionSnapshot,
   StepDocument,
   TurnEvent,
@@ -17,6 +18,10 @@ export interface StreamingTurn {
   /** Tentative reply text (`message.delta`), discarded if the turn fails. */
   text: string;
   status: TurnStatus | null;
+  /** Held until completion supplies the language it was written in. */
+  document?: StepDocument;
+  /** Held until completion supplies the language of the new questions. */
+  coverage?: StageState;
   /** The assistant starts the stage by itself: no message was sent. */
   opening?: boolean;
 }
@@ -37,6 +42,8 @@ export interface WorkspaceState {
   documentRevision: number;
   /** Incremented when the stage documents must be read again from the backend. */
   documentFetch: number;
+  /** Number of pushed documents received before the latest history refresh was requested. */
+  pushedBeforeFetch: number;
   /** Versions a turn pushed since the last read: shown without reading them again. */
   pushedDocuments: StepDocument[];
   /** Composer text; a failed turn puts its message back here. */
@@ -101,6 +108,7 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     turnError: null,
     documentRevision: 0,
     documentFetch: 0,
+    pushedBeforeFetch: 0,
     pushedDocuments: [],
     draft: "",
     draftStage: null,
@@ -240,23 +248,20 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
     case "document.updated":
       return {
         ...state,
-        streaming: { ...streaming, status: "document" },
-        documentRevision: state.documentRevision + 1,
-        pushedDocuments: [...state.pushedDocuments, event.document],
+        streaming: { ...streaming, status: "document", document: event.document },
       };
     case "coverage.updated":
       return {
         ...state,
-        session: {
-          ...session,
-          stage_states: { ...session.stage_states, [event.stage.stage]: event.stage },
-        },
+        streaming: { ...streaming, coverage: event.stage },
       };
     case "stage.changed":
       return { ...state, session: { ...session, current_stage: event.to_stage } };
     case "review.required":
       return { ...state, session: { ...session, pending_human_review: event.review } };
-    case "turn.completed":
+    case "turn.completed": {
+      const { coverage, document } = streaming;
+      const refreshDocuments = needsDocumentTranslation(session, event.language);
       // The output tells where the session stands, even when no stage event came (another tab
       // moved it) and the reload that follows fails. The message sent belongs to the stage the
       // turn processed.
@@ -264,9 +269,20 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         ...state,
         session: {
           ...session,
+          language: event.language,
+          stage_states: coverage
+            ? { ...session.stage_states, [coverage.stage]: coverage }
+            : session.stage_states,
+          document_versions: document
+            ? { ...session.document_versions, [document.stage]: document.version }
+            : session.document_versions,
           current_stage: event.output.current_stage,
           pending_human_review: event.output.pending_review,
         },
+        ...(refreshDocuments
+          ? documentsChanged(state)
+          : { documentRevision: state.documentRevision + (document ? 1 : 0) }),
+        pushedDocuments: document ? [...state.pushedDocuments, document] : state.pushedDocuments,
         messages: [
           ...state.messages.map(({ local, ...message }) =>
             local ? { ...message, stage: event.output.processed_stage } : message,
@@ -280,6 +296,7 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         ],
         streaming: null,
       };
+    }
     case "error":
       return failTurn(state, {
         // A conflict needs the user to read the stored session again; anything else can be retried.
@@ -290,25 +307,29 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
 }
 
 /**
- * The documents changed in a way no turn pushed: panels read them again. The versions pushed
- * stay: each is stored, and a read that fails must not take them off the screen.
+ * Read the history again after a change. Pushed versions stay visible, even if the read fails.
  */
 function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
   return {
     documentRevision: state.documentRevision + 1,
     documentFetch: state.documentFetch + 1,
+    pushedBeforeFetch: state.pushedDocuments.length,
   };
+}
+
+/** Existing versions may have been read in the previous session language. */
+function needsDocumentTranslation(session: SessionOverview, language: SessionOverview["language"]) {
+  return session.language !== language && Object.keys(session.document_versions ?? {}).length > 0;
 }
 
 /** Pure reducer applying user actions and streamed turn events to the workspace. */
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case "snapshot.loaded": {
-      // The first document arrives in the turn's language. Existing versions may have been
-      // read in the previous language and need a fresh presentation.
-      const languageChanged =
-        state.session.language !== action.snapshot.session.language &&
-        Object.keys(state.session.document_versions ?? {}).length > 0;
+      const languageChanged = needsDocumentTranslation(
+        state.session,
+        action.snapshot.session.language,
+      );
       return {
         ...state,
         session: action.snapshot.session,

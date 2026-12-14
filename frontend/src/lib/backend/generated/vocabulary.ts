@@ -82,6 +82,16 @@ export const VOCABULARY = {
       slices: "Lots",
     },
   },
+  question_help: {
+    en: { suggest: "Suggest answers", simpler: "Simpler question", separator: ": " },
+    fr: { suggest: "Proposer des réponses", simpler: "Question plus simple", separator: " : " },
+  },
+  help_options: {
+    "Suggest a few answers I can choose from": "suggest",
+    "Propose-moi quelques réponses à choisir": "suggest",
+    "Ask me a simpler question about it": "simpler",
+    "Pose-moi une question plus simple à ce sujet": "simpler",
+  },
   stages: {
     en: {
       stage_0_pitch: "Pitch",
