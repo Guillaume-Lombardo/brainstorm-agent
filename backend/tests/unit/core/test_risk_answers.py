@@ -181,7 +181,9 @@ def test_negation_before_id_and_negative_action_are_distinct():
     previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[_risk("R1")])
     analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1")])
     preserve_risk_answers(
-        analysis, previous, "Do not change R1 probability to high. R1: Action: Never cache a PDF.",
+        analysis,
+        previous,
+        "Do not change R1 probability to high. R1: Action: Never cache a PDF.",
     )
     assert analysis.risks == [_risk("R1").model_copy(update={"action": "Never cache a PDF."})]
 
@@ -195,3 +197,46 @@ def test_from_to_revision_is_unambiguous_with_both_values_in_the_text():
         analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1")])
         preserve_risk_answers(analysis, previous, text)
         assert analysis.risks[0].probability == value
+
+
+def test_headers_do_not_split_references_or_drop_negated_commands():
+    for text, expected in [
+        ("R1: impact high. Do not change R2 probability to high.", {"impact": "high"}),
+        (
+            "R1: Mitigation: Apply the mitigation of R2. Action: Audit both.",
+            {"mitigation": "Apply the mitigation of R2.", "action": "Audit both."},
+        ),
+        ("R1: Action: Prioritize high impact cases.", {"action": "Prioritize high impact cases."}),
+        (
+            "R1: Action: Verify the checks. Do not retain client data.",
+            {"action": "Verify the checks. Do not retain client data."},
+        ),
+    ]:
+        first, second = _risk("R1"), _risk("R2")
+        previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[first, second])
+        analysis = AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            risks=[
+                first.model_copy(update={"impact": "high"}),
+                second.model_copy(update={"probability": "high"}),
+            ],
+        )
+        preserve_risk_answers(analysis, previous, text)
+        assert analysis.risks == [first.model_copy(update=expected), second], text
+
+
+def test_french_enumeration_and_separate_clauses():
+    analysis = AssistantAnalysis(
+        summary="",
+        assistant_message="",
+        risks=[_risk("R1"), _risk("R2"), _risk("R3")],
+    )
+    preserve_risk_answers(analysis, None, "R1, R2 et R3 : impact élevé.")
+    assert [r.impact for r in analysis.risks] == ["élevé"] * 3
+    preserve_risk_answers(analysis, None, "Pour R1, impact faible, pour R2, probabilité moyenne.")
+    assert [(r.impact, r.probability) for r in analysis.risks] == [
+        ("faible", "low"),
+        ("élevé", "moyenne"),
+        ("élevé", "low"),
+    ]

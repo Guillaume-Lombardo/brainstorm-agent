@@ -34,23 +34,18 @@ _MEASURE = re.compile(
 )
 
 
-def _answers(text: str) -> dict[str, str]:
-    """Read explicit labels, leaving ambiguous or contradictory values to clarification.
-
-    Args:
-        text (str): User wording for one identified risk.
-
-    Returns:
-        dict[str, str]: Unambiguous values with the user's spelling and punctuation.
-    """
-    text = re.sub(
+def _plain_labels(text: str) -> str:
+    return re.sub(
         rf"\*{{1,2}}((?:mitigation|atténuation|parade|action|{_ATTRIBUTE})\s*[:=]?)\*{{1,2}}",
         r"\1",
         text,
         flags=re.IGNORECASE,
     )
+
+
+def _answers(text: str, prose: str) -> dict[str, str]:
     values: dict[str, set[str]] = {}
-    for name, after, before, label in _RATING.findall(_MEASURE.sub(" ", text)):
+    for name, after, before, label in _RATING.findall(prose):
         key = "impact" if (name or label).casefold() == "impact" else "probability"
         values.setdefault(key, set()).add(after or before)
     for name, value in _MEASURE.findall(text):
@@ -61,54 +56,88 @@ def _answers(text: str) -> dict[str, str]:
     return {key: next(iter(items)) for key, items in values.items() if len(items) == 1}
 
 
-def _by_risk(text: str, ids: set[str]) -> dict[str, str]:
-    """Bound each answer by the next risk ID, including any omitted by the provider.
+_BOUNDARY = re.compile(r"(?:^|(?<=[.!?;,\n|])|\s+(?:and|et)\s+)[\t *#-]*", re.IGNORECASE)
+_COMMAND = re.compile(
+    rf"(?:(?:do not|don['\u2019]t|never|ne|ne pas)\s+)?"
+    rf"(?:(?:change|set|lower|raise|update|modifier|réduire|baisser|changer|modifie|changez|passe)\s+)?"
+    rf"(?:pas\s+)?(?:(?:the|la|l['\u2019])\s*)?"
+    rf"(?:(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\s+(?:of|de)\s+)?"
+    rf"(?:(?:for|pour)\s+)?",
+    re.IGNORECASE,
+)
+_JOIN = re.compile(r"\s*(?:,\s*(?:(?:and|et)\s+)?|\s+(?:and|et)\s+)", re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:not|never|pas|jamais|aucun|aucune)\b|n['\u2019]t\b", re.IGNORECASE)
+
+
+def _headers(text: str, names: set[str]) -> list[tuple[int, list[str]]]:
+    """Read an optional command and a list of IDs at each clause boundary.
 
     Args:
-        text (str): User text, without generated prompt context.
-        ids (set[str]): IDs of the known risks.
+        text (str): User answer.
+        names (set[str]): Known case-folded IDs.
 
     Returns:
-        dict[str, str]: User passages keyed by unambiguous risk ID.
+        list[tuple[int, list[str]]]: Offsets and owners of recognized clauses.
+    """
+    headers: list[tuple[int, list[str]]] = []
+    end = 0
+    for boundary in _BOUNDARY.finditer(text):
+        if boundary.start() < end:
+            continue
+        command = _COMMAND.match(text, boundary.end())
+        if not command:
+            continue
+        pos = command.end()
+        keys = []
+        while token := _TOKEN.match(text, pos):
+            key = token[0].casefold()
+            if key not in names and not _NUMBERED_RISK.fullmatch(key):
+                break
+            keys.append(key)
+            end = token.end()
+            join = _JOIN.match(text, end)
+            if not join:
+                break
+            pos = join.end()
+        if not keys:
+            continue
+        if boundary[0].strip().casefold() in {"and", "et"} and not re.match(
+            rf"[\s*]*(?:[:=]|(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\b)",
+            text[end:],
+            re.IGNORECASE,
+        ):
+            continue
+        headers.append((boundary.start(), keys))
+    return headers
+
+
+def _by_risk(text: str, ids: set[str]) -> dict[str, str]:
+    """Parse headers at clause boundaries, keeping references inside a measure opaque.
+
+    Args:
+        text (str): Original answer.
+        ids (set[str]): Known risk identifiers.
+
+    Returns:
+        dict[str, str]: Complete passages for each uniquely identified risk.
     """
     names = {key.casefold(): key for key in ids}
     counts = Counter(key.casefold() for key in ids)
-    groups: list[tuple[int, int, list[str]]] = []
-    for match in _TOKEN.finditer(text):
-        key = match[0].casefold()
-        if key not in names and not _NUMBERED_RISK.fullmatch(key):
-            continue
-        before = text[: match.start()]
-        after = text[match.end() :]
-        # Distinguish an edit from a reference such as "apply controls for R2".
-        header = re.search(
-            rf"(?:^|(?<=[.!?;\n|]))[\s*#-]*(?:(?:for|pour|lower|raise|change|update|modifier|réduire)\s+)?$"
-            rf"|\b(?:{_ATTRIBUTE}|parade|mitigation|atténuation|action)\s+(?:de|of)\s+$",
-            before,
-            re.IGNORECASE,
-        )
-        if groups and re.fullmatch(r"\s+(?:and|et)\s+", before[groups[-1][1] :], re.IGNORECASE):
-            start, _, keys = groups[-1]
-            groups[-1] = (start, match.end(), [*keys, key])
-        elif header or re.match(
-            rf"(?:['\u2019]s)?[\s*]*(?:[:=]|\b(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\b)",
-            after,
-            re.IGNORECASE,
-        ):
-            start = header.start() if header else match.start()
-            # Preserve the command before an inline ID, including any negation.
-            if not groups:
-                start = 0
-            groups.append((start, match.end(), [key]))
-    if not groups and len(ids) == 1:
+    headers = _headers(text, set(names))
+    if (
+        not headers
+        and len(ids) == 1
+        and not any(_NUMBERED_RISK.fullmatch(token) for token in _TOKEN.findall(text))
+    ):
         return {next(iter(ids)): text}
     results: dict[str, str] = {}
-    for index, (start, _, keys) in enumerate(groups):
-        end = groups[index + 1][0] if index + 1 < len(groups) else len(text)
+    for index, (start, keys) in enumerate(headers):
+        stop = headers[index + 1][0] if index + 1 < len(headers) else len(text)
+        passage = text[start:stop].strip().removesuffix(",")
         for key in keys:
             if counts[key] == 1:
                 name = names[key]
-                results[name] = results.get(name, "") + "\n" + text[start:end]
+                results[name] = results.get(name, "") + "\n" + passage
     return results
 
 
@@ -130,15 +159,10 @@ def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | Risk
         "impact": "impact",
         "probability": r"probability|probabilité|likelihood",
     }
-    clauses = [
-        part
-        for part in re.split(r"(?<=[.!?;])\s+|\n+", text)
-        if not re.search(
-            r"\b(?:not|never|pas|jamais|aucun|aucune)\b|n['\u2019]t\b",
-            _MEASURE.sub(" ", part),
-            re.IGNORECASE,
-        )
-    ]
+    # Labelled measures own their entire body, including negative instructions.
+    # Only the remaining prose can supply a rating or ground a model-suggested edit.
+    prose = _MEASURE.sub(" ", _plain_labels(text))
+    clauses = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", prose) if not _NEGATED.search(part)]
     for key, label in labels.items():
         matches = {
             value
@@ -146,13 +170,17 @@ def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | Risk
             if concrete(value := getattr(risk, key))
             and any(
                 re.search(rf"\b(?:{label})\b", part, re.IGNORECASE)
-                and re.search(rf"(?<!\w){re.escape(value.strip().rstrip('.'))}(?!\w)", part, re.IGNORECASE)
+                and re.search(
+                    rf"(?<!\w){re.escape(value.strip().rstrip('.'))}(?!\w)",
+                    re.sub(r"\b(?:from|de)\s+.+?\s+(?:to|à)\s+", " ", part, flags=re.IGNORECASE),
+                    re.IGNORECASE,
+                )
                 for part in clauses
             )
         }
         if len(matches) == 1:
             values[key] = matches.pop()
-    return values | _answers("\n".join(clauses))
+    return values | _answers(_plain_labels(text), "\n".join(clauses))
 
 
 def _register(state: StageState | AssistantAnalysis) -> list[RiskField]:

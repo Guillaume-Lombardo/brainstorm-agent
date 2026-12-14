@@ -26,6 +26,9 @@ hidden_facts:
   and expenses, checks the totals and downloads the PDF. We need both a totals preview and a
   PDF export. The ledger API provides assignments and closing status. It lacks batch downloads,
   which can wait until iteration two. Add a client search in iteration one.
+  Every client uses exactly that same layout. Our two MVP capabilities are Totals preview
+  and PDF export. Client and month selection belong to Totals preview. Safeguards and
+  API retry belong to both capabilities. No separate stories for these steps.
   Any closed month is eligible. Compare all three amounts against the ledger's on-screen
   monthly balance for that same client and month. Use that comparison for pilot acceptance too.
   The MVP includes checking assignments and month status on both operations. The ledger
@@ -56,6 +59,8 @@ hidden_facts:
   changed revisions and ask for a fresh preview. If assignments or the API are unavailable,
   deny access and offer retry. We never cache a PDF.
 - &impact >-
+  The assigned list and month selector are part of the preview deliverable. The access,
+  month status and revision checks protect both deliverables from incorrect downloads.
   Only accountants need to change behavior. Clients do not influence these goals.
   We expect that reusing totals in a single preview and download flow saves 20 minutes.
   To hit 10 minutes per report, accountants should check the preview instead of retyping totals.
@@ -156,10 +161,10 @@ turns:
     assistant_message: What change in the accountants' routine will save time?
     extracted_fields:
       event_storming_relevant: true
-      domain_events: [Report previewed, Report exported, Report invalidated]
+      domain_events: [Report previewed, Report exported]
       commands: [Preview totals, Export PDF]
       actors: [Accountants]
-      business_rules: [Only an assigned accountant can export a closed month with an unchanged revision.]
+      business_rules: [Only an assigned accountant can export a closed month with an unchanged revision., A stale revision invalidates the preview at export.]
       complexity_hotspots: [The month can reopen between preview and export.]
       aggregates: [MonthlyReport]
 - stage: stage_4_impact_mapping

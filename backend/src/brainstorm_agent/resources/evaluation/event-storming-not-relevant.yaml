@@ -19,6 +19,8 @@ hidden_facts:
   probability, so match headers by name. I expect the fixed layout to eliminate clipping.
   My goal of zero clipped names applies to every row, compared with five files containing
   clipped names last month. I own all checks and have no other success criteria.
+  Every client uses this same format. We print portrait A4, with 15 mm margins.
+  Only name and amount are allowed as headers. No changes to the input format are planned.
   My laptop runs Windows 11. I am the only operator and clients receive paper copies.
 - &journey >-
   I remain the sole operator. No colleague needs to use this tool.
@@ -49,6 +51,8 @@ hidden_facts:
   I am the only influential actor. Clients receive the same paper copies and need
   no behavior change. I will check headers automatically and use the PDF directly for
   printing. I expect matching by name to eliminate all misplaced amounts.
+  The CSV validation capability owns the conversion dialog. It presents both file selection
+  and the PDF output controls. The template is part of PDF formatting.
   The deliverables are the single conversion dialog with CSV validation and the A4
   template with built-in name wrapping. Our reprint target for clipping is zero out
   of 20. The dialog saves six minutes by replacing all manual column adjustments.
@@ -81,7 +85,7 @@ hidden_facts:
   amount. A failed conversion must leave no temporary file. Slice-1 owns CSV validation for B1
   and uses that contract. Reversed columns must yield the same rows. Slice-2 owns PDF formatting
   for B2 and B3 and also uses the row contract. Printing a long name must show every character.
-  B1 owns the selection and validation part of the dialog, B2 the output controls.
+  B1 owns the selection and validation part of the dialog, B2 the output behavior invoked by that dialog.
   For integration, use an in-memory CSV fixture and a stub file system with an existing
   PDF. Slice-0 wires the two stubs together and discards all data on failure.
   Both feature slices depend only on slice-0. For the walking skeleton use a failing

@@ -60,14 +60,23 @@ def _has_target(objective: str) -> bool:
     # A fraction after an explicit score comparison is a ratio, even if it resembles a date.
     if re.search(
         r"(?:[<>=≤≥]|\b(?:at least|at most|au moins|au plus|atteindre|reach|target|cible|satisfaction de))"
-        r"\s*\d+(?:[.,]\d+)?/[1-9]\d{0,2}\b(?!/)",
+        r"\s*\d{1,3}(?:[.,]\d+)?/[1-9]\d{0,2}\b(?!/)",
         objective,
         re.IGNORECASE,
     ):
         return True
     cleaned = _NON_TARGET.sub(" ", objective)
-    return bool(
-        _TARGET.search(cleaned) or re.search(rf"\bde\s+{_NUMBER}\s+à\s+{_NUMBER}\b", cleaned, re.IGNORECASE),
+    if _TARGET.search(cleaned):
+        return True
+    if re.search(r"^\s*(?:0|zero|zéro)\s+[^\W\d_]+", cleaned, re.IGNORECASE):
+        return True
+    return (
+        re.search(
+            rf"\b(?:réduire|passer|augmenter|diminuer|ramener|porter)\b[^.;]*\bde\s+{_NUMBER}\s+à\s+{_NUMBER}\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+        is not None
     )
 
 
