@@ -200,7 +200,8 @@ async def run_scenario(
     observations: list[Observation] = []
     failures: list[str] = []
     try:
-        for turn in scenario.turns:
+        for index, turn in enumerate(scenario.turns, start=1):
+            checkpoint = f"turn {index}"
             if conversation.completed or conversation.state.current_stage != turn.stage:
                 error = "Workflow diverged from oracle checkpoint."
                 observations.append(
@@ -211,7 +212,7 @@ async def run_scenario(
                         error=error,
                     ),
                 )
-                failures.append(f"turn {len(observations)}: {error}")
+                failures.append(f"{checkpoint}: {error}")
                 continue
             if actors is None and isinstance(llm, FakeBrainstormLLM):
                 # An ignored turn may leave its fixture unread.
@@ -220,7 +221,7 @@ async def run_scenario(
             for attempt in range(budget + 1):
                 observation = await conversation.attempt(turn, follow_up=attempt > 0)
                 observations.append(observation)
-                label = f"turn {len(observations)}"
+                label = f"{checkpoint} follow-up {attempt}" if attempt else checkpoint
                 if not observation.target_attempted:
                     failures.append(f"{label}: simulator failed; target not evaluated")
                     break
@@ -232,11 +233,10 @@ async def run_scenario(
                     failures.append(
                         f"{label}: expectation failed ({observation.error or 'gate/contradiction'})",
                     )
-                if observation.error or observation.actual or not actors or not turn.should_advance:
+                if observation.actual or not actors or not turn.should_advance:
                     break
             else:
-                failures.append(f"turn {len(observations)}: Workflow diverged from oracle checkpoint.")
-                break
+                failures.append(f"{checkpoint}: Workflow diverged from oracle checkpoint.")
     finally:
         if isinstance(llm, OpenAICompatibleBrainstormLLM):
             await llm.client.close()

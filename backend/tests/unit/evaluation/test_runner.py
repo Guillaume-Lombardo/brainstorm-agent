@@ -10,6 +10,7 @@ from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 from brainstorm_agent.evaluation.actors import EvaluationActors
 from brainstorm_agent.evaluation.models import AnswerMode, load_scenarios
 from brainstorm_agent.evaluation.runner import default_scenarios, run_scenario
+from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM, build_llm
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.settings import Settings
@@ -169,6 +170,43 @@ def test_follow_up_recovers_the_workflow_but_not_checkpoint_recall():
     assert analyze.await_args_list[2].kwargs["session_state"].stage_states[pitch.stage.value].coverage
 
 
+@pytest.mark.parametrize("limit", [1, 2])
+def test_target_errors_share_the_follow_up_budget(limit: int) -> None:
+    scenario = load_scenarios(default_scenarios())[0]
+    scenario.answer_mode = AnswerMode.SCRIPTED
+    scenario.turns = scenario.turns[:1]
+    scenario.must_complete = False
+    pitch = scenario.turns[0]
+    actors = MagicMock(spec=EvaluationActors)
+    actors.answer = AsyncMock(return_value=pitch.answer)
+    actors.judge = AsyncMock(return_value=None)
+    with patch.object(
+        FakeBrainstormLLM,
+        "analyze",
+        side_effect=[
+            LLMResponseError(stage=pitch.stage.value),
+            TimeoutError(),
+            AssistantAnalysis.model_validate(pitch.recorded_analysis),
+        ],
+    ):
+        result = run_async(
+            run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors, max_follow_ups=limit),
+        )
+
+    assert actors.answer.await_count == limit
+    assert result["metrics"]["schema_failures"] == 1
+    assert result["metrics"]["false_negative"] == 1
+    assert [item["expected"] for item in result["observations"]] == [True, *([None] * limit)]
+    assert result["observations"][-1]["actual"] is (limit == 2)
+    failures = [
+        "turn 1: expectation failed (LLMResponseError)",
+        "turn 1 follow-up 1: expectation failed (TimeoutError)",
+    ]
+    if limit == 1:
+        failures.append("turn 1: Workflow diverged from oracle checkpoint.")
+    assert result["failures"] == failures
+
+
 @pytest.mark.parametrize("limit", [0, 2])
 def test_live_divergence_after_follow_up_budget(limit: int):
     scenario = load_scenarios(default_scenarios())[0]
@@ -196,7 +234,15 @@ def test_live_divergence_after_follow_up_budget(limit: int):
     assert result["metrics"]["turns_per_stage"] == {"stage_0_pitch": limit + 1}
     assert result["metrics"]["false_negative"] == 1
     assert result["metrics"]["true_negative"] == 0
-    assert any("Workflow diverged" in failure for failure in result["failures"])
+    skipped = result["observations"][-1]
+    assert skipped["stage"] == scenario.turns[1].stage.value
+    assert not skipped["target_attempted"]
+    assert skipped["error"] == "Workflow diverged from oracle checkpoint."
+    assert result["failures"] == [
+        "turn 1: expectation failed (gate/contradiction)",
+        "turn 1: Workflow diverged from oracle checkpoint.",
+        "turn 2: Workflow diverged from oracle checkpoint.",
+    ]
 
 
 def test_offline_replay_never_adds_follow_ups():

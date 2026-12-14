@@ -622,12 +622,15 @@ for the pitch. Both complete workflows use simulated answers in live mode.
 
 When a checkpoint expects advancement and the stage stays open, the first answer counts as a
 recall miss. In live mode the simulator then answers for up to three extra turns per stage,
-including in scripted cases. Set `--max-follow-ups N` to change this limit or use `0` to disable
+including in scripted cases. Schema and provider errors on the target use the same follow-up
+budget as a blocked stage. Set `--max-follow-ups N` to change this limit or use `0` to disable
 follow-ups. Each extra turn has `expected: null` in the JSON report and contributes to turns per stage,
 latency and token counts. It has no effect on precision or recall. The runner
 continues to the next checkpoint as soon as the stage advances. If the stage stays open after
-the last follow-up, it reports divergence and stops that scenario. Acceptance of stage 7 marks
-completion even if an earlier checkpoint failed.
+the last follow-up, the runner reports divergence and records subsequent checkpoints for
+unreached stages as unattempted. Failure labels count checkpoints from 1 and number follow-ups
+within each checkpoint (for example, `turn 1 follow-up 2`). Acceptance of stage 7 marks completion
+even if an earlier checkpoint failed.
 
 Reports include transition precision and recall, turns per stage, schema failures, latency, and
 token counts. Live judging reports specificity, traceability, and absence of invented facts on a

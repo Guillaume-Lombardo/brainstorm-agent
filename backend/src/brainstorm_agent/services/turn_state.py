@@ -46,14 +46,12 @@ def stage_after_turn(
     Returns:
         StageState: Snapshot used as context on subsequent turns.
     """
-    # The graph also writes stage fields outside the analysis, such as question help.
-    graph_fields = {key: graph_output[key] for key in StageState.model_fields.keys() & graph_output.keys()}
-    graph_fields["deferred_contradictions"] = _still_put_off(graph_output)
     return StageState(
         # A stage left stale by a reopening stays stale.
         stale=quiet and previous is not None and previous.stale,
         stage=output.processed_stage,
         contradictions=graph_output["analysis"]["contradictions"],
+        deferred_contradictions=_still_put_off(graph_output),
         partial_fields={
             item["field"]: PartialCoverage.model_validate(
                 {key: value for key, value in item.items() if key != "field"},
@@ -71,10 +69,10 @@ def stage_after_turn(
         decisions=output.decisions,
         uncertainties=output.uncertainties,
         open_questions=graph_output["analysis"]["open_questions"],
+        question_help=graph_output.get("question_help", []),
         risks=output.risks,
         # Quiet turns leave the latest document version in place.
         latest_markdown=previous.latest_markdown if quiet and previous is not None else output.step_markdown,
         stage_is_clear_enough=output.stage_clear_enough,
         transition_decision_reason=output.transition_decision_reason,
-        **graph_fields,
     )
