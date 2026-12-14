@@ -1018,7 +1018,7 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   stored Markdown, escapes included. A passed check an older version wrote with its failure
   message reads as what holds.
   Both exports, the backlog and the slice specifications are written from one reading of the
-  session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
+  session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns, also after a quote marker. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
   in the archive. The JSON
   exports keep the stored English documents.

@@ -244,6 +244,13 @@ describe("workspaceReducer", () => {
     // A text the user edited since is theirs.
     const edited = workspaceReducer(restored(""), { type: "draft.changed", draft: "Interrupted!" });
     expect(loaded(edited)).toBe("Interrupted!");
+    // Sent again, it left the composer: the same words typed since are a new draft.
+    const resent = workspaceReducer(restored(""), { type: "draft.changed", draft: "" });
+    const retyped = workspaceReducer(resent, {
+      type: "draft.changed",
+      draft: "Interrupted\n\nOnly if procurement signs",
+    });
+    expect(loaded(retyped)).toBe("Interrupted\n\nOnly if procurement signs");
     // A message given back with no announced turn never proved stored.
     expect(loaded(restored("", null))).toBe("Interrupted");
     // A read that does not show it leaves it, for a later read to tell.

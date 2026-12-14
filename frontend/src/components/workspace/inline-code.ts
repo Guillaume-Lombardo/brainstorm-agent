@@ -154,13 +154,15 @@ function unquoted(line: string, item: number, limit: number | null): [string, nu
   return [found[1] + line.slice(end), depth];
 }
 
-/** Writes the indent of a line in spaces: a tab moves to the next multiple of four, as in CommonMark. */
-function expandedIndent(line: string): string {
-  const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
-  let columns = 0;
-  for (const char of indent)
-    columns = char === "\t" ? (Math.floor(columns / 4) + 1) * 4 : columns + 1;
-  return " ".repeat(columns) + line.slice(indent.length);
+/** Writes the indent and quote markers of a line (from `start`) in spaces and `>`: a tab moves to the next multiple of four, as in CommonMark. */
+function expandedIndent(line: string, start = 0): string {
+  const indent = /^[ \t>]*/.exec(line.slice(start))?.[0] ?? "";
+  let written = "";
+  for (const char of indent) {
+    const column = start + written.length;
+    written += char === "\t" ? " ".repeat((Math.floor(column / 4) + 1) * 4 - column) : char;
+  }
+  return line.slice(0, start) + written + line.slice(start + indent.length);
 }
 
 /**
@@ -202,7 +204,7 @@ export function fenced(text: string, { block: opened, item, before }: Fence): [F
   if (bullet) {
     open = bullet[0].length;
     // A quote may open the item's text (`- > ```yaml`): its blocks are read past its markers.
-    const [rest, more] = unquoted(line.slice(open), 0, null);
+    const [rest, more] = unquoted(expandedIndent(line, open).slice(open), 0, null);
     line = line.slice(0, open) + rest;
     depth += more;
   } else if (line.trim() && lead < open) {

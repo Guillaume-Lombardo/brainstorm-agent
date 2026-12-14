@@ -50,7 +50,7 @@ export interface WorkspaceState {
   /**
    * Message of an announced turn given back to the composer while nothing told whether the
    * backend kept it: a later read showing it stored takes it back out of the composer, while the
-   * composer still starts with it (another turn, a click, leaves it there).
+   * composer still starts with it (a click leaves it there; sending or clearing it ends this).
    */
   restored: { turnId: string; content: string } | null;
 }
@@ -260,6 +260,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         draft: action.draft,
         draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
+        // A given-back text that left the composer (sent, cleared) is no longer the one tracked.
+        restored:
+          state.restored && action.draft.startsWith(state.restored.content) ? state.restored : null,
       };
     case "draft.restored":
       return {

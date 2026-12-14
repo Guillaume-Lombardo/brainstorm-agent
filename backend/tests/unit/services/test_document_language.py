@@ -515,8 +515,13 @@ def test_a_code_block_indented_with_tabs_is_code_in_the_document() -> None:
             "Import:\n>   > ~~~yaml\n>   > CSV, objective: raw\n>   > ~~~\nThen, objective: x",
             "\n  >   > CSV, objective: raw\n",
         ),
+        # A tab after a quote marker moves to the next tab stop, as CommonMark counts columns.
+        (
+            "Import:\n>\t~~~yaml\n>\tCSV, objective: raw\n>\t~~~\nThen, objective: x",
+            "\n  >\tCSV, objective: raw\n",
+        ),
     ],
-    ids=["quote", "quote-in-a-list-item", "nested-quote"],
+    ids=["quote", "quote-in-a-list-item", "nested-quote", "tab-after-a-quote-marker"],
 )
 def test_a_code_block_in_a_quote_is_code_in_the_document(statement: str, code: str) -> None:
     markdown = _fields_document(

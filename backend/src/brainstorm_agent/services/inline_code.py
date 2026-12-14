@@ -199,20 +199,26 @@ def _unquoted(line: str, item: int, limit: int | None) -> tuple[str, int]:
     return found.group(1) + line[end:], depth
 
 
-def _expanded_indent(line: str) -> str:
-    """Write the indent of a line in spaces: a tab moves to the next multiple of four (CommonMark).
+def _expanded_indent(line: str, start: int = 0) -> str:
+    """Write the indent and quote markers of a line in spaces: a tab moves to the next multiple of four.
+
+    CommonMark counts columns so, also in the indent after a quote marker (`>` then a tab).
 
     Args:
-        line (str): Markdown line.
+        line (str): Markdown line, one column per character before `start`.
+        start (int): Where the indent starts, after a list item's bullet.
 
     Returns:
-        str: The line, its indent written in spaces.
+        str: The line, its indent and quote markers written in spaces and `>`.
     """
-    indent = line[: len(line) - len(line.lstrip(" \t"))]
-    columns = 0
-    for char in indent:
-        columns = (columns // 4 + 1) * 4 if char == "\t" else columns + 1
-    return " " * columns + line[len(indent) :]
+    end = start
+    while end < len(line) and line[end] in " \t>":
+        end += 1
+    written = ""
+    for char in line[start:end]:
+        column = start + len(written)
+        written += " " * ((column // 4 + 1) * 4 - column) if char == "\t" else char
+    return line[:start] + written + line[end:]
 
 
 def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
@@ -257,7 +263,7 @@ def fenced(line: str, state: Fence) -> tuple[Fence, bool]:
     if (bullet := _ITEM.match(line)) is not None:
         item = bullet.end()
         # A quote may open the item's text (`- > ```yaml`): its blocks are read past its markers.
-        rest, more = _unquoted(line[item:], 0, None)
+        rest, more = _unquoted(_expanded_indent(line, item)[item:], 0, None)
         line, depth = line[:item] + rest, depth + more
     elif line.strip() and lead < item:
         item = 0

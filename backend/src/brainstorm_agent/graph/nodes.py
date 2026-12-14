@@ -405,7 +405,7 @@ def _deferred_conflicts(
         listed (Collection[str]): Conflicts the analysis of the turn still lists.
 
     Returns:
-        list[str]: Statements put off, among those stored.
+        list[str]: Statements put off, among those stored, or as the analysis lists them again.
     """
     if previous is None:
         return []
@@ -429,8 +429,10 @@ def _deferred_conflicts(
     }
     put_off = [item for item in previous.contradictions if item in _put_off(previous, asked)]
     if asked & set(resolved) and not _conflict_stands(state, answers):
-        # Resolving the question explains only what the analysis no longer lists.
-        return [item for item in put_off if item in listed]
+        # Resolving the question explains only what the analysis no longer lists; what it still
+        # lists, maybe worded a little differently (`statement_key`), stays put off as it is listed.
+        keys = {statement_key(item) for item in put_off}
+        return [item for item in listed if statement_key(item) in keys]
     return put_off
 
 

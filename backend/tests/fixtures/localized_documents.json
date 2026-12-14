@@ -95,6 +95,12 @@
       "fr": "### Champs\n\n- User stories du MVP\u00a0: \u00c9nonc\u00e9\u00a0: Import:\n  >   > ~~~yaml\n  >   > CSV, objective: raw\n  >   > ~~~\n  Then, objective\\: x, Objectif\u00a0: Win\n",
       "markdown": "### Stage Fields\n\n- mvp_user_stories: statement: Import:\n  >   > ~~~yaml\n  >   > CSV, objective: raw\n  >   > ~~~\n  Then, objective\\: x, objective: Win\n",
       "name": "code in a nested quote indented after its first marker stays as written"
+    },
+    {
+      "en": "### Stage Fields\n\n- MVP user stories: Statement: Import:\n  >\t~~~yaml\n  >\tCSV, objective: raw\n  >\t~~~\n  Then, objective\\: x, Objective: Win\n",
+      "fr": "### Champs\n\n- User stories du MVP\u00a0: \u00c9nonc\u00e9\u00a0: Import:\n  >\t~~~yaml\n  >\tCSV, objective: raw\n  >\t~~~\n  Then, objective\\: x, Objectif\u00a0: Win\n",
+      "markdown": "### Stage Fields\n\n- mvp_user_stories: statement: Import:\n  >\t~~~yaml\n  >\tCSV, objective: raw\n  >\t~~~\n  Then, objective\\: x, objective: Win\n",
+      "name": "code in a quote whose marker a tab follows stays as written"
     }
   ],
   "description": "Stored stage documents and how the exports (Python) and the interface (TypeScript) both write them for people. Both test suites read this file: change it, not one side."

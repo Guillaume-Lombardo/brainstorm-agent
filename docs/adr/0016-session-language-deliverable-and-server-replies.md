@@ -23,7 +23,8 @@ check asks about a short list did not close that check, so the gate asked it aga
   question, whoever reads the turn and whatever is typed beside it; naming one statement settles it.
   What was put off follows the same rule: a turn of clicks alone or help on the conflict question
   keeps it, even when the analysis marks the conflict question resolved; so does an analysis (or
-  challenge) that marks it resolved yet still lists the conflict.
+  challenge) that marks it resolved yet still lists the conflict, worded the same but for case,
+  spacing or final punctuation (`statement_key`).
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
@@ -83,7 +84,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   stopped from the composer; the session is then read again (that read can be stopped too, and a
   text the backend kept is not given back to the composer; one given back because nothing told
   leaves the composer when a later read shows it stored, even after other turns or clicks, what
-  was typed beside it or an edit kept) and the
+  was typed beside it or an edit kept; sent again or cleared, it is no longer tracked) and the
   benchmark can read it too. A
   read replaced by a newer read or change shows no error when it fails.
 - A passed check that an older document wrote with its failure message reads as what holds (or
@@ -91,7 +92,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   versions stay as written (`legacy_passed_checks()`, generated for the frontend), the passed
   contradictions check (`Unresolved contradictions:`) included.
 - Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
-  four. An archive is read from one settled snapshot of the session or refused (409), and both
+  four, also after a quote marker. An archive is read from one settled snapshot of the session or refused (409), and both
   exports write the document version that snapshot names, whatever the versions' dates.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are

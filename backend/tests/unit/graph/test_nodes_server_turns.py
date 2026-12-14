@@ -501,14 +501,17 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
 
 
 @pytest.mark.parametrize("found_by", ["analysis", "challenge"])
+# Written again with a final full stop, the conflict is the same one, kept as the analysis wrote it.
+@pytest.mark.parametrize("written", ["Ops pay vs Sales pay", "Ops pay vs Sales pay."])
 def test_a_conflict_put_off_stays_put_off_while_the_analysis_still_lists_it(
     mocker: MockerFixture,
     found_by: str,
+    written: str,
 ) -> None:
     conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
     previous.deferred_contradictions = ["Ops pay vs Sales pay"]
     # The analysis marks the conflict question resolved, yet still lists the conflict.
-    listed = ["Ops pay vs Sales pay"]
+    listed = [written]
     patch = AssistantAnalysis(
         stage=previous.stage,
         summary="",
