@@ -102,7 +102,7 @@ async def run_scenario(  # noqa: C901, PLR0912, PLR0915 - bounded sequential con
                     )
                 state.stage_states[turn.stage.value] = StageState.model_validate({
                     **analysis.model_dump(mode="json"),
-                    "partial_fields": {item.field: item.reason for item in analysis.partial_fields},
+                    "partial_fields": {item.field: item for item in analysis.partial_fields},
                     "latest_markdown": observation.markdown,
                 })
                 state.current_stage = Stage(output["current_stage"])

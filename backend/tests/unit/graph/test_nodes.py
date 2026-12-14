@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator  # noqa: TC003
+from itertools import starmap
 from typing import Any
 
 import pytest
@@ -13,13 +14,10 @@ from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
-    PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
     gate_check,
     gate_id,
-    is_proposed,
-    proposal_detail,
 )
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -30,11 +28,11 @@ from brainstorm_agent.core.models import (
     DecisionItem,
     FactItem,
     OpenQuestionItem,
-    PartialField,
     QuestionHelp,
     StageState,
     StageValidationResult,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,
@@ -58,6 +56,7 @@ from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import format_field_value
+from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.support import (
     TODAY,
     click_on,
@@ -901,7 +900,7 @@ def test_the_proposal_question_copied_alone_is_not_challenged(mocker: MockerFixt
             "current_stage": previous.stage.value,
             "user_message": wording,
             "typed_text": wording,
-            "answers": [],
+            **proposal_turn_input(wording, previous, []),
             "session_state": BrainstormSessionState(
                 session_id="s",
                 current_stage=previous.stage,
@@ -953,7 +952,7 @@ def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) ->
     llm.reply.assert_not_called()
 
 
-PROPOSED = PROPOSED_REASON[Language.FR]
+PROPOSED = PartialCoverage(status=PartialStatus.PROPOSED, language=Language.FR)
 
 
 def test_opening_keeps_only_proposals_to_confirm():
@@ -985,9 +984,9 @@ def test_opening_keeps_only_proposals_to_confirm():
     }
     assert [item.to_confirm for item in analysis.assumptions] == [True]
     assert {item.field: item.reason for item in analysis.partial_fields} == {
-        "problem_statement": PROPOSED,
-        "users_actors": PROPOSED,
-        "measurable_objectives": PROPOSED,
+        "problem_statement": PROPOSED.reason,
+        "users_actors": PROPOSED.reason,
+        "measurable_objectives": PROPOSED.reason,
     }
 
 
@@ -1026,7 +1025,7 @@ def _user_patch(**values: object) -> AssistantAnalysis:
         (
             {
                 "confirmed_fields": ["users_actors", "problem_statement"],
-                "partial_fields": [PartialField(field="users_actors", reason=PROPOSED)],
+                "partial_fields": [PartialField.on("users_actors", PROPOSED)],
             },
             "Oui à tout",
             set(),
@@ -1088,9 +1087,7 @@ def _proposal_check(**fields: object) -> str | None:
         "session_state": {},
         "analysis": _user_patch(
             extracted_fields=state.extracted_fields,
-            partial_fields=[
-                PartialField(field=key, reason=reason) for key, reason in state.partial_fields.items()
-            ],
+            partial_fields=list(starmap(PartialField.on, state.partial_fields.items())),
         ).model_dump(mode="json"),
     })
     questions = AssistantAnalysis.model_validate(result["analysis"]).open_questions
@@ -1149,7 +1146,7 @@ def test_confirming_a_proposed_collection_keeps_a_new_ambiguity():
             summary="",
             assistant_message="",
             confirmed_fields=["risks_by_category"],
-            partial_fields=[PartialField(field="risks_by_category", reason="Which data?")],
+            partial_fields=[PartialField(field="risks_by_category", detail="Which data?")],
         ),
     )
     assert [(item.field, item.reason) for item in merged.partial_fields] == [
@@ -1173,7 +1170,7 @@ def test_an_optional_proposal_never_leaves_its_stage_unconfirmed():
                     domain_events=["Order placed"],
                     aggregates=["Order"],
                 ),
-                partial_fields=[PartialField(field=name, reason=PROPOSED) for name in proposed],
+                partial_fields=[PartialField.on(name, PROPOSED) for name in proposed],
             ).model_dump(mode="json"),
         })
         return AssistantAnalysis.model_validate(result["analysis"])
@@ -1193,9 +1190,7 @@ def test_proposals_are_confirmed_with_one_question():
         "session_state": {},
         "analysis": _user_patch(
             extracted_fields=state.extracted_fields,
-            partial_fields=[
-                PartialField(field=key, reason=reason) for key, reason in state.partial_fields.items()
-            ],
+            partial_fields=list(starmap(PartialField.on, state.partial_fields.items())),
             open_questions=[OpenQuestionItem(question=f"Question {n}?") for n in range(3)],
         ).model_dump(mode="json"),
     })
@@ -1589,7 +1584,7 @@ def test_a_field_filled_by_a_clicked_suggestion_is_no_longer_asked_or_missing():
         facts=[FactItem(statement="users_actors: Ops", field="users_actors")],
         extracted_fields=ProblemFields(users_actors=["Ops"]),
         uncertainties=["Required field `problem_statement` is still missing."],
-        partial_fields={"problem_statement": "No problem given yet."},
+        partial_fields={"problem_statement": PartialCoverage(detail="No problem given yet.")},
     )
     click = click_on(what, "Leads wait days.").model_copy(update={"asked": "What is the problem?"})
     analysis = run_extract(
@@ -1676,7 +1671,7 @@ def test_a_question_typed_text_settles_beside_a_click_is_answered_by_the_text():
 def test_a_click_alone_keeps_the_conflict_the_proposals_and_the_other_questions_as_stored():
     who, validates, previous = _users_questions()
     previous.contradictions = ["Ops pay vs Sales pay"]
-    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)}
     analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
@@ -1772,7 +1767,7 @@ def test_an_answer_to_a_conflict_question_saved_by_an_older_version_settles_it()
 def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewritten():
     who, _, previous = _users_questions()
     previous.extracted_fields = ProblemFields(problem_statement="Leads wait.")
-    previous.partial_fields = {"problem_statement": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)}
     analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
@@ -1784,14 +1779,14 @@ def test_a_click_alone_keeps_to_confirm_a_proposal_it_does_not_answer_even_rewri
         answers=[click_on(who, "Ops")],
     )
     assert {item.field: item.reason for item in analysis.partial_fields}["problem_statement"] == (
-        PROPOSED_REASON[Language.EN]
+        PartialCoverage(status=PartialStatus.PROPOSED).reason
     )
 
 
 def _proposed_users() -> tuple[OpenQuestionItem, StageState]:
     who, _, previous = _users_questions()
     previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"users_actors": PartialCoverage(status=PartialStatus.PROPOSED)}
     return who, previous
 
 
@@ -1807,7 +1802,7 @@ def test_a_suggested_answer_added_to_a_proposed_list_keeps_it_to_confirm():
         answers=[click_on(who, "Sales")],
     )
     assert "Sales" in analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"]
-    assert _reasons(analysis)["users_actors"] == PROPOSED_REASON[Language.EN]
+    assert _reasons(analysis)["users_actors"] == PartialCoverage(status=PartialStatus.PROPOSED).reason
 
 
 def test_a_suggested_answer_replacing_a_proposed_text_settles_it():
@@ -1817,7 +1812,7 @@ def test_a_suggested_answer_replacing_a_proposed_text_settles_it():
         open_questions=[what],
         question_help=[suggested_help(what, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
@@ -1907,14 +1902,14 @@ def test_a_suggested_answer_for_another_field_never_settles_a_proposed_text():
         open_questions=[confirm, who],
         question_help=[suggested_help(who, "Manual validation")],
         extracted_fields=ProblemFields(problem_statement="Manual validation"),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         answers=[click_on(confirm, "I would rather check"), click_on(who, "Manual validation")],
     )
-    assert _reasons(analysis)["problem_statement"] == PROPOSED_REASON[Language.EN]
+    assert _reasons(analysis)["problem_statement"] == PartialCoverage(status=PartialStatus.PROPOSED).reason
 
 
 def test_a_section_comment_beside_a_click_answers_the_question_it_settles():
@@ -2042,7 +2037,9 @@ def test_a_bare_confirmation_states_nothing_but_the_value_shown():
 
 def test_a_confirmation_that_also_settles_what_was_open_leaves_nothing_open():
     confirm, previous = confirm_all()
-    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    previous.partial_fields = {
+        "users_actors": PartialCoverage(status=PartialStatus.PROPOSED, detail="approver to name"),
+    }
     analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
@@ -2064,7 +2061,12 @@ def test_choosing_the_proposed_text_leaves_open_what_was_still_open_on_it():
         open_questions=[scope],
         question_help=[suggested_help(scope, "Quotes get lost.")],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
-        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+        partial_fields={
+            "problem_statement": PartialCoverage(
+                status=PartialStatus.PROPOSED,
+                detail="share of quotes to measure",
+            ),
+        },
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2095,7 +2097,7 @@ def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_w
         stage=Stage.STAGE_2_USER_STORY_MAPPING,
         open_questions=[confirm, action],
         extracted_fields=StoryMapFields(capabilities=["Create a quote"], mvp_scope=["Export a quote"]),
-        partial_fields={"capabilities": PROPOSED_REASON[Language.EN]},
+        partial_fields={"capabilities": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2118,7 +2120,9 @@ def test_confirming_every_proposal_next_to_a_rule_action_keeps_what_the_action_w
 
 def test_a_click_beside_a_confirmation_leaves_open_what_was_still_open_on_it():
     confirm, previous = confirm_all()
-    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    previous.partial_fields = {
+        "users_actors": PartialCoverage(status=PartialStatus.PROPOSED, detail="approver to name"),
+    }
     other = OpenQuestionItem(
         id="q-o",
         question="Who else uses it?",
@@ -2152,7 +2156,7 @@ def test_a_click_on_another_field_leaves_open_what_is_open_on_a_field_repeated_a
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[crm],
         extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
-        partial_fields={"users_actors": "approver to name"},
+        partial_fields={"users_actors": PartialCoverage(detail="approver to name")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2188,7 +2192,7 @@ def test_a_text_repeated_without_its_final_period_keeps_what_is_open_on_it():
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[crm],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
-        partial_fields={"problem_statement": "share of quotes to measure"},
+        partial_fields={"problem_statement": PartialCoverage(detail="share of quotes to measure")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2210,7 +2214,12 @@ def test_choosing_the_proposed_text_without_its_period_leaves_open_what_was_open
         open_questions=[scope],
         question_help=[suggested_help(scope, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Quotes get lost."),
-        partial_fields={"problem_statement": f"{PROPOSED_REASON[Language.EN]}: share of quotes to measure"},
+        partial_fields={
+            "problem_statement": PartialCoverage(
+                status=PartialStatus.PROPOSED,
+                detail="share of quotes to measure",
+            ),
+        },
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2300,8 +2309,8 @@ def test_a_typed_confirmation_alone_confirms_only_the_proposals():
         problem_statement="Quotes get lost.",
     )
     previous.partial_fields = {
-        "users_actors": PROPOSED_REASON[Language.EN],
-        "problem_statement": "share of quotes to measure",
+        "users_actors": PartialCoverage(status=PartialStatus.PROPOSED),
+        "problem_statement": PartialCoverage(detail="share of quotes to measure"),
     }
     analysis = run_extract(
         AssistantAnalysis(
@@ -2328,7 +2337,7 @@ def test_choosing_a_conflicting_statement_settles_the_proposed_text_it_changes()
         question_help=[suggested_help(conflict, "Quotes vanish after the transfer")],
         contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
         extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2361,7 +2370,7 @@ def test_confirming_every_proposal_beside_the_conflict_choice_on_one_keeps_the_c
         question_help=[suggested_help(conflict, "Quotes vanish after the transfer")],
         contradictions=["Quotes vanish before the transfer vs Quotes vanish after the transfer"],
         extracted_fields=ProblemFields(problem_statement="Quotes vanish before the transfer."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2460,7 +2469,7 @@ def _confirm_with_conflict(
         "question_help": [suggested_help(conflict, chosen)],
         "contradictions": [conflict_text],
         "extracted_fields": stage_fields,
-        "partial_fields": {proposed: PROPOSED_REASON[Language.EN]},
+        "partial_fields": {proposed: PartialCoverage(status=PartialStatus.PROPOSED)},
     })
     return [
         click_on(confirm, PROPOSAL_QUESTION.options[Language.EN][0]),
@@ -2588,7 +2597,9 @@ def test_a_typed_confirmation_beside_a_change_request_confirms_nothing():
         answers=[click_on(confirm, options[1])],
     )
     assert "users_actors" not in analysis.confirmed_fields
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
 
 
 def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
@@ -2606,7 +2617,9 @@ def test_the_proposal_question_copied_without_its_answer_confirms_nothing():
     )
     assert confirm.id not in [item.question_id for item in analysis.clarifications]
     assert confirm.id not in analysis.resolved_question_ids
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
 
 
 def test_the_proposal_question_copied_alone_changes_nothing():
@@ -2739,7 +2752,7 @@ def _backlog_conflict() -> tuple[list[ChosenAnswer], StageState]:
         "Quotes are hosted in the EU",
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
     )
-    previous.partial_fields["cross_cutting_work"] = PROPOSED_REASON[Language.EN]
+    previous.partial_fields["cross_cutting_work"] = PartialCoverage(status=PartialStatus.PROPOSED)
     return answers, previous
 
 
@@ -2784,7 +2797,9 @@ def test_the_proposal_question_copied_as_reworded_on_request_changes_nothing():
         user_text="Are the proposals OK?",
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True)["users_actors"] == ["Sales", "Ops"]
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
     assert analysis.summary == "Sales and Ops quote."
 
 
@@ -2865,7 +2880,7 @@ def test_a_click_on_another_question_of_a_field_keeps_what_is_still_open_on_it()
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[metric],
         extracted_fields=ProblemFields(measurable_objectives=["Quotes within 2 days"]),
-        partial_fields={"measurable_objectives": "The peak-time target is unknown."},
+        partial_fields={"measurable_objectives": PartialCoverage(detail="The peak-time target is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -2891,7 +2906,9 @@ def test_another_question_worded_as_the_proposal_question_neither_confirms_nor_b
         previous=previous,
         answers=[click_on(twin, options[0])],
     )
-    assert is_proposed({item.field: item.reason for item in clicked.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in clicked.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
     # The analysis may not ask the proposal question itself.
     assert [q.id for q in clicked.open_questions].count("q-m") == 0
     typed = run_extract(
@@ -2957,7 +2974,9 @@ def test_a_typed_confirmation_beside_another_click_is_kept_as_the_answer_to_its_
 
 def test_confirming_a_proposal_leaves_open_what_was_still_open_on_it():
     confirm, previous = confirm_all()
-    previous.partial_fields = {"users_actors": f"{PROPOSED_REASON[Language.EN]}: approver to name"}
+    previous.partial_fields = {
+        "users_actors": PartialCoverage(status=PartialStatus.PROPOSED, detail="approver to name"),
+    }
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
@@ -3041,7 +3060,7 @@ def test_a_suggested_answer_the_model_rewords_still_replaces_the_proposed_text()
         open_questions=[what],
         question_help=[suggested_help(what, "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3104,7 +3123,7 @@ def test_choosing_the_proposed_text_among_suggested_answers_settles_it():
         open_questions=[what],
         question_help=[suggested_help(what, "Leads wait.", "Quotes get lost")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
@@ -3121,7 +3140,7 @@ def test_a_suggested_answer_the_model_writes_without_its_final_period_still_repl
         open_questions=[what],
         question_help=[suggested_help(what, "Quotes get lost.")],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3147,7 +3166,7 @@ def test_a_click_confirming_the_value_of_its_own_field_confirms_it():
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[confirm],
         extracted_fields=ProblemFields(problem_statement="Leads wait."),
-        partial_fields={"problem_statement": PROPOSED_REASON[Language.EN]},
+        partial_fields={"problem_statement": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3709,7 +3728,7 @@ def test_a_click_adding_an_item_to_a_list_field_keeps_what_is_still_open_on_it()
         stage=Stage.STAGE_0_PITCH,
         open_questions=[clear],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
-        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+        partial_fields={"clear_points": PartialCoverage(detail="Who signs the quotes is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3798,7 +3817,7 @@ def test_a_turn_that_says_nothing_on_a_stage_never_analysed_never_moves_on(said:
         "current_stage": Stage.STAGE_0_PITCH.value,
         "user_message": said,
         "typed_text": said,
-        "answers": [],
+        **proposal_turn_input(said, None, []),
         "session_state": {},
         "analysis": AssistantAnalysis(
             stage=Stage.STAGE_0_PITCH,
@@ -3854,7 +3873,7 @@ def test_a_click_adding_an_item_never_confirms_what_is_still_open_on_its_list():
         stage=Stage.STAGE_0_PITCH,
         open_questions=[clear],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
-        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+        partial_fields={"clear_points": PartialCoverage(detail="Who signs the quotes is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3886,7 +3905,7 @@ def test_a_suggested_answer_the_analysis_leaves_out_never_confirms_what_is_still
         open_questions=[clear],
         question_help=[suggested_help(clear, "Quotes are emailed")],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
-        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+        partial_fields={"clear_points": PartialCoverage(detail="Who signs the quotes is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3935,7 +3954,9 @@ def test_a_click_adding_an_item_to_a_proposed_list_never_confirms_the_rest_of_it
         previous=previous,
         answers=[click_on(other, "Support")],
     )
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
 
 
 def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it():
@@ -3950,7 +3971,7 @@ def test_a_click_leaving_a_list_as_stored_never_confirms_the_detail_open_on_it()
         stage=Stage.STAGE_0_PITCH,
         open_questions=[team],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
-        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+        partial_fields={"clear_points": PartialCoverage(detail="Who signs the quotes is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -3978,7 +3999,7 @@ def test_a_click_rewriting_an_item_with_other_punctuation_never_confirms_the_det
         stage=Stage.STAGE_0_PITCH,
         open_questions=[team],
         extracted_fields=PitchFields(pitch_summary="Quote tool", clear_points=["Sales use it"]),
-        partial_fields={"clear_points": "Who signs the quotes is unknown."},
+        partial_fields={"clear_points": PartialCoverage(detail="Who signs the quotes is unknown.")},
     )
     analysis = run_extract(
         AssistantAnalysis(
@@ -4002,17 +4023,20 @@ def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
         summary="",
         assistant_message="",
         extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
-        partial_fields=[PartialField(field="users_actors", reason="What Ops does is unknown.")],
+        partial_fields=[PartialField(field="users_actors", detail="What Ops does is unknown.")],
     )
     merged = merge_analysis(previous=previous, patch=patch)
-    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
-    assert is_proposed(reason)
-    assert proposal_detail(reason) == "What Ops does is unknown."
+    reason = {item.field: item for item in merged.partial_fields}["users_actors"]
+    assert reason.status is PartialStatus.PROPOSED
+    assert reason.detail == "What Ops does is unknown."
 
 
 def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
     _, previous = confirm_all()
-    previous.partial_fields["users_actors"] = f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown."
+    previous.partial_fields["users_actors"] = PartialCoverage(
+        status=PartialStatus.PROPOSED,
+        detail="Who signs is unknown.",
+    )
     patch = AssistantAnalysis(
         stage=previous.stage,
         summary="",
@@ -4020,13 +4044,14 @@ def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
         partial_fields=[
             PartialField(
                 field="users_actors",
-                reason=f"{PROPOSED_REASON[Language.EN]}: Who signs is unknown. What Ops does is unknown.",
+                status=PartialStatus.PROPOSED,
+                detail="Who signs is unknown. What Ops does is unknown.",
             ),
         ],
     )
     merged = merge_analysis(previous=previous, patch=patch)
-    reason = {item.field: item.reason for item in merged.partial_fields}.get("users_actors")
-    assert proposal_detail(reason) == "Who signs is unknown. What Ops does is unknown."
+    reason = {item.field: item for item in merged.partial_fields}["users_actors"]
+    assert reason.detail == "Who signs is unknown. What Ops does is unknown."
 
 
 def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_still_states():
@@ -4057,3 +4082,16 @@ def test_a_conflict_choice_keeps_a_fact_naming_no_field_that_another_collection_
     assert [item["statement"] for item in spikes] == ["Quotes are hosted in the US"]
     assert "f-us" not in analysis.resolved_item_ids
     assert "f-us" in [fact.id for fact in analysis.facts]
+
+
+def test_a_structured_confirmation_survives_a_label_change(monkeypatch: pytest.MonkeyPatch):
+    confirm, previous = confirm_all()
+    option = confirm.options[0]
+    answer = click_on(confirm, option)
+    monkeypatch.setitem(PROPOSAL_QUESTION.options, Language.EN, ("Approve all these values", "Revise them"))
+    analysis = run_extract(
+        AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+        previous=previous,
+        answers=[answer],
+    )
+    assert analysis.partial_fields == []

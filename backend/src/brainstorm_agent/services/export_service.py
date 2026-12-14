@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from brainstorm_agent.core.application import BacklogExport, DocumentDiff, SliceSpecsExport
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import proposed_fields
+from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs

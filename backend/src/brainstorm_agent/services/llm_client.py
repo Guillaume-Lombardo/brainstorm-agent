@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from openai import AsyncOpenAI, pydantic_function_tool
-from pydantic import BaseModel, ConfigDict, ValidationError, create_model
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from brainstorm_agent.core.answers import AnswerKind, usable_help
 from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage, StructuredOutputMode
@@ -251,6 +251,31 @@ def _unfenced(content: str) -> str:
     if not (text.startswith("```") and text.endswith("```")):
         return content
     return text.removeprefix("```").removeprefix("json").removesuffix("```")
+
+
+def _analysis_context(analysis: AssistantAnalysis, *, exclude: set[str] | None = None) -> str:
+    """Serialize analysis for prompts that use textual partial reasons.
+
+    Args:
+        analysis (AssistantAnalysis): Typed graph analysis.
+        exclude (set[str] | None): Fields omitted from this prompt.
+
+    Returns:
+        str: JSON in the provider's analysis format.
+    """
+    data = analysis.model_dump(mode="json", exclude=exclude)
+    data["partial_fields"] = [
+        {"field": item.field, "reason": item.reason} for item in analysis.partial_fields
+    ]
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+class ProviderPartialField(BaseModel):
+    """Textual gap returned by the extraction prompt."""
+
+    model_config = ConfigDict(extra="forbid")
+    field: str
+    reason: str = Field(min_length=1)
 
 
 @runtime_checkable
@@ -780,12 +805,17 @@ class OpenAICompatibleBrainstormLLM:
             stage=(Stage, stage),
             assistant_message=(str, ""),
             extracted_fields=(STAGE_MODELS[stage], ...),
+            partial_fields=(list[ProviderPartialField], Field(default_factory=list)),
         )
         current = (
             current_stage_state.model_dump(mode="json", exclude=set(STATE_FIELDS_OUT_OF_CONTEXT))
             if current_stage_state
             else {}
         )
+        if current_stage_state:
+            current["partial_fields"] = {
+                name: entry.reason for name, entry in current_stage_state.partial_fields.items()
+            }
         earlier = session_state.earlier_stage_states(stage)
         context = {
             "current": current,
@@ -793,7 +823,7 @@ class OpenAICompatibleBrainstormLLM:
                 stage=stage,
                 extracted_fields=current.get("extracted_fields", {}),
                 open_questions=[],
-                partial_fields=current.get("partial_fields", {}),
+                partial_fields=current_stage_state.partial_fields if current_stage_state else None,
             ).model_dump(mode="json")["coverage"],
             # Only earlier stages that still hold ground the analysis (`earlier_stage_states`).
             "reference_catalog": reference_catalog({
@@ -826,6 +856,9 @@ class OpenAICompatibleBrainstormLLM:
         for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):
             if "field" not in item.model_fields_set:
                 dumped.pop("field", None)
+        data["partial_fields"] = [
+            {"field": item["field"], "detail": item["reason"]} for item in data["partial_fields"]
+        ]
         analysis = AssistantAnalysis.model_validate({**data, "stage": stage})
         analysis.prompt_tokens = usage.prompt_tokens
         analysis.completion_tokens = usage.completion_tokens
@@ -845,7 +878,7 @@ class OpenAICompatibleBrainstormLLM:
             result = await self._structured(
                 stage=stage,
                 model=Findings,
-                prompt=self.prompt_loader.contradiction_prompt() + analysis.model_dump_json(),
+                prompt=self.prompt_loader.contradiction_prompt() + _analysis_context(analysis),
                 usage=analysis,
             )
             analysis.contradictions.extend(Findings.model_validate(result).findings)
@@ -949,7 +982,7 @@ class OpenAICompatibleBrainstormLLM:
                     {
                         "role": "user",
                         "content": f"User message:\n{user_message}\n\n"
-                        f"Internal analysis (context only, never quote it):\n{analysis.model_dump_json(exclude={'clarifications'})}",
+                        f"Internal analysis (context only, never quote it):\n{_analysis_context(analysis, exclude={'clarifications'})}",
                     },
                 ],
             )

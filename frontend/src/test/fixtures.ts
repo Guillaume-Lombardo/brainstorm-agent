@@ -79,7 +79,9 @@ export function stage2Session(overrides: Partial<SessionOverview> = {}): Session
       stage_2_user_story_mapping: stageStateFixture("stage_2_user_story_mapping", {
         summary: "Story map under construction.",
         coverage: { mvp_scope: "partial", actors_personas: "missing" },
-        partial_fields: { mvp_scope: "Release boundary unclear." },
+        partial_fields: {
+          mvp_scope: { status: "partial", detail: "Release boundary unclear.", language: null },
+        },
         extracted_fields: fieldsFixture("stage_2_user_story_mapping", {
           mvp_scope: ["Plan a week"],
         }),

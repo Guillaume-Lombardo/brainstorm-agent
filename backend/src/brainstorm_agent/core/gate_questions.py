@@ -7,7 +7,6 @@ requirement as a question a user can answer, in the session language (decision D
 from __future__ import annotations
 
 import hashlib
-import itertools
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -17,10 +16,12 @@ from uuid import uuid4
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
+from brainstorm_agent.core.partial_coverage import proposed_fields
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import QuestionHelp, StageValidationResult
+    from brainstorm_agent.core.partial_coverage import PartialCoverage
 
 type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
@@ -58,13 +59,6 @@ MISSING_WHY = _text(
 PARTIAL_WHY = _text(
     "Only partly answered so far: {reason}",
     "Réponse encore partielle : {reason}",
-)
-
-
-# Reason put on the values the assistant prepares when it opens a stage.
-PROPOSED_REASON = _text(
-    "proposed from the earlier stages, to confirm",
-    "proposé à partir des étapes précédentes, à confirmer",
 )
 
 
@@ -532,47 +526,6 @@ def _question(
     )
 
 
-def proposed_fields(partial_fields: dict[str, str]) -> set[str]:
-    """Return the fields still waiting for the user to confirm an opening proposal.
-
-    Args:
-        partial_fields (dict[str, str]): Partial coverage reasons by field.
-
-    Returns:
-        set[str]: Proposed field names.
-    """
-    return {name for name, reason in partial_fields.items() if is_proposed(reason)}
-
-
-def is_proposed(reason: str | None) -> bool:
-    """Tell whether a partial-coverage reason marks a proposal, alone or with what is still open.
-
-    Args:
-        reason (str | None): Partial coverage reason.
-
-    Returns:
-        bool: True for a proposal still to confirm.
-    """
-    return reason is not None and any(
-        reason == text or reason.startswith(f"{text}: ") for text in PROPOSED_REASON.values()
-    )
-
-
-def proposal_detail(reason: str | None) -> str | None:
-    """Read what is still open on a proposal, once the proposal itself is confirmed.
-
-    Args:
-        reason (str | None): Partial coverage reason of a proposal.
-
-    Returns:
-        str | None: What the analysis left open on it, or None.
-    """
-    for text in PROPOSED_REASON.values():
-        if reason and reason.startswith(f"{text}: "):
-            return reason.removeprefix(f"{text}: ").strip() or None
-    return None
-
-
 def is_proposal_question(question_id: str, question: str) -> bool:
     """Tell whether a question is the one confirming every proposal, not one worded the same way.
 
@@ -589,7 +542,7 @@ def is_proposal_question(question_id: str, question: str) -> bool:
     return older and question in PROPOSAL_QUESTION.question.values()
 
 
-def proposal_wordings(help_items: list[QuestionHelp]) -> set[str]:
+def proposal_question_wordings(help_items: list[QuestionHelp]) -> set[str]:
     """Give each wording the proposal question was shown in: as written, or reworded on request.
 
     Args:
@@ -602,26 +555,7 @@ def proposal_wordings(help_items: list[QuestionHelp]) -> set[str]:
     return wordings | {item.question.strip() for item in help_items if item.asked.strip() in wordings}
 
 
-def only_proposal_words(typed: str) -> bool:
-    """Tell whether typed text only copies the proposal question or its confirmation, as written.
-
-    On a stage with no proposal open, such a text says nothing: there is nothing to confirm.
-
-    Args:
-        typed (str): Text the user typed.
-
-    Returns:
-        bool: True when each line is the proposal question or its confirming option.
-    """
-    words = {
-        *PROPOSAL_QUESTION.question.values(),
-        *(options[0] for options in PROPOSAL_QUESTION.options.values()),
-    }
-    lines = [line.strip() for line in typed.splitlines() if line.strip()]
-    return bool(lines) and all(line in words for line in lines)
-
-
-def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> bool:
+def duplicate_proposal_question(question: OpenQuestionItem, help_items: list[QuestionHelp]) -> bool:
     """Tell whether a question only copies the proposal question, as the analysis once asked it.
 
     Args:
@@ -633,41 +567,11 @@ def is_proposal_copy(question: OpenQuestionItem, help_items: list[QuestionHelp])
             is not the proposal question.
     """
     asked = next((item.asked for item in help_items if item.question_id == question.id), question.question)
-    wordings = proposal_wordings(help_items)
+    wordings = proposal_question_wordings(help_items)
     return bool({question.question.strip(), asked.strip()} & wordings) and not is_proposal_question(
         question.id,
         asked,
     )
-
-
-def confirms_proposals(typed: str, answers: list[ChosenAnswer]) -> bool:
-    """Tell whether the user picked, or typed alone, the answer confirming every proposal.
-
-    Clients without structured answers send the question followed by the option, as text.
-
-    Args:
-        typed (str): What the user typed.
-        answers (list[ChosenAnswer]): Options chosen in the interface.
-
-    Returns:
-        bool: True when the confirming option was chosen for its open question, is the whole
-            text, or directly follows its question in the text, and no other option was chosen
-            for the question (known by its id, see `is_proposal_question`).
-    """
-    # Blank lines say nothing, as `_only_confirms` reads them.
-    lines = [line.strip() for line in typed.strip().splitlines() if line.strip()]
-    typed_confirmation = any(
-        lines == [options[0]]
-        or (PROPOSAL_QUESTION.question[language], options[0]) in itertools.pairwise(lines)
-        for language, options in PROPOSAL_QUESTION.options.items()
-    )
-    confirming = {options[0] for options in PROPOSAL_QUESTION.options.values()}
-    # Only the proposal question itself counts, not another question worded the same way.
-    proposal = [answer for answer in answers if is_proposal_question(answer.question_id, answer.asked)]
-    # Another option chosen on the proposal question, such as changing some, says otherwise.
-    if any(answer.option not in confirming for answer in proposal):
-        return False
-    return typed_confirmation or any(answer.option in confirming for answer in proposal)
 
 
 def _digest(text: str, length: int) -> str:
@@ -783,7 +687,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
     language: Language,
-    partial_fields: dict[str, str],
+    partial_fields: Mapping[str, PartialCoverage],
     contradictions: list[str],
     model_questions: list[OpenQuestionItem],
     checked_on: Mapping[str, object] | None = None,
@@ -796,7 +700,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     Args:
         validation (StageValidationResult): Authoritative gate result.
         language (Language): Session language.
-        partial_fields (dict[str, str]): Partial coverage reasons by field.
+        partial_fields (Mapping[str, PartialCoverage]): Partial coverage reasons by field.
         contradictions (list[str]): Unresolved contradictions.
         model_questions (list[OpenQuestionItem]): Questions already asked by the model.
         checked_on (Mapping[str, object] | None): Fields of the stage and of the earlier stages
@@ -840,7 +744,7 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
             question = field_question(
                 name,
                 language=language,
-                partial_reason=partial_fields.get(name) if partial else None,
+                partial_reason=partial_fields[name].reason if partial else None,
             )
         else:
             wording = RULE_QUESTIONS[item.id]

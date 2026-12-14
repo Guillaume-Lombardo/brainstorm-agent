@@ -11,6 +11,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageValidationResult,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.stage_contracts import (
     EventFields,
     PitchFields,
@@ -597,7 +598,10 @@ def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
 
 def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_only_in_its_check() -> None:
     fields = EventFields(event_storming_relevant=True, commands=["Send quote"])
-    partial = {"event_storming_relevant": "Not sure yet", "commands": "Only one command so far"}
+    partial = {
+        "event_storming_relevant": PartialCoverage(detail="Not sure yet"),
+        "commands": PartialCoverage(detail="Only one command so far"),
+    }
     validation = validate_stage(
         stage=Stage.STAGE_3_EVENT_STORMING,
         extracted_fields=fields.model_dump(),

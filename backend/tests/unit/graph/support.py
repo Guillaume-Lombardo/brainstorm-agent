@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
+from brainstorm_agent.core.answers import ChosenAnswer, chosen_answer
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
-    PROPOSED_REASON,
     SIMPLER_OPTION,
     gate_id,
 )
@@ -20,6 +19,7 @@ from brainstorm_agent.core.models import (
     QuestionHelp,
     StageState,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
 )
@@ -30,6 +30,7 @@ from brainstorm_agent.graph.nodes import (
 from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
+from brainstorm_agent.services.turn_input import proposal_turn_input
 
 TODAY = "Nous voulons réduire le temps de qualification des prospects."
 
@@ -44,14 +45,7 @@ def click_on(question: OpenQuestionItem, option: str) -> ChosenAnswer:
     Returns:
         ChosenAnswer: Matched answer.
     """
-    return ChosenAnswer(
-        question_id=question.id,
-        question=question.question,
-        asked=question.question,
-        option=option,
-        kind=AnswerKind.of(option),
-        field=question.field,
-    )
+    return chosen_answer(question, option)
 
 
 def suggested_help(question: OpenQuestionItem, *candidates: str) -> QuestionHelp:
@@ -97,7 +91,7 @@ def confirm_all() -> tuple[OpenQuestionItem, StageState]:
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[confirm],
         extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
-        partial_fields={"users_actors": PROPOSED_REASON[Language.EN]},
+        partial_fields={"users_actors": PartialCoverage(status=PartialStatus.PROPOSED)},
     )
     return confirm, previous
 
@@ -143,7 +137,7 @@ def run_extract(  # noqa: PLR0913 - one argument per turn input
             "user_message": user_text or "opening instructions",
             "user_text": user_text,
             "typed_text": user_text,
-            "answers": [item.model_dump(mode="json") for item in answers or []],
+            **proposal_turn_input(user_text, previous, answers or [], has_comments=bool(comment)),
             "comment_text": comment,
             "opening": opening,
         })
@@ -160,7 +154,7 @@ def copied_question_state(previous: StageState) -> TurnGraphState:
         "current_stage": previous.stage.value,
         "user_message": wording,
         "typed_text": wording,
-        "answers": [],
+        **proposal_turn_input(wording, previous, []),
         "session_state": BrainstormSessionState(
             session_id="s",
             current_stage=previous.stage,

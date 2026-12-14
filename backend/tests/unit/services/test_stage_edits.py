@@ -2,6 +2,7 @@
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import FactItem, OpenQuestionItem, QuestionHelp, StageState
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, ProblemFields
 from brainstorm_agent.services.stage_edits import StageEditService
 
@@ -152,7 +153,7 @@ def test_rewriting_a_partly_covered_value_answers_its_questions() -> None:
     before = StageState(
         stage=FRAMING,
         extracted_fields=ProblemFields(measurable_objectives=["Reduce quote time"]),
-        partial_fields={"measurable_objectives": "No threshold."},
+        partial_fields={"measurable_objectives": PartialCoverage(detail="No threshold.")},
         open_questions=[
             OpenQuestionItem(id="q-t", question="Which threshold?", field="measurable_objectives"),
             OpenQuestionItem(id="q-u", question="Who uses it?", field="users_actors"),

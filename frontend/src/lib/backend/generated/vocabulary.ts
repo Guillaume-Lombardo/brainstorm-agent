@@ -227,6 +227,10 @@ export const VOCABULARY = {
     "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
       "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
   },
+  proposal_reason: {
+    en: "proposed from the earlier stages, to confirm",
+    fr: "proposé à partir des étapes précédentes, à confirmer",
+  },
   coverage: {
     en: { clear: "clear", partial: "partial", missing: "missing" },
     fr: { clear: "clair", partial: "partiel", missing: "manquant" },

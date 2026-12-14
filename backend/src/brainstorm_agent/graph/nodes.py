@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Collection
+from itertools import starmap
 from typing import TYPE_CHECKING, get_args, get_origin
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from brainstorm_agent.core.answers import (
     NOTHING_SAID_REPLY,
     AnswerKind,
     ChosenAnswer,
+    ProposalAction,
     answer_field,
     apply_help,
     asks_only_help,
@@ -43,25 +45,17 @@ from brainstorm_agent.core.facts import (
 )
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
-    PROPOSAL_QUESTION,
-    PROPOSED_REASON,
     SIMPLER_OPTION,
-    confirms_proposals,
     conflict_statements,
     defers_contradictions,
+    duplicate_proposal_question,
     gate_check,
     gate_id,
     gate_questions,
     gate_rule,
-    is_proposal_copy,
-    is_proposal_question,
-    is_proposed,
     listed_statements,
     on_conflict_question,
-    only_proposal_words,
-    proposal_detail,
-    proposal_wordings,
-    proposed_fields,
+    proposal_question_wordings,
     settles_conflict,
 )
 from brainstorm_agent.core.language import session_language
@@ -73,10 +67,15 @@ from brainstorm_agent.core.models import (
     CoverageStatus,
     FactItem,
     OpenQuestionItem,
-    PartialField,
     QuestionHelp,
     StageState,
     StageValidationResult,
+)
+from brainstorm_agent.core.partial_coverage import (
+    PartialCoverage,
+    PartialField,
+    PartialStatus,
+    proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.validation import validate_stage, with_open_questions
@@ -135,7 +134,9 @@ def _as_proposal(analysis: AssistantAnalysis, language: Language) -> None:
     }
     fields = {name: value for name, value in fields.items() if concrete(value)}
     analysis.extracted_fields = type(analysis.extracted_fields).model_validate(fields)
-    analysis.partial_fields = [PartialField(field=name, reason=PROPOSED_REASON[language]) for name in fields]
+    analysis.partial_fields = [
+        PartialField(field=name, status=PartialStatus.PROPOSED, language=language) for name in fields
+    ]
 
 
 def _typed(state: TurnGraphState) -> str:
@@ -184,33 +185,8 @@ def _says_nothing(state: TurnGraphState) -> bool:
     if not state["session_state"].get("stage_states", {}).get(state["current_stage"]):
         # A stage never analysed has no question to answer: the proposal question copied or its
         # confirmation typed alone says nothing there either.
-        return only_proposal_words(typed) and not state.get("answers") and not state.get("comment_text")
-    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
-        state["current_stage"]
-    ]
-    return _turn_clicks(state, previous) == []
-
-
-def _clicks_only(state: TurnGraphState) -> list[ChosenAnswer] | None:
-    """Read the options a turn of clicks alone chose, with nothing typed.
-
-    Args:
-        state (TurnGraphState): Current graph state.
-
-    Returns:
-        list[ChosenAnswer] | None: The chosen options when the turn is clicks only, with nothing
-            typed and no section comment for the analysis to read, else None.
-    """
-    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-    values = [item for item in answers if item.kind is AnswerKind.VALUE]
-    # Typing only the confirmation of every proposal says nothing more than clicking it, and
-    # copying only its question says nothing.
-    typed = _typed(state)
-    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(
-        state["current_stage"],
-    )
-    quiet = not typed or _only_confirms(typed) or _copies_question(typed, previous)
-    return values if values and quiet and not state.get("comment_text") else None
+        return bool(state.get("quiet_text")) and not state.get("answers") and not state.get("comment_text")
+    return _turn_clicks(state) == []
 
 
 def _clicked_fields(answers: list[ChosenAnswer], previous: StageState) -> set[str]:
@@ -285,7 +261,7 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
     """
     contract = type(previous.extracted_fields).model_fields
     for item in clicked:
-        if is_proposal_question(item.question_id, item.asked) or defers_contradictions(item):
+        if item.proposal_action is not None or defers_contradictions(item):
             continue
         if is_suggested(item, previous.question_help):
             name, kinds = answer_field(item, previous.question_help), {str | None, list[str] | None}
@@ -309,7 +285,7 @@ def _server_clicks(state: TurnGraphState, previous: StageState | None) -> list[C
     """
     if previous is None:
         return None
-    clicked = _turn_clicks(state, previous)
+    clicked = _turn_clicks(state)
     return clicked if clicked is not None and _applies_alone(clicked, previous) else None
 
 
@@ -379,9 +355,8 @@ def _conflict_stands(state: TurnGraphState, answers: list[ChosenAnswer]) -> bool
     Returns:
         bool: True when no analysis of the turn may settle the conflict.
     """
-    return (
-        any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers)
-        or _clicks_only(state) is not None
+    return any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers) or bool(
+        _turn_clicks(state),
     )
 
 
@@ -658,8 +633,6 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
         _guard_proposal_question(analysis, current_stage_state)
-        if current_stage_state:
-            _answer_typed_confirmation(analysis, values, state, current_stage_state)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
         analysed = analysis.extracted_fields
@@ -675,7 +648,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.clarifications = _clarifications(analysis, analysed, current_stage_state, values, said)
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
-        elif current_stage_state and confirms_proposals(typed, answers):
+        elif current_stage_state and _confirms_proposals(state, answers):
             _confirm_proposals(analysis, current_stage_state)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
         if current_stage_state and _server_applied(state):
@@ -683,7 +656,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
             # Typing only the confirmation of the proposals says what its click says: nothing more.
-            wrote = _turn_clicks(state, current_stage_state) is None
+            wrote = _turn_clicks(state) is None
             _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
@@ -809,21 +782,19 @@ def _clicked_reasons(
     """
     changed = _changed_fields(analysis, previous)
     contract = type(previous.extracted_fields).model_fields
-    reasons: dict[str, str] = {}
+    reasons: dict[str, PartialCoverage] = {}
     for name, reason in previous.partial_fields.items():
         text = contract[name].annotation == (str | None) if name in contract else False
-        if name in gaps and not is_proposed(reason):
+        if name in gaps and reason.status is not PartialStatus.PROPOSED:
             continue
         if name in analysis.confirmed_fields or (name in answered and text and name not in changed):
-            if detail := proposal_detail(reason):
-                reasons[name] = detail
-            elif not is_proposed(reason):
-                reasons[name] = reason
+            if reason.detail or reason.status is PartialStatus.PARTIAL:
+                reasons[name] = PartialCoverage(detail=reason.detail)
         elif name not in answered or (
             concrete(getattr(previous.extracted_fields, name, None)) and not (text and name in changed)
         ):
             reasons[name] = reason
-    return [PartialField(field=name, reason=reason) for name, reason in reasons.items()]
+    return list(starmap(PartialField.on, reasons.items()))
 
 
 def _settle_clicked(
@@ -852,7 +823,7 @@ def _settle_clicked(
     _drop_proposed_facts(
         merged,
         previous,
-        proposed_fields({item.field: item.reason for item in merged.partial_fields}),
+        proposed_fields({item.field: item for item in merged.partial_fields}),
     )
 
 
@@ -886,15 +857,15 @@ def _keep_clicked_proposals(
     }
     if not kept:
         return
-    reasons = {item.field: item.reason for item in merged.partial_fields}
+    reasons: dict[str, PartialCoverage] = {item.field: item for item in merged.partial_fields}
     # A gap the analysis found on the list this turn joins what is left open on the proposal.
     reasons.update({
-        name: _join_proposal(previous.partial_fields[name], found)
-        if (found := reasons.get(name)) and not is_proposed(found)
+        name: _join_proposal(previous.partial_fields[name], found.detail)
+        if (found := reasons.get(name)) and found.status is PartialStatus.PARTIAL and found.detail
         else previous.partial_fields[name]
         for name in kept
     })
-    merged.partial_fields = [PartialField(field=name, reason=reason) for name, reason in reasons.items()]
+    merged.partial_fields = list(starmap(PartialField.on, reasons.items()))
     _drop_proposed_facts(merged, previous, kept)
 
 
@@ -1006,7 +977,7 @@ def _keep_clicked_gaps(
             confirmation of the proposals, or a section comment.
     """
     contract = type(previous.extracted_fields).model_fields
-    reasons = {item.field: item.reason for item in merged.partial_fields}
+    reasons: dict[str, PartialCoverage] = {item.field: item for item in merged.partial_fields}
     clicked = _clicked_items(values, previous)
 
     def new_items(name: str, fields: StageFields) -> list[object]:
@@ -1069,7 +1040,11 @@ def _keep_clicked_gaps(
         name
         for name in answered
         if name in reasons
-        and statement_key(reasons[name]) == statement_key(previous.partial_fields.get(name, ""))
+        and name in previous.partial_fields
+        and reasons[name].status is previous.partial_fields[name].status
+        and reasons[name].language == previous.partial_fields[name].language
+        and statement_key(reasons[name].detail or "")
+        == statement_key(previous.partial_fields[name].detail or "")
     }
     kept = {
         name: reason
@@ -1078,14 +1053,14 @@ def _keep_clicked_gaps(
         and name not in answered
         # A list the typed text confirms as it is has no gap left; clicks alone confirm nothing.
         and not (said and name in merged.confirmed_fields)
-        and not is_proposed(reason)
+        and reason.status is not PartialStatus.PROPOSED
         and _list_field(contract, name)
         and not typed_item(name)
     }
     if kept or repeated:
         merged.partial_fields = [
             *(item for item in merged.partial_fields if item.field not in repeated),
-            *(PartialField(field=k, reason=v) for k, v in kept.items()),
+            *starmap(PartialField.on, kept.items()),
         ]
 
 
@@ -1112,127 +1087,47 @@ def _guard_proposal_question(analysis: AssistantAnalysis, previous: StageState |
         analysis (AssistantAnalysis): Turn analysis; updated in place.
         previous (StageState | None): Stored stage, with the simpler wordings given on request.
     """
-    wordings = proposal_wordings(previous.question_help if previous else [])
+    wordings = proposal_question_wordings(previous.question_help if previous else [])
     analysis.open_questions = [
         item for item in analysis.open_questions if item.question.strip() not in wordings
     ]
 
 
-def _copies_question(typed: str, previous: StageState | None) -> bool:
-    """Tell whether typed text only copies the proposal question, without its answer.
-
-    Args:
-        typed (str): Text the user typed.
-        previous (StageState | None): Stored stage, with the simpler wordings given on request.
-
-    Returns:
-        bool: True when each line is the proposal question, as written or reworded on request.
-    """
-    wordings = proposal_wordings(previous.question_help if previous else [])
-    lines = [line.strip() for line in typed.splitlines() if line.strip()]
-    return bool(lines) and all(line in wordings for line in lines)
-
-
-def _answer_typed_confirmation(
-    analysis: AssistantAnalysis,
-    values: dict[str, ChosenAnswer],
-    state: TurnGraphState,
-    previous: StageState,
-) -> None:
-    """Answer the proposal question with the confirmation typed beside clicks, as its click would.
-
-    Args:
-        analysis (AssistantAnalysis): Turn analysis; updated in place.
-        values (dict[str, ChosenAnswer]): Options chosen by question id; updated in place.
-        state (TurnGraphState): Current graph state.
-        previous (StageState): Stored stage.
-    """
-    for item in _turn_clicks(state, previous) or []:
-        if item.question_id not in values:
-            values[item.question_id] = item
-            analysis.resolved_question_ids = [
-                *dict.fromkeys([*analysis.resolved_question_ids, item.question_id]),
-            ]
-
-
-def _turn_clicks(state: TurnGraphState, previous: StageState) -> list[ChosenAnswer] | None:
-    """Read the options of a turn of clicks alone; the confirmation typed alone is its click.
-
-    Typing only "Yes, confirm them all" says what clicking it says: the turn gets the same
-    protections as a turn of clicks, beside other clicks too. Copying only the proposal question
-    says nothing: with no click, the turn is a turn of no clicks, which changes nothing.
+def _turn_clicks(state: TurnGraphState) -> list[ChosenAnswer] | None:
+    """Read the chosen values when the turn adds no other information.
 
     Args:
         state (TurnGraphState): Current graph state.
-        previous (StageState): Stored stage.
 
     Returns:
-        list[ChosenAnswer] | None: The options chosen, none for a turn that says nothing, or None
-            for a turn that says more.
+        list[ChosenAnswer] | None: Values chosen, empty for an ignored proposal reply, or None
+            when the turn needs interpretation.
     """
-    typed = _typed(state)
-    clicked = _clicks_only(state)
-    if clicked is None:
-        # Help asked on a question beside it changes nothing; any other answer was read above.
-        if state.get("comment_text"):
-            return None
-        if _copies_question(typed, previous):
-            # The proposal question copied alone says nothing: the turn changes nothing.
-            return []
-        if not _only_confirms(typed):
-            return None
-        clicked = []
-    elif not typed or _copies_question(typed, previous):
-        return clicked
-    confirmation = _typed_confirmation(previous)
-    # Help asked on the proposal question beside its typed confirmation leaves it unanswered, as
-    # another option chosen for it would (`confirms_proposals`).
-    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-    if confirmation is None or any(item.question_id == confirmation.question_id for item in answers):
-        # With no proposal open, the confirmation typed alone confirms nothing: it says nothing.
-        return clicked
-    return [*clicked, confirmation]
+    if state.get("comment_text") or (_typed(state) and not state.get("quiet_text")):
+        return None
+    values = [
+        item
+        for data in state.get("answers", [])
+        if (item := ChosenAnswer.model_validate(data)).kind is AnswerKind.VALUE
+    ]
+    return values if values or state.get("quiet_text") else None
 
 
-def _typed_confirmation(previous: StageState) -> ChosenAnswer | None:
-    """Give the click the confirmation typed alone stands for, on the open proposal question.
+def _confirms_proposals(state: TurnGraphState, answers: list[ChosenAnswer]) -> bool:
+    """Read proposal confirmation from structured turn choices.
 
     Args:
-        previous (StageState): Stored stage.
+        state (TurnGraphState): Current graph state.
+        answers (list[ChosenAnswer]): Choices with normal click semantics.
 
     Returns:
-        ChosenAnswer | None: The confirming option of the proposal question, if one is open.
+        bool: Whether the user confirmed the proposals.
     """
-    for question in previous.open_questions:
-        languages = [lang for lang, text in PROPOSAL_QUESTION.question.items() if text == question.question]
-        if is_proposal_question(question.id, question.question):
-            language = languages[0] if languages else Language.EN
-            return ChosenAnswer(
-                question_id=question.id,
-                question=question.question,
-                asked=question.question,
-                option=PROPOSAL_QUESTION.options[language][0],
-                kind=AnswerKind.VALUE,
-            )
-    return None
-
-
-def _only_confirms(typed: str) -> bool:
-    """Tell whether typed text only confirms every proposal, and says nothing else.
-
-    Args:
-        typed (str): Text the user typed.
-
-    Returns:
-        bool: True when each line is the proposal question or its confirmation, which it gives.
-    """
-    words = {
-        *PROPOSAL_QUESTION.question.values(),
-        *(options[0] for options in PROPOSAL_QUESTION.options.values()),
-    }
-    lines = [line.strip() for line in typed.splitlines() if line.strip()]
-    # The question alone, copied without its answer, confirms nothing.
-    return bool(lines) and all(line in words for line in lines) and confirms_proposals(typed, [])
+    if any(item.proposal_action is ProposalAction.REVISE for item in answers):
+        return False
+    if typed := state.get("typed_confirmation"):
+        answers = [*answers, ChosenAnswer.model_validate(typed)]
+    return any(item.proposal_action is ProposalAction.CONFIRM for item in answers)
 
 
 def _same_value(first: object, second: object) -> bool:
@@ -1297,30 +1192,17 @@ def _item_texts(item: object) -> list[str]:
     return [item] if isinstance(item, str) else []
 
 
-def _proposal_prefix(reason: str) -> str:
-    """Give the proposal mark a proposal reason starts with, in the language it was written in.
+def _join_proposal(stored: PartialCoverage, found: str) -> PartialCoverage:
+    """Add a newly found gap to a proposal's remaining detail.
 
     Args:
-        reason (str): Partial coverage reason of a proposal.
+        stored (PartialCoverage): Proposal waiting for confirmation.
+        found (str): Gap found this turn.
 
     Returns:
-        str: The proposal mark, without what was left open on the proposal.
+        PartialCoverage: Proposal with the combined detail.
     """
-    return next((text for text in PROPOSED_REASON.values() if reason.startswith(text)), reason)
-
-
-def _join_proposal(stored: str, found: str) -> str:
-    """Add a gap found on a proposal still to confirm to what is left open on it, once.
-
-    Args:
-        stored (str): Stored partial reason of the proposal.
-        found (str): Gap the turn found on the field, not a proposal mark.
-
-    Returns:
-        str: The proposal mark, then what is left open on the proposal, the gap found included.
-    """
-    detail = _with_detail(proposal_detail(stored) or "", found).strip()
-    return f"{_proposal_prefix(stored)}: {detail}"
+    return stored.model_copy(update={"detail": _with_detail(stored.detail or "", found).strip()})
 
 
 def _settle_filled(
@@ -1437,7 +1319,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     stage = Stage(state["current_stage"])
     analysis = AssistantAnalysis.model_validate(state["analysis"])
     analysis.open_questions = [q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX)]
-    partial_fields = {item.field: item.reason for item in analysis.partial_fields}
+    partial_fields = {item.field: item for item in analysis.partial_fields}
     session_state = state["session_state"]
     stage_states = session_state.get("stage_states", {})
     ordered = Stage.ordered()
@@ -1469,7 +1351,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         },
     )
     # The question budget never hides the confirmation: nothing else settles the whole proposal.
-    confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
+    confirmation = [q for q in questions if gate_rule(q.id) == gate_rule(gate_id("proposal"))]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
     validation = with_open_questions(validation, analysis.open_questions)
@@ -1834,16 +1716,13 @@ def _composed_reply(
         return composed
     if not _server_applied(state) or _said_nothing(state):
         return None
-    previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states[
-        state["current_stage"]
-    ]
     language = turn_language(state)
     given = _given_help(state, analysis)
     help_text = help_reply(language, given) if given else None
     return click_reply(
         language,
         # The confirmation typed alone is told as the click it stands for.
-        _turn_clicks(state, previous) or [],
+        _turn_clicks(state) or [],
         help_text=HELP_FAILED_REPLY[language] if state.get("help_failed") else help_text,
         next_question=shown.open_questions[0].question if shown.open_questions else None,
         clear=analysis.stage_is_clear_enough,
@@ -1997,17 +1876,18 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         # Confirming a proposal as it was leaves open what was still open on it, such as a figure
         # to set; a turn that changes the value answers it.
         **{
-            key: detail
+            key: PartialCoverage(detail=reason.detail)
             for key, reason in previous.partial_fields.items()
             if key in patch.confirmed_fields
             and _same_value(updates.get(key, fields.get(key)), fields.get(key))
-            and (detail := proposal_detail(reason))
+            and reason.status is PartialStatus.PROPOSED
+            and reason.detail
         },
         **{
-            item.field: item.reason
+            item.field: item
             for item in patch.partial_fields
             if (item.field not in unconfirmed or item.field in patch.confirmed_fields)
-            and not is_proposed(item.reason)
+            and item.status is PartialStatus.PARTIAL
         },
         # A gap found on a proposal still to confirm is added to what is left open on it.
         **{
@@ -2015,10 +1895,10 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
             for item in patch.partial_fields
             if (item.field in unconfirmed or (item.field in proposed and item.field not in updates))
             and item.field not in patch.confirmed_fields
-            and (found := proposal_detail(item.reason) if is_proposed(item.reason) else item.reason)
+            and (found := item.detail)
         },
     }
-    patch.partial_fields = [PartialField(field=key, reason=value) for key, value in partial_fields.items()]
+    patch.partial_fields = list(starmap(PartialField.on, partial_fields.items()))
     for name, value in updates.items():
         if name in MERGED_COLLECTIONS:
             items = {item["id"]: item for item in fields.get(name, [])}
@@ -2050,7 +1930,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     # A copy of the proposal question the analysis stored earlier is not the proposal question,
     # even reworded on request: its help keeps the wording it was first asked in.
     patch.open_questions = [
-        q for q in patch.open_questions if not is_proposal_copy(q, previous.question_help)
+        q for q in patch.open_questions if not duplicate_proposal_question(q, previous.question_help)
     ]
     patch.facts = follow_collections(patch.facts, previous.extracted_fields, patch.extracted_fields)
     return drop_repeated_statements(patch, updated, settled)

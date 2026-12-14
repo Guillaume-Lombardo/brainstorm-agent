@@ -21,8 +21,9 @@ from brainstorm_agent.core.enums import (
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
+    PROPOSAL_QUESTION,
+    duplicate_proposal_question,
     gate_check,
-    is_proposal_copy,
     is_proposal_question,
     rule_check,
 )
@@ -90,6 +91,13 @@ class QuestionAnswer(BaseModel):
     )
 
 
+class ProposalAction(StrEnum):
+    """What a choice on the server's proposal question does."""
+
+    CONFIRM = "confirm"
+    REVISE = "revise"
+
+
 class ChosenAnswer(BaseModel):
     """A structured answer matched with the open question it answers."""
 
@@ -99,8 +107,37 @@ class ChosenAnswer(BaseModel):
     asked: str
     option: str
     kind: AnswerKind
+    proposal_action: ProposalAction | None = None
     # Stage field the question targets, which follows it when the model rewords it.
     field: str | None = None
+
+
+def chosen_answer(question: OpenQuestionItem, option: str, *, asked: str | None = None) -> ChosenAnswer:
+    """Attach the meaning of an offered option when accepting it from a client.
+
+    Args:
+        question (OpenQuestionItem): Matched current question.
+        option (str): Option chosen from those offered.
+        asked (str | None): The question's wording before help.
+
+    Returns:
+        ChosenAnswer: Structured answer used by the turn.
+    """
+    original = asked or question.question
+    kind = AnswerKind.of(option)
+    action = None
+    if kind is AnswerKind.VALUE and is_proposal_question(question.id, original):
+        confirming = any(option == options[0] for options in PROPOSAL_QUESTION.options.values())
+        action = ProposalAction.CONFIRM if confirming else ProposalAction.REVISE
+    return ChosenAnswer(
+        question_id=question.id,
+        question=question.question,
+        asked=original,
+        option=option,
+        kind=kind,
+        field=question.field,
+        proposal_action=action,
+    )
 
 
 def same_field(first: str | None, second: str | None) -> bool:
@@ -321,20 +358,13 @@ def match_answers(
         # A copy of the proposal question the analysis once asked answers nothing.
         if (
             question is None
-            or is_proposal_copy(question, help_items)
+            or duplicate_proposal_question(question, help_items)
             or not _offered(question, answer.option, kind)
         ):
             continue
         given = carried.get(question.id)
         chosen.pop(question.id, None)
-        chosen[question.id] = ChosenAnswer(
-            question_id=question.id,
-            question=question.question,
-            asked=given.asked if given else question.question,
-            option=answer.option,
-            kind=kind,
-            field=question.field,
-        )
+        chosen[question.id] = chosen_answer(question, answer.option, asked=given.asked if given else None)
     return list(chosen.values())
 
 
