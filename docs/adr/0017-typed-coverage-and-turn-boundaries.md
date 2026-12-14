@@ -20,6 +20,14 @@ The turn API and the OpenAI-compatible facade share an input adapter. It resolve
 confirmations against the current stage under the session lock, then sends structured choices to
 the graph. The original text stays available for conversation history and provider context.
 
+The gate stores the full statements and the option that defers a conflict on the question.
+Matching a click tells the graph whether the user deferred the choice, picked a statement or
+asked for help. Rewording or shortening the question leaves those decisions intact.
+
+When a stage is loaded, `upgrade_conflicts` reads older English and French questions once.
+It restores the statements from the stage and recovers missing deferrals as described in
+[ADR 0015](0015-server-applied-clicks.md). The next save keeps the typed data.
+
 The graph package separates turn input, extraction, merging, conflicts, question help, rendering
 and transitions. The session service delegates turn processing and reviews and shares an
 owner-scoped store for session snapshots and documents. The deterministic provider has its own

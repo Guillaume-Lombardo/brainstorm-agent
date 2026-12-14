@@ -65,8 +65,8 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
 
 # Question fields the server derives: a provider never writes them.
-SERVER_QUESTION_FIELDS = frozenset({"help_options"})
-SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind"})
+SERVER_QUESTION_FIELDS = frozenset({"help_options", "conflict"})
+SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind", "ConflictQuestion"})
 
 
 def _strip_gate_metadata(value: object) -> None:
@@ -526,7 +526,7 @@ class OpenAICompatibleBrainstormLLM:
         usage = AssistantAnalysis(stage=stage, summary="", assistant_message="")
         # The selected stage is supplied by the server, never inferred from model text.
         result = await self._structured(stage=stage, model=model, prompt=prompt, usage=usage)
-        data = result.model_dump()
+        data = result.model_dump(exclude={"open_questions": {"__all__": SERVER_QUESTION_FIELDS}})
         # A fact whose field the provider left out is bound later by its text; an explicit null
         # is not: keep the key out of the dump when the provider did.
         for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):

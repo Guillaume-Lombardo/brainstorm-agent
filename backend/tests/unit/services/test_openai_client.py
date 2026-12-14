@@ -138,8 +138,21 @@ def test_provider_schema_leaves_out_server_owned_fields(mode):
         assert {"summary", "extracted_fields", "open_questions"} <= set(schema["properties"])
         assert "Clarification" not in schema["$defs"]
         # Help options are derived by the server from the options: the model never writes them.
-        assert "help_options" not in schema["$defs"]["OpenQuestionItem"]["properties"]
-        assert not {"HelpOption", "HelpKind"} & set(schema["$defs"])
+        assert not {"conflict", "help_options"} & set(schema["$defs"]["OpenQuestionItem"]["properties"])
+        assert not {"HelpOption", "HelpKind", "ConflictQuestion"} & set(schema["$defs"])
+
+
+def test_a_provider_question_cannot_postpone_a_conflict():
+    data = json.loads(payload())
+    data["open_questions"] = [
+        {
+            "question": "When does the pilot start?",
+            "options": ["Later"],
+            "conflict": {"statements": ["Q1 or Q3"], "defer_option": "Later"},
+        },
+    ]
+    analysis = analyze(make_llm([json.dumps(data)], StructuredOutputMode.JSON_OBJECT))
+    assert analysis.open_questions[0].conflict is None
 
 
 def test_a_fact_whose_field_the_provider_left_out_is_still_bound_by_its_text():

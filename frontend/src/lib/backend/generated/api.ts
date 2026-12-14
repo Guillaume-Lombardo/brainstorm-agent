@@ -1146,6 +1146,16 @@ export interface components {
       stage: components["schemas"]["Stage"];
     };
     /**
+     * ConflictQuestion
+     * @description Statements the gate asked about and the option that postpones the choice.
+     */
+    ConflictQuestion: {
+      /** Defer Option */
+      defer_option: string;
+      /** Statements */
+      statements: string[];
+    };
+    /**
      * ConflictReason
      * @description Why a request conflicts with the stored session: what the client must read again.
      * @enum {string}
@@ -1955,6 +1965,7 @@ export interface components {
        * @default true
        */
       blocking: boolean;
+      conflict?: components["schemas"]["ConflictQuestion"] | null;
       /**
        * Field
        * @default null

@@ -261,6 +261,10 @@ user saw. A mismatched stage returns `stage_changed` before streaming or in the 
 if the session moves between acceptance and lock acquisition. Omit it to address whichever stage
 is current when the turn runs.
 
+On a conflict question, `conflict.statements` lists the full statements even if the question is
+shortened. `conflict.defer_option` names the choice that leaves the conflict open. Other questions
+have no conflict data.
+
 Use the question ID, wording, and chosen option from an open question. Send its `stage` and, when
 present, its `field`. If the ID has changed, the server can match a unique full wording for the same
 stage and field. A business answer must still be offered. A matched open question accepts

@@ -194,6 +194,13 @@ class DecisionItem(BaseModel):
     rationale: str | None = None
 
 
+class ConflictQuestion(BaseModel):
+    """Statements the gate asked about and the option that postpones the choice."""
+
+    statements: list[str]
+    defer_option: str
+
+
 class OpenQuestionItem(BaseModel):
     """Structured open question captured during a turn."""
 
@@ -212,6 +219,7 @@ class OpenQuestionItem(BaseModel):
     options_are_items: bool = False
     blocking: bool = True
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
+    conflict: ConflictQuestion | None = Field(default_factory=lambda: None)
     # Server-owned, derived from `options` on every validation: the options asking for help.
     help_options: list[HelpOption] = Field(default_factory=list)
 
@@ -473,12 +481,15 @@ class StageState(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def bind_facts(self) -> StageState:
-        """Bind facts saved before facts named their field, once, with the stage's contract.
+    def upgrade_state(self) -> StageState:
+        """Bind old facts to fields and restore conflict data missing from stored stages.
 
         Returns:
-            StageState: State whose facts name their field, null included.
+            StageState: State with explicit fact bindings and conflict data.
         """
+        from brainstorm_agent.core.gate_questions import upgrade_conflicts  # noqa: PLC0415 - circular import
+
+        upgrade_conflicts(self)
         fields = STAGE_MODELS[self.stage].model_fields
         self.facts = [item.bound_to(fields) for item in self.facts]
         return self

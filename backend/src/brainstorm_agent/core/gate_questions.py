@@ -8,25 +8,31 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, CoverageStatus, OpenQuestionItem
+from brainstorm_agent.core.models import (
+    SIMPLER_OPTION,
+    SUGGEST_OPTION,
+    ConflictQuestion,
+    CoverageStatus,
+    OpenQuestionItem,
+)
 from brainstorm_agent.core.partial_coverage import proposed_fields
 
 if TYPE_CHECKING:
-    from brainstorm_agent.core.answers import ChosenAnswer
-    from brainstorm_agent.core.models import QuestionHelp, StageValidationResult
+    from brainstorm_agent.core.models import QuestionHelp, StageState, StageValidationResult
     from brainstorm_agent.core.partial_coverage import PartialCoverage
 
 type Localized = dict[Language, str]
 type LocalizedOptions = dict[Language, tuple[str, ...]]
 
 GATE_ID_PREFIX = "gate:"
+CONFLICT_DEFER_INDEX = 2
 # `gate:` + 31 characters fits the 36-character `open_questions.id` column: 16 hex characters name
 # the check that raised the question, so it is found again under the next turn's id, then `-`
 # (older ids were 31 random hex characters) and 14 random ones, which keep ids unique. The check
@@ -739,6 +745,11 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
                 target=wording.target,
                 items="; ".join(contradictions),
             )
+            if item.id == "contradictions":
+                question.conflict = ConflictQuestion(
+                    statements=contradictions,
+                    defer_option=question.options[CONFLICT_DEFER_INDEX],
+                )
         if question.field in asked:
             continue
         # A rule question is about what makes its rule fail, such as the objectives without a
@@ -748,106 +759,87 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     return questions
 
 
-def settles_conflict(answer: ChosenAnswer) -> bool:
-    """Tell whether a chosen option picks one of the conflicting statements the gate asked about.
+def upgrade_conflicts(stage: StageState) -> None:
+    """Decode old conflict wording only here, when reading a stage saved without typed conflicts.
 
-    Any option of the conflict question but the one putting the choice off names a statement, as
-    a suggested answer to it does (`on_conflict_question`).
-
-    Args:
-        answer (ChosenAnswer): Option chosen.
-
-    Returns:
-        bool: True when the option answers the conflict question without deferring it.
-    """
-    return on_conflict_question(answer) and not defers_contradictions(answer)
-
-
-def on_conflict_question(answer: ChosenAnswer) -> bool:
-    """Tell whether an answer, an option or a help request, is about the conflict question.
-
-    A question saved by an older version, whose `gate:` id names no check, is recognized by the
-    wording it was asked in.
+    Open questions covered all standing contradictions. Before deferrals were stored separately,
+    the last answered question could cover fewer, so recover its list only if unambiguous.
 
     Args:
-        answer (ChosenAnswer): Option chosen or help asked.
-
-    Returns:
-        bool: True when the answer is about the gate question on conflicting statements.
+        stage (StageState): Stage to upgrade in place before the next turn.
     """
-    rule = gate_rule(answer.question_id)
-    if rule is None:
-        heads = [text.partition("{items}")[0] for text in RULE_QUESTIONS["contradictions"].question.values()]
-        return answer.question_id.startswith(GATE_ID_PREFIX) and any(
-            answer.asked.startswith(head) for head in heads
+    legacy = [q for q in stage.open_questions if "conflict" not in q.model_fields_set]
+    infer = stage.deferred_contradictions is None
+    if infer:
+        stage.deferred_contradictions = []
+    if not stage.contradictions or not (legacy or infer):
+        return
+
+    # These are the saved formats, independent of today's translations.
+    formats = {
+        "These statements conflict: ": (
+            ". Which one is correct?",
+            "Both, depending on the context: I will explain",
+        ),
+        "Ces informations se contredisent : ": (
+            ". Laquelle est la bonne ?",
+            "Les deux, selon le contexte : je précise",
+        ),
+    }
+    originals = {item.question_id: item.asked for item in stage.question_help}
+    rule = _digest("contradictions", GATE_RULE_LENGTH)
+
+    def was_conflict(key: str, text: str) -> bool:
+        check = gate_rule(key)
+        return check == rule or (
+            check is None
+            and key.startswith(GATE_ID_PREFIX)
+            and originals.get(key, text).startswith(tuple(formats))
         )
-    return rule == gate_rule(gate_id("contradictions"))
 
+    for question in (q for q in legacy if was_conflict(q.id, q.question)):
+        text = originals.get(question.id, question.question)
+        # Help may have kept the options in a different language from the original question.
+        offered = next((option for _, option in formats.values() if option in question.options), None)
+        defer = offered or next(
+            (option for head, (_, option) in formats.items() if text.startswith(head)),
+            "",
+        )
+        question.conflict = ConflictQuestion(statements=stage.contradictions, defer_option=defer)
+    if not infer or not any(q.conflict for q in stage.open_questions):
+        return
+    answer = next(
+        (a for a in reversed(stage.clarifications) if was_conflict(a.question_id, a.question)),
+        None,
+    )
+    if answer is None or not any(
+        statement_key(answer.answer) == statement_key(option) for _, option in formats.values()
+    ):
+        return
 
-def conflict_statements(question: str) -> str | None:
-    """Give the conflicting statements a conflict question listed, as it listed them.
-
-    Args:
-        question (str): Conflict question as it was stored, in either language.
-
-    Returns:
-        str | None: The statements, separated by `; `; None when the question does not tell them
-            all, such as a question cut at its length limit.
-    """
-    for text in RULE_QUESTIONS["contradictions"].question.values():
-        head, _, tail = text.partition("{items}")
-        if question.startswith(head) and question.endswith(tail) and len(question) >= len(head) + len(tail):
-            return question[len(head) : len(question) - len(tail)]
-    return None
-
-
-def listed_statements(listed: str, statements: Collection[str]) -> list[str] | None:
-    """Read a list of conflicting statements back into the statements it was written from.
-
-    A statement may hold `; ` itself: the list is read only when one reading alone fits it.
-
-    Args:
-        listed (str): Statements separated by `; `, as a conflict question listed them.
-        statements (Collection[str]): Statements it may list.
-
-    Returns:
-        list[str] | None: The statements listed; None when the list does not read as them, or
-            reads as more than one choice of them.
-    """
-    candidates = {item for item in statements if item}
-    # readings[i]: ways to read `listed[i:]`, at most two (two are enough to call it ambiguous).
-    readings: dict[int, list[list[str]]] = {}
+    # A clipped or ambiguous list keeps every statement. A statement can itself contain "; ".
+    stage.deferred_contradictions = list(stage.contradictions)
+    text = originals.get(answer.question_id, answer.question)
+    listed = next(
+        (
+            text[len(head) : -len(tail)]
+            for head, (tail, _) in formats.items()
+            if text.startswith(head) and text.endswith(tail)
+        ),
+        None,
+    )
+    if listed is None:
+        return
+    listed += "; "
+    # Count at most two readings of each suffix, starting with the empty suffix.
+    candidates = set(stage.contradictions) - {""}
+    readings: dict[int, list[list[str]]] = {len(listed): [[]]}
     for start in range(len(listed) - 1, -1, -1):
-        found: list[list[str]] = []
-        for item in candidates:
-            end = start + len(item)
-            if not listed.startswith(item, start):
-                continue
-            if end == len(listed):
-                found.append([item])
-            elif listed.startswith("; ", end):
-                found.extend([item, *reading] for reading in readings.get(end + 2, []))
-        readings[start] = found[:2]
-    choices = readings.get(0, [])
-    return choices[0] if len(choices) == 1 else None
-
-
-def defers_contradictions(answer: ChosenAnswer) -> bool:
-    """Tell whether a chosen option puts the conflicting statements off for now.
-
-    "Both, depending on the context: I will explain" names neither statement: the conflict stays
-    until the explanation comes.
-
-    Args:
-        answer (ChosenAnswer): Option chosen.
-
-    Returns:
-        bool: True for the option of the conflict question, or of a gate question saved by an
-            older version, that defers the choice.
-    """
-    wording = RULE_QUESTIONS["contradictions"]
-    older = answer.question_id.startswith(GATE_ID_PREFIX) and gate_check(answer.question_id) is None
-    if not older and gate_rule(answer.question_id) != gate_rule(gate_id("contradictions")):
-        return False
-    key = statement_key(answer.option)
-    return any(key == statement_key(option) for options in wording.options.values() for option in options[2:])
+        readings[start] = [
+            [item, *rest]
+            for item in candidates
+            if listed.startswith(item + "; ", start)
+            for rest in readings.get(start + len(item) + 2, [])
+        ][:2]
+    if len(readings[0]) == 1:
+        stage.deferred_contradictions = [item for item in stage.contradictions if item in readings[0][0]]

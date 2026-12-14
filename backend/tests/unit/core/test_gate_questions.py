@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from brainstorm_agent.core.answers import apply_help, helped_question
+from brainstorm_agent.core.answers import apply_help, chosen_answer, helped_question
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     FIELD_QUESTIONS,
@@ -13,7 +13,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_questions,
     gate_rule,
 )
-from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS
@@ -71,6 +71,74 @@ def test_gate_questions_follow_the_session_language() -> None:
         q.recommended_option is None if q.help_options else q.recommended_option in q.options
         for q in questions
     )
+
+
+@pytest.mark.parametrize("language", list(Language))
+def test_a_conflict_keeps_its_statements_and_choice_when_the_wording_changes(
+    language: Language,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statements = ["Ops pay; Sales pay", "Launch " * 400]
+    validation = validate_stage(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={},
+        open_questions=[],
+        contradictions=statements,
+    )
+    questions = gate_questions(
+        validation,
+        language=language,
+        partial_fields={},
+        contradictions=statements,
+        model_questions=[],
+    )
+    (conflict,) = [q for q in questions if q.conflict is not None]
+    assert conflict.question.endswith("…")
+    assert conflict.conflict is not None
+    assert conflict.conflict.statements == statements
+    # A simpler version keeps the choices shown when help was requested, even after a translation changes.
+    help_given = QuestionHelp(
+        question_id=conflict.id,
+        asked=conflict.question,
+        question="Which is right?",
+        options=conflict.options,
+        recommended_option=conflict.recommended_option,
+    )
+    wording = RULE_QUESTIONS["contradictions"]
+    monkeypatch.setitem(wording.options, language, ("One", "Two", "Later"))
+    rebuilt = gate_questions(
+        validation,
+        language=language,
+        partial_fields={},
+        contradictions=statements,
+        model_questions=[],
+    )
+    apply_help(rebuilt, [help_given])
+    (conflict,) = [q for q in rebuilt if q.question == "Which is right?"]
+    answer = chosen_answer(conflict, conflict.options[-1])
+    assert answer.conflict_action == "defer"
+    assert chosen_answer(conflict, conflict.options[0]).conflict_action == "settle"
+
+
+def test_an_upgraded_conflict_keeps_the_choices_shown_by_help_after_reload() -> None:
+    key = "gate:" + "d" * 31
+    asked = "These statements conflict: Q1; Q3. Which one is correct?"
+    options = ["La plus récente", "La plus ancienne", "Les deux, selon le contexte : je précise"]
+    stage = StageState.model_validate({
+        "stage": Stage.STAGE_1_PROBLEM_FRAMING,
+        "contradictions": ["Q1", "Q3"],
+        "open_questions": [{"id": key, "question": "Quel trimestre ?", "options": options}],
+        "question_help": [
+            {"question_id": key, "asked": asked, "question": "Quel trimestre ?", "options": options},
+        ],
+        "clarifications": [{"question_id": key, "question": asked, "answer": options[-1]}],
+    })
+    # The next read has only the simpler wording. The stored choice and deferral still hold.
+    stage.question_help.clear()
+    stage.clarifications.clear()
+    reloaded = StageState.model_validate_json(stage.model_dump_json())
+    assert reloaded.deferred_contradictions == ["Q1", "Q3"]
+    assert chosen_answer(reloaded.open_questions[0], options[-1]).conflict_action == "defer"
 
 
 def test_gate_skips_fields_the_model_already_asks_about() -> None:

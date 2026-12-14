@@ -20,6 +20,7 @@ from brainstorm_agent.core.enums import (
 )
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
+    CONFLICT_DEFER_INDEX,
     GATE_ID_PREFIX,
     PROPOSAL_QUESTION,
     duplicate_proposal_question,
@@ -98,6 +99,14 @@ class ProposalAction(StrEnum):
     REVISE = "revise"
 
 
+class ConflictAction(StrEnum):
+    """Effect of a choice on the conflict question."""
+
+    DEFER = "defer"
+    SETTLE = "settle"
+    HELP = "help"
+
+
 class ChosenAnswer(BaseModel):
     """A structured answer matched with the open question it answers."""
 
@@ -108,6 +117,7 @@ class ChosenAnswer(BaseModel):
     option: str
     kind: AnswerKind
     proposal_action: ProposalAction | None = None
+    conflict_action: ConflictAction | None = None
     # Stage field the question targets, which follows it when the model rewords it.
     field: str | None = None
 
@@ -129,6 +139,14 @@ def chosen_answer(question: OpenQuestionItem, option: str, *, asked: str | None 
     if kind is AnswerKind.VALUE and is_proposal_question(question.id, original):
         confirming = any(option == options[0] for options in PROPOSAL_QUESTION.options.values())
         action = ProposalAction.CONFIRM if confirming else ProposalAction.REVISE
+    conflict_action = None
+    if question.conflict is not None:
+        if kind is not AnswerKind.VALUE:
+            conflict_action = ConflictAction.HELP
+        elif statement_key(option) == statement_key(question.conflict.defer_option):
+            conflict_action = ConflictAction.DEFER
+        else:
+            conflict_action = ConflictAction.SETTLE
     return ChosenAnswer(
         question_id=question.id,
         question=question.question,
@@ -137,6 +155,7 @@ def chosen_answer(question: OpenQuestionItem, option: str, *, asked: str | None 
         kind=kind,
         field=question.field,
         proposal_action=action,
+        conflict_action=conflict_action,
     )
 
 
@@ -441,6 +460,9 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
         question.options_are_items = question.options_are_items and all(
             option.strip() in offered for option in helped.options
         )
+        # A simpler question retains the original choices, even across a change of language.
+        if question.conflict and not item.suggested and len(helped.options) > CONFLICT_DEFER_INDEX:
+            question.conflict.defer_option = helped.options[CONFLICT_DEFER_INDEX]
         question.question, question.options = helped.question, helped.options
         question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
         kept.append(item.model_copy(update={"question_id": question.id}))
