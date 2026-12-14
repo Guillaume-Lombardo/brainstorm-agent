@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from brainstorm_agent.core.delivery import BACKLOG_LISTS, delivery_checks
+from brainstorm_agent.core.delivery import BACKLOG_LISTS, backlog_id_counts, delivery_checks
 from brainstorm_agent.core.enums import Stage
 
 if TYPE_CHECKING:
@@ -17,25 +17,24 @@ MINIMUM_RISKS = 3
 MINIMUM_CATEGORIES = 2
 MINIMUM_PITCH_WORDS = 5
 
-# A calendar year or release number alone says nothing about the intended result.
-_NUMBER = r"\d+(?:[.,]\d+)?"
-_UNIT = (
-    r"percent|pour cent|ms|s|sec|mins?|h|hours?|heures?|minutes?|seconds?|secondes?|days?|jours?|"
-    r"weeks?|semaines?|months?|mois|points?|euros?|users?|utilisateurs?|subscribers?|abonnés?|"
-    r"clients?|customers?|tickets?|errors?|erreurs?"
-)
-_THRESHOLD = (
-    r"under|below|above|over|at least|at most|less than|more than|moins de|plus de|au moins|au plus|sous"
-)
-_TARGET = re.compile(
-    rf"\b{_NUMBER}\s*(?:[%€$£]|(?:{_UNIT})\b)"
-    rf"|[€$£]\s*{_NUMBER}\b"
-    rf"|\b{_NUMBER}\s+\w+\s+(?:per|par)\s+\w+"
-    rf"|\b(?:from|de)\s+{_NUMBER}\s+(?:to|à)\s+{_NUMBER}\b"
-    rf"|\b{_NUMBER}\s*(?:→|->)\s*{_NUMBER}\b"
-    rf"|(?:[<>≤≥]=?|\b(?:{_THRESHOLD})\s+)\s*{_NUMBER}\b",
+_NON_TARGET = re.compile(
+    r"\b(?:(?:19|20)\d{2}|[qt][1-4]|[hs][12]|v(?:ersion)?\s*\d+(?:\.\d+)*)\b",
     re.IGNORECASE,
 )
+
+
+def _has_target(objective: str) -> bool:
+    """Look for a number outside calendar and version markers.
+
+    A count that looks like a year, such as "2027 subscribers", is also excluded.
+
+    Args:
+        objective (str): One stated objective.
+
+    Returns:
+        bool: Whether at least one digit remains.
+    """
+    return any(char.isdigit() for char in _NON_TARGET.sub("", objective))
 
 
 PLACEHOLDERS = frozenset({"tbd", "todo", "unknown", "n/a", "?", "something", "à définir", "to confirm"})
@@ -74,6 +73,21 @@ class Rule:
     # When a check spans several lists, only the offending lists need correction.
     affected: Callable[[dict[str, Any], dict[str, Any]], set[str]] | None = None
 
+    def failed_message(self, previous: dict[str, Any]) -> str:
+        """Point to the earlier stage when its identifiers make a link ambiguous.
+
+        Args:
+            previous (dict[str, Any]): Earlier stages used by this check.
+
+        Returns:
+            str: What needs fixing, including any ambiguous backlog IDs.
+        """
+        if self.id == "backlog_references":
+            counts = backlog_id_counts(previous.get(Stage.STAGE_6_BACKLOG_SYNTHESIS, {}))
+            if duplicates := [key for key, count in counts.items() if count > 1]:
+                return "Fix duplicate backlog IDs in stage 6: " + ", ".join(duplicates)
+        return self.message
+
     def passed_message(self, fields: dict[str, Any]) -> str:
         """Say what a passed check found, without the wording of its failure.
 
@@ -111,8 +125,11 @@ def reference_catalog(previous: dict[str, Any]) -> dict[str, str]:
         for name in ("measurable_objectives", "hypotheses", "value_hypotheses"):
             for index, text in enumerate(fields.get(name) or []):
                 catalog[f"{stage}:{name}:{index}"] = text
-        for risk in fields.get("risks_by_category") or []:
-            catalog[risk["id"]] = risk["description"]
+        risks = fields.get("risks_by_category") or []
+        counts = Counter(risk["id"] for risk in risks)
+        for risk in risks:
+            if counts[risk["id"]] == 1:
+                catalog[risk["id"]] = risk["description"]
     return catalog
 
 
@@ -185,7 +202,7 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
         Rule(
             "measurable_objectives",
             lambda f, _: (
-                bool(targets := f.get("measurable_objectives")) and all(_TARGET.search(x) for x in targets)
+                bool(targets := f.get("measurable_objectives")) and all(_has_target(x) for x in targets)
             ),
             "Every objective needs an explicit numeric target or metric value.",
             "Every objective has an explicit numeric target or metric value.",

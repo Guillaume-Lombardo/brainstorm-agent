@@ -23,6 +23,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
 )
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.vocabulary import check_text
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import QuestionHelp, StageState, StageValidationResult
@@ -354,7 +355,6 @@ RULE_QUESTIONS: dict[str, Wording] = {
             "Which distinct identifiers should the backlog items use across all three lists?",
             "Quels identifiants distincts donner aux éléments des trois listes du backlog ?",
         ),
-        target="mvp_user_stories",
     ),
     "concrete_risks": Wording(
         _text(
@@ -417,12 +417,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
     ),
     "backlog_references": Wording(
         _text(
-            "Some slices reference backlog items that do not exist: which items did you mean?",
-            "Certaines tranches citent des éléments de backlog inexistants : lesquels vouliez-vous dire ?",
-        ),
-        _text(
-            "Slices can only reference stage 6 backlog items.",
-            "Les tranches ne peuvent citer que des éléments du backlog de l'étape 6.",
+            "Which stage 6 backlog items should the slices reference?",
+            "Quels éléments du backlog de l'étape 6 les tranches doivent-elles citer ?",
         ),
         target="slices",
     ),
@@ -768,7 +764,9 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
             question = _question(
                 wording,
                 language=language,
-                why=wording.why[language],
+                why=check_text(item.message, language)
+                if item.id == "backlog_references"
+                else wording.why[language],
                 target=wording.target,
                 items="; ".join(contradictions),
             )

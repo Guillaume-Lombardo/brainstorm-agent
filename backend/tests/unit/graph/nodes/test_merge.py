@@ -18,6 +18,7 @@ from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
     RiskFields,
 )
+from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.graph.nodes import (
     merge_analysis,
 )
@@ -238,3 +239,51 @@ def test_duplicate_ids_in_one_patch_reach_the_gate_without_losing_a_story():
         ),
     )
     assert result.extracted_fields.get("mvp_user_stories") == stories
+
+
+def test_renaming_a_spike_keeps_the_story_reissued_under_the_shared_id() -> None:
+    story = BacklogItem(id="report", statement="Export")
+    spike = BacklogItem(id="report", statement="Explore file formats")
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=[story], risk_spikes=[spike]),
+    )
+    renamed = spike.model_copy(update={"id": "formats"})
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["report"],
+            extracted_fields=BacklogFields(mvp_user_stories=[story], risk_spikes=[renamed]),
+        ),
+    )
+    assert merged.extracted_fields.get("mvp_user_stories") == [story]
+    assert merged.extracted_fields.get("risk_spikes") == [renamed]
+
+
+def test_an_edit_by_ambiguous_id_cannot_silently_discard_a_story() -> None:
+    stories = [BacklogItem(id="report", statement=action) for action in ("Export", "Email")]
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=stories),
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[BacklogItem(id="report", statement="Export CSV")],
+            ),
+        ),
+    )
+    assert merged.extracted_fields.get("mvp_user_stories") == stories
+    result = validate_stage(
+        stage=previous.stage,
+        extracted_fields=merged.extracted_fields.model_dump(),
+        open_questions=[],
+    )
+    assert not next(item.passed for item in result.readiness if item.id == "unique_backlog_ids")

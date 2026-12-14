@@ -126,6 +126,31 @@ def _by_id(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     return groups
 
 
+def _merge_items(
+    previous: list[dict[str, Any]],
+    updates: list[dict[str, Any]],
+    resolved: list[str],
+) -> list[dict[str, Any]]:
+    """Apply retractions before revisions in one risk or backlog list.
+
+    Args:
+        previous (list[dict[str, Any]]): Items held by this list.
+        updates (list[dict[str, Any]]): Items sent for this list.
+        resolved (list[str]): IDs retracted across lists.
+
+    Returns:
+        list[dict[str, Any]]: Items still present, including unresolved duplicates.
+    """
+    stored = _by_id(previous)
+    for key in resolved:
+        stored.pop(key, None)
+    for key, group in _by_id(updates).items():
+        # An ambiguous edit needs an explicit retraction and distinct replacement ids.
+        if len(stored.get(key, [])) <= 1:
+            stored[key] = group
+    return [item for group in stored.values() for item in group]
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -199,15 +224,10 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         },
     }
     patch.partial_fields = list(starmap(PartialField.on, partial_fields.items()))
-    for name, value in updates.items():
-        if name in MERGED_COLLECTIONS:
-            items = _by_id(fields.get(name, [])) | _by_id(value)
-            fields[name] = [item for group in items.values() for item in group]
-        else:
-            fields[name] = value
     for name in MERGED_COLLECTIONS:
-        if name in fields:
-            fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
+        if name in fields or name in updates:
+            updates[name] = _merge_items(fields.get(name, []), updates.get(name, []), patch.resolved_item_ids)
+    fields.update(updates)
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)

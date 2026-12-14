@@ -20,11 +20,13 @@ Each substantive turn updates the stage summary, facts, assumptions, decisions, 
 uncertainties, and questions. Stage checks determine readiness from the stored answers.
 Unconfirmed proposals, unresolved contradictions, and blocking questions can keep a gate open.
 At the pitch stage the assistant derives what is clear, ambiguous, and missing from the pitch and
-records these fields for the user to correct. The pitch needs at least five words. A reported
-gap in the audience, problem, or intended outcome keeps it open.
+records these fields for the user to correct. The user must supply at least five words across
+pitch messages or in a direct edit. A reported gap in the audience, problem, or intended outcome
+keeps the pitch open.
 Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
-errors per month, or a wait below 5 minutes. A year alone is insufficient. Relevant event
-storming requires both domain events and aggregates. Risk IDs must be unique for backlog links.
+errors per month, or a wait below 5 minutes. Years, quarters, half-years, and version numbers
+alone are insufficient. Relevant event storming requires both domain events and aggregates.
+Only unique risk IDs are available for backlog links.
 Each backlog item needs a distinct ID across MVP stories, risk spikes, and cross-cutting work.
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.

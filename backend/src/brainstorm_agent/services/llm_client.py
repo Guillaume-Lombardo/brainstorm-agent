@@ -21,7 +21,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
 from brainstorm_agent.core.quality_rules import reference_catalog
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
-from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.validation import user_pitch, validate_stage
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
@@ -501,6 +501,7 @@ class OpenAICompatibleBrainstormLLM:
             "coverage": validate_stage(
                 stage=stage,
                 extracted_fields=current.get("extracted_fields", {}),
+                pitch_text=user_pitch(session_state.transcript) if stage is Stage.STAGE_0_PITCH else None,
                 open_questions=[],
                 partial_fields=current_stage_state.partial_fields if current_stage_state else None,
                 previous_fields=previous,

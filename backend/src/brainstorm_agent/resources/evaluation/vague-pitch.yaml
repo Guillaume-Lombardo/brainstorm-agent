@@ -1,10 +1,10 @@
 id: vague-pitch
 persona: Accountant designing monthly report exports for a small practice.
 hidden_facts:
-- An app to make something better
+- An app
 turns:
 - stage: stage_0_pitch
-  answer: An app to make something better
+  answer: An app
   should_advance: false
   recorded_analysis:
     stage: stage_0_pitch
@@ -12,7 +12,4 @@ turns:
     assistant_message: Please continue with the next project details.
     extracted_fields:
       pitch_summary: An app to make something better
-    partial_fields:
-    - field: pitch_summary
-      reason: The intended users, problem and outcome are unclear.
 must_complete: false

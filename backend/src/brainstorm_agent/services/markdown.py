@@ -262,7 +262,6 @@ def _gaps(content: AssistantAnalysis | StepDocument, language: Language) -> list
 def _checks(validation: StageValidationResult, language: Language) -> list[DocumentItem]:
     checks = validation.readiness
     total = f"{sum(item.passed for item in checks)}/{len(checks)} {document_word('checks passed', language)}"
-    required = {item.id.removeprefix("field:") for item in checks if item.id.startswith("field:")}
     return [
         bullet(total),
         *[
@@ -275,11 +274,6 @@ def _checks(validation: StageValidationResult, language: Language) -> list[Docum
                 ItemKind.CHECK,
             )
             for item in checks
-        ],
-        *[
-            bullet(f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]})")
-            for name, status in validation.coverage.items()
-            if status is CoverageStatus.PARTIAL and name not in required
         ],
     ]
 
@@ -432,7 +426,7 @@ def _sections(
 
 
 # Bump when a change to the Markdown renderer makes stored presentations outdated.
-MARKDOWN_RENDER_VERSION = 1
+MARKDOWN_RENDER_VERSION = 2
 
 
 class MarkdownRenderer:

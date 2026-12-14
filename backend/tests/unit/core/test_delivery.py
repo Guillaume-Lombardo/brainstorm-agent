@@ -5,7 +5,8 @@ from copy import deepcopy
 import pytest
 
 from brainstorm_agent.core.delivery import DeliverySlice, delivery_checks, delivery_waves
-from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.gate_questions import gate_questions
 from brainstorm_agent.core.validation import validate_stage
 
 
@@ -80,3 +81,23 @@ def test_one_assignment_cannot_cover_two_stories_in_a_stored_backlog(delivery_pl
     checks = delivery_checks(fields, previous)
     assert not checks["mvp_assignment"]
     assert not checks["backlog_references"]
+    result = validate_stage(
+        stage=Stage.STAGE_7_DELIVERY_SLICING,
+        extracted_fields=fields,
+        previous_fields=previous,
+        open_questions=[],
+    )
+    assert "Fix duplicate backlog IDs in stage 6: story" in result.blocking_reasons
+    questions = gate_questions(
+        result,
+        language=Language.FR,
+        partial_fields={},
+        contradictions=[],
+        model_questions=[],
+    )
+    assert any(
+        "Corrigez les identifiants en double du backlog à l'étape 6" in q.why_it_matters
+        and "story" in q.why_it_matters
+        for q in questions
+        if q.why_it_matters
+    )

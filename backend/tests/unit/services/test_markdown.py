@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
+from brainstorm_agent.core.document_sections import ItemKind, SectionKind
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, MISSING_WHY
 from brainstorm_agent.core.models import (
@@ -12,6 +15,7 @@ from brainstorm_agent.core.models import (
     FactItem,
     OpenQuestionItem,
     RiskItem,
+    StageState,
     StageValidationResult,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage
@@ -644,7 +648,8 @@ def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
     assert markdown.count("Review the hosting contract") == 1
 
 
-def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_only_in_its_check() -> None:
+@pytest.mark.parametrize("language", list(Language))
+def test_readiness_lists_only_the_checks_in_its_total(language: Language) -> None:
     fields = EventFields(event_storming_relevant=True, commands=["Send quote"])
     partial = {
         "event_storming_relevant": PartialCoverage(detail="Not sure yet"),
@@ -656,22 +661,22 @@ def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_
         open_questions=[],
         partial_fields=partial,
     )
-    markdown = MarkdownRenderer().render(
-        stage=Stage.STAGE_3_EVENT_STORMING,
-        analysis=AssistantAnalysis(
-            stage=Stage.STAGE_3_EVENT_STORMING,
-            summary="",
-            assistant_message="",
-            extracted_fields=fields,
-        ),
-        validation=validation,
+    state = StageState(
+        stage=validation.stage,
+        extracted_fields=fields,
+        readiness=validation.readiness,
+        coverage=validation.coverage,
     )
-    readiness = markdown.partition("### Readiness")[2].partition("\n### ")[0].splitlines()
-    # No check says the optional field is partial: its coverage line does.
-    assert "- Commands (partial)" in readiness
-    # The required field's check already says it: no coverage line repeats it.
-    assert "- Is event storming useful here? (partial)" not in readiness
-    assert any(line.startswith("- [ ] Is event storming useful here? (partial)") for line in readiness)
+    renderer = MarkdownRenderer()
+    document = renderer.present(renderer.new_version("session", state), language)
+    assert document.sections
+    sections = document.sections[-1].children[0].children
+    checks = next(section for section in sections if section.kind is SectionKind.CHECKS)
+    total, *items = checks.items
+    assert total.markdown.startswith(f"- {sum(check.passed for check in validation.readiness)}/{len(items)} ")
+    assert all(item.kind is ItemKind.CHECK for item in items)
+    readiness = document.markdown.partition(f"### {checks.heading}")[2].partition("\n### ")[0]
+    assert readiness.strip().splitlines() == [item.markdown for item in checks.items]
 
 
 def test_french_renderer_localizes_template_parts_without_rewriting_prose() -> None:

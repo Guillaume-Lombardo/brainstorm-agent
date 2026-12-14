@@ -29,7 +29,7 @@ from brainstorm_agent.core.models import (
     StepDocument,
 )
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
-from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.validation import user_pitch, validate_stage
 from brainstorm_agent.exceptions import (
     ConflictError,
     NotFoundError,
@@ -274,6 +274,7 @@ class SessionStore:
             ):
                 validation = validate_stage(
                     stage=pitch.stage,
+                    pitch_text=user_pitch(state.transcript),
                     extracted_fields=pitch.extracted_fields.model_dump(exclude_none=True),
                     open_questions=pitch.open_questions,
                     partial_fields=pitch.partial_fields,

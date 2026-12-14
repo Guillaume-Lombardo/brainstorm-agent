@@ -99,10 +99,10 @@ def test_a_passed_walking_skeleton_check_claims_no_contract_it_did_not_check() -
 
 
 @pytest.mark.parametrize("stage", list(Stage))
-def test_no_business_check_passes_on_an_empty_stage(stage: Stage) -> None:
+def test_no_check_passes_on_an_empty_stage(stage: Stage) -> None:
     result = validate_stage(stage=stage, extracted_fields={}, open_questions=[])
     passed = {item.id for item in result.readiness if item.passed}
-    assert passed == {"blocking_questions", "contradictions"}
+    assert not passed
 
 
 def test_relevant_event_storming_needs_aggregates_for_delivery() -> None:
@@ -130,3 +130,13 @@ def test_a_short_pitch_is_partial_in_coverage_and_in_the_field_check() -> None:
         "field:pitch_summary",
         "specific_pitch",
     }
+
+
+def test_an_empty_pitch_does_not_pass_even_when_the_user_sent_a_long_message() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields={},
+        pitch_text="Can you tell me what to write?",
+        open_questions=[],
+    )
+    assert not any(check.passed for check in result.readiness)

@@ -102,7 +102,8 @@ def test_replay_ignores_an_empty_fixture_for_a_copied_proposal_question():
     )
     next_turn = first.model_copy(
         update={
-            "answer": "It will export reports for accountants.",
+            "answer": "for monthly reporting.",
+            "should_advance": True,
             "recorded_analysis": {**first.recorded_analysis, "summary": "Reports for accountants"},
         },
     )

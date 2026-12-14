@@ -170,7 +170,26 @@ def test_reference_ids_are_exposed():
         ("Keep monthly complaints below 5", True),
         ("Maintenir les erreurs à moins de 3", True),
         ("Keep the error count ≤ 10", True),
-        ("Reach 2027 subscribers", True),
+        ("Improve uptime over 2027", False),
+        ("Améliorer la qualité de 2026 à 2027", False),
+        ("from 2026 to 2027", False),
+        ("Ship v2 in Q3", False),
+        ("Ship version 3 in T2, H2 or S1", False),
+        ("make reports better", False),
+        ("by Q3 2027 reach 500 paying users", True),
+        ("Atteindre 500 nouveaux clients", True),
+        ("Process 500 invoices", True),
+        ("Reach 1000 MAU", True),
+        ("NPS of 50", True),
+        ("10k users", True),
+        ("200 orders/day", True),
+        ("4.5 stars", True),
+        ("reduce errors by 2x", True),
+        ("€10k MRR", True),
+        ("Cut invoice processing time from 5 days to 2", True),
+        ("Réduire le délai de traitement de 30 %", True),
+        ("99.9% uptime", True),
+        ("under 200 ms", True),
         ("Process 200 claims per day", True),
         ("Traiter 20 dossiers par heure", True),
         ("Cut costs by $50", True),
@@ -217,3 +236,12 @@ def test_repeated_risk_id_would_hide_a_backlog_link() -> None:
     )
     assert not result.stage_is_clear_enough
     assert result.coverage["risks_by_category"] == "partial"
+    previous = {S.STAGE_5_RISK_STORMING.value: {"risks_by_category": risks}}
+    assert reference_catalog(previous) == {"1": "Loss"}
+    backlog = validate_stage(
+        stage=S.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields={"mvp_user_stories": [{**ITEM, "id": "export", "link": "0"}]},
+        previous_fields=previous,
+        open_questions=[],
+    )
+    assert not next(item.passed for item in backlog.readiness if item.id == "backlog_traceability")

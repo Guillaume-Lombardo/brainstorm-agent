@@ -119,6 +119,18 @@ def delivery_waves(slices: list[DeliverySlice]) -> list[list[str]]:
     return waves
 
 
+def backlog_id_counts(backlog: dict[str, Any]) -> Counter[str]:
+    """Count stage 6 identifiers across all three lists.
+
+    Args:
+        backlog (dict[str, Any]): Serialized stage 6 fields.
+
+    Returns:
+        Counter[str]: Number of items sharing each identifier.
+    """
+    return Counter(item["id"] for name in BACKLOG_LISTS for item in backlog.get(name) or [])
+
+
 def delivery_checks(fields: dict[str, Any], previous: dict[str, Any]) -> dict[str, bool]:
     """Evaluate stage 7 invariants using prior typed stage snapshots.
 
@@ -131,7 +143,7 @@ def delivery_checks(fields: dict[str, Any], previous: dict[str, Any]) -> dict[st
     """
     slices = [DeliverySlice.model_validate(s) for s in fields.get("slices") or []]
     backlog = previous.get(Stage.STAGE_6_BACKLOG_SYNTHESIS, {})
-    ids = Counter(item["id"] for name in BACKLOG_LISTS for item in backlog.get(name) or [])
+    ids = backlog_id_counts(backlog)
     mvp = {item["id"] for item in backlog.get("mvp_user_stories") or []}
     transverse = {item["id"] for item in backlog.get("cross_cutting_work") or []}
     counts = Counter(key for s in slices for key in s.backlog_item_ids)

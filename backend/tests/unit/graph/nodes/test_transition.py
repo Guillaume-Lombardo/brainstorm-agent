@@ -417,3 +417,31 @@ def test_a_turn_that_says_nothing_on_a_stage_stored_without_checks_checks_it_aga
     _, previous = confirm_all()
     update = apply_stage_rules(copied_question_state(previous))
     assert StageValidationResult.model_validate(update["validation"]).readiness != []
+
+
+def test_pitch_counts_only_user_words_from_this_stage_across_turns() -> None:
+    pitch = Stage.STAGE_0_PITCH
+    transcript = [
+        {"stage": pitch.value, "role": "user", "content": "An app"},
+        {"stage": pitch.value, "role": "assistant", "content": "Who will use the app?"},
+        {"stage": pitch.value, "role": "user", "typed": "", "content": "Suggest a few answers"},
+        {"stage": Stage.STAGE_1_PROBLEM_FRAMING.value, "role": "user", "content": "Three more words"},
+    ]
+    analysis = AssistantAnalysis(
+        stage=pitch,
+        summary="",
+        assistant_message="",
+        extracted_fields=PitchFields(pitch_summary="An application that exports monthly reports"),
+    )
+    state: TurnGraphState = {
+        "session_id": "s",
+        "current_stage": pitch.value,
+        "session_state": {"transcript": transcript},
+        "user_message": "Extra context supplied by the server",
+        "typed_text": "for accountants",
+        "analysis": analysis.model_dump(mode="json"),
+    }
+    blocked = StageValidationResult.model_validate(apply_stage_rules(state)["validation"])
+    assert blocked.coverage["pitch_summary"] is CoverageStatus.PARTIAL
+    state["typed_text"] = "for independent accountants"
+    assert StageValidationResult.model_validate(apply_stage_rules(state)["validation"]).stage_is_clear_enough

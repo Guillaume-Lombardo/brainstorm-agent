@@ -261,13 +261,16 @@ class StageEditService:
             analysis_data["partial_fields"] = [
                 {"field": key, **value.model_dump()} for key, value in current.partial_fields.items()
             ]
-            validated = apply_stage_rules({
-                "session_id": session_id,
-                "current_stage": stage.value,
-                "session_state": state.model_dump(mode="json"),
-                "user_message": "",
-                "analysis": analysis_data,
-            })
+            validated = apply_stage_rules(
+                {
+                    "session_id": session_id,
+                    "current_stage": stage.value,
+                    "session_state": state.model_dump(mode="json"),
+                    "user_message": "",
+                    "analysis": analysis_data,
+                },
+                pitch_text=patch.fields.get("pitch_summary"),
+            )
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
             # Rebuilt gate questions get the help the user already asked for.

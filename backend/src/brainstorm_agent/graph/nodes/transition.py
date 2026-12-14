@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from brainstorm_agent.core.answers import AnswerKind
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.gate_questions import (
@@ -20,10 +21,10 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
-from brainstorm_agent.core.validation import validate_stage, with_open_questions
+from brainstorm_agent.core.validation import user_pitch, validate_stage, with_open_questions
 from brainstorm_agent.core.vocabulary import check_text, covered_summary
 from brainstorm_agent.graph.nodes.questions import _helped
-from brainstorm_agent.graph.nodes.turn import _said_nothing, _server_applied, turn_language
+from brainstorm_agent.graph.nodes.turn import _said_nothing, _server_applied, _typed, turn_language
 
 if TYPE_CHECKING:
     from brainstorm_agent.graph.state import TurnGraphState
@@ -41,11 +42,29 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
-def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
+def _turn_pitch(state: TurnGraphState) -> str:
+    """Collect what the user typed or explicitly selected for the pitch.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        str: Pitch text without server context, help requests or analysis.
+    """
+    selected = [
+        answer["option"]
+        for answer in state.get("answers", [])
+        if answer.get("field") == "pitch_summary" and answer["kind"] == AnswerKind.VALUE
+    ]
+    return user_pitch(state["session_state"].get("transcript", []), " ".join([_typed(state), *selected]))
+
+
+def apply_stage_rules(state: TurnGraphState, *, pitch_text: str | None = None) -> dict[str, object]:
     """Apply deterministic stage validation rules.
 
     Args:
         state (TurnGraphState): Current graph state.
+        pitch_text (str | None): A direct user replacement of the pitch field.
 
     Returns:
         dict[str, object]: Validation payload update.
@@ -57,8 +76,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         q for q in analysis.open_questions if not q.id.startswith(GATE_ID_PREFIX) and q.field not in derived
     ]
     partial_fields = {item.field: item for item in analysis.partial_fields}
-    session_state = state["session_state"]
-    stage_states = session_state.get("stage_states", {})
+    stage_states = state["session_state"].get("stage_states", {})
     ordered = Stage.ordered()
     # Only earlier stages that still hold ground the rules, as they ground the analysis
     # (`earlier_stage_states`): a later or stale stage no longer says what the project is.
@@ -67,7 +85,10 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         for item in ordered[: ordered.index(stage)]
         if item.value in stage_states and not stage_states[item.value].get("stale")
     }
+    if stage is Stage.STAGE_0_PITCH and pitch_text is None:
+        pitch_text = _turn_pitch(state)
     validation = validate_stage(
+        pitch_text=pitch_text,
         stage=stage,
         extracted_fields=analysis.extracted_fields.model_dump(exclude_none=True),
         open_questions=analysis.open_questions,
@@ -96,7 +117,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
         # Help on a question, or the proposal question copied alone, says nothing about the
         # project: the stage keeps the verdict of its last analysed turn, in the document as in
         # the transition.
-        stored = session_state.get("stage_states", {}).get(stage.value, {})
+        stored = stage_states.get(stage.value, {})
         # A stage stored before its checks were kept is checked again now: a check failing today
         # is never shown beside a stored "clear enough" it contradicts.
         contradicted = stored.get("stage_is_clear_enough") and not validation.stage_is_clear_enough

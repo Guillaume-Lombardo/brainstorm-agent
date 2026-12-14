@@ -212,6 +212,7 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés."
     ),
     "Assign every MVP backlog item to exactly one slice.": "Affectez chaque élément du backlog MVP à un seul lot.",
+    "Fix duplicate backlog IDs in stage 6": "Corrigez les identifiants en double du backlog à l'étape 6",
     "Slice backlog references must exist in stage 6.": "Les éléments cités par les lots doivent exister à l'étape 6.",
     "Dependencies must reference existing slices and form an acyclic graph.": (
         "Les dépendances doivent viser des lots existants, sans cycle."
