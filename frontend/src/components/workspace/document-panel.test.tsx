@@ -1,11 +1,13 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import type { StepDocument } from "@/lib/backend/types";
+import { sessionFixture } from "@/test/fixtures";
 
 import { DocumentPanel } from "./document-panel";
+import { initialWorkspaceState, workspaceReducer } from "./state";
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
@@ -79,6 +81,57 @@ describe("DocumentPanel", () => {
     expect(screen.getByRole("combobox", { name: "Version" })).toHaveDisplayValue("v2 (latest)");
     expect(onBehind).toHaveBeenLastCalledWith(false);
     expect(list).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the first SSE version when a read started in the previous language returns it", async () => {
+    const french = version(1, "Synthèse française.");
+    let resolve: (versions: StepDocument[]) => void = () => {};
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockImplementationOnce(() => new Promise((done) => (resolve = done)))
+      .mockResolvedValueOnce([version(1, "A fresh English read.")]);
+    let state = initialWorkspaceState({
+      session: sessionFixture({ session_id: SESSION, language: "en", document_versions: {} }),
+      messages: [],
+    });
+    const display = () =>
+      panel(
+        state.documentFetch,
+        undefined,
+        state.pushedDocuments,
+        state.session.document_versions?.[french.stage],
+      );
+    const { rerender } = render(display());
+    expect(list).toHaveBeenCalledOnce();
+
+    state = workspaceReducer(state, { type: "opening.started" });
+    state = workspaceReducer(state, {
+      type: "turn.event",
+      event: { type: "document.updated", document: french },
+    });
+    rerender(display());
+    expect(screen.getByText("Synthèse française.")).toBeVisible();
+
+    state = workspaceReducer(state, {
+      type: "snapshot.loaded",
+      documentsKnown: true,
+      snapshot: {
+        session: { ...state.session, language: "fr", document_versions: { [french.stage]: 1 } },
+        messages: [],
+      },
+    });
+    rerender(display());
+    await act(async () => resolve([version(1, "Old English rendering.")]));
+    expect(screen.getByText("Synthèse française.")).toBeVisible();
+    expect(screen.queryByText("Old English rendering.")).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledOnce();
+
+    state = workspaceReducer(state, {
+      type: "session.updated",
+      session: { ...state.session, language: "en" },
+    });
+    rerender(display());
+    expect(await screen.findByText("A fresh English read.")).toBeVisible();
   });
 
   it("reads the documents again when a pushed version follows one written elsewhere", async () => {
@@ -220,7 +273,8 @@ describe("DocumentPanel", () => {
     expect(submit).toHaveBeenCalledWith("Review notes", "New note");
   });
 
-  it("keeps the checks folded under the document", async () => {
+  it("keeps checks folded and lets the user comment on a checks-only stage", async () => {
+    const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       {
         ...version(1, "First take."),
@@ -258,9 +312,24 @@ describe("DocumentPanel", () => {
         ],
       },
     ]);
-    render(panel(0));
+    render(
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        asked={[]}
+        comments={[]}
+        readOnly={false}
+        onComment={submit}
+      />,
+    );
     const details = await screen.findByText("Fields and checks");
     expect(screen.queryByRole("heading", { name: "Livrable de l'étape" })).not.toBeInTheDocument();
+    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Comment on Étape 0" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment on Étape 0" }), "New note");
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith("Stage 0", "New note");
     expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
     await userEvent.click(details);
     expect(screen.getByRole("checkbox")).toBeChecked();

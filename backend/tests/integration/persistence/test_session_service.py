@@ -562,6 +562,64 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
         assert service.get_current_document(session_id).markdown == before[-1].markdown
 
 
+@pytest.mark.parametrize("language_changed", [True, False], ids=["changed-language", "old-render"])
+def test_help_presents_only_its_latest_document_when_stored_markdown_is_outdated(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    *,
+    language_changed: bool,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: Meal planning for families")
+        service.process_user_message(session_id=session_id, content="clear: weekly planning")
+        record = service.require_owned(session_id)
+        state = service.sessions.to_state(record)
+        stage_state = state.stage_states[state.current_stage.value]
+        if language_changed:
+            # The session can change language on another stage, leaving this version as written.
+            state.transcript.append({
+                "role": "user",
+                "content": "Nous voulons simplifier les repas de la semaine pour les familles.",
+            })
+        else:
+            # A pre-fix snapshot can hold Markdown from an older renderer.
+            stage_state.latest_markdown = "# Outdated document"
+        service.sessions.save_state(session_id, state)
+        if not language_changed:
+            record.state_payload = {
+                key: value for key, value in record.state_payload.items() if key != "document_render_keys"
+            }
+        db_session.commit()
+        question = service.get_session(session_id).open_questions[0]
+        option = next(option for option in question.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
+        latest = service.get_current_document(session_id)
+        assert latest.version == 2
+        assert latest.markdown != stage_state.latest_markdown
+        load = mocker.spy(service.documents, "_to_model")
+        present = mocker.spy(service.renderer, "present")
+
+        output = service.process_user_message(
+            session_id=session_id,
+            content="",
+            answers=[QuestionAnswer(question_id=question.id, question=question.question, option=option)],
+        )
+
+        assert output.step_markdown == latest.markdown
+        load.assert_called_once()
+        assert load.call_args.args[0].id == latest.id
+        present.assert_called_once()
+        assert service.get_session(session_id).document_versions == {stage_state.stage.value: 2}
+        assert service.sessions.to_state(record).stage_states[stage_state.stage.value].latest_markdown == (
+            stage_state.latest_markdown
+        )
+
+
 def test_a_turn_that_says_nothing_writes_no_document_version_and_asks_no_analysis(
     tmp_path: Path,
     mocker: MockerFixture,

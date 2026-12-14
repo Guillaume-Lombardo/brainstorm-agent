@@ -339,12 +339,14 @@ class DocumentRepository:
         session_id: str,
         *,
         excluded_stages: list[Stage] | None = None,
+        stage: Stage | None = None,
     ) -> StoredDocument | None:
         """Return the latest current stage document for a session.
 
         Args:
             session_id: Session identifier.
-            excluded_stages: Stages invalidated by reopening.
+            excluded_stages (list[Stage] | None): Stages invalidated by reopening.
+            stage (Stage | None): Restrict the read to this stage.
 
         Returns:
             StoredDocument | None: Current document if one exists.
@@ -357,8 +359,11 @@ class DocumentRepository:
                 DocumentRecord.stage.not_in([stage.value for stage in excluded_stages or []]),
             )
             .order_by(desc(DocumentRecord.created_at))
+            .limit(1)
         )
-        record = self.db_session.execute(query).scalars().first()
+        if stage is not None:
+            query = query.where(DocumentRecord.stage == stage.value)
+        record = self.db_session.execute(query).scalar_one_or_none()
         if record is None:
             return None
         return self._to_model(record)

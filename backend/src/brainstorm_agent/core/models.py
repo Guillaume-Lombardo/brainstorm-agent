@@ -534,6 +534,8 @@ class BrainstormSessionState(BaseModel):
     comments: list[SectionComment] = Field(default_factory=list)
     session_id: str
     turn_usage: dict[str, dict[str, int]] = Field(default_factory=dict)
+    # Rendering metadata for each stage's latest_markdown, stored with that Markdown.
+    document_render_keys: dict[Stage, str] = Field(default_factory=dict)
     transcript: list[dict[str, str]] = Field(default_factory=list)
     current_stage: Stage = Stage.STAGE_0_PITCH
     stage_states: dict[str, StageState] = Field(default_factory=dict)

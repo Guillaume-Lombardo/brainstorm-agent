@@ -48,6 +48,8 @@ from brainstorm_agent.services.users import UserService
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from brainstorm_agent.core.models import StageState, StoredDocument
+    from brainstorm_agent.core.research import Benchmark
     from brainstorm_agent.settings import Settings
 
 
@@ -300,6 +302,54 @@ class SessionStore:
         if document is None:
             raise NotFoundError.missing_document(session_id)
         return self.renderer.present(document, session_language("", state.transcript))
+
+    def latest_stage_markdown(
+        self,
+        state: BrainstormSessionState,
+        stage: StageState,
+        language: Language,
+        *,
+        fallback: str,
+    ) -> str:
+        """Present the latest document of the stage in the requested language.
+
+        Args:
+            state (BrainstormSessionState): Session that owns the stage.
+            stage (StageState): Stage with its cached Markdown.
+            language (Language): Requested document language.
+            fallback (str): Turn Markdown if no document has been written.
+
+        Returns:
+            str: Latest document Markdown, or the fallback.
+        """
+        if state.document_render_keys.get(stage.stage) == self.renderer.render_key(language):
+            return stage.latest_markdown
+        document = self.documents.get_current(state.session_id, stage=stage.stage)
+        return self.renderer.present(document, language).markdown if document is not None else fallback
+
+    def render_new_document(
+        self,
+        state: BrainstormSessionState,
+        stage: StageState,
+        language: Language,
+        benchmark: Benchmark | None,
+    ) -> StoredDocument:
+        """Prepare a new version and update the stage's cached presentation.
+
+        Args:
+            state (BrainstormSessionState): Session that owns the stage.
+            stage (StageState): Stage being written.
+            language (Language): Session language.
+            benchmark (Benchmark | None): Benchmark as of this version.
+
+        Returns:
+            StoredDocument: New document ready to persist with the session state.
+        """
+        version = self.renderer.new_version(state.session_id, stage, benchmark)
+        document = self.renderer.present(version, language)
+        stage.latest_markdown = document.markdown
+        state.document_render_keys[stage.stage] = self.renderer.render_key(language)
+        return document
 
     def list_documents(
         self,

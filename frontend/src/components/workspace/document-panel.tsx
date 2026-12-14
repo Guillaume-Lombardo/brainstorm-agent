@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -21,16 +21,13 @@ import {
 
 import { DiffView } from "./diff-view";
 /** Versions read for a stage; a failed read keeps those read before for it, with its error. */
-type Loaded = { key: string; stage: Stage; versions: StepDocument[]; error?: unknown };
-
-/** The versions read, with those a turn pushed since, in version order and each once. */
-function withPushed(versions: StepDocument[], pushed: StepDocument[]): StepDocument[] {
-  const byVersion = new Map(versions.map((version) => [version.version, version]));
-  for (const version of pushed) {
-    if (!byVersion.has(version.version)) byVersion.set(version.version, version);
-  }
-  return [...byVersion.values()].sort((a, b) => a.version - b.version);
-}
+type Loaded = {
+  key: string;
+  stage: Stage;
+  versions: StepDocument[];
+  pushedCount: number;
+  error?: unknown;
+};
 
 /** Versioned stage document with diff view and section comments. */
 export function DocumentPanel({
@@ -91,11 +88,13 @@ export function DocumentPanel({
    */
   const [diffOf, setDiffOf] = useState<{ stage: Stage; version: number } | null>(null);
 
+  const pushedCountAtRead = useEffectEvent(() => pushed.length);
   useEffect(() => {
     let active = true;
+    const pushedCount = pushedCountAtRead();
     api
       .listDocuments(sessionId, stage)
-      .then((versions) => active && setLoaded({ key, stage, versions }))
+      .then((versions) => active && setLoaded({ key, stage, versions, pushedCount }))
       .catch(
         (error: unknown) =>
           active &&
@@ -103,6 +102,7 @@ export function DocumentPanel({
             key,
             stage,
             versions: previous?.stage === stage ? previous.versions : [],
+            pushedCount: previous?.stage === stage ? previous.pushedCount : 0,
             error,
           })),
       );
@@ -117,12 +117,19 @@ export function DocumentPanel({
       ? loaded
       : null;
   // The workspace keeps every version pushed while it is open, maybe for another session.
-  const stagePushed = pushed.filter(
-    (version) => version.session_id === sessionId && version.stage === stage,
-  );
+  const byVersion = new Map(shown?.versions.map((version) => [version.version, version]));
+  let hasStagePush = false;
+  for (const [index, version] of pushed.entries()) {
+    if (version.session_id !== sessionId || version.stage !== stage) continue;
+    hasStagePush = true;
+    // A read started before this push may see its version in the previous session language.
+    if (index >= (shown?.pushedCount ?? 0) || !byVersion.has(version.version)) {
+      byVersion.set(version.version, version);
+    }
+  }
   // A pushed version shows at once, even before the history is read for the first time.
-  const updating = shown === null ? stagePushed.length > 0 : shown.key !== key;
-  const shownVersions = withPushed(shown?.versions ?? [], stagePushed);
+  const updating = shown === null ? hasStagePush : shown.key !== key;
+  const shownVersions = [...byVersion.values()].sort((a, b) => a.version - b.version);
   const shownLatest = shownVersions.at(-1)?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;
@@ -174,7 +181,7 @@ export function DocumentPanel({
   const versions = shownVersions;
   // A stage with no version stays empty while it is read again, as after a turn that failed:
   // only a version on its way is an update.
-  if (versions.length === 0 && (!updating || stagePushed.length === 0)) {
+  if (versions.length === 0 && (!updating || !hasStagePush)) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
   const latest = versions.at(-1);
@@ -205,6 +212,12 @@ export function DocumentPanel({
       return [{ ...section, children }];
     },
   );
+  // A stage whose content moved into Fields and checks still accepts comments in Review notes.
+  const stageSection = selectedVersion.sections
+    ?.find((section) => section.kind === "deliverable")
+    ?.children?.find((section) => section.kind === "stage");
+  const stageNote =
+    stageSection?.anchor && !anchors.has(stageSection.anchor) ? stageSection : undefined;
   const stageComments = comments.filter((comment) => comment.stage === stage);
   const otherComments = stageComments.filter((comment) => !anchors.has(comment.section));
 
@@ -291,8 +304,11 @@ export function DocumentPanel({
           ) : null}
           <CommentableSection
             key={stage}
-            anchor={!sections && selectedVersion === latest ? "Review notes" : undefined}
-            label={t.addReviewNote}
+            anchor={
+              stageNote?.anchor ??
+              (!sections && selectedVersion === latest ? "Review notes" : undefined)
+            }
+            label={stageNote ? t.commentOn(stageNote.heading) : t.addReviewNote}
             region={t.reviewNotes}
             notes={otherComments}
             showAnchor={!sections}

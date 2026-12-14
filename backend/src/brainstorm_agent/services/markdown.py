@@ -431,8 +431,24 @@ def _sections(
     return [summary, deliverable] if summary.children else [deliverable]
 
 
+# Bump when a change to the Markdown renderer makes stored presentations outdated.
+MARKDOWN_RENDER_VERSION = 1
+
+
 class MarkdownRenderer:
     """Render new and stored stage documents through the same sections."""
+
+    @staticmethod
+    def render_key(language: Language) -> str:
+        """Identify the renderer and language used for cached Markdown.
+
+        Args:
+            language (Language): Requested document language.
+
+        Returns:
+            str: Key of the current render.
+        """
+        return f"{MARKDOWN_RENDER_VERSION}:{language.value}"
 
     @staticmethod
     def render(

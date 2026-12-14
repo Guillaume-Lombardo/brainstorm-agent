@@ -205,11 +205,7 @@ class ResearchService:
         latest = history[-1]
         language = session_language("", state.transcript)
         self._apply_benchmark_selection(current, latest, language)
-        document = self.session.renderer.present(
-            self.session.renderer.new_version(session_id, current, latest),
-            language,
-        )
-        current.latest_markdown = document.markdown
+        document = self.session.render_new_document(state, current, language, latest)
         state.invalidate_after(stage)
         self.session.documents.create_version(document)
         if state.pending_human_review is not None and state.pending_human_review.from_stage is stage:

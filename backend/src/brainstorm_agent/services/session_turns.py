@@ -446,15 +446,17 @@ class SessionTurns:
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
+            language = session_language(turn.typed, state.transcript)
             document = None
             if quiet:
-                output.step_markdown = processed_stage_state.latest_markdown
-            elif not turn.asks_only_help:
-                document = self._turn_document(
-                    output,
+                output.step_markdown = self.session.latest_stage_markdown(
+                    state,
                     processed_stage_state,
-                    session_language(turn.typed, state.transcript),
+                    language,
+                    fallback=output.step_markdown,
                 )
+            elif not turn.asks_only_help:
+                document = self._turn_document(state, output, processed_stage_state, language)
             state.stage_states[output.processed_stage.value] = processed_stage_state
             if (
                 self.session.settings.require_human_validation_for_transitions
@@ -472,8 +474,9 @@ class SessionTurns:
                 output.current_stage = output.processed_stage
                 output.requires_human_review = True
                 output.pending_review = pending_review
-                notice = HUMAN_VALIDATION[session_language(turn.typed, state.transcript)]
-                output.assistant_message = f"{output.assistant_message.rstrip()}\n\n{notice}"
+                output.assistant_message = (
+                    f"{output.assistant_message.rstrip()}\n\n{HUMAN_VALIDATION[language]}"
+                )
             else:
                 state.current_stage = output.current_stage
                 output.pending_review = None
@@ -536,26 +539,26 @@ class SessionTurns:
 
     def _turn_document(
         self,
+        state: BrainstormSessionState,
         output: AssistantTurnOutput,
-        state: StageState,
+        stage: StageState,
         language: Language,
     ) -> StoredDocument:
         """Capture a new document version.
 
         Args:
+            state (BrainstormSessionState): Session that owns the stage.
             output (AssistantTurnOutput): Turn output, updated with the document and decisions.
-            state (StageState): Stage being written.
+            stage (StageState): Stage being written.
             language (Language): Session language.
 
         Returns:
             StoredDocument: New document for the turn.
         """
-        benchmark = self.session.research.reconcile_framing(output.session_id, state, language)
-        document = self.session.renderer.new_version(output.session_id, state, benchmark)
-        if benchmark is not None:
-            document = self.session.renderer.present(document, language)
-            state.latest_markdown = output.step_markdown = document.markdown
-            output.decisions = state.decisions
+        benchmark = self.session.research.reconcile_framing(state.session_id, stage, language)
+        document = self.session.render_new_document(state, stage, language, benchmark)
+        output.step_markdown = document.markdown
+        output.decisions = stage.decisions
         return document
 
     def _record_turn(

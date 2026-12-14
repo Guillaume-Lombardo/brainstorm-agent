@@ -280,11 +280,7 @@ class StageEditService:
             current.stale = False
             language = session_language("", state.transcript)
             latest = self.session.research.reconcile_framing(session_id, current, language)
-            document = self.session.renderer.present(
-                self.session.renderer.new_version(session_id, current, latest),
-                language,
-            )
-            current.latest_markdown = document.markdown
+            document = self.session.render_new_document(state, current, language, latest)
             state.stage_states[stage.value] = current
             state.pending_human_review = (
                 PendingHumanReview(
