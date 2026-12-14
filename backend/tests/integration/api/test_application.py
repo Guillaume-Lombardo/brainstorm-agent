@@ -30,6 +30,7 @@ from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
     OpenQuestionItem,
+    ReadinessItem,
     SessionOverview,
     StageState,
     StoredDocument,
@@ -1070,6 +1071,55 @@ def test_legacy_pitch_analysis_questions_are_retired_for_existing_sessions(tmp_p
         json={"answers": [_answer(obsolete.model_dump(), SUGGEST_OPTION[Language.EN])]},
     )
     assert result.status_code == 409
+
+
+def test_legacy_pitch_overview_rechecks_readiness_and_keeps_review_history(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    assert isinstance(client.app, FastAPI)
+    client.app.state.settings.require_human_validation_for_transitions = True
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    review = client.post(base + "/messages", json={"content": PITCH}).json()["pending_review"]
+    approved = client.post(
+        base + "/review",
+        json={"stage": STAGE, "action": "approve", "requested_at": review["requested_at"]},
+    )
+    assert approved.status_code == 200
+    history = client.get(base + "/reviews").json()["items"]
+
+    with client.app.state.session_factory() as db:
+        sessions = SessionRepository(db)
+        state = sessions.to_state(sessions.require(sid))
+        pitch = state.stage_states[STAGE]
+        pitch.open_questions = [OpenQuestionItem(question="Which parts are clear?", field="clear_points")]
+        pitch.coverage = {}
+        pitch.readiness = [
+            ReadinessItem(id="field:clear_points", passed=False, message="Required field clear_points"),
+            ReadinessItem(id="blocking_questions", passed=False, message="Blocking questions remain open."),
+        ]
+        pitch.stage_is_clear_enough = False
+        pitch.transition_decision_reason = "Blocking questions remain open."
+        sessions.save_state(sid, state)
+        OpenQuestionRepository(db).sync_stage_questions(
+            session_id=sid,
+            stage=Stage.STAGE_0_PITCH,
+            questions=pitch.open_questions,
+        )
+        db.commit()
+
+    snapshot = client.get(base).json()
+    pitch = snapshot["stage_states"][STAGE]
+    assert pitch["open_questions"] == snapshot["open_questions"] == []
+    assert pitch["coverage"]["pitch_summary"] == "clear"
+    checks = {item["id"]: item["passed"] for item in pitch["readiness"]}
+    assert "field:clear_points" not in checks
+    assert checks["blocking_questions"]
+    assert pitch["stage_is_clear_enough"]
+    assert "Blocking questions remain open" not in pitch["transition_decision_reason"]
+    assert STAGE in snapshot["completed_stages"]
+    assert snapshot["current_stage"] == FRAMING
+    assert history
+    assert client.get(base + "/reviews").json()["items"] == history
 
 
 def test_a_direct_edit_keeps_the_help_given_to_questions_still_open(tmp_path: Path) -> None:

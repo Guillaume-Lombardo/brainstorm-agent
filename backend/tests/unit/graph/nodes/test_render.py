@@ -24,6 +24,7 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     OpenQuestionItem,
+    StageState,
 )
 from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
@@ -33,6 +34,7 @@ from brainstorm_agent.graph.nodes import (
     make_extract_node,
     make_render_node,
 )
+from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.turn_input import proposal_turn_input
@@ -41,6 +43,7 @@ from tests.unit.graph.support import (
     click_on,
     confirm_all,
     copied_question_state,
+    suggested_help,
 )
 
 
@@ -232,6 +235,36 @@ def test_a_click_the_server_applies_is_recorded_even_when_the_model_is_down(
     assert output.assistant_message.startswith(CLICK_REPLY[Language.EN])
     assert f"- {click.asked} **{click.option}**" in output.assistant_message
     assert "".join(delivered) == output.assistant_message
+
+
+def test_a_suggested_pitch_goes_through_extraction_and_challenge(mocker: MockerFixture) -> None:
+    pitch = "A weekly meal planner for families"
+    question = OpenQuestionItem(question="What is the idea?", field="pitch_summary")
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[question],
+        question_help=[suggested_help(question, pitch)],
+    )
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    analyze, challenge = mocker.spy(llm, "analyze"), mocker.spy(llm, "challenge")
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(_click_turn(previous, [click_on(question, pitch)]))
+
+    result = asyncio.run(run())
+    analyze.assert_awaited_once()
+    challenge.assert_awaited_once()
+    output = AssistantTurnOutput.model_validate(result["assistant_output"])
+    assert output.stage_clear_enough
+    assert output.next_stage is Stage.STAGE_1_PROBLEM_FRAMING
+    analysis = AssistantAnalysis.model_validate(result["analysis"])
+    assert analysis.extracted_fields.model_dump() == {
+        "pitch_summary": pitch,
+        "clear_points": [pitch],
+        "ambiguities": ["No ambiguity identified."],
+        "missing_information": ["No missing information identified."],
+    }
 
 
 def test_a_click_the_server_applies_rewrites_the_summary_the_model_wrote_before_it(

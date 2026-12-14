@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { Textarea } from "@/components/ui/textarea";
 import type { Language, Stage } from "@/lib/backend/types";
 
 import { ChatPanel } from "./chat-panel";
@@ -82,12 +83,21 @@ function timeline(): (string | null)[] {
 }
 
 describe("ChatPanel", () => {
-  it("caps a multiline composer lower on phones", () => {
-    render(<Harness />);
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveClass(
-      "max-h-[25dvh]",
-      "md:max-h-[40vh]",
+  it("caps only the composer lower on phones", () => {
+    render(
+      <>
+        <Harness />
+        <Textarea aria-label="Review note" />
+      </>,
     );
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveClass(
+      "max-md:max-h-[25dvh]",
+      "max-h-[40vh]",
+    );
+    const note = screen.getByRole("textbox", { name: "Review note" });
+    expect(note).toHaveClass("max-h-[40vh]");
+    expect(note).not.toHaveClass("max-md:max-h-[25dvh]");
+    expect(note).not.toHaveClass("max-h-[25dvh]");
   });
 
   it("marks every stage change in the conversation, also when going back", () => {

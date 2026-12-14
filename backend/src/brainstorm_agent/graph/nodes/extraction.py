@@ -27,6 +27,7 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_gaps,
     _keep_clicked_proposals,
@@ -103,6 +104,7 @@ async def _turn_patch(
     state: TurnGraphState,
     session_state: BrainstormSessionState,
     previous: StageState | None,
+    values: list[ChosenAnswer],
 ) -> AssistantAnalysis:
     """Get the patch of the turn: from the analysis, or from the stored stage when nothing is read.
 
@@ -111,6 +113,7 @@ async def _turn_patch(
         state (TurnGraphState): Current graph state.
         session_state (BrainstormSessionState): Stored session.
         previous (StageState | None): Stored stage, if analysed before.
+        values (list[ChosenAnswer]): Business answers chosen this turn.
 
     Returns:
         AssistantAnalysis: Patch of the turn, before the clicks are applied.
@@ -123,9 +126,22 @@ async def _turn_patch(
     if previous is None and _said_nothing(state):
         # The proposal question copied, or its confirmation typed, on a stage never analysed.
         return AssistantAnalysis(stage=stage, summary="", assistant_message="")
+    user_message = state["user_message"]
+    if stage is Stage.STAGE_0_PITCH and previous and values:
+        # Give the analysis the pitch selected for this field, even when the question's wording
+        # only asks for a detail. Keep competing choices in the original question-answer context.
+        selected = suggested_fields(
+            PitchFields(),
+            previous.extracted_fields,
+            values,
+            previous.question_help,
+            previous.open_questions,
+        )
+        if pitch := selected.model_dump().get("pitch_summary"):
+            user_message += f"\n\nSelected pitch summary:\npitch: {pitch}"
     return await llm.analyze(
         stage=stage,
-        user_message=state["user_message"],
+        user_message=user_message,
         session_state=session_state,
         language=turn_language(state),
         current_stage_state=StageState.model_validate(previous) if previous else None,
@@ -194,7 +210,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         # What the analysis read beside the clicks: typed text and the owner's section comments.
         said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
-        analysis = await _turn_patch(llm, state, session_state, current_stage_state)
+        analysis = await _turn_patch(llm, state, session_state, current_stage_state, list(values.values()))
         helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
         # A chosen option answers its question; asking for help on one never does, whatever
         # the model says: the stored question stays as it was.

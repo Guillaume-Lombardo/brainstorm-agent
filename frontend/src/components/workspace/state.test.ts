@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { TurnEvent } from "@/lib/backend/types";
-import { sessionFixture, stage2Session, stageStateFixture, turnFixture } from "@/test/fixtures";
+import {
+  questionFixture,
+  sessionFixture,
+  stage2Session,
+  stageStateFixture,
+  turnFixture,
+} from "@/test/fixtures";
 
 import { initialWorkspaceState, workspaceReducer, type WorkspaceState } from "./state";
 
@@ -171,10 +177,26 @@ describe("workspaceReducer", () => {
     expect(state.documentFetch).toBe(0);
     expect(committed.pushedDocuments.map((document) => document.version)).toEqual([3]);
     expect(state.streaming?.status).toBe("document");
-    expect(state.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
+    expect(committed.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
     expect(state.session.stage_states?.stage_0_pitch).toBe(session.stage_states?.stage_0_pitch);
     expect(state.session.pending_human_review?.from_stage).toBe("stage_2_user_story_mapping");
     expect(state.session.current_stage).toBe("stage_3_event_storming");
+  });
+
+  it("publishes new questions with their language only when the turn completes", () => {
+    const before = submitted();
+    const stage = stageStateFixture(STAGE, {
+      open_questions: [
+        questionFixture({ id: "fr-question", question: "Qui utilise ce service ?" }),
+      ],
+    });
+    const received = apply(before, { type: "coverage.updated", stage });
+    expect(received.session.language).toBe("en");
+    expect(received.session.stage_states?.[STAGE]).toBe(before.session.stage_states?.[STAGE]);
+
+    const committed = apply(received, completed);
+    expect(committed.session.language).toBe("fr");
+    expect(committed.session.stage_states?.[STAGE]?.open_questions).toEqual(stage.open_questions);
   });
 
   it("restores the draft and drops the optimistic message when the turn fails", () => {

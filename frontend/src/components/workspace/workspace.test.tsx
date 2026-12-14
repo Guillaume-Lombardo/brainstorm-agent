@@ -1336,6 +1336,84 @@ describe("Workspace layout", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
+  it.each([
+    { button: "Reject", submit: "Reject", action: "reject" },
+    { button: "Request changes", submit: "Send", action: "request_changes" },
+  ])("reconciles a dropped queued answer after $action", async ({ button, submit, action }) => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    const question = questionFixture({ question: "Which market?", options: ["Local shops"] });
+    const asking = {
+      ...pitching,
+      stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: [question] }) },
+    };
+    stored({ session: asking, messages: [] }, { session: asking, messages: pitchTurns });
+    let resolveReviewSnapshot!: (snapshot: SessionSnapshot) => void;
+    const afterReview = {
+      session: pitching,
+      messages: [
+        ...pitchTurns,
+        turnFixture({ id: "kept", content: "More details" }),
+        turnFixture({ id: "review", role: "assistant", content: "Ready for review" }),
+      ],
+    };
+    vi.mocked(api.getSession)
+      .mockReturnValueOnce(new Promise((resolve) => (resolveReviewSnapshot = resolve)))
+      .mockResolvedValueOnce(afterReview);
+    let finishFirst!: () => void;
+    const first = new Promise<void>((resolve) => (finishFirst = resolve));
+    const sendMessage = vi
+      .spyOn(api, "sendMessage")
+      .mockImplementationOnce(async function* () {
+        await first;
+        yield* turn(PITCH, PITCH, "Pitch understood");
+      })
+      .mockImplementationOnce(async function* () {
+        for await (const event of turn(PITCH, PITCH, "Ready for review")) {
+          yield event.type === "turn.completed"
+            ? { ...event, output: { ...event.output, pending_review: review } }
+            : event;
+        }
+      });
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(pitching);
+    const openStage = vi.spyOn(api, "openStage");
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await send("My pitch");
+    await send("More details", "Queue");
+    await userEvent.click(screen.getByRole("button", { name: "Local shops" }));
+    finishFirst();
+    await userEvent.click(await screen.findByRole("button", { name: button }));
+    expect(sendMessage.mock.calls[1][1]).toMatchObject({
+      message: "More details",
+      answers: [{ option: "Local shops" }],
+    });
+    const dialog = screen.getByRole("dialog");
+    if (action === "request_changes")
+      await userEvent.type(within(dialog).getByRole("textbox"), "Revise");
+    await userEvent.click(within(dialog).getByRole("button", { name: submit }));
+    expect(submitReview).toHaveBeenCalledWith(
+      pitching.session_id,
+      expect.objectContaining({ action }),
+    );
+
+    expect(await screen.findByText("More details", { exact: true })).toBeVisible();
+    expect(screen.queryByText(/Local shops/)).not.toBeInTheDocument();
+    await act(async () =>
+      resolveReviewSnapshot({
+        session: { ...pitching, pending_human_review: review },
+        messages: afterReview.messages,
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(openStage).not.toHaveBeenCalled();
+  });
+
   it("approves the review that was on screen", async () => {
     const review = {
       from_stage: PITCH,

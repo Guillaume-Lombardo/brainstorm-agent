@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from brainstorm_agent.async_runner import run_async
-from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, OpenQuestionItem
+from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    BrainstormSessionState,
+    OpenQuestionItem,
+    StageState,
+)
 from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
@@ -45,6 +50,74 @@ def test_fake_llm_prepares_pitch_analysis_from_the_pitch_alone() -> None:
     assert fields["ambiguities"] == ["No ambiguity identified."]
     assert fields["missing_information"] == ["No missing information identified."]
     assert analysis.open_questions == []
+
+
+def test_fake_pitch_correction_refreshes_generated_notes_and_preserves_explicit_ones() -> None:
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    stage = Stage.STAGE_0_PITCH
+    session = BrainstormSessionState(session_id="session-1")
+    before = run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="pitch: Planificateur de repas\nambiguities: Les allergies",
+            session_state=session,
+            current_stage_state=None,
+            language=Language.FR,
+        ),
+    )
+    pitch = "Un planificateur de repas hebdomadaire pour les familles"
+    corrected = run_async(
+        llm.analyze(
+            stage=stage,
+            user_message=f"pitch: {pitch}",
+            session_state=session,
+            current_stage_state=StageState(stage=stage, extracted_fields=before.extracted_fields),
+            language=Language.FR,
+        ),
+    )
+    fields = corrected.extracted_fields.model_dump()
+    assert fields["clear_points"] == [pitch]
+    assert fields["ambiguities"] == ["Les allergies"]
+    assert fields["missing_information"] == ["Aucune information manquante relevée."]
+
+
+def test_fake_short_pitch_notes_match_the_specific_pitch_check() -> None:
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    analysis = run_async(
+        llm.analyze(
+            stage=Stage.STAGE_0_PITCH,
+            user_message="pitch: Planificateur de repas",
+            session_state=BrainstormSessionState(session_id="session-1"),
+            current_stage_state=None,
+            language=Language.FR,
+        ),
+    )
+    missing = analysis.extracted_fields.model_dump()["missing_information"]
+    assert missing == ["L'idée doit être précisée dans le pitch (au moins cinq mots)."]
+
+
+def test_fake_reply_replaces_the_clear_message_when_the_gate_blocks() -> None:
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    stage = Stage.STAGE_0_PITCH
+    user_message = "pitch: Planificateur de repas"
+    analysis = run_async(
+        llm.analyze(
+            stage=stage,
+            user_message=user_message,
+            session_state=BrainstormSessionState(session_id="session-1"),
+            current_stage_state=None,
+            language=Language.FR,
+        ),
+    )
+    analysis.stage_is_clear_enough = False
+    analysis.open_questions = [OpenQuestionItem(question="Quel est le public ?")]
+    reply = run_async(
+        llm.reply(stage=stage, analysis=analysis, user_message=user_message, language=Language.FR),
+    )
+    assert (
+        reply
+        == "Répondez aux questions bloquantes pour poursuivre cette étape.\n\n- **Quel est le public ?**"
+    )
 
 
 def test_fake_llm_asks_missing_fields_in_the_user_language() -> None:

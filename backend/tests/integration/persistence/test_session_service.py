@@ -494,7 +494,7 @@ def test_stream_turn_tells_a_busy_session_apart_from_a_failure(
     assert event == TurnError(message=TURN_LOCKED_MESSAGE)
 
 
-def test_a_streamed_turn_loads_only_the_document_version_it_writes(
+def test_a_streamed_turn_announces_its_document_without_loading_it(
     tmp_path: Path,
     mocker: MockerFixture,
 ) -> None:
@@ -508,7 +508,7 @@ def test_a_streamed_turn_loads_only_the_document_version_it_writes(
     with create_session_factory(engine)() as db_session:
         service = SessionService(db_session=db_session, settings=settings)
         session_id = service.create_session().session_id
-        service.process_user_message(session_id=session_id, content="pitch: Meal planning for families")
+        service.process_user_message(session_id=session_id, content="pitch: Meal planner")
         load = mocker.spy(service.documents, "_to_model")
 
         events = asyncio.run(consume(service, session_id))
@@ -516,8 +516,9 @@ def test_a_streamed_turn_loads_only_the_document_version_it_writes(
         assert isinstance(events[-1], TurnCompleted)
         announced = next(event.document for event in events if isinstance(event, DocumentUpdated))
         assert announced.version == 2
-        load.assert_called_once()
-        assert load.call_args.args[0].id == announced.id
+        assert announced.sections
+        load.assert_not_called()
+        assert announced == service.get_current_document(session_id)
 
 
 def test_a_help_only_turn_writes_no_document_version_and_no_transition(
@@ -845,6 +846,55 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
     assert coverage.stage.stage is Stage.STAGE_1_PROBLEM_FRAMING
     assert not [event for event in events if isinstance(event, StageChanged)]
     assert isinstance(events[-1], TurnCompleted)
+
+
+def test_stream_completion_keeps_the_language_of_its_own_turn(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    factory = create_session_factory(engine)
+
+    with factory() as db_session, factory() as other_db:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        other = SessionService(db_session=other_db, settings=settings)
+        original = service.lock_manager.lock
+
+        @contextmanager
+        def switch_language_after_unlock(locked_id: str) -> Iterator[None]:
+            with original(locked_id):
+                yield
+            other.process_user_message(
+                session_id=locked_id,
+                content="pitch: Meal planner\nI want to clarify who this product is for.",
+            )
+            assert other.get_session(locked_id).language is Language.EN
+
+        mocker.patch.object(service.lock_manager, "lock", side_effect=switch_language_after_unlock)
+
+        async def consume() -> list[TurnEvent]:
+            return [
+                event
+                async for event in service.stream_turn(
+                    session_id,
+                    "pitch: Un outil de cuisine.\nJe veux préciser le public de ce projet.",
+                )
+            ]
+
+        events = asyncio.run(consume())
+
+    assert isinstance(events[-1], TurnCompleted)
+    assert events[-1].language is Language.FR
+    document = next(event.document for event in events if isinstance(event, DocumentUpdated))
+    assert document.version == 1
+    assert document.sections
+    assert any(section.heading == "Champs" for section in document.sections)
+    assert document.markdown == events[-1].output.step_markdown
+    coverage = next(event for event in events if isinstance(event, CoverageUpdated))
+    assert coverage.stage.extracted_fields.model_dump()["pitch_summary"] == "Un outil de cuisine."
 
 
 def test_an_opening_does_not_open_a_stage_it_was_not_asked_for(tmp_path: Path) -> None:

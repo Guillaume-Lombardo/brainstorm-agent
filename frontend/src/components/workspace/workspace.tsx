@@ -397,7 +397,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     {
       resetSelection = false,
       afterChange,
-    }: { resetSelection?: boolean; afterChange?: (changed: SessionOverview) => void } = {},
+    }: {
+      resetSelection?: boolean;
+      afterChange?: (changed: SessionOverview) => void | Promise<void>;
+    } = {},
   ) {
     const end = requests.beginWrite("change");
     setActing(true);
@@ -410,7 +413,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         setSelectedStage(null);
       }
       // Start any follow-up turn before the benchmark can finish on the change snapshot.
-      afterChange?.(changed);
+      await afterChange?.(changed);
       return true;
     } catch (error) {
       setActionError(error);
@@ -488,16 +491,23 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           note,
           requested_at: shown.requested_at,
         }),
-      { resetSelection: true, afterChange: openStage },
+      {
+        resetSelection: true,
+        afterChange: async (changed) => {
+          // A stage opening reads the stored chat when it ends. Other decisions need their own
+          // read because the review write superseded the previous turn's reconciliation.
+          if (!openStage(changed)) await reload(true);
+        },
+      },
     );
   }
 
   /** Lets the assistant start the current stage when nobody worked on it yet. */
   function openStage(current: SessionOverview) {
-    if (canOpen(current) && !requests.turnRunning) {
-      setSelectedStage(null);
-      void runTurns({ opening: current.current_stage });
-    }
+    if (!canOpen(current) || requests.turnRunning) return false;
+    setSelectedStage(null);
+    void runTurns({ opening: current.current_stage });
+    return true;
   }
 
   /** On small screens, only the chosen panel shows; side by side, all do. */

@@ -311,6 +311,7 @@ export function ChatPanel({
           }}
         >
           <Textarea
+            className="max-md:max-h-[25dvh]"
             ref={inputRef}
             aria-label={t.message}
             aria-describedby={blockedReason === null ? undefined : "blocked-reason"}

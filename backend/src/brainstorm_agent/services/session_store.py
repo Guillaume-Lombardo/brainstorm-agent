@@ -29,6 +29,7 @@ from brainstorm_agent.core.models import (
     StepDocument,
 )
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
+from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.exceptions import (
     ConflictError,
     NotFoundError,
@@ -264,8 +265,24 @@ class SessionStore:
             retired = {q.id for q in pitch.open_questions if q.field in PITCH_ANALYSIS_FIELDS}
             pitch.open_questions = [q for q in pitch.open_questions if q.id not in retired]
             pitch.question_help = [
-                item for item in pitch.question_help if item.field not in PITCH_ANALYSIS_FIELDS
+                item
+                for item in pitch.question_help
+                if item.question_id not in retired and item.field not in PITCH_ANALYSIS_FIELDS
             ]
+            if retired or any(
+                check.id.removeprefix("field:") in PITCH_ANALYSIS_FIELDS for check in pitch.readiness
+            ):
+                validation = validate_stage(
+                    stage=pitch.stage,
+                    extracted_fields=pitch.extracted_fields.model_dump(exclude_none=True),
+                    open_questions=pitch.open_questions,
+                    partial_fields=pitch.partial_fields,
+                    contradictions=pitch.contradictions,
+                )
+                pitch.coverage = validation.coverage
+                pitch.readiness = validation.readiness
+                pitch.stage_is_clear_enough = validation.stage_is_clear_enough
+                pitch.transition_decision_reason = validation.transition_decision_reason
         metadata = {
             question.id: question
             for stage_state in state.stage_states.values()

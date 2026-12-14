@@ -19,6 +19,7 @@ from brainstorm_agent.core.models import (
     RiskItem,
     StageState,
 )
+from brainstorm_agent.core.quality_rules import MINIMUM_PITCH_WORDS
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
 from brainstorm_agent.core.vocabulary import STAGE_NAMES, field_label
 from brainstorm_agent.services.llm_help import HelpItem
@@ -58,30 +59,62 @@ FAKE_PITCH_NOTES = {
         "missing_information": "Aucune information manquante relevée.",
     },
 }
+FAKE_SHORT_PITCH = {
+    Language.EN: "The idea needs more detail in the pitch (at least five words).",
+    Language.FR: "L'idée doit être précisée dans le pitch (au moins cinq mots).",
+}
 FAKE_CLEAR_REPLY = {
     Language.EN: "{stage} is clear enough. We can move to the next stage.",
     Language.FR: "{stage} est assez clair. Nous pouvons passer à l'étape suivante.",
 }
 
 
-def _pitch_notes(stage: Stage, fields: dict[str, Any], language: Language) -> dict[str, str]:
-    """Fill omitted pitch analysis in fake mode while preserving fixture values and corrections.
+def _pitch_notes_for(pitch: str, language: Language) -> dict[str, str]:
+    """Derive fake pitch notes using the same minimum length as the gate.
 
     Args:
-        stage (Stage): Stage being analysed.
-        fields (dict[str, Any]): Accumulated fields, updated in place.
+        pitch (str): Pitch summary.
         language (Language): Session language.
 
     Returns:
-        dict[str, str]: Default notes to omit from the facts and uncertainties.
+        dict[str, str]: Default values of the analysis fields.
     """
-    if stage is not Stage.STAGE_0_PITCH or not (pitch := fields.get("pitch_summary")):
-        return {}
-    notes = FAKE_PITCH_NOTES[language]
-    fields.setdefault("clear_points", [pitch])
-    for name, note in notes.items():
-        fields.setdefault(name, [note])
+    notes = {"clear_points": pitch, **FAKE_PITCH_NOTES[language]}
+    if len(pitch.split()) < MINIMUM_PITCH_WORDS:
+        notes["missing_information"] = FAKE_SHORT_PITCH[language]
     return notes
+
+
+def _pitch_notes(
+    fields: dict[str, Any],
+    previous: dict[str, Any],
+    language: Language,
+) -> dict[str, str]:
+    """Refresh generated pitch notes and retain explicit analysis fields.
+
+    Args:
+        fields (dict[str, Any]): Fields given on this turn, updated in place.
+        previous (dict[str, Any]): Fields from the stored stage.
+        language (Language): Session language.
+
+    Returns:
+        dict[str, str]: Generated notes to omit from the facts and uncertainties.
+    """
+    before = previous.get("pitch_summary") or ""
+    if not (pitch := fields.get("pitch_summary", before)):
+        return {}
+    notes = _pitch_notes_for(pitch, language)
+    old_notes = [_pitch_notes_for(before, lang) for lang in Language]
+    # Before short pitches had their own note, fake mode used the same default at any length.
+    old_notes.extend(FAKE_PITCH_NOTES.values())
+    generated = {}
+    for name, note in notes.items():
+        stored = previous.get(name)
+        if name not in fields and (stored is None or any(stored == [old.get(name)] for old in old_notes)):
+            fields[name] = [note]
+            if name != "clear_points":
+                generated[name] = note
+    return generated
 
 
 def _split_items(raw: str) -> list[str]:
@@ -189,10 +222,11 @@ class FakeBrainstormLLM:
             else:
                 extracted_fields[field_name] = _split_items(extracted)
 
-        extracted_fields = {**previous, **extracted_fields}
-        extracted_fields = self._backlog_fields(stage, extracted_fields)
         language = language or session_language(user_message, session_state.transcript)
-        analysis_notes = _pitch_notes(stage, extracted_fields, language)
+        analysis_notes = (
+            _pitch_notes(extracted_fields, previous, language) if stage is Stage.STAGE_0_PITCH else {}
+        )
+        extracted_fields = self._backlog_fields(stage, {**previous, **extracted_fields})
         facts = [
             FactItem(statement=f"{field_name}: {format_field_value(value)}", field=field_name)
             for field_name, value in extracted_fields.items()
@@ -220,18 +254,13 @@ class FakeBrainstormLLM:
         uncertainties.extend(
             [f"Required field `{field_name}` is still missing." for field_name in missing_fields],
         )
-        assistant_message = (
-            FAKE_BLOCKED_REPLY[language]
-            if open_questions
-            else FAKE_CLEAR_REPLY[language].format(stage=STAGE_NAMES[language][stage])
-        )
         return AssistantAnalysis(
             resolved_question_ids=[item.id for item in current_stage_state.open_questions]
             if current_stage_state
             else [],
             stage=stage,
             summary=self._build_summary(stage, extracted_fields, language),
-            assistant_message=assistant_message,
+            assistant_message="",
             facts=facts,
             assumptions=assumptions,
             decisions=decisions,
@@ -360,22 +389,27 @@ class FakeBrainstormLLM:
         user_message: str,
         language: Language | None = None,
     ) -> str:
-        """Return the scripted reply and the selected questions as a Markdown list.
+        """Return a fake or scripted reply and the selected questions as a Markdown list.
 
-        The answer options are left out: the interface shows them as buttons under the reply.
+        The deterministic reply reads the validated gate, and the interface shows the options.
 
         Args:
             stage (Stage): Processed stage.
             analysis (AssistantAnalysis): Validated state with the selected questions.
             user_message (str): Latest user text, unused by the scripted reply.
-            language (Language | None): Session language, unused by the scripted reply.
+            language (Language | None): Session language, detected from the user text when absent.
 
         Returns:
             str: Deterministic Markdown reply.
         """
-        del stage, user_message, language
+        language = language or session_language(user_message, [])
+        message = analysis.assistant_message or (
+            FAKE_CLEAR_REPLY[language].format(stage=STAGE_NAMES[language][stage])
+            if analysis.stage_is_clear_enough
+            else FAKE_BLOCKED_REPLY[language]
+        )
         questions = [f"- **{item.question}**" for item in analysis.open_questions]
-        return "\n\n".join([analysis.assistant_message, *(["\n".join(questions)] if questions else [])])
+        return "\n\n".join([message, *(["\n".join(questions)] if questions else [])])
 
     async def help_questions(
         self,

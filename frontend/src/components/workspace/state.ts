@@ -2,6 +2,7 @@ import { codeForConflict } from "@/lib/backend/errors";
 import type {
   SessionOverview,
   Stage,
+  StageState,
   SessionSnapshot,
   StepDocument,
   TurnEvent,
@@ -19,6 +20,8 @@ export interface StreamingTurn {
   status: TurnStatus | null;
   /** Held until completion supplies the language it was written in. */
   document?: StepDocument;
+  /** Held until completion supplies the language of the new questions. */
+  coverage?: StageState;
   /** The assistant starts the stage by itself: no message was sent. */
   opening?: boolean;
 }
@@ -247,17 +250,14 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
     case "coverage.updated":
       return {
         ...state,
-        session: {
-          ...session,
-          stage_states: { ...session.stage_states, [event.stage.stage]: event.stage },
-        },
+        streaming: { ...streaming, coverage: event.stage },
       };
     case "stage.changed":
       return { ...state, session: { ...session, current_stage: event.to_stage } };
     case "review.required":
       return { ...state, session: { ...session, pending_human_review: event.review } };
     case "turn.completed": {
-      const document = streaming.document;
+      const { coverage, document } = streaming;
       // The output tells where the session stands, even when no stage event came (another tab
       // moved it) and the reload that follows fails. The message sent belongs to the stage the
       // turn processed.
@@ -266,6 +266,9 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         session: {
           ...session,
           language: event.language,
+          stage_states: coverage
+            ? { ...session.stage_states, [coverage.stage]: coverage }
+            : session.stage_states,
           document_versions: document
             ? { ...session.document_versions, [document.stage]: document.version }
             : session.document_versions,

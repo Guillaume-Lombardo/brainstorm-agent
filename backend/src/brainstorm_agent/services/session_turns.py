@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -134,6 +135,16 @@ def _still_put_off(graph_output: dict[str, Any]) -> list[str]:
     return [item for item in graph_output["analysis"]["contradictions"] if statement_key(item) in put_off]
 
 
+@dataclass(frozen=True)
+class _CommittedTurn:
+    """The output and event payloads of a single committed turn."""
+
+    output: AssistantTurnOutput
+    language: Language
+    stage: StageState
+    document: StoredDocument | None
+
+
 class SessionTurns:
     """Process, persist and stream turns under the session lock."""
 
@@ -178,7 +189,7 @@ class SessionTurns:
         Returns:
             AssistantTurnOutput: Structured assistant response.
         """
-        return await self._process_turn(
+        committed = await self._process_turn(
             session_id=session_id,
             content=content,
             modality=modality,
@@ -189,6 +200,7 @@ class SessionTurns:
             stage=stage,
             may_open=may_open,
         )
+        return committed.output
 
     async def aopen_stage(
         self,
@@ -209,7 +221,7 @@ class SessionTurns:
         Returns:
             AssistantTurnOutput: Prepared proposals and first questions.
         """
-        return await self._process_turn(
+        committed = await self._process_turn(
             session_id=session_id,
             content=None,
             modality=Modality.TEXT,
@@ -218,6 +230,7 @@ class SessionTurns:
             recorded=recorded,
             stage=stage,
         )
+        return committed.output
 
     @staticmethod
     def _require_turn_allowed(state: BrainstormSessionState, stage: Stage | None = None) -> None:
@@ -380,7 +393,7 @@ class SessionTurns:
         recorded: list[str] | None = None,
         stage: Stage | None = None,
         may_open: bool = False,
-    ) -> AssistantTurnOutput:
+    ) -> _CommittedTurn:
         """Run and persist one turn, from a user message or opening the stage.
 
         Args:
@@ -397,18 +410,17 @@ class SessionTurns:
                 it, as the stage opening would.
 
         Returns:
-            AssistantTurnOutput: Structured assistant response.
-
+            _CommittedTurn: Committed response and its event payloads.
         """
         self.session.require_owned(session_id)
         with self.session.lock_manager.lock(session_id):
             record = self.session.require_owned(session_id)
             state = self.session.sessions.to_state(record)
             self._require_turn_for(state, content, stage)
-            current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
             self._reopen_llm()
             graph_input, comments = self._graph_input(state, turn, may_open=may_open)
+            language = session_language(graph_input["typed_text"], state.transcript)
             graph_output = await self._invoke_graph({**graph_input, "on_delta": on_delta})
             output = AssistantTurnOutput.model_validate(graph_output["assistant_output"])
             previous = state.stage_states.get(output.processed_stage.value)
@@ -446,7 +458,6 @@ class SessionTurns:
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            language = session_language(turn.typed, state.transcript)
             document = None
             if quiet:
                 output.step_markdown = self.session.latest_stage_markdown(
@@ -487,7 +498,7 @@ class SessionTurns:
                     "role": "user",
                     "content": turn.shown,
                     "typed": turn.typed,
-                    "stage": current_stage.value,
+                    "stage": output.processed_stage.value,
                 })
                 self.session.messages.add(
                     ConversationTurn(
@@ -496,7 +507,7 @@ class SessionTurns:
                         role=MessageRole.USER,
                         content=turn.shown,
                         modality=modality,
-                        stage=current_stage,
+                        stage=output.processed_stage,
                     ),
                 )
             state.transcript.append({
@@ -533,9 +544,12 @@ class SessionTurns:
             # gate records: the help lives in the questions, so neither a document version nor a
             # decision is written.
             if document is not None:
-                self._record_turn(document, output, graph_output, recorded)
+                version = self._record_turn(document, output, graph_output)
+                document = document.model_copy(update={"version": version})
             self.session.db_session.commit()
-            return output
+            if document is not None and recorded is not None:
+                recorded.append(document.id)
+            return _CommittedTurn(output, language, processed_stage_state, document)
 
     def _turn_document(
         self,
@@ -566,15 +580,16 @@ class SessionTurns:
         document: StoredDocument,
         output: AssistantTurnOutput,
         graph_output: dict[str, Any],
-        recorded: list[str] | None,
-    ) -> None:
+    ) -> int:
         """Write the document version and the transition decision of an analysed turn.
 
         Args:
             document (StoredDocument): Version captured from the turn.
             output (AssistantTurnOutput): Turn output.
             graph_output (dict[str, Any]): Completed graph state.
-            recorded (list[str] | None): Receives the id of the document version written.
+
+        Returns:
+            int: Number assigned to the persisted document version.
         """
         stored = self.session.documents.create_version(document)
         self.session.transitions.add(
@@ -583,8 +598,7 @@ class SessionTurns:
             to_stage=output.next_stage,
             validation=graph_output["validation"],
         )
-        if recorded is not None:
-            recorded.append(stored.id)
+        return stored.version
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.
@@ -679,24 +693,19 @@ class SessionTurns:
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=current)
         yield AnalysisStatus()
-        # Only the version this turn wrote is announced: none for a turn that only asks for help,
-        # never one another request wrote meanwhile.
-        recorded: list[str] = []
         queue: asyncio.Queue[str] = asyncio.Queue()
 
         async def on_delta(delta: str) -> None:
             await queue.put(delta)
 
         task = asyncio.create_task(
-            self.aopen_stage(session_id=session_id, on_delta=on_delta, recorded=recorded, stage=stage)
-            if content is None
-            else self.aprocess_user_message(
+            self._process_turn(
                 session_id=session_id,
                 content=content,
+                modality=Modality.TEXT,
                 on_delta=on_delta,
-                answers=answers,
+                answers=answers or [],
                 turn_id=turn_id,
-                recorded=recorded,
                 stage=stage,
                 may_open=True,
             ),
@@ -712,20 +721,18 @@ class SessionTurns:
                     waiter.cancel()
                     with suppress(asyncio.CancelledError):
                         await waiter
-            output = await task
-            state = self.session.sessions.to_state(self.session.require_owned(session_id))
-            document = self.session.documents.get_version(session_id, recorded[0]) if recorded else None
-            if document is not None:
-                language = session_language("", state.transcript)
-                yield DocumentUpdated(document=self.session.renderer.present(document, language))
+            committed = await task
+            output = committed.output
+            if committed.document is not None:
+                yield DocumentUpdated(document=committed.document)
             # The stage read before the lock may have moved meanwhile: report the one processed.
             processed = output.processed_stage
-            yield CoverageUpdated(stage=state.stage_states[processed.value])
+            yield CoverageUpdated(stage=committed.stage)
             if output.current_stage != processed:
                 yield StageChanged(from_stage=processed, to_stage=output.current_stage)
             if output.pending_review:
                 yield ReviewRequired(review=output.pending_review)
-            yield TurnCompleted(turn_id=turn_id, language=overview.language, output=output)
+            yield TurnCompleted(turn_id=turn_id, language=committed.language, output=output)
         except Exception as exc:
             self.session.db_session.rollback()
             yield _turn_error(exc, session_id, turn_id)
