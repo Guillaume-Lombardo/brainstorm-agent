@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -10,34 +10,24 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
-import { MESSAGES, type Messages } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n/locale";
 import {
   type DocumentDiff,
+  type DocumentSection,
   type SectionComment,
   type Stage,
   type StepDocument,
 } from "@/lib/backend/types";
 
 import { DiffView } from "./diff-view";
-import {
-  headingStage,
-  readableDocument,
-  splitSections,
-  translateDocument,
-} from "./markdown-sections";
-
 /** Versions read for a stage; a failed read keeps those read before for it, with its error. */
-type Loaded = { key: string; stage: Stage; versions: StepDocument[]; error?: unknown };
-
-/** The versions read, with those a turn pushed since, in version order and each once. */
-function withPushed(versions: StepDocument[], pushed: StepDocument[]): StepDocument[] {
-  const byVersion = new Map(versions.map((version) => [version.version, version]));
-  for (const version of pushed) {
-    byVersion.set(version.version, version);
-  }
-  return [...byVersion.values()].sort((a, b) => a.version - b.version);
-}
+type Loaded = {
+  key: string;
+  stage: Stage;
+  versions: StepDocument[];
+  pushedCount: number;
+  error?: unknown;
+};
 
 /** Versioned stage document with diff view and section comments. */
 export function DocumentPanel({
@@ -84,7 +74,6 @@ export function DocumentPanel({
 }) {
   const messages = useMessages();
   const t = messages.document;
-  const words = language ? MESSAGES[language] : messages;
   // Read again when what was read and pushed misses a version: once for each stored state.
   const [resync, setResync] = useState<{ base: string; stored?: number; count: number } | null>(
     null,
@@ -99,11 +88,13 @@ export function DocumentPanel({
    */
   const [diffOf, setDiffOf] = useState<{ stage: Stage; version: number } | null>(null);
 
+  const pushedCountAtRead = useEffectEvent(() => pushed.length);
   useEffect(() => {
     let active = true;
+    const pushedCount = pushedCountAtRead();
     api
       .listDocuments(sessionId, stage)
-      .then((versions) => active && setLoaded({ key, stage, versions }))
+      .then((versions) => active && setLoaded({ key, stage, versions, pushedCount }))
       .catch(
         (error: unknown) =>
           active &&
@@ -111,6 +102,7 @@ export function DocumentPanel({
             key,
             stage,
             versions: previous?.stage === stage ? previous.versions : [],
+            pushedCount: previous?.stage === stage ? previous.pushedCount : 0,
             error,
           })),
       );
@@ -125,12 +117,19 @@ export function DocumentPanel({
       ? loaded
       : null;
   // The workspace keeps every version pushed while it is open, maybe for another session.
-  const stagePushed = pushed.filter(
-    (version) => version.session_id === sessionId && version.stage === stage,
-  );
+  const byVersion = new Map(shown?.versions.map((version) => [version.version, version]));
+  let hasStagePush = false;
+  for (const [index, version] of pushed.entries()) {
+    if (version.session_id !== sessionId || version.stage !== stage) continue;
+    hasStagePush = true;
+    // A read started before this push may see its version in the previous session language.
+    if (index >= (shown?.pushedCount ?? 0) || !byVersion.has(version.version)) {
+      byVersion.set(version.version, version);
+    }
+  }
   // A pushed version shows at once, even before the history is read for the first time.
-  const updating = shown === null ? stagePushed.length > 0 : shown.key !== key;
-  const shownVersions = withPushed(shown?.versions ?? [], stagePushed);
+  const updating = shown === null ? hasStagePush : shown.key !== key;
+  const shownVersions = [...byVersion.values()].sort((a, b) => a.version - b.version);
   const shownLatest = shownVersions.at(-1)?.version ?? 0;
   // A failed read still shows the versions read before and those the turns pushed.
   const failed = shown !== null && "error" in shown;
@@ -182,7 +181,7 @@ export function DocumentPanel({
   const versions = shownVersions;
   // A stage with no version stays empty while it is read again, as after a turn that failed:
   // only a version on its way is an update.
-  if (versions.length === 0 && (!updating || stagePushed.length === 0)) {
+  if (versions.length === 0 && (!updating || !hasStagePush)) {
     return <p className="p-4 text-muted-foreground">{t.empty}</p>;
   }
   const latest = versions.at(-1);
@@ -196,12 +195,31 @@ export function DocumentPanel({
       : latest;
   const previous = versions.find((version) => version.version === selectedVersion.version - 1);
   const showDiff = diffOf?.stage === stage && diffOf.version === selectedVersion.version;
-  const { body, record } = readableDocument(selectedVersion.markdown);
-  const sections = splitSections(body);
-  const headings = new Set(sections.map((section) => section.heading));
-  const otherComments = comments.filter(
-    (comment) => comment.stage === stage && !headings.has(comment.section),
+  const record: DocumentSection[] = [];
+  const anchors = new Set<string>();
+  const sections = selectedVersion.sections?.flatMap(
+    function documentBody(section): DocumentSection[] {
+      const hasText = section.items?.some(
+        (item) => item.kind !== "transition_reason" && item.markdown.trim(),
+      );
+      if (section.kind === "fields" || section.kind === "checks" || section.kind === "transition") {
+        if (hasText) record.push(section);
+        return [];
+      }
+      const children = section.children?.flatMap(documentBody);
+      if (!children?.length && !hasText) return [];
+      if (section.anchor) anchors.add(section.anchor);
+      return [{ ...section, children }];
+    },
   );
+  // A stage whose content moved into Fields and checks still accepts comments in Review notes.
+  const stageSection = selectedVersion.sections
+    ?.find((section) => section.kind === "deliverable")
+    ?.children?.find((section) => section.kind === "stage");
+  const stageNote =
+    stageSection?.anchor && !anchors.has(stageSection.anchor) ? stageSection : undefined;
+  const stageComments = comments.filter((comment) => comment.stage === stage);
+  const otherComments = stageComments.filter((comment) => !anchors.has(comment.section));
 
   return (
     <div className="flex flex-col gap-3 p-4">
@@ -252,6 +270,7 @@ export function DocumentPanel({
       ) : null}
       {showDiff && previous ? (
         <BackendDiff
+          key={language}
           sessionId={sessionId}
           stage={stage}
           from={previous.version}
@@ -259,38 +278,43 @@ export function DocumentPanel({
         />
       ) : (
         <article data-testid="stage-document">
-          {sections.map((section, index) => (
-            <DocumentSection
-              key={`${section.heading ?? "preamble"}-${index}`}
-              heading={section.heading}
-              markdown={section.markdown}
-              comments={comments.filter(
-                (comment) => comment.stage === stage && comment.section === section.heading,
-              )}
-              hideOptionsOf={selectedVersion === latest ? asked : []}
-              words={words}
-              readOnly={readOnly}
-              onComment={onComment}
-            />
-          ))}
-          {record ? (
+          {sections ? (
+            sections.map((section) => (
+              <Section
+                key={section.kind}
+                section={section}
+                comments={stageComments}
+                hideOptionsOf={selectedVersion === latest ? asked : []}
+                readOnly={readOnly}
+                onComment={onComment}
+              />
+            ))
+          ) : (
+            <Markdown>{selectedVersion.markdown}</Markdown>
+          )}
+          {record.length ? (
             <details className="mt-4 border-t pt-3">
               <summary className="cursor-pointer text-[13px] text-muted-foreground">
                 {t.record}
               </summary>
-              <Markdown>{translateDocument(record, words)}</Markdown>
+              {record.map((section) => (
+                <SectionContent key={section.kind} section={section} hideOptionsOf={[]} />
+              ))}
             </details>
           ) : null}
-          {otherComments.length > 0 ? (
-            <section aria-label={t.reviewNotes} className="mt-4 flex flex-col gap-2 border-t pt-3">
-              <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                {t.reviewNotes}
-              </h3>
-              {otherComments.map((comment, index) => (
-                <CommentNote key={comment.id ?? index} comment={comment} />
-              ))}
-            </section>
-          ) : null}
+          <CommentableSection
+            key={stage}
+            anchor={
+              stageNote?.anchor ??
+              (!sections && selectedVersion === latest ? "Review notes" : undefined)
+            }
+            label={stageNote ? t.commentOn(stageNote.heading) : t.addReviewNote}
+            region={t.reviewNotes}
+            notes={otherComments}
+            showAnchor={!sections}
+            readOnly={readOnly}
+            onComment={onComment}
+          />
         </article>
       )}
     </div>
@@ -308,60 +332,138 @@ function Updating() {
   );
 }
 
-function DocumentSection({
-  heading,
-  markdown,
+function SectionContent({
+  section,
+  hideOptionsOf,
+}: {
+  section: DocumentSection;
+  hideOptionsOf: readonly string[];
+}) {
+  const Heading = section.level === 1 ? "h1" : section.level === 2 ? "h2" : "h3";
+  const text = section.items
+    ?.filter((item) => item.kind !== "transition_reason")
+    .map((item) =>
+      item.question && hideOptionsOf.includes(item.question)
+        ? item.markdown
+        : item.markdown + (item.answer_options ?? ""),
+    )
+    .join("\n");
+  return (
+    <>
+      {section.kind !== "stage" ? (
+        <div className="prose-document">
+          <Heading>{section.heading}</Heading>
+        </div>
+      ) : null}
+      {text ? <Markdown>{text}</Markdown> : null}
+    </>
+  );
+}
+
+function Section({
+  section,
   comments,
   hideOptionsOf,
-  words,
   readOnly,
   onComment,
 }: {
-  heading: string | null;
-  markdown: string;
+  section: DocumentSection;
   /** The conversation shows the options of these questions. */
-  hideOptionsOf: string[];
-  /** Words of the document's language. */
-  words: Messages;
+  hideOptionsOf: readonly string[];
   comments: SectionComment[];
+  readOnly: boolean;
+  onComment: (section: string, body: string) => Promise<boolean>;
+}) {
+  const t = useMessages().document;
+  const { anchor } = section;
+  return (
+    <CommentableSection
+      anchor={anchor}
+      label={t.commentOn(section.heading)}
+      notes={anchor ? comments.filter((comment) => comment.section === anchor) : []}
+      readOnly={readOnly}
+      onComment={onComment}
+    >
+      <SectionContent section={section} hideOptionsOf={hideOptionsOf} />
+      {section.children?.map((child, index) => (
+        <Section
+          key={child.anchor ?? `${child.kind}-${index}`}
+          section={child}
+          comments={comments}
+          hideOptionsOf={hideOptionsOf}
+          readOnly={readOnly}
+          onComment={onComment}
+        />
+      ))}
+    </CommentableSection>
+  );
+}
+
+function CommentableSection({
+  anchor,
+  label,
+  children,
+  region,
+  notes,
+  showAnchor,
+  readOnly,
+  onComment,
+}: {
+  anchor?: string | null;
+  label: string;
+  children?: ReactNode;
+  region?: string;
+  notes: SectionComment[];
+  showAnchor?: boolean;
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
 }) {
   const messages = useMessages();
   const t = messages.document;
   const [draft, setDraft] = useState<string | null>(null);
-  // The panel is about one stage: its name is not repeated as a heading.
-  const named = headingStage(heading);
-  const text = named ? markdown.slice(markdown.indexOf("\n") + 1) : markdown;
-  const title = named ? words.stages[named] : heading && (words.document.lines[heading] ?? heading);
-  const label = t.commentOn(title ?? "");
+  const canAdd = Boolean(anchor) && !readOnly;
+  const editing = Boolean(anchor && draft !== null);
+  if (!children && notes.length === 0 && !canAdd && !editing) return null;
 
   return (
-    <section className="group first:[&_h1]:mt-0">
-      {heading && !readOnly && draft === null ? (
+    <section
+      aria-label={region}
+      className={region ? "mt-4 border-t pt-3" : "group/section first:[&_h1]:mt-0"}
+    >
+      {canAdd && draft === null ? (
         <Button
           variant="ghost"
-          size="icon-xs"
-          className="float-right ml-2 focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100"
+          size={region ? "sm" : "icon-xs"}
+          className={
+            region
+              ? "float-right ml-2"
+              : "float-right ml-2 focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100"
+          }
           aria-label={label}
           title={label}
           onClick={() => setDraft("")}
         >
           <MessageSquarePlusIcon />
+          {region ? label : null}
         </Button>
       ) : null}
-      <Markdown>{translateDocument(text, words, { hideOptionsOf })}</Markdown>
-      {comments.length > 0 || draft !== null ? (
-        <div className="my-2 flex flex-col gap-2">
-          {comments.map((comment, index) => (
-            <CommentNote key={comment.id ?? index} comment={comment} />
+      {region ? (
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+          {region}
+        </h3>
+      ) : null}
+      {children}
+      {notes.length > 0 || editing ? (
+        <div className="clear-both my-2 flex flex-col gap-2">
+          {notes.map((comment, index) => (
+            <CommentNote key={comment.id ?? index} comment={comment} showAnchor={showAnchor} />
           ))}
-          {heading === null || draft === null ? null : (
+          {!anchor || draft === null ? null : (
             <form
               className="flex flex-col gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                void onComment(heading, draft).then((saved) => saved && setDraft(null));
+                void onComment(anchor, draft).then((saved) => saved && setDraft(null));
               }}
             >
               <Textarea
@@ -388,10 +490,17 @@ function DocumentSection({
   );
 }
 
-function CommentNote({ comment }: { comment: SectionComment }) {
+function CommentNote({
+  comment,
+  showAnchor = false,
+}: {
+  comment: SectionComment;
+  showAnchor?: boolean;
+}) {
   const t = useMessages().document;
   return (
     <p className="rounded-md bg-warn-soft px-3 py-2 text-[13px]">
+      {showAnchor ? <span className="font-medium">{comment.section} · </span> : null}
       {comment.body}{" "}
       <span className="text-muted-foreground">{comment.consumed ? t.consumed : t.pending}</span>
     </p>

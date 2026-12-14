@@ -303,14 +303,20 @@ function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
 /** Pure reducer applying user actions and streamed turn events to the workspace. */
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
-    case "snapshot.loaded":
+    case "snapshot.loaded": {
+      // The first document arrives in the turn's language. Existing versions may have been
+      // read in the previous language and need a fresh presentation.
+      const languageChanged =
+        state.session.language !== action.snapshot.session.language &&
+        Object.keys(state.session.document_versions ?? {}).length > 0;
       return {
         ...state,
         session: action.snapshot.session,
         messages: chatMessages(action.snapshot.messages),
-        ...(action.documentsKnown ? {} : documentsChanged(state)),
+        ...(action.documentsKnown && !languageChanged ? {} : documentsChanged(state)),
         ...withoutStored(state, action.snapshot),
       };
+    }
     case "session.updated":
       return { ...state, session: action.session, ...documentsChanged(state) };
     case "turn.submitted":

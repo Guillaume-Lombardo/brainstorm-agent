@@ -109,9 +109,9 @@ column pushes the other down to its minimum. The conversation always keeps at le
 narrower window shrinks the columns, and a wider one restores the widths the browser remembers.
 The interface is in French or English and has a light and a dark theme: it follows the browser
 language and the system theme until the user picks another one (cookies `lang` and `theme`). The
-conversation keeps the language the user writes in. Documents are stored in English; the workspace
-shows them, and the Markdown export and archive write them, in the session language, with labels
-for people instead of field names (ADR 0016). While a turn runs, a stop button next to the send
+conversation keeps the language the user writes in. The workspace and Markdown exports use the session language for document headings and
+labels. Each new version captures the structured stage data it was rendered from. Older versions
+display their original Markdown ([ADR 0018](adr/0018-structured-stage-documents.md)). While a turn runs, a stop button next to the send
 button stops waiting for its reply (one that hangs): the stored session is read again (pressed
 again, it stops that read too) and a text the backend did not keep goes back to the composer; given
 back because nothing told, it leaves the composer when a later read shows it stored. The browser
@@ -689,7 +689,7 @@ development uses a single bootstrap owner. See [ADR 0009](adr/0009-user-authenti
 ### Quality gates and clarification (lot 2)
 
 Every turn returns authoritative `coverage` (`clear`, `partial`, `missing`) and a `readiness`
-checklist; the Markdown document renders its `passed/total` count. Blank values and explicit
+checklist; the Markdown document shows how many checks passed. Blank values and explicit
 placeholders (such as `TBD`) are missing regardless of provider approval. The provider may
 propose `partial_fields` as a list of `{field, reason}` objects. Required partial fields, unresolved contradictions and
 blocking questions prevent advancement. A pitch needs at least five words; objectives need
@@ -1007,33 +1007,30 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - POST `/sessions/{id}/review`: `stage,action,requested_at,note?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.
-- GET `/sessions/{id}/stages/{stage}/documents`: immutable versions.
-- GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2`: unified diff.
-- GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs`: consolidated document,
-  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. `backlog_json` and `slice_specs` return 409 for a missing, invalid or stale delivery plan, or one whose stage gate still fails; `json` is always available, and `markdown` returns 409 only
-  when the session is written to during every reading of it (export it again).
-- GET `/sessions/{id}/export/archive`: ZIP of every document: `framing.md` (consolidated),
-  `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
-  exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. An unready plan returns no
-  409: the delivery files are left out until it is ready. Like `markdown`, it returns 409 only when
-  the session is written to during every reading of it (export it again). The chat and older versions stay in the
-  JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
-  `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
-  summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
-  named the same way, and the values of yes or no fields in that language; only
-  template words are translated (benchmark labels and recommendations included), never what was
-  said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
-  of another field's items stays as written, and the renderer escapes the colon of one written in the
-  prose of an item's text (`objective\: `), never in its code (fenced, indented, inline or in a
-  quote, also one opening a list item or nested with an indented marker), after doubling the backslashes the user wrote before it. A document diff compares the
-  stored Markdown, escapes included. A passed check an older version wrote with its failure
-  message reads as what holds.
-  Both exports, the backlog and the slice specifications are written from one reading of the
-  session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns, also after a quote marker. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
-  since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
-  in the archive. The JSON
-  exports keep the stored English documents; `json` reads the session on its own, outside that
-  single reading, so a turn stored meanwhile may show in it.
+- GET `/sessions/{id}/document`, GET `/sessions/{id}/documents` and GET
+  `/sessions/{id}/stages/{stage}/documents` return immutable versions. Each version (also in
+  `document.updated`) has `markdown` and `sections` in the session language (`en|fr`).
+  A section has a localized `heading`, a `kind`, a heading `level`, ordered `items`, and
+  nested `children`. Commentable sections expose their stable `anchor` for the
+  `section` field of a comment. Items have a `kind` and a Markdown fragment. Question items
+  identify the `question` and carry any `answer_options` as a separate Markdown suffix.
+  A legacy version has `sections: null` and returns its stored Markdown as written.
+- GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2` compares the
+  rendered Markdown in the session language. A comparison involving a legacy version uses English.
+- GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs` returns the consolidated
+  document, session snapshot, backlog with slice assignments and waves, or validated slice
+  specifications. The JSON snapshot includes the chat and every document version.
+  `backlog_json` and `slice_specs` return 409 if the delivery plan is missing, invalid, stale,
+  or has a failing stage check.
+- GET `/sessions/{id}/export/archive` returns a ZIP with `framing.md` and `stages/<stage>.md`
+  for each visited stage. It also includes `delivery/slices/<slice>.md` and
+  `delivery/backlog.json` when the delivery plan is exportable.
+
+The Markdown export and archive use the version named by a single consistent session read. They
+return 409 when concurrent writes prevent that read. They mark a stale stage after its heading in
+the consolidated document and with a banner above its contents. Stage documents and slice
+specifications localize template labels directly from the structured data. User and model text
+keeps its wording. Each check states what holds, what is missing, or why it did not apply.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. In `GET /api/v1/sessions/{id}` and other session responses, each

@@ -1,37 +1,55 @@
-"""Markdown rendering for stage documents."""
+"""Render stage snapshots into localized sections and their Markdown."""
 
 from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, cast
 
+from brainstorm_agent.core.document_sections import DocumentItem, ItemKind, SectionKind
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
-from brainstorm_agent.core.models import CoverageStatus
+from brainstorm_agent.core.language import BENCHMARK_RATIONALE
+from brainstorm_agent.core.models import (
+    BenchmarkSnapshot,
+    CoverageStatus,
+    DocumentSnapshot,
+    StageValidationResult,
+    StoredDocument,
+)
+from brainstorm_agent.core.quality_rules import legacy_passed_checks
+from brainstorm_agent.core.research import BENCHMARK_DECISION_PREFIX, escape_markdown
 from brainstorm_agent.core.stage_contracts import DeliveryFields
-from brainstorm_agent.core.vocabulary import item_keys
-from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
-from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
+from brainstorm_agent.core.vocabulary import (
+    COLON,
+    COVERAGE_WORDS,
+    ITEM_FIELD_LABELS,
+    check_text,
+    document_word,
+    field_label,
+    stage_heading,
+)
+from brainstorm_agent.services.delivery import FENCE_LINE, delivery_sections
+from brainstorm_agent.services.document_sections import bullet, section, sections_markdown
+from brainstorm_agent.services.research_document import benchmark_section
+
+if TYPE_CHECKING:
+    from brainstorm_agent.core.document_sections import DocumentSection
+    from brainstorm_agent.core.enums import Stage
+    from brainstorm_agent.core.models import (
+        AssistantAnalysis,
+        Clarification,
+        FactItem,
+        OpenQuestionItem,
+        StageState,
+        StepDocument,
+    )
+    from brainstorm_agent.core.research import Benchmark
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
-# A part name of the field's items opening a line, after its indent, or following a separator the
-# renderer writes: the localizers would read it as the label of a part (`services/document_language.py`).
-# The renderer escapes its colon, after doubling the backslashes the user wrote before it: Markdown
-# shows the text as written, and no two texts are stored alike. Another field's part names are the
-# user's words there, as the localizers read them.
-_PART_COLONS = {
-    name: re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({'|'.join(keys)})(\\*):(?= |$)")
-    for name, keys in item_keys().items()
-}
-# Where the text of an item starts in the document: after the label of its field and part.
-_FIELD_BULLET = "- field: part: "
-
-if TYPE_CHECKING:
-    from brainstorm_agent.core.enums import Stage
-    from brainstorm_agent.core.models import AssistantAnalysis, Clarification, FactItem, StageValidationResult
-    from brainstorm_agent.services.prompt_loader import PromptLoader
+_PASSED_CHECKS = legacy_passed_checks()
 
 
 def format_field_value(value: object) -> str:
@@ -59,134 +77,33 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-def _escaped_parts(text: str, *, own_lines: bool, field: str) -> str:
-    """Escape the colon after a part name a text inside an item holds, as `objective: x`.
-
-    The localizers read `name: ` after a separator as the label of a part: with a backslash before
-    its colon, the user's text stays as written, and Markdown still shows `name: `; backslashes the
-    user wrote there are doubled first, so a diff reads them back. Code keeps its
-    text: inline code, a fenced block and indented code, read where the document will hold the
-    text (after its label, each next line indented under the field's bullet). Line endings are
-    written as the document writes them.
-
-    Args:
-        text (str): Text of a part of an item.
-        own_lines (bool): Whether the text starts on a line of its own, below its label.
-        field (str): Stage field whose value holds the item.
-
-    Returns:
-        str: The text, no part name in its prose read as a label.
-    """
-    part_colon = _PART_COLONS.get(field)
-    if part_colon is None:
-        return text
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    # The text as the document holds it: after the field's bullet, or on lines below it.
-    prefixes = ["  "] * len(lines)
-    if not own_lines:
-        prefixes[0] = _FIELD_BULLET
-    document = [prefix + line for prefix, line in zip(prefixes, lines, strict=True)]
-    if own_lines:
-        document.insert(0, _FIELD_BULLET.rstrip())
-    guarded = guard("\n".join(document)).split("\n")[len(document) - len(lines) :]
-    state = fenced(document[0], NO_FENCE)[0] if own_lines else NO_FENCE
-    written: list[str] = []
-    for line, held, prefix in zip(document[len(document) - len(lines) :], guarded, prefixes, strict=True):
-        state, code = fenced(line, state)
-        own = held[len(prefix) :]
-        written.append(own if code else part_colon.sub(_escaped_colon, own))
-    return restore("\n".join(written))
-
-
-def _escaped_colon(part: re.Match[str]) -> str:
-    """Escape the colon of a part name and the backslashes the user wrote before it.
-
-    Args:
-        part (re.Match[str]): A part name, the backslashes before its colon, then its colon.
-
-    Returns:
-        str: The part name, each backslash doubled, then an escaped colon.
-    """
-    typed = part.group(2)
-    return f"{part.group(0)[: -1 - len(typed)]}{typed * 2}\\:"
-
-
-def _document_value(value: object, *, field: str, nested: bool = False, in_item: bool = False) -> str:
-    """Write a field value for the stage document, as `format_field_value` does.
-
-    A text holding a fenced code block inside a list or an item is set on its own lines, so the
-    block opens and closes on lines of its own instead of after a label or before a separator.
-
-    Args:
-        value (object): Field value, its empty parts left out.
-        field (str): Stage field the value is written for.
-        nested (bool): Whether the value is a part of a list or an item.
-        in_item (bool): Whether the value is a part of a structured item, or of a list in one.
-
-    Returns:
-        str: Readable text.
-    """
+def _field_value(value: object, language: Language, *, nested: bool = False) -> str:
+    if isinstance(value, bool):
+        return document_word("yes" if value else "no", language)
     if isinstance(value, list):
-        texts = (
-            _document_value(item, field=field, nested=True, in_item=in_item)
-            for item in cast("list[object]", value)
-        )
+        texts = (_field_value(item, language, nested=True) for item in cast("list[object]", value))
         return "; ".join(text for text in texts if text.strip())
     if isinstance(value, dict):
-        parts = (
-            (key, _document_value(item, field=field, nested=True, in_item=True))
+        parts = [
+            (ITEM_FIELD_LABELS[language].get(key, key), _field_value(item, language, nested=True))
             for key, item in cast("dict[str, object]", value).items()
-        )
-        # A code block set on its own lines leaves its label at the end of the line before.
-        return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
-    if nested and isinstance(value, str) and FENCE_LINE.search(value):
-        text = value.strip(chr(10))
-        return f"\n{_escaped_parts(text, own_lines=True, field=field) if in_item else text}\n"
-    if in_item and isinstance(value, str):
-        return _escaped_parts(value, own_lines=False, field=field)
-    return format_field_value(value)
+        ]
+        return ", ".join(_labelled(key, text, language) for key, text in parts if text.strip())
+    text = str(value)
+    # Put fences on their own lines before joining a structured item's parts.
+    return f"\n{text.strip(chr(10))}\n" if nested and FENCE_LINE.search(text) else text
 
 
-def _shown(value: object) -> object:
-    """Leave out of a field value what says nothing to people: the empty parts of its items.
-
-    Ids stay, generated or not: a slice refers to a story by its id.
-
-    Args:
-        value (object): Field value as stored in the stage contract.
-
-    Returns:
-        object: The value to write in the document.
-    """
-    if isinstance(value, list):
-        return [_shown(item) for item in cast("list[object]", value)]
-    if isinstance(value, dict):
-        return {
-            key: _shown(item)
-            for key, item in cast("dict[str, object]", value).items()
-            if format_field_value(item).strip()
-        }
-    return value
+def _labelled(label: str, text: str, language: Language) -> str:
+    gap = "" if text.startswith("\n") else " "
+    return f"{label}{COLON[language]}{gap}{text}"
 
 
-def _indented(text: str) -> str:
-    """Keep the next lines of a list item inside its bullet.
-
-    Args:
-        text (str): Item text, possibly on several lines.
-
-    Returns:
-        str: The text with each next line indented, so no reader takes it for another bullet or
-        a heading.
-    """
-    return "\n  ".join(text.splitlines())
-
-
-def _clarification_lines(
+def _clarifications(
     clarifications: list[Clarification],
     facts: list[FactItem],
     fields: dict[str, object],
-) -> list[str]:
+) -> list[tuple[str, str]]:
     """List each answer once, after the questions it answered, unless a fact already states it.
 
     When a question was answered tells the reader nothing, and a message that answered several
@@ -200,28 +117,27 @@ def _clarification_lines(
         fields (dict[str, object]): Current field values, as JSON.
 
     Returns:
-        list[str]: One line per distinct answer no fact states, in the order answers were first
+        list[tuple[str, str]]: Questions and answer per distinct answer no fact states, in the order answers were first
             given.
     """
     questions: dict[str, dict[str, None]] = {}
     for item in clarifications:
         if item.field is not None and _stated_by(item.answer, item.field, facts, fields.get(item.field)):
             continue
-        questions.setdefault(_one_line(item.answer), {})[_one_line(item.question)] = None
-    return [f"- Q: {' / '.join(asked)} / A: {answer}" for answer, asked in questions.items()]
+        questions.setdefault(item.answer, {})[item.question] = None
+    return [(" / ".join(asked), answer) for answer, asked in questions.items()]
 
 
-def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
+def _facts(facts: list[FactItem], values: dict[str, object]) -> list[str]:
     """List the facts, without one that only repeats a stage field line or item word for word.
 
     Args:
-        analysis (AssistantAnalysis): Turn analysis.
+        facts (list[FactItem]): Saved facts.
+        values (dict[str, object]): Extracted stage fields.
 
     Returns:
-        list[str]: Fact lines.
+        list[str]: Retained fact statements.
     """
-    values = analysis.extracted_fields.model_dump(exclude_none=True)
-    fields = {statement_key(f"{name}: {format_field_value(value)}") for name, value in values.items()}
     # A fact on a list field that is one of its items, such as "Sales" for the users, repeats it.
     # A structured item, such as a risk, read as the field line writes it.
     items = {
@@ -234,23 +150,19 @@ def _fact_lines(analysis: AssistantAnalysis) -> list[str]:
     # prefix, whatever its case or spacing.
     texts = {name: statement_key(format_field_value(value)) for name, value in values.items()}
     lines = []
-    for item in analysis.facts:
+    for item in facts:
         # A fact naming no field may still start with one: `Pitch_summary : ...`.
         field = item.field or next(
             (name for name in values if _without_field(item.statement, name) != item.statement),
             None,
         )
         stated = statement_key(_without_field(item.statement, field))
-        if (
-            statement_key(item.statement) in fields
-            or stated == texts.get(field or "")
-            or (field, stated) in items
-        ):
+        if stated == texts.get(field or "") or (field, stated) in items:
             continue
         # A fact naming no field that is word for word a field value or a list item repeats it.
         if field is None and (stated in texts.values() or stated in {key for _, key in items}):
             continue
-        lines.append(f"- {_indented(item.statement)}")
+        lines.append(item.statement)
     return lines
 
 
@@ -312,172 +224,312 @@ def _one_line(text: str) -> str:
     return " ".join(line.strip() for line in text.splitlines() if line.strip())
 
 
-class MarkdownRenderer:
-    """Render deterministic Markdown artifacts."""
+def _question(item: OpenQuestionItem, language: Language) -> DocumentItem:
+    mark = f" ({document_word('blocking', language)})" if item.blocking else ""
+    colon = COLON[language]
+    why = item.why_it_matters
+    reason = f"{colon} {why}" if why and why not in MISSING_WHY.values() else ""
+    help_options = {help_option.option for help_option in item.help_options}
+    options = [option for option in item.options if option not in help_options]
+    suffix = f" | Options{colon} {'; '.join(options)}" if options else ""
+    if item.recommended_option:
+        suffix += f" | {document_word('Recommended', language)}{colon} {item.recommended_option}"
+    # A separate suffix lets the workspace hide options already shown in the conversation.
+    return DocumentItem(
+        kind=ItemKind.QUESTION,
+        markdown="* " + f"{item.question}{mark}{reason}".replace("\n", "\n  "),
+        question=item.question,
+        answer_options=suffix.replace("\n", "\n  ") or None,
+    )
 
-    def __init__(self, prompt_loader: PromptLoader) -> None:
-        """Initialize the renderer.
 
-        Args:
-            prompt_loader: Prompt loader used to assert prompt availability.
-        """
-        self.prompt_loader = prompt_loader
+def _gaps(content: AssistantAnalysis | StepDocument, language: Language) -> list[DocumentItem]:
+    questions = selected_questions(content.open_questions)
+    asked = {question.field for question in questions if question.field}
+    gaps = []
+    for item in content.uncertainties:
+        if not item.strip():
+            continue
+        missing = MISSING_FIELD.match(item)
+        if missing is None:
+            gaps.append(bullet(item))
+        elif (name := missing.group(1)) not in asked:
+            status = COVERAGE_WORDS[language][CoverageStatus.MISSING]
+            gaps.append(bullet(f"{field_label(name, language)} ({status})"))
+    return [*gaps, *(_question(item, language) for item in questions)]
 
-    @staticmethod
-    def _risk_lines(analysis: AssistantAnalysis) -> list[str]:
-        return [
-            _indented(
-                f"- [{item.category}] {item.description} | impact: {item.impact} | "
-                f"probability: {item.probability} | mitigation: {item.mitigation} | action: {item.action}",
-            )
-            for item in analysis.risks
-        ]
 
-    @staticmethod
-    def _gap_lines(analysis: AssistantAnalysis) -> list[str]:
-        """List what the stage still lacks once: uncertainties, then the questions to answer.
-
-        A missing field already asked by a question is not listed again, and the options asking
-        for help are left out: they are actions of the interface, not answers.
-
-        Args:
-            analysis (AssistantAnalysis): Structured assistant analysis.
-
-        Returns:
-            list[str]: Bullet lines, empty when nothing is missing.
-        """
-        questions = selected_questions(analysis.open_questions)
-        asked = {question.field for question in questions if question.field}
-        uncertainties = [
-            item
-            for item in analysis.uncertainties
-            # A blank uncertainty says nothing.
-            if item.strip()
-            and ((missing := MISSING_FIELD.match(item)) is None or missing.group(1) not in asked)
-        ]
-        # The generic reason says nothing a blocking mark does not say already.
-        generic = set(MISSING_WHY.values())
-        lines = [f"- {_indented(item)}" for item in uncertainties]
-        for item in questions:
-            help_options = {help_option.option for help_option in item.help_options}
-            answers = [option for option in item.options if option not in help_options]
-            why = item.why_it_matters if item.why_it_matters and item.why_it_matters not in generic else ""
-            lines.append(
-                # Its own bullet tells a question from an uncertainty that quotes ` | Options: `.
-                # One line: the interface hides the options of a shown question on its line.
-                _one_line(
-                    f"* {item.question}"
-                    f"{' (blocking)' if item.blocking else ''}"
-                    f"{f': {why}' if why else ''}"
-                    f"{f' | Options: {"; ".join(answers)}' if answers else ''}"
-                    f"{f' | Recommended: {item.recommended_option}' if item.recommended_option else ''}",
+def _checks(validation: StageValidationResult, language: Language) -> list[DocumentItem]:
+    checks = validation.readiness
+    total = f"{sum(item.passed for item in checks)}/{len(checks)} {document_word('checks passed', language)}"
+    required = {item.id.removeprefix("field:") for item in checks if item.id.startswith("field:")}
+    return [
+        bullet(total),
+        *[
+            bullet(
+                f"[{'x' if item.passed else ' '}] "
+                + check_text(
+                    _PASSED_CHECKS.get(item.message, item.message) if item.passed else item.message,
+                    language,
                 ),
+                ItemKind.CHECK,
             )
-        return lines
+            for item in checks
+        ],
+        *[
+            bullet(f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]})")
+            for name, status in validation.coverage.items()
+            if status is CoverageStatus.PARTIAL and name not in required
+        ],
+    ]
+
+
+def _transition(validation: StageValidationResult, language: Language) -> list[DocumentItem]:
+    clear = document_word("yes" if validation.stage_is_clear_enough else "no", language)
+    failed = [item.message for item in validation.readiness if not item.passed]
+    reason = validation.transition_decision_reason
+    # The default verdict joins failed checks. Each check already holds its own details.
+    localized = (
+        "; ".join(check_text(message, language) for message in failed)
+        if failed and reason == "; ".join(failed)
+        else check_text(reason, language)
+    )
+    return [
+        bullet(_labelled(document_word("Stage clear enough", language), clear, language)),
+        bullet(_labelled(document_word("Reason", language), localized, language), ItemKind.TRANSITION_REASON),
+    ]
+
+
+def _record_sections(
+    content: AssistantAnalysis | StepDocument,
+    snapshot: DocumentSnapshot,
+    language: Language,
+) -> list[DocumentSection]:
+    values = snapshot.extracted_fields.model_dump(exclude_none=True)
+    benchmark = snapshot.benchmark
+    selected = (
+        {
+            f"{BENCHMARK_DECISION_PREFIX}{feature.id}": feature.feature
+            for feature in benchmark.synthesis.features
+            if feature.id in benchmark.selected_ids
+        }
+        if benchmark is not None
+        else {}
+    )
+    return [
+        section(
+            SectionKind.FACTS,
+            "Facts",
+            language,
+            [bullet(text) for text in _facts(content.facts, values)],
+        ),
+        section(
+            SectionKind.ASSUMPTIONS,
+            "Assumptions",
+            language,
+            [
+                bullet(
+                    item.statement
+                    + (f" ({document_word('to confirm', language)})" if item.to_confirm else ""),
+                )
+                for item in content.assumptions
+            ],
+        ),
+        section(
+            SectionKind.DECISIONS,
+            "Decisions",
+            language,
+            [
+                bullet(
+                    f"{escape_markdown(item.statement)} ({BENCHMARK_RATIONALE[language]})"
+                    if selected.get(item.id) == item.statement
+                    else item.statement + (f" ({item.rationale})" if item.rationale else ""),
+                )
+                for item in content.decisions
+            ],
+        ),
+        section(
+            SectionKind.RISKS,
+            "Risks",
+            language,
+            [
+                bullet(
+                    " | ".join([
+                        f"[{item.category}] {item.description}",
+                        *[
+                            _labelled(ITEM_FIELD_LABELS[language][key].lower(), getattr(item, key), language)
+                            for key in ("impact", "probability", "mitigation", "action")
+                        ],
+                    ]),
+                )
+                for item in content.risks
+            ],
+        ),
+        section(
+            SectionKind.FIELDS,
+            "Stage Fields",
+            language,
+            [
+                bullet(_labelled(field_label(name, language), text, language))
+                for name, value in values.items()
+                if (text := _field_value(value, language)).strip()
+            ],
+        ),
+        section(SectionKind.CHECKS, "Readiness", language, _checks(snapshot.validation, language)),
+        section(
+            SectionKind.CLARIFICATIONS,
+            "Clarifications",
+            language,
+            [
+                bullet(
+                    f"Q{COLON[language]} {asked} / {document_word('A', language)}{COLON[language]} {answer}",
+                )
+                for asked, answer in _clarifications(snapshot.clarifications, content.facts, values)
+            ],
+        ),
+        section(
+            SectionKind.TRANSITION,
+            "Transition Decision",
+            language,
+            _transition(snapshot.validation, language),
+        ),
+    ]
+
+
+def _sections(
+    content: AssistantAnalysis | StepDocument,
+    snapshot: DocumentSnapshot,
+    language: Language,
+) -> list[DocumentSection]:
+    stage = snapshot.validation.stage
+    title = stage_heading(stage, language)
+    summary = section(SectionKind.SUMMARY, "Structured Summary", language, level=1)
+    if content.summary.strip():
+        summary.children.append(
+            section(
+                SectionKind.STAGE,
+                title,
+                language,
+                [DocumentItem(kind=ItemKind.TEXT, markdown=content.summary)],
+                level=2,
+            ),
+        )
+    if gaps := _gaps(content, language):
+        heading = "Open Questions and Uncertainties"
+        summary.children.append(
+            section(SectionKind.OPEN_QUESTIONS, heading, language, gaps, level=2, anchor=heading),
+        )
+    deliverable = section(SectionKind.DELIVERABLE, "Stage Deliverable", language, level=1)
+    main = section(SectionKind.STAGE, title, language, level=2, anchor=stage.label)
+    main.children = [item for item in _record_sections(content, snapshot, language) if item.items]
+    deliverable.children.append(main)
+    if isinstance(snapshot.extracted_fields, DeliveryFields):
+        for item in delivery_sections(snapshot.extracted_fields, language):
+            (deliverable if item.kind is SectionKind.SLICE else main).children.append(item)
+    if snapshot.benchmark is not None:
+        deliverable.children.append(benchmark_section(snapshot.benchmark, language))
+    return [summary, deliverable] if summary.children else [deliverable]
+
+
+# Bump when a change to the Markdown renderer makes stored presentations outdated.
+MARKDOWN_RENDER_VERSION = 1
+
+
+class MarkdownRenderer:
+    """Render new and stored stage documents through the same sections."""
 
     @staticmethod
-    def _part(heading: str, lines: list[str]) -> list[str]:
-        """Write a part of the document, or nothing when it has nothing to say.
+    def render_key(language: Language) -> str:
+        """Identify the renderer and language used for cached Markdown.
 
         Args:
-            heading (str): Markdown heading line.
-            lines (list[str]): Content lines.
+            language (Language): Requested document language.
 
         Returns:
-            list[str]: The heading, its lines and a blank line, or no line at all.
+            str: Key of the current render.
         """
-        return [heading, "", *lines, ""] if lines else []
+        return f"{MARKDOWN_RENDER_VERSION}:{language.value}"
 
+    @staticmethod
     def render(
-        self,
         *,
         stage: Stage,
         analysis: AssistantAnalysis,
         validation: StageValidationResult,
+        language: Language = Language.EN,
     ) -> str:
-        """Render a Markdown document for one assistant turn.
-
-        Each gap is said once, under "Open Questions and Uncertainties"; the deliverable keeps
-        facts, assumptions, decisions and risks apart and leaves out a part with nothing in it.
+        """Write the turn graph's Markdown output.
 
         Args:
-            stage: Processed stage.
-            analysis: Structured assistant analysis.
-            validation: Rule-based validation outcome.
+            stage (Stage): Processed stage.
+            analysis (AssistantAnalysis): Structured assistant analysis.
+            validation (StageValidationResult): Rule-based assessment.
+            language (Language): Session language.
 
         Returns:
-            str: Rendered Markdown.
+            str: Localized Markdown.
         """
-        template = self.prompt_loader.markdown_prompt()
-        summary = [
-            *self._part(f"## {stage.label}", [analysis.summary] if analysis.summary.strip() else []),
-            # A `##` section, so the questions can be commented in the interface.
-            *self._part("## Open Questions and Uncertainties", self._gap_lines(analysis)),
-        ]
-        lines = [
-            *(["# Structured Summary", "", *summary] if summary else []),
-            "# Stage Deliverable",
-            "",
-            f"## {stage.label}",
-            "",
-            *self._part("### Facts", _fact_lines(analysis)),
-            *self._part(
-                "### Assumptions",
-                [
-                    f"- {_indented(item.statement)}{' (to confirm)' if item.to_confirm else ''}"
-                    for item in analysis.assumptions
-                ],
-            ),
-            *self._part(
-                "### Decisions",
-                [
-                    f"- {_indented(item.statement)}{f' ({_indented(item.rationale)})' if item.rationale else ''}"
-                    for item in analysis.decisions
-                ],
-            ),
-            *self._part("### Risks", self._risk_lines(analysis)),
-            *self._part(
-                "### Stage Fields",
-                [
-                    # A value opening with a code block starts below its field name.
-                    f"- {name}:{'' if text.startswith(chr(10)) else ' '}{_indented(text)}"
-                    for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
-                    # An empty value, such as a list with no item yet, says nothing.
-                    if (text := _document_value(_shown(value), field=name)).strip()
-                ],
-            ),
-            "### Readiness",
-            "",
-            f"- {sum(item.passed for item in validation.readiness)}/{len(validation.readiness)} passed/total",
-            *[
-                f"- [{'x' if item.passed else ' '}] {item.id}: {item.message}"
-                for item in validation.readiness
-            ],
-            # A check already states the coverage of a required field; an optional field left
-            # partial has no check saying so.
-            *[
-                f"- {name}: {status.value}"
-                for name, status in validation.coverage.items()
-                if status is CoverageStatus.PARTIAL
-                and all(item.id != f"field:{name}" for item in validation.readiness)
-            ],
-            "",
-            *self._part(
-                "### Clarifications",
-                _clarification_lines(
-                    analysis.clarifications,
-                    analysis.facts,
-                    analysis.extracted_fields.model_dump(mode="json"),
+        snapshot = DocumentSnapshot(
+            extracted_fields=analysis.extracted_fields,
+            clarifications=analysis.clarifications,
+            validation=validation.model_copy(update={"stage": stage}),
+        )
+        return sections_markdown(_sections(analysis, snapshot, language))
+
+    @staticmethod
+    def present(document: StoredDocument, language: Language) -> StoredDocument:
+        """Render a version from its snapshot, or return the Markdown of a legacy version.
+
+        Args:
+            document (StoredDocument): Stored document version.
+            language (Language): Requested language.
+
+        Returns:
+            StoredDocument: Public Markdown and typed sections when a snapshot is present.
+        """
+        if document.snapshot is None:
+            return document
+        sections = _sections(document, document.snapshot, language)
+        return document.model_copy(update={"sections": sections, "markdown": sections_markdown(sections)})
+
+    @staticmethod
+    def new_version(
+        session_id: str,
+        state: StageState,
+        benchmark: Benchmark | None = None,
+    ) -> StoredDocument:
+        """Capture the version's rendering inputs independently of future stage changes.
+
+        Args:
+            session_id (str): Session owning the document.
+            state (StageState): Stage state after the change.
+            benchmark (Benchmark | None): Benchmark as of this version.
+
+        Returns:
+            StoredDocument: New document ready to number and persist.
+        """
+        return StoredDocument(
+            session_id=session_id,
+            stage=state.stage,
+            version=0,
+            markdown=state.latest_markdown,
+            summary=state.summary,
+            facts=state.facts,
+            assumptions=state.assumptions,
+            decisions=state.decisions,
+            uncertainties=state.uncertainties,
+            open_questions=state.open_questions,
+            risks=state.risks,
+            snapshot=DocumentSnapshot(
+                extracted_fields=state.extracted_fields,
+                clarifications=state.clarifications,
+                validation=StageValidationResult(
+                    stage=state.stage,
+                    coverage=state.coverage,
+                    readiness=state.readiness,
+                    stage_is_clear_enough=state.stage_is_clear_enough,
+                    transition_decision_reason=state.transition_decision_reason,
                 ),
+                benchmark=BenchmarkSnapshot.capture(benchmark) if benchmark is not None else None,
             ),
-            "### Transition Decision",
-            "",
-            f"- Stage clear enough: {'yes' if validation.stage_is_clear_enough else 'no'}",
-            f"- Reason: {validation.transition_decision_reason}",
-        ]
-        if isinstance(analysis.extracted_fields, DeliveryFields) and (
-            plan := render_delivery(analysis.extracted_fields)
-        ):
-            lines.extend(["", plan])
-        rendered = "\n".join(lines)
-        return template.replace("{document}", rendered) if "{document}" in template else rendered
+        )

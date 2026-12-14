@@ -143,12 +143,6 @@ export const en = {
   document: {
     loading: "Loading document",
     updating: "Updating the document…",
-    /** Between a field label and its value: French puts a non-breaking space before it. */
-    colon: ":",
-    /** Values of a yes or no field, as the renderer writes them. */
-    yesNo: { yes: "yes", no: "no" } as Record<string, string>,
-    /** Labels of the parts of a structured item (a risk, a story, a slice). */
-    itemFields: VOCABULARY.item_fields.en as Record<string, string>,
     empty: "No document yet for this stage.",
     historyFailed:
       "The version history could not be read: the versions already received are shown.",
@@ -158,25 +152,12 @@ export const en = {
     loadingDiff: "Loading diff",
     noChange: "No change between these versions.",
     reviewNotes: "Review notes",
-    stillMissing: (field: string) => `Still missing: ${field}`,
+    addReviewNote: "Add review note",
     record: "Fields and checks",
     commentOn: (heading: string) => `Comment on ${heading}`,
     addComment: "Add comment",
     consumed: "(taken into account)",
     pending: "(used by the next answer)",
-    /** Display text of the fixed lines of the backend document template. */
-    lines: {} as Record<string, string>,
-    /** The same for the heading of a slice and for words inside the lines of one section. */
-    slice: "Slice ",
-    /** Heading of a stage of the template, as the exports write it. */
-    stage: "Stage ",
-    sections: {
-      // Only the line of the total: a check may quote the words.
-      Readiness: [[/^(\d+\/\d+) passed\/total$/, "$1 checks passed"]],
-    } as Record<
-      string,
-      readonly (readonly [RegExp, string | ((found: string, ...groups: string[]) => string)])[]
-    >,
   },
   questions: {
     region: "Questions to answer",

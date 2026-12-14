@@ -536,6 +536,11 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   await expect(page.getByRole("tab", { name: /Questions/ })).toHaveCount(0);
   const version = page.getByRole("combobox", { name: "Version" });
   await expect(version).toHaveValue("1");
+  await expect(
+    page.getByTestId("stage-document").getByRole("heading", { name: "Synthèse" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop waiting for the reply" })).toHaveCount(0);
+  expect(reads).toEqual([]);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
 
   // Asking for suggestions on one question offers candidate answers for it alone; the server
@@ -579,6 +584,7 @@ test("a French pitch gets readable gate questions and a formatted reply", async 
   await expect(page.locator('[data-role="assistant"]').last()).toContainText("Plus simplement :");
   await expect(panel.getByRole("button", { name: "Réponse proposée 1" })).toBeVisible();
   await expect(version.locator("option")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop waiting for the reply" })).toHaveCount(0);
   expect(reads).toEqual([]);
 });
 

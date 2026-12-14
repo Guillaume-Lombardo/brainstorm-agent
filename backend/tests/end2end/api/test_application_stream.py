@@ -46,7 +46,10 @@ def test_typed_stream_orders_deltas_and_committed_events(tmp_path: Path) -> None
         "".join(item["delta"] for item in events if item["type"] == "message.delta")
         == output["assistant_message"]
     )
-    assert client.get(base + "/document").json()["markdown"] == output["step_markdown"]
+    document = client.get(base + "/document").json()
+    assert document["markdown"] == output["step_markdown"]
+    assert document["sections"]
+    assert next(item["document"] for item in events if item["type"] == "document.updated") == document
     assert events[-1]["turn_id"] == events[0]["turn_id"]
     schema = client.get("/openapi.json").json()
     assert schema["components"]["schemas"]["TurnEvent"]["discriminator"]["propertyName"] == "type"

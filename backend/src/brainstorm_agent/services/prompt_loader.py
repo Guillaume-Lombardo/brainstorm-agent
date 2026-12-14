@@ -123,14 +123,6 @@ class PromptLoader:
         """
         return self._read("evaluation/question-help.md")
 
-    def markdown_prompt(self) -> str:
-        """Return the Markdown rendering prompt.
-
-        Returns:
-            str: Rendering prompt text.
-        """
-        return self._read("rendering/step-markdown.md")
-
     def research_prompt(self, responsibility: str) -> str:
         """Read one versioned research responsibility.
 

@@ -5,13 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from brainstorm_agent.core.vocabulary import HELP_LABEL
+from brainstorm_agent.core.vocabulary import COLON, HELP_LABEL
 from brainstorm_agent.exceptions import (
     MISSING_USER_MESSAGE_ERROR,
     InvalidOpenAIRequestError,
     UnsupportedOpenAIModelError,
 )
-from brainstorm_agent.services.document_language import COLON, localize_document
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -169,7 +168,7 @@ class OpenAIChatFacade:
         ]
         parts = [
             output.assistant_message.strip(),
-            localize_document(output.step_markdown.strip(), language),
+            output.step_markdown.strip(),
             "\n".join(help_lines),
         ]
         return "\n\n".join(part for part in parts if part)

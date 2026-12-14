@@ -99,7 +99,6 @@ Use the following repository layout for AI-facing assets:
 - `backend/src/brainstorm_agent/resources/prompts/v*/system.md`: global system prompt
 - `backend/src/brainstorm_agent/resources/prompts/v*/stages/*.md`: stage-specific prompts
 - `backend/src/brainstorm_agent/resources/prompts/v*/evaluation/*.md`: evaluation prompts
-- `backend/src/brainstorm_agent/resources/prompts/v*/rendering/*.md`: rendering prompts
 
 Rules:
 

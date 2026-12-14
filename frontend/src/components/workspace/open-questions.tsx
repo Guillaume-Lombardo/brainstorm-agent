@@ -4,7 +4,7 @@ import { useMessages } from "@/components/preferences/provider";
 import type { HelpOption, OpenQuestionItem } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
-import { fieldLabel } from "./markdown-sections";
+import { fieldLabel } from "@/lib/i18n";
 
 /** Questions that offer the same answers, answered with one click. */
 interface OptionGroup {

@@ -13,6 +13,7 @@ from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.application import (
     TURN_LOCKED_MESSAGE,
     CoverageUpdated,
+    DocumentUpdated,
     StageChanged,
     TurnCompleted,
     TurnError,
@@ -493,6 +494,32 @@ def test_stream_turn_tells_a_busy_session_apart_from_a_failure(
     assert event == TurnError(message=TURN_LOCKED_MESSAGE)
 
 
+def test_a_streamed_turn_loads_only_the_document_version_it_writes(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    async def consume(service: SessionService, session_id: str) -> list[TurnEvent]:
+        return [event async for event in service.stream_turn(session_id, "clear: weekly planning")]
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: Meal planning for families")
+        load = mocker.spy(service.documents, "_to_model")
+
+        events = asyncio.run(consume(service, session_id))
+
+        assert isinstance(events[-1], TurnCompleted)
+        announced = next(event.document for event in events if isinstance(event, DocumentUpdated))
+        assert announced.version == 2
+        load.assert_called_once()
+        assert load.call_args.args[0].id == announced.id
+
+
 def test_a_help_only_turn_writes_no_document_version_and_no_transition(
     tmp_path: Path,
     mocker: MockerFixture,
@@ -501,8 +528,12 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
     engine = create_engine_from_settings(settings)
     create_all(engine)
 
-    async def consume(service: SessionService, session_id: str, answers: list[QuestionAnswer]) -> list[str]:
-        return [event.type async for event in service.stream_turn(session_id, "", answers)]
+    async def consume(
+        service: SessionService,
+        session_id: str,
+        answers: list[QuestionAnswer],
+    ) -> list[TurnEvent]:
+        return [event async for event in service.stream_turn(session_id, "", answers)]
 
     with create_session_factory(engine)() as db_session:
         service = SessionService(db_session=db_session, settings=settings)
@@ -516,13 +547,77 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
         first = service.get_session(session_id).open_questions[0]
         help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
         answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
+        load = mocker.spy(service.documents, "_to_model")
+        latest_versions = mocker.spy(service.documents, "latest_versions")
         events = asyncio.run(consume(service, session_id, answers))
 
-        assert events[-1] == "turn.completed"
-        assert "document.updated" not in events
+        completed = events[-1]
+        assert isinstance(completed, TurnCompleted)
+        assert completed.output.step_markdown == before[-1].markdown
+        load.assert_not_called()
+        latest_versions.assert_not_called()
+        assert not any(isinstance(event, DocumentUpdated) for event in events)
         assert service.list_documents(session_id) == before
         assert db_session.scalars(select(TransitionDecisionRecord)).all() == transitions
         assert service.get_current_document(session_id).markdown == before[-1].markdown
+
+
+@pytest.mark.parametrize("language_changed", [True, False], ids=["changed-language", "old-render"])
+def test_help_presents_only_its_latest_document_when_stored_markdown_is_outdated(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    *,
+    language_changed: bool,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: Meal planning for families")
+        service.process_user_message(session_id=session_id, content="clear: weekly planning")
+        record = service.require_owned(session_id)
+        state = service.sessions.to_state(record)
+        stage_state = state.stage_states[state.current_stage.value]
+        if language_changed:
+            # The session can change language on another stage, leaving this version as written.
+            state.transcript.append({
+                "role": "user",
+                "content": "Nous voulons simplifier les repas de la semaine pour les familles.",
+            })
+        else:
+            # A pre-fix snapshot can hold Markdown from an older renderer.
+            stage_state.latest_markdown = "# Outdated document"
+        service.sessions.save_state(session_id, state)
+        if not language_changed:
+            record.state_payload = {
+                key: value for key, value in record.state_payload.items() if key != "document_render_keys"
+            }
+        db_session.commit()
+        question = service.get_session(session_id).open_questions[0]
+        option = next(option for option in question.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
+        latest = service.get_current_document(session_id)
+        assert latest.version == 2
+        assert latest.markdown != stage_state.latest_markdown
+        load = mocker.spy(service.documents, "_to_model")
+        present = mocker.spy(service.renderer, "present")
+
+        output = service.process_user_message(
+            session_id=session_id,
+            content="",
+            answers=[QuestionAnswer(question_id=question.id, question=question.question, option=option)],
+        )
+
+        assert output.step_markdown == latest.markdown
+        load.assert_called_once()
+        assert load.call_args.args[0].id == latest.id
+        present.assert_called_once()
+        assert service.get_session(session_id).document_versions == {stage_state.stage.value: 2}
+        assert service.sessions.to_state(record).stage_states[stage_state.stage.value].latest_markdown == (
+            stage_state.latest_markdown
+        )
 
 
 def test_a_turn_that_says_nothing_writes_no_document_version_and_asks_no_analysis(
@@ -567,7 +662,7 @@ def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
         service = SessionService(db_session=db_session, settings=settings)
         session_id = service.create_session().session_id
         service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
-        latest = service.list_documents(session_id)[-1]
+        latest = service.documents.list_all(session_id)[-1]
         original = service.lock_manager.lock
         written: list[str] = []
 

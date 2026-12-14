@@ -1,3 +1,5 @@
+import { STAGE_FIELDS } from "@/lib/backend/generated/stage-fields";
+
 import { en, type Messages } from "./en";
 import { fr } from "./fr";
 import type { Locale } from "./locale";
@@ -23,4 +25,13 @@ export function serverText(text: string, messages: Messages): string {
   return Object.hasOwn(server, label)
     ? `${server[label]}\u00a0: ${text.slice(label.length + 2)}`
     : text;
+}
+
+const FIELD_LABELS = new Map(
+  Object.values(STAGE_FIELDS).flatMap((fields) => fields.map(({ name, label }) => [name, label])),
+) as ReadonlyMap<string, string>;
+
+/** Readable label of a stage field in the interface language. */
+export function fieldLabel(name: string, messages: Messages): string {
+  return messages.fields[name] ?? FIELD_LABELS.get(name) ?? name;
 }

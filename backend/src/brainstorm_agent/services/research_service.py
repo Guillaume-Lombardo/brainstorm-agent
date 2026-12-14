@@ -10,14 +10,11 @@ from sqlalchemy import select
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.language import BENCHMARK_RATIONALE, session_language
 from brainstorm_agent.core.models import (
-    AssistantAnalysis,
     DecisionItem,
     StageState,
-    StageValidationResult,
-    StepDocument,
     utc_now,
 )
-from brainstorm_agent.core.research import Benchmark, escape_markdown, render_benchmark
+from brainstorm_agent.core.research import BENCHMARK_DECISION_PREFIX, Benchmark
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.persistence.models import BenchmarkRecord
 from brainstorm_agent.services.research import execute_research, framing_context
@@ -30,8 +27,6 @@ if TYPE_CHECKING:
     from brainstorm_agent.services.session_service import SessionService
 
 
-# Decisions kept from the benchmark carry the feature id under this prefix.
-BENCHMARK_DECISION_PREFIX = "benchmark:"
 # Before the prefix, the English rationale marked them; stored documents still carry it.
 LEGACY_BENCHMARK_RATIONALE = "Owner-selected benchmark candidate"
 
@@ -207,26 +202,12 @@ class ResearchService:
         stage = Stage.STAGE_1_PROBLEM_FRAMING
         # Research may run before the first stage 1 turn: start that stage's snapshot.
         current = state.stage_states.setdefault(stage.value, StageState(stage=stage))
-        self.render_benchmark_stage(current, history, session_language("", state.transcript))
+        latest = history[-1]
+        language = session_language("", state.transcript)
+        self._apply_benchmark_selection(current, latest, language)
+        document = self.session.render_new_document(state, current, language, latest)
         state.invalidate_after(stage)
-        versions = [
-            item.version for item in self.session.documents.list_all(session_id) if item.stage is stage
-        ]
-        self.session.documents.create_version(
-            StepDocument(
-                session_id=session_id,
-                stage=stage,
-                version=max(versions, default=0) + 1,
-                markdown=current.latest_markdown,
-                summary=current.summary,
-                facts=current.facts,
-                assumptions=current.assumptions,
-                decisions=current.decisions,
-                uncertainties=current.uncertainties,
-                open_questions=current.open_questions,
-                risks=current.risks,
-            ),
-        )
+        self.session.documents.create_version(document)
         if state.pending_human_review is not None and state.pending_human_review.from_stage is stage:
             # The review now covers a new document version: a decision on the older one is refused.
             state.pending_human_review = state.pending_human_review.model_copy(
@@ -234,22 +215,39 @@ class ResearchService:
             )
         self.session.sessions.save_state(session_id, state)
 
-    def render_benchmark_stage(
+    def reconcile_framing(
         self,
+        session_id: str,
         current: StageState,
-        history: list[Benchmark],
         language: Language,
-    ) -> None:
-        """Reconcile explicit selections and regenerate the complete framing document.
+    ) -> Benchmark | None:
+        """Apply the latest benchmark selection to a framing edit or turn.
+
+        Args:
+            session_id (str): Owned session.
+            current (StageState): Stage being written.
+            language (Language): Session language of the decision rationale.
+
+        Returns:
+            Benchmark | None: Benchmark captured for the framing document, when available.
+        """
+        if current.stage is not Stage.STAGE_1_PROBLEM_FRAMING or not (
+            history := self.list_benchmarks(session_id)
+        ):
+            return None
+        latest = history[-1]
+        self._apply_benchmark_selection(current, latest, language)
+        return latest
+
+    @staticmethod
+    def _apply_benchmark_selection(current: StageState, latest: Benchmark, language: Language) -> None:
+        """Reconcile the framing stage's decisions with the current benchmark selection.
 
         Args:
             current (StageState): Mutable framing state.
-            history (list[Benchmark]): Ordered benchmark versions.
+            latest (Benchmark): Benchmark and its owner selection.
             language (Language): Session language of the decision rationale.
         """
-        if not history:
-            return
-        latest = history[-1]
         current.decisions = [item for item in current.decisions if not _from_benchmark(item)]
         current.decisions.extend(
             DecisionItem(
@@ -260,26 +258,3 @@ class ResearchService:
             for item in latest.synthesis.features
             if item.id in latest.selected_ids
         )
-        analysis = AssistantAnalysis.model_validate({
-            key: value
-            for key, value in current.model_dump().items()
-            if key in AssistantAnalysis.model_fields and key != "partial_fields"
-        })
-        analysis.decisions = [
-            item.model_copy(update={"statement": escape_markdown(item.statement)})
-            if _from_benchmark(item)
-            else item
-            for item in analysis.decisions
-        ]
-        validation = StageValidationResult(
-            stage=current.stage,
-            coverage=current.coverage,
-            readiness=current.readiness,
-            stage_is_clear_enough=current.stage_is_clear_enough,
-            transition_decision_reason=current.transition_decision_reason,
-        )
-        current.latest_markdown = self.session.renderer.render(
-            stage=current.stage,
-            analysis=analysis,
-            validation=validation,
-        ) + render_benchmark(history)

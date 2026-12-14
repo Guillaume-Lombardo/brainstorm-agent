@@ -1,7 +1,7 @@
 import type { Messages } from "@/lib/i18n";
 
 import { HELP_OPTIONS } from "./help-options";
-import { fieldLabel } from "./markdown-sections";
+import { fieldLabel } from "@/lib/i18n";
 
 /**
  * A user message as the conversation shows it. A help request is stored as its option and the

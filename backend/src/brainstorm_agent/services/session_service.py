@@ -12,7 +12,6 @@ from brainstorm_agent.core.enums import (
 from brainstorm_agent.graph.builder import build_turn_graph
 from brainstorm_agent.services.export_service import ExportService
 from brainstorm_agent.services.llm_client import BrainstormLLM, build_llm
-from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.session_reviews import SessionReviews
@@ -84,7 +83,6 @@ class SessionService(SessionStore):
         )
         self.prompt_loader = prompt_loader or self._default_prompt_loader(settings)
         self.llm = llm or build_llm(settings=settings, prompt_loader=self.prompt_loader)
-        self.renderer = MarkdownRenderer(self.prompt_loader)
         self.research = ResearchService(self)
         self.edits = StageEditService(self)
         self.exports = ExportService(self)

@@ -40,7 +40,7 @@ from brainstorm_agent.core.models import (
     PendingHumanReview,
     SectionComment,
     StageState,
-    StepDocument,
+    StoredDocument,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.exceptions import (
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.answers import (
         QuestionAnswer,
     )
+    from brainstorm_agent.core.enums import Language
     from brainstorm_agent.services.session_service import SessionService
 
 
@@ -445,29 +446,26 @@ class SessionTurns:
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            if quiet and previous is not None:
-                # The reply shows the stored document: the turn gives it no new content.
-                output.step_markdown = previous.latest_markdown
-            elif output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self.session.research.render_benchmark_stage(
+            language = session_language(turn.typed, state.transcript)
+            document = None
+            if quiet:
+                output.step_markdown = self.session.latest_stage_markdown(
+                    state,
                     processed_stage_state,
-                    self.session.research.list_benchmarks(session_id),
-                    session_language(turn.typed, state.transcript),
+                    language,
+                    fallback=output.step_markdown,
                 )
-                output.decisions, output.step_markdown = (
-                    processed_stage_state.decisions,
-                    processed_stage_state.latest_markdown,
-                )
+            elif not turn.asks_only_help:
+                document = self._turn_document(state, output, processed_stage_state, language)
             state.stage_states[output.processed_stage.value] = processed_stage_state
-            proposed_next_stage = output.next_stage
             if (
                 self.session.settings.require_human_validation_for_transitions
                 and output.stage_clear_enough
-                and proposed_next_stage is not None
+                and output.next_stage is not None
             ):
                 pending_review = PendingHumanReview(
                     from_stage=output.processed_stage,
-                    to_stage=proposed_next_stage,
+                    to_stage=output.next_stage,
                     summary=output.summary,
                     transition_decision_reason=output.transition_decision_reason,
                 )
@@ -476,8 +474,9 @@ class SessionTurns:
                 output.current_stage = output.processed_stage
                 output.requires_human_review = True
                 output.pending_review = pending_review
-                notice = HUMAN_VALIDATION[session_language(turn.typed, state.transcript)]
-                output.assistant_message = f"{output.assistant_message.rstrip()}\n\n{notice}"
+                output.assistant_message = (
+                    f"{output.assistant_message.rstrip()}\n\n{HUMAN_VALIDATION[language]}"
+                )
             else:
                 state.current_stage = output.current_stage
                 output.pending_review = None
@@ -533,14 +532,38 @@ class SessionTurns:
             # A turn that only asks for help, or says nothing, changes nothing the document or the
             # gate records: the help lives in the questions, so neither a document version nor a
             # decision is written.
-            if not turn.asks_only_help and not quiet:
-                self._record_turn(session_id, output, graph_output, recorded)
+            if document is not None:
+                self._record_turn(document, output, graph_output, recorded)
             self.session.db_session.commit()
             return output
 
+    def _turn_document(
+        self,
+        state: BrainstormSessionState,
+        output: AssistantTurnOutput,
+        stage: StageState,
+        language: Language,
+    ) -> StoredDocument:
+        """Capture a new document version.
+
+        Args:
+            state (BrainstormSessionState): Session that owns the stage.
+            output (AssistantTurnOutput): Turn output, updated with the document and decisions.
+            stage (StageState): Stage being written.
+            language (Language): Session language.
+
+        Returns:
+            StoredDocument: New document for the turn.
+        """
+        benchmark = self.session.research.reconcile_framing(state.session_id, stage, language)
+        document = self.session.render_new_document(state, stage, language, benchmark)
+        output.step_markdown = document.markdown
+        output.decisions = stage.decisions
+        return document
+
     def _record_turn(
         self,
-        session_id: str,
+        document: StoredDocument,
         output: AssistantTurnOutput,
         graph_output: dict[str, Any],
         recorded: list[str] | None,
@@ -548,42 +571,20 @@ class SessionTurns:
         """Write the document version and the transition decision of an analysed turn.
 
         Args:
-            session_id (str): Session the turn belongs to.
+            document (StoredDocument): Version captured from the turn.
             output (AssistantTurnOutput): Turn output.
             graph_output (dict[str, Any]): Completed graph state.
             recorded (list[str] | None): Receives the id of the document version written.
         """
-        version = (
-            len([
-                item
-                for item in self.session.documents.list_all(session_id)
-                if item.stage is output.processed_stage
-            ])
-            + 1
-        )
-        document = self.session.documents.create_version(
-            StepDocument(
-                session_id=session_id,
-                stage=output.processed_stage,
-                version=version,
-                markdown=output.step_markdown,
-                summary=output.summary,
-                facts=output.facts,
-                assumptions=output.assumptions,
-                decisions=output.decisions,
-                uncertainties=output.uncertainties,
-                open_questions=graph_output["analysis"]["open_questions"],
-                risks=output.risks,
-            ),
-        )
+        stored = self.session.documents.create_version(document)
         self.session.transitions.add(
-            session_id=session_id,
+            session_id=document.session_id,
             from_stage=output.processed_stage,
             to_stage=output.next_stage,
             validation=graph_output["validation"],
         )
         if recorded is not None:
-            recorded.append(document.id)
+            recorded.append(stored.id)
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.
@@ -674,7 +675,7 @@ class SessionTurns:
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
         """
-        current = self.session.get_session(session_id).current_stage
+        current = Stage(self.session.require_owned(session_id).current_stage)
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=current)
         yield AnalysisStatus()
@@ -712,16 +713,14 @@ class SessionTurns:
                     with suppress(asyncio.CancelledError):
                         await waiter
             output = await task
-            document = next(
-                (item for item in self.session.list_documents(session_id) if item.id in recorded),
-                None,
-            )
-            overview = self.session.get_session(session_id)
+            state = self.session.sessions.to_state(self.session.require_owned(session_id))
+            document = self.session.documents.get_version(session_id, recorded[0]) if recorded else None
             if document is not None:
-                yield DocumentUpdated(document=document)
+                language = session_language("", state.transcript)
+                yield DocumentUpdated(document=self.session.renderer.present(document, language))
             # The stage read before the lock may have moved meanwhile: report the one processed.
             processed = output.processed_stage
-            yield CoverageUpdated(stage=overview.stage_states[processed.value])
+            yield CoverageUpdated(stage=state.stage_states[processed.value])
             if output.current_stage != processed:
                 yield StageChanged(from_stage=processed, to_stage=output.current_stage)
             if output.pending_review:

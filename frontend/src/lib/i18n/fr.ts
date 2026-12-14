@@ -2,24 +2,6 @@ import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
 
 import type { Messages } from "./en";
 
-/** A question line of a stage document, in French. */
-const QUESTION_RULES: readonly (readonly [RegExp, string])[] = [
-  [/ \(blocking\): /, " (bloquante)\u00a0: "],
-  [/ \(blocking\)(?= \| Options: |$)/, " (bloquante)"],
-  [/^([^?`]*\?): /, "$1\u00a0: "],
-  [/ \| Options: none \| Recommended: none$/, ""],
-  [/ \| Options: /, " | Options\u00a0: "],
-  [/ \| Recommended: none$/, ""],
-  [/ \| Recommended: /, " | Recommandé\u00a0: "],
-];
-
-/** A text matched as it is written. */
-const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Labels of the benchmark lines; what follows them was sourced. */
-const { Version: VERSION, ...SOURCED } = VOCABULARY.benchmark_labels_fr;
-
-/** French interface texts. */
 export const fr: Messages = {
   brand: {
     name: "Brainstorm Agent",
@@ -158,9 +140,6 @@ export const fr: Messages = {
   document: {
     loading: "Chargement du document",
     updating: "Mise à jour du document…",
-    colon: "\u00a0:",
-    yesNo: { yes: "oui", no: "non" },
-    itemFields: VOCABULARY.item_fields.fr,
     empty: "Pas encore de document pour cette étape.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",
@@ -170,68 +149,12 @@ export const fr: Messages = {
     loadingDiff: "Chargement des différences",
     noChange: "Aucune différence entre ces versions.",
     reviewNotes: "Notes de validation",
-    stillMissing: (field: string) => `Encore manquant\u00a0: ${field}`,
+    addReviewNote: "Ajouter une note de validation",
     record: "Champs et contrôles",
     commentOn: (heading) => `Commenter ${heading}`,
     addComment: "Ajouter le commentaire",
     consumed: "(pris en compte)",
     pending: "(utilisé à la prochaine réponse)",
-    lines: VOCABULARY.document_lines_fr as Record<string, string>,
-    slice: "Lot ",
-    stage: "Étape ",
-    sections: {
-      "Open Questions": QUESTION_RULES,
-      // Since the gaps and the questions share one section.
-      "Open Questions and Uncertainties": QUESTION_RULES,
-      Assumptions: [[/ \(to confirm\)$/, " (à confirmer)"]],
-      Risks: [
-        [/ \| impact: /, " | impact\u00a0: "],
-        [/ \| probability: /, " | probabilité\u00a0: "],
-        [/ \| mitigation: /, " | parade\u00a0: "],
-        [/ \| action: /, " | action\u00a0: "],
-      ],
-      // Only the line of the total: a check may quote the words.
-      Readiness: [[/^(\d+\/\d+) passed\/total$/, "$1 contrôles validés"]],
-      Clarifications: [
-        [/^Q: /, "Q\u00a0: "],
-        [/ \/ A: /, " / R\u00a0: "],
-      ],
-      "Transition Decision": [
-        [/^Stage clear enough: yes$/, "Étape assez claire\u00a0: oui"],
-        [/^Stage clear enough: no$/, "Étape assez claire\u00a0: non"],
-      ],
-      Benchmark: [[/^Version: /, `${VERSION}\u00a0: `]],
-      "Facts (sourced snippets)": Object.entries(SOURCED).map(
-        ([label, word]) =>
-          [new RegExp(`^(\\s*- )${literal(label)}: `), `$1${word}\u00a0: `] as const,
-      ),
-      // A feature the benchmark found is followed by its recommendation, then its justification:
-      // only the first recommendation is the template's.
-      "Assumptions (to confirm)": [
-        [
-          /^(.*?): (adopt|adapt|skip) — /,
-          (_: string, feature: string, value: string) =>
-            `${feature}\u00a0: ${VOCABULARY.recommendations.fr[value as "adopt" | "adapt" | "skip"]} — `,
-        ],
-      ],
-      "Delivery waves": [
-        [/^Wave (\d+): /, "Vague $1\u00a0: "],
-        [
-          /^Unavailable: (.*)$/,
-          (_: string, reason: string) =>
-            `Indisponible\u00a0: ${(VOCABULARY.wave_issues_fr as Record<string, string>)[reason] ?? reason}`,
-        ],
-      ],
-      "Backlog items": [[/^None$/, "Aucun"]],
-      "Owned domain": [[/^Cross-cutting foundation$/, "Socle transverse"]],
-      "Consumed contracts": [[/^None$/, "Aucun"]],
-      "Declared dependencies": [[/^None$/, "Aucune"]],
-      "Integration scenarios": [
-        [/^Given /, "Étant donné "],
-        [/^When /, "Quand "],
-        [/^Then /, "Alors "],
-      ],
-    },
   },
   questions: {
     region: "Questions à traiter",

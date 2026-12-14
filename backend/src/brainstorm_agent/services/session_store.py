@@ -18,6 +18,7 @@ from brainstorm_agent.core.enums import (
 )
 from brainstorm_agent.core.language import (
     WELCOME,
+    session_language,
 )
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
@@ -41,11 +42,14 @@ from brainstorm_agent.persistence.repositories import (
     TransitionRepository,
 )
 from brainstorm_agent.services.locks import NoopSessionLockManager, SessionLockManager
+from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.users import UserService
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from brainstorm_agent.core.models import StageState, StoredDocument
+    from brainstorm_agent.core.research import Benchmark
     from brainstorm_agent.settings import Settings
 
 
@@ -86,6 +90,7 @@ class SessionStore:
         self.sessions = SessionRepository(db_session)
         self.messages = MessageRepository(db_session)
         self.documents = DocumentRepository(db_session)
+        self.renderer = MarkdownRenderer()
         self.transitions = TransitionRepository(db_session)
         self.open_questions = OpenQuestionRepository(db_session)
         self.human_reviews = HumanReviewRepository(db_session)
@@ -296,19 +301,81 @@ class SessionStore:
         )
         if document is None:
             raise NotFoundError.missing_document(session_id)
+        return self.renderer.present(document, session_language("", state.transcript))
+
+    def latest_stage_markdown(
+        self,
+        state: BrainstormSessionState,
+        stage: StageState,
+        language: Language,
+        *,
+        fallback: str,
+    ) -> str:
+        """Present the latest document of the stage in the requested language.
+
+        Args:
+            state (BrainstormSessionState): Session that owns the stage.
+            stage (StageState): Stage with its cached Markdown.
+            language (Language): Requested document language.
+            fallback (str): Turn Markdown if no document has been written.
+
+        Returns:
+            str: Latest document Markdown, or the fallback.
+        """
+        if state.document_render_keys.get(stage.stage) == self.renderer.render_key(language):
+            return stage.latest_markdown
+        document = self.documents.get_current(state.session_id, stage=stage.stage)
+        return self.renderer.present(document, language).markdown if document is not None else fallback
+
+    def render_new_document(
+        self,
+        state: BrainstormSessionState,
+        stage: StageState,
+        language: Language,
+        benchmark: Benchmark | None,
+    ) -> StoredDocument:
+        """Prepare a new version and update the stage's cached presentation.
+
+        Args:
+            state (BrainstormSessionState): Session that owns the stage.
+            stage (StageState): Stage being written.
+            language (Language): Session language.
+            benchmark (Benchmark | None): Benchmark as of this version.
+
+        Returns:
+            StoredDocument: New document ready to persist with the session state.
+        """
+        version = self.renderer.new_version(state.session_id, stage, benchmark)
+        document = self.renderer.present(version, language)
+        stage.latest_markdown = document.markdown
+        state.document_render_keys[stage.stage] = self.renderer.render_key(language)
         return document
 
-    def list_documents(self, session_id: str) -> list[StepDocument]:
+    def list_documents(
+        self,
+        session_id: str,
+        *,
+        stage: Stage | None = None,
+        language: Language | None = None,
+    ) -> list[StepDocument]:
         """Return all documents for a session.
 
         Args:
-            session_id: Session identifier.
+            session_id (str): Session identifier.
+            stage (Stage | None): Optional stage filter.
+            language (Language | None): Language from a prior session read, when available.
 
         Returns:
-            list[StepDocument]: Versioned documents.
+            list[StepDocument]: Versioned documents in the session language.
         """
-        self.require_owned(session_id)
-        return self.documents.list_all(session_id)
+        record = self.require_owned(session_id)
+        if language is None:
+            language = session_language("", self.sessions.to_state(record).transcript)
+        return [
+            self.renderer.present(item, language)
+            for item in self.documents.list_all(session_id)
+            if stage is None or item.stage is stage
+        ]
 
     def list_sessions(self, *, offset: int, limit: int, include_archived: bool) -> SessionPage:
         """List live sessions for the active owner.

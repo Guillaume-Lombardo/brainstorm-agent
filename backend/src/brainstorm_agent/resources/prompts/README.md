@@ -12,7 +12,6 @@ rules they describe also live in the domain code and the schemas.
 - `evaluation/`: stage analysis (`completeness.md`), contradiction challenge, and help on one open
   question (suggested answers or a simpler wording)
 - `research/`: benchmark search queries and synthesis
-- `rendering/`: the template the deterministic Markdown renderer fills
 
 ## Rules
 

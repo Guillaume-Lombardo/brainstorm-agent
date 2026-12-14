@@ -1,11 +1,13 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import type { StepDocument } from "@/lib/backend/types";
+import { sessionFixture } from "@/test/fixtures";
 
 import { DocumentPanel } from "./document-panel";
+import { initialWorkspaceState, workspaceReducer } from "./state";
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
@@ -81,6 +83,57 @@ describe("DocumentPanel", () => {
     expect(list).toHaveBeenCalledOnce();
   });
 
+  it("keeps the first SSE version when a read started in the previous language returns it", async () => {
+    const french = version(1, "Synthèse française.");
+    let resolve: (versions: StepDocument[]) => void = () => {};
+    const list = vi
+      .spyOn(api, "listDocuments")
+      .mockImplementationOnce(() => new Promise((done) => (resolve = done)))
+      .mockResolvedValueOnce([version(1, "A fresh English read.")]);
+    let state = initialWorkspaceState({
+      session: sessionFixture({ session_id: SESSION, language: "en", document_versions: {} }),
+      messages: [],
+    });
+    const display = () =>
+      panel(
+        state.documentFetch,
+        undefined,
+        state.pushedDocuments,
+        state.session.document_versions?.[french.stage],
+      );
+    const { rerender } = render(display());
+    expect(list).toHaveBeenCalledOnce();
+
+    state = workspaceReducer(state, { type: "opening.started" });
+    state = workspaceReducer(state, {
+      type: "turn.event",
+      event: { type: "document.updated", document: french },
+    });
+    rerender(display());
+    expect(screen.getByText("Synthèse française.")).toBeVisible();
+
+    state = workspaceReducer(state, {
+      type: "snapshot.loaded",
+      documentsKnown: true,
+      snapshot: {
+        session: { ...state.session, language: "fr", document_versions: { [french.stage]: 1 } },
+        messages: [],
+      },
+    });
+    rerender(display());
+    await act(async () => resolve([version(1, "Old English rendering.")]));
+    expect(screen.getByText("Synthèse française.")).toBeVisible();
+    expect(screen.queryByText("Old English rendering.")).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledOnce();
+
+    state = workspaceReducer(state, {
+      type: "session.updated",
+      session: { ...state.session, language: "en" },
+    });
+    rerender(display());
+    expect(await screen.findByText("A fresh English read.")).toBeVisible();
+  });
+
   it("reads the documents again when a pushed version follows one written elsewhere", async () => {
     const list = vi
       .spyOn(api, "listDocuments")
@@ -133,25 +186,130 @@ describe("DocumentPanel", () => {
     expect(list).toHaveBeenCalledTimes(4);
   });
 
-  it("lets the user comment on the questions and gaps of the stage", async () => {
+  it("uses localized sections and keeps the original comment anchor", async () => {
+    const anchor = "Open Questions and Uncertainties";
+    const heading = "Questions ouvertes et incertitudes";
+    const question = "Qui achète ?";
+    const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       {
         ...version(1, "First take."),
-        markdown:
-          "# Structured Summary\n\nFirst take.\n\n## Open Questions and Uncertainties\n\n- Who buys?\n",
+        markdown: "The structured display reads sections.",
+        sections: [
+          {
+            kind: "open_questions",
+            level: 2,
+            heading,
+            anchor,
+            items: [
+              {
+                kind: "question",
+                question,
+                markdown: `* ${question} (bloquante)`,
+                answer_options: " | Options : Administration",
+              },
+            ],
+          },
+        ],
       },
     ]);
-    render(panel(0));
-    expect(
-      await screen.findByRole("button", { name: "Comment on Open Questions and Uncertainties" }),
-    ).toBeVisible();
+    render(
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        asked={[question]}
+        comments={[
+          { stage: "stage_0_pitch", section: anchor, body: "Existing note", consumed: true },
+        ]}
+        readOnly={false}
+        onComment={submit}
+        language="fr"
+      />,
+    );
+
+    const section = (await screen.findByRole("heading", { name: heading })).closest("section");
+    expect(section).toHaveTextContent(question);
+    expect(section).toHaveTextContent("Existing note");
+    expect(screen.queryByText("Review notes")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Administration/)).not.toBeInTheDocument();
+    expect(screen.queryByText("The structured display reads sections.")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: `Comment on ${heading}` }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: `Comment on ${heading}` }),
+      "New note",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith(anchor, "New note");
   });
 
-  it("writes the document in the session language, whatever the interface language", async () => {
+  it("keeps the original Markdown and review notes of a legacy version", async () => {
+    const submit = vi.fn(async () => true);
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      { ...version(1, "First take."), markdown: "## Facts\n\n- Original text.", sections: null },
+    ]);
+    render(
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
+        asked={[]}
+        comments={[
+          { stage: "stage_0_pitch", section: "Facts", body: "Legacy note", consumed: false },
+        ]}
+        readOnly={false}
+        onComment={submit}
+        language="fr"
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Facts" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Review notes" })).toHaveTextContent(
+      "Facts · Legacy note",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add review note" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Add review note" }), "New note");
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith("Review notes", "New note");
+  });
+
+  it("keeps checks folded and lets the user comment on a checks-only stage", async () => {
+    const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       {
         ...version(1, "First take."),
-        markdown: "# Structured Summary\n\nFirst take.\n\n## Facts\n\n- Who buys?\n",
+        sections: [
+          {
+            kind: "deliverable",
+            level: 1,
+            heading: "Livrable de l'étape",
+            anchor: null,
+            children: [
+              {
+                kind: "stage",
+                level: 2,
+                heading: "Étape 0",
+                anchor: "Stage 0",
+                children: [
+                  {
+                    kind: "checks",
+                    level: 3,
+                    heading: "Contrôles",
+                    anchor: null,
+                    items: [
+                      {
+                        kind: "check",
+                        markdown: "- [x] Aucune contradiction non résolue.",
+                        question: null,
+                        answer_options: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
       },
     ]);
     render(
@@ -162,13 +320,19 @@ describe("DocumentPanel", () => {
         asked={[]}
         comments={[]}
         readOnly={false}
-        onComment={vi.fn(async () => true)}
-        language="fr"
+        onComment={submit}
       />,
     );
-    // The headings follow the session; the controls stay in the interface language.
-    expect(await screen.findByRole("heading", { name: "Faits" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Comment on Faits" })).toBeVisible();
+    const details = await screen.findByText("Fields and checks");
+    expect(screen.queryByRole("heading", { name: "Livrable de l'étape" })).not.toBeInTheDocument();
+    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Comment on Étape 0" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Comment on Étape 0" }), "New note");
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith("Stage 0", "New note");
+    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
+    await userEvent.click(details);
+    expect(screen.getByRole("checkbox")).toBeChecked();
   });
 
   it("stays behind when the stored session names a version the panel could not read", async () => {
