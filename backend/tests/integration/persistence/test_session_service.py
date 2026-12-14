@@ -41,6 +41,7 @@ from brainstorm_agent.persistence.session import (
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.session_service import SessionService
+from brainstorm_agent.services.session_turns import SessionTurns
 from brainstorm_agent.settings import Settings
 
 if TYPE_CHECKING:
@@ -448,7 +449,7 @@ def test_stream_turn_logs_the_failure_it_hides_from_the_client(
     create_all(engine)
     mocker.patch.object(FakeBrainstormLLM, "analyze", side_effect=_llm_failure(cause))
     # Alembic's `fileConfig` disables loggers created before a migration test ran.
-    mocker.patch.object(logging.getLogger(SessionService.__module__), "disabled", new=False)
+    mocker.patch.object(logging.getLogger(SessionTurns.__module__), "disabled", new=False)
     caplog.set_level(logging.ERROR)
 
     async def consume(service: SessionService, session_id: str) -> list[str]:

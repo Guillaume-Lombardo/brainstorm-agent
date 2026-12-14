@@ -32,6 +32,7 @@ from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
 from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
 from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
+from brainstorm_agent.services.session_turns import SessionTurns
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
 
@@ -708,13 +709,13 @@ def test_a_streamed_message_that_says_nothing_beside_a_comment_is_analysed_with_
     assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
     client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Only Sales use it"})
     payloads: list[dict[str, object]] = []
-    invoke = SessionService._invoke_graph
+    invoke = SessionTurns._invoke_graph
 
-    async def spy(self: SessionService, payload: dict[str, object]) -> dict[str, object]:
+    async def spy(self: SessionTurns, payload: dict[str, object]) -> dict[str, object]:
         payloads.append(payload)
         return await invoke(self, payload)
 
-    monkeypatch.setattr(SessionService, "_invoke_graph", spy)
+    monkeypatch.setattr(SessionTurns, "_invoke_graph", spy)
 
     said = PROPOSAL_QUESTION.options[Language.EN][0]
     assert client.post(base + "/turns", json={"content": said}).status_code == 200
@@ -899,7 +900,7 @@ def test_a_click_turn_hands_the_comments_it_consumes_to_the_analysis(
     first, *_ = _open_questions(client, sid)
     client.post(base + "/messages", json={"answers": [_answer(first, SUGGEST_OPTION[Language.FR])]})
     helped = next(item for item in _open_questions(client, sid) if item["id"] == first["id"])
-    graph = mocker.spy(SessionService, "_invoke_graph")
+    graph = mocker.spy(SessionTurns, "_invoke_graph")
 
     client.post(base + "/messages", json={"answers": [_answer(helped, "Réponse proposée 1")]})
 

@@ -45,6 +45,7 @@ import {
   useTurnQueue,
   type TurnMessage,
 } from "./turn-queue";
+import { STOPPED, useSessionRequests } from "./session-requests";
 import { canOpen, currentQuestions, keptTurn, stillOpen } from "./view-model";
 
 /** What a turn starts from: a message, or the assistant opening a new stage. */
@@ -59,32 +60,7 @@ type View = (typeof VIEWS)[number];
 type Loaded =
   { sessionId: string; snapshot: SessionSnapshot } | { sessionId: string; error: unknown };
 
-/** A promise and what settles it, as `Promise.withResolvers` gives them (not in Safari 17.3). */
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
-/** Longest wait for the stored session after a benchmark change: past it, the panel offers to read again. */
-export const REFRESH_LIMIT_MS = 180_000;
-
-/** Why a turn was aborted when the user stopped waiting for it, not because the page closed. */
-const STOPPED = "stopped";
-
-/** Settles as `work` does, or with null once the user stops waiting (`STOPPED`). */
-function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
-  return new Promise((resolve) => {
-    const stop = () => {
-      if (signal.reason === STOPPED) resolve(null);
-    };
-    if (signal.aborted) stop();
-    signal.addEventListener("abort", stop, { once: true });
-    void work.then(resolve).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
+export { REFRESH_LIMIT_MS } from "./session-requests";
 
 /** Loads a session, then renders the workspace. */
 export function Workspace({ sessionId }: { sessionId: string }) {
@@ -175,10 +151,15 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const [documentBehind, setDocumentBehind] = useState(false);
   const [view, setView] = useState<View>("conversation");
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
-  const [actionError, setActionError] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ source: "read" | "action"; error: unknown } | null>(
+    null,
+  );
+  const actionError = failure?.error;
+  const setActionError = (error: unknown) =>
+    setFailure(error === null ? null : { source: "action", error });
   const [acting, setActing] = useState(false);
   const [running, setRunning] = useState(false);
-  const runningRef = useRef(false);
+  const requests = useSessionRequests();
   /** Questions answered by the running turn; the stored state drops them when it ends. */
   const [answeringIds, setAnsweringIds] = useState<string[]>([]);
   const { queue, add, remove, take, hold } = useTurnQueue();
@@ -213,161 +194,32 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const tabs = TABS.filter((id) => id !== "benchmark" || researchShown);
   const shownTab = tabs.includes(tab) ? tab : "document";
 
-  /** Counts the session reads and changes: only the latest one may set the session shown. */
-  const sessionReads = useRef(0);
-  /** The error of the last session read that failed, while it is the one shown. */
-  const readError = useRef<unknown>(null);
-  /** Shows a session read: a read that failed before it no longer says anything true. */
-  const shownSession = useCallback((read: number) => {
-    shownRead.current = read;
-    const failed = readError.current;
-    readError.current = null;
-    if (failed !== null) setActionError((shown: unknown) => (shown === failed ? null : shown));
-  }, []);
-  /** Shows why a session read failed. */
-  const readFailed = useCallback((error: unknown) => {
-    readError.current = error;
-    setActionError(error);
-  }, []);
-
-  /**
-   * Reads the stored session again.
-   *
-   * @param documentsKnown - A completed turn already pushed its document version.
-   */
-  async function reload(documentsKnown = false): Promise<SessionSnapshot | null> {
-    const read = ++sessionReads.current;
-    const reading = api.getSession(sessionId).then(
-      (snapshot) => {
-        // A later read or a change made meanwhile holds a newer session than this one.
-        if (read === sessionReads.current) {
-          shownSession(read);
-          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
-        }
-        return snapshot;
-      },
-      (error: unknown) => {
-        // A replaced read says nothing about the session now shown.
-        if (read === sessionReads.current) readFailed(error);
-        return null;
-      },
-    );
-    started(reading, () => read === sessionReads.current);
-    return reading;
-  }
-
-  /** Reads and changes still running, each with whether it may still put a session on screen. */
-  const pending = useRef(new Set<{ settled: Promise<void>; live: () => boolean }>());
-  /** Settles when a read or a change starts: a wait follows it at once. */
-  const added = useRef(deferred());
-  /** Records a session read or change just started until it settles. */
-  const started = useCallback((work: Promise<unknown>, live: () => boolean) => {
-    const entry = { settled: Promise.resolve(), live };
-    entry.settled = work.then(
-      () => void pending.current.delete(entry),
-      () => void pending.current.delete(entry),
-    );
-    pending.current.add(entry);
-    added.current.resolve();
-    added.current = deferred();
-  }, []);
-  /** Changes still running: each answers with the session as it was when it was stored. */
-  const changes = useRef(new Set<Promise<void>>());
-  /** Turns still running, with the turns chained after them: the session changes until they end. */
-  const turns = useRef(new Set<Promise<void>>());
-  /**
-   * Counts the turns and changes started: one started after a read may have replaced it, then
-   * ended without showing the session (a change that failed), which is then read again.
-   */
-  const workRuns = useRef(0);
-  /** The `sessionReads` count whose session is on screen, read or answered by a change. */
-  const shownRead = useRef(0);
-  /**
-   * Reads the session again; true once that read, a read started meanwhile (the document
-   * panel's), a change or a turn ending put the stored session on screen. False once nothing
-   * still running can and the read made after them failed. A change or a turn already running
-   * is waited for first: a read meanwhile would hold the session from before what it stores, and
-   * replace the turn's message. A change or a turn that started meanwhile, or the turns chained
-   * after a turn, are not the end either: once they are all done, the session they last showed
-   * counts, or is read again, even when they ended before this wait noticed them. Past
-   * `REFRESH_LIMIT_MS` (a turn or a read that hangs) it is false: the caller offers to read again.
-   */
-  async function refreshed(): Promise<boolean> {
-    const busy = () => changes.current.size > 0 || turns.current.size > 0;
-    let workAt = workRuns.current;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), REFRESH_LIMIT_MS);
-    });
-    /** Waits for the first of `work` to settle; false once the time is up. */
-    const waited = async (work: Promise<unknown>[]) =>
-      (await Promise.race([Promise.race(work).then(() => "done" as const), late])) === "done";
-    try {
-      for (let first = true; ; first = false) {
-        while (busy()) {
-          if (!(await waited([Promise.all([...changes.current, ...turns.current])]))) return false;
-        }
-        if (first || shownRead.current !== sessionReads.current) {
-          workAt = workRuns.current;
-          void reload();
-        }
-        while (shownRead.current !== sessionReads.current) {
-          // A read replaced by a newer read or change cannot show its session any more.
-          const live = [...pending.current].filter((entry) => entry.live());
-          if (live.length === 0) {
-            // What replaced it may still show the session; otherwise it is read again after it. A
-            // turn or a change that already ended without showing it is read after too.
-            if (busy() || workRuns.current !== workAt) break;
-            return false;
-          }
-          if (!(await waited([...live.map((entry) => entry.settled), added.current.promise]))) {
-            return false;
-          }
-        }
-        if (shownRead.current === sessionReads.current && !busy()) {
-          return true;
-        }
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   /** Bumped when a read the document panel asked for was dropped: the panel may ask again. */
   const [aheadDropped, setAheadDropped] = useState(0);
-  /** Reads the stored session again when the document panel shows a version it does not know. */
+  const reload = useCallback(
+    (documentsKnown = false, signal?: AbortSignal, dropped?: () => void) =>
+      requests.read(() => api.getSession(sessionId), {
+        signal,
+        dropped,
+        loaded: (snapshot) => {
+          setFailure((shown) => (shown?.source === "read" ? null : shown));
+          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown });
+        },
+        failed: (error) => setFailure({ source: "read", error }),
+      }),
+    [requests, sessionId],
+  );
   const reloadSession = useCallback(() => {
-    const read = ++sessionReads.current;
-    const reading = api.getSession(sessionId).then(
-      (snapshot) => {
-        if (read === sessionReads.current) {
-          shownSession(read);
-          dispatch({ type: "snapshot.loaded", snapshot, documentsKnown: true });
-        } else {
-          // A change answered meanwhile, maybe with a session older than the version on screen.
-          setAheadDropped((count) => count + 1);
-        }
-        return snapshot;
-      },
-      (error: unknown) => {
-        // A replaced read says nothing about the session now shown.
-        if (read === sessionReads.current) readFailed(error);
-        return null;
-      },
-    );
-    started(reading, () => read === sessionReads.current);
-  }, [sessionId, started, shownSession, readFailed]);
-
-  async function refresh(): Promise<SessionOverview | null> {
-    return (await reload())?.session ?? null;
-  }
+    void reload(true, undefined, () => setAheadDropped((count) => count + 1));
+  }, [reload]);
+  const refreshed = () => requests.refresh(() => reload());
 
   /** Runs one turn; returns the stored session only after a completed turn. */
   async function runTurn(input: TurnInput): Promise<SessionOverview | null> {
     const controller = new AbortController();
     abortRef.current = controller;
     // A session read still running holds the state from before this turn.
-    sessionReads.current += 1;
+    requests.invalidate();
     setActionError(null);
     if ("opening" in input) {
       dispatch({ type: "opening.started" });
@@ -401,18 +253,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
      * Reads the stored session once the reply ended or was stopped. The read has a stop of its
      * own: a stop pressed during the reply does not skip it, and one pressed during it ends it.
      */
-    const readStored = <T,>(read: () => Promise<T>): Promise<T | null> => {
+    const readStored = (documentsKnown = false): Promise<SessionSnapshot | null> => {
       const reading = new AbortController();
       abortRef.current = reading;
-      const started = read();
-      // The read the user stopped waiting for no longer shows the session: a wait for the stored
-      // session (the benchmark's) reads it again instead of waiting for that read.
-      const stop = () => {
-        if (reading.signal.reason === STOPPED) sessionReads.current += 1;
-      };
-      reading.signal.addEventListener("abort", stop, { once: true });
-      void started.finally(() => reading.signal.removeEventListener("abort", stop));
-      return unlessStopped(started, reading.signal);
+      return reload(documentsKnown, reading.signal);
     };
     let terminal: "completed" | "failed" | null = null;
     /** Id the backend stores the user message under, announced when the turn starts. */
@@ -456,7 +300,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           const conflict = isConflict(error.code);
           const refused =
             "opening" in input || input.answers.length > 0 || conflict
-              ? await readStored(refresh)
+              ? (await readStored())?.session
               : undefined;
           keepAnswers(refused);
           return null;
@@ -466,7 +310,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
     // Questions, completed stages and message ids are only final in the stored state: a turn the
     // user stopped may still have been kept, which only this read tells.
-    const stored = await readStored(() => reload(terminal === "completed"));
+    const stored = await readStored(terminal === "completed");
     if (terminal === "completed") {
       return controller.signal.aborted ? null : (stored?.session ?? null);
     }
@@ -486,21 +330,16 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    * moved to, or whatever was queued meanwhile.
    */
   async function runTurns(input: TurnInput) {
-    runningRef.current = true;
+    const end = requests.beginWrite("turn");
     setRunning(true);
-    const whole = deferred();
-    workRuns.current += 1;
-    turns.current.add(whole.promise);
     try {
       await chainTurns(input);
     } finally {
       // A failed turn, a review or a stage change leaves the queue to the user.
       hold();
       setAnsweringIds([]);
-      runningRef.current = false;
       setRunning(false);
-      turns.current.delete(whole.promise);
-      whole.resolve();
+      end();
     }
   }
 
@@ -511,10 +350,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
-      // A turn reads the stored session when it ends: a benchmark waiting for a read waits for it.
-      const ended = deferred();
-      started(ended.promise, () => true);
-      const stored = await runTurn(turn).finally(() => ended.resolve());
+      const stored = await runTurn(turn);
       next = null;
       if (stored && "message" in turn && canOpen(stored)) {
         // Queued answers were about the previous stage: they wait for the user.
@@ -533,7 +369,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   /** Send a message written while `stage` was shown; the backend refuses it once the session left it. */
   function sendMessage(message: string, stage: Stage) {
     setView("conversation");
-    if (runningRef.current) {
+    if (requests.turnRunning) {
       add({ content: message, stage });
       return;
     }
@@ -542,7 +378,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   function sendQueue() {
-    if (runningRef.current || queue.length === 0) {
+    if (requests.turnRunning || queue.length === 0) {
       return;
     }
     const taken = take();
@@ -551,18 +387,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
-    // A read already running may answer after this change, with a session from before it.
-    sessionReads.current += 1;
-    workRuns.current += 1;
-    const done = deferred();
-    started(done.promise, () => true);
-    changes.current.add(done.promise);
+    const end = requests.beginWrite("change");
     setActing(true);
     try {
       const changed = await run();
-      // A read started while the change ran may have read the session from before it.
-      sessionReads.current += 1;
-      shownRead.current = sessionReads.current;
+      requests.showChange();
       dispatch({ type: "session.updated", session: changed });
       setActionError(null);
       if (resetSelection) {
@@ -574,13 +403,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       if (error instanceof ApiError && isConflict(error.code)) {
         // Changed elsewhere (archived, moved to another stage): show what is stored now, and
         // still say why the change was refused if that read fails.
-        await refresh();
+        await reload();
         setActionError(error);
       }
       return false;
     } finally {
-      changes.current.delete(done.promise);
-      done.resolve();
+      end();
       setActing(false);
     }
   }
@@ -619,7 +447,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         : [],
     );
     setView("conversation");
-    if (runningRef.current) {
+    if (requests.turnRunning) {
       // Queued one by one, so each answer can still be removed before it leaves.
       for (const item of answers) {
         add({ content: `${item.question}\n${item.option}`, answer: item });
@@ -656,7 +484,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   /** Lets the assistant start the current stage when nobody worked on it yet. */
   function openStage(current: SessionOverview | null) {
-    if (current && canOpen(current) && !runningRef.current) {
+    if (current && canOpen(current) && !requests.turnRunning) {
       setSelectedStage(null);
       void runTurns({ opening: current.current_stage });
     }

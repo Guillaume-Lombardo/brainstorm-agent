@@ -50,6 +50,12 @@ repos:
 
   - repo: local
     hooks:
+      - id: source-size
+        name: source file size
+        entry: python scripts/check_source_size.py
+        language: python
+        pass_filenames: false
+        files: ^((backend|frontend)/src/|scripts/check_source_size\.py$)
       # Python code lives in backend/src and backend/tests: a module at the backend root is a stray copy.
       - id: no-backend-root-modules
         name: no Python module at the backend root
