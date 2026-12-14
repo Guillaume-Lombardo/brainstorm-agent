@@ -56,6 +56,7 @@ from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
+from brainstorm_agent.services.session_service import _still_put_off  # noqa: PLC2701 - stored by the service
 from tests.unit.graph.support import (
     click_on,
     confirm_all,
@@ -649,6 +650,38 @@ def test_a_stage_stored_before_it_kept_what_was_put_off_reads_a_reworded_older_c
     update = asyncio.run(run())
     assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
     assert update["deferred_contradictions"] == ["Ops pay vs Sales pay"]
+
+
+def test_a_conflict_put_off_under_another_wording_stays_put_off_once_listed_once(
+    mocker: MockerFixture,
+) -> None:
+    # Stored before conflicts were kept once: the same conflict twice, put off as the second.
+    _, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.contradictions.append("ops pay vs sales pay.")
+    previous.deferred_contradictions = ["ops pay vs sales pay."]
+    other = OpenQuestionItem(id="q-1", question="Is the pilot in June?", options=["Yes", "No"])
+    previous.open_questions.append(other)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+
+    async def run(state: TurnGraphState) -> dict[str, object]:
+        return await make_extract_node(llm)(state)
+
+    # Turn 1, a click on another question: the conflict is listed once, and stays put off.
+    first = asyncio.run(run(_click_turn(previous, [click_on(other, "Yes")])))
+    analysis = AssistantAnalysis.model_validate(first["analysis"])
+    assert analysis.contradictions == ["Ops pay vs Sales pay"]
+    stored = _still_put_off({**first, "analysis": analysis.model_dump(mode="json")})
+    assert stored == ["Ops pay vs Sales pay"]
+    # Turn 2, unrelated typed text the analysis reads without the conflict: it still waits.
+    previous.contradictions, previous.deferred_contradictions = analysis.contradictions, stored
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+    second = asyncio.run(run(state))
+    assert AssistantAnalysis.model_validate(second["analysis"]).contradictions == ["Ops pay vs Sales pay"]
 
 
 def test_a_click_on_another_question_keeps_what_was_put_off_whatever_the_analysis_resolves(

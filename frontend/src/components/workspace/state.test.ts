@@ -331,6 +331,59 @@ describe("workspaceReducer", () => {
     expect(loaded(moved, "t-1")).toBe("Note\n\nEnd");
   });
 
+  it("follows a given-back message through text typed key by key around it", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    /** Types `text` at `at` one key at a time, or deletes `-count` keys before `at`. */
+    const typed = (state: WorkspaceState, at: number, text: string | number) => {
+      let next = state;
+      if (typeof text === "number") {
+        for (let key = 0; key < -text; key += 1) {
+          const draft = next.draft.slice(0, at - key - 1) + next.draft.slice(at - key);
+          next = workspaceReducer(next, { type: "draft.changed", draft, editEnd: at - key - 1 });
+        }
+        return next;
+      }
+      [...text].forEach((key, index) => {
+        const draft = next.draft.slice(0, at + index) + key + next.draft.slice(at + index);
+        next = workspaceReducer(next, { type: "draft.changed", draft, editEnd: at + index + 1 });
+      });
+      return next;
+    };
+    const loaded = (state: WorkspaceState) =>
+      workspaceReducer(state, {
+        type: "snapshot.loaded",
+        snapshot: {
+          session: sessionFixture(),
+          messages: [turnFixture({ id: "t-1", role: "user", content: "In June" })],
+        },
+      }).draft;
+    const given = workspaceReducer(start, {
+      type: "draft.restored",
+      content: "In June",
+      turnId: "t-1",
+    });
+    // Before it, even starting with its first letter; after it, as a paragraph of its own.
+    expect(loaded(typed(given, 0, "I think\n\n"))).toBe("I think");
+    expect(loaded(typed(given, 7, "\n\nThen"))).toBe("Then");
+    // Against it or inside it, the text is the user's now.
+    expect(loaded(typed(given, 7, " or July"))).toBe("In June or July");
+    expect(loaded(typed(given, 7, -2))).toBe("In Ju");
+    expect(loaded(typed(given, 3, "mid-"))).toBe("In mid-June");
+    // Typed before it with the same words, then the given-back copy deleted with its blank line:
+    // what is left is the user's.
+    let twice = typed(given, 0, "In June\n\n");
+    expect(twice.draft).toBe("In June\n\nIn June");
+    twice = workspaceReducer(twice, { type: "draft.changed", draft: "In June", editEnd: 7 });
+    expect(loaded(twice)).toBe("In June");
+    // A paste over the start of the composer, the copy given back left whole after it.
+    const pasted = workspaceReducer(given, {
+      type: "draft.changed",
+      draft: "Pasted\n\nIn June",
+      editEnd: 8,
+    });
+    expect(loaded(pasted)).toBe("Pasted");
+  });
+
   it("takes a stored message out of the composer after a refused one was given back before it", () => {
     let state = initialWorkspaceState({ session, messages: history });
     state = workspaceReducer(state, { type: "draft.restored", content: "Kept", turnId: "t-1" });

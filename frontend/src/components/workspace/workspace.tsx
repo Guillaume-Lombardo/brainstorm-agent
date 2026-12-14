@@ -766,7 +766,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             running={running}
             queue={queue}
             draft={state.draft}
-            onDraftChange={(draft) => dispatch({ type: "draft.changed", draft })}
+            onDraftChange={(draft, editEnd) => dispatch({ type: "draft.changed", draft, editEnd })}
             onSend={(message) => {
               const written = state.draftStage ?? session.current_stage;
               dispatch({ type: "draft.changed", draft: "" });

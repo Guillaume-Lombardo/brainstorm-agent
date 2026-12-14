@@ -76,7 +76,16 @@ export type WorkspaceAction =
   | { type: "turn.event"; event: TurnEvent }
   | { type: "turn.failed"; error: TurnFailure }
   | { type: "turn.closed" }
-  | { type: "draft.changed"; draft: string }
+  | {
+      type: "draft.changed";
+      draft: string;
+      /**
+       * Where the edit ends in the new draft: the caret after typing, pasting or deleting. With
+       * it, the text the edit replaced is known, even beside the same words; without it, it is
+       * guessed from what the edit left whole.
+       */
+      editEnd?: number;
+    }
   | {
       type: "draft.restored";
       content: string;
@@ -112,29 +121,44 @@ function shifted(restored: RestoredMessage[], before: string, draft: string): Re
 }
 
 /**
- * Follows the messages given back through an edit of the draft: one before or after the edit
- * moves with it, one the edit touches inside is the user's text now. A text typed right against
- * one keeps it tracked: only a message still a paragraph of its own is taken out (`withoutStored`).
+ * Follows the messages given back through an edit of the draft: one before the edit moves with
+ * the text after it, one after the edit stays, one the edit touched inside is the user's text now.
+ * A text typed right against one keeps it tracked: only a message still a paragraph of its own is
+ * taken out (`withoutStored`).
  */
-function followed(restored: RestoredMessage[], before: string, after: string): RestoredMessage[] {
+function followed(
+  restored: RestoredMessage[],
+  before: string,
+  after: string,
+  editEnd?: number,
+): RestoredMessage[] {
   if (before === after || !restored.length) return restored;
-  const shortest = Math.min(before.length, after.length);
-  let from = 0;
-  while (from < shortest && before[from] === after[from]) from += 1;
-  let tail = 0;
-  while (
-    tail < shortest - from &&
-    before[before.length - 1 - tail] === after[after.length - 1 - tail]
-  ) {
-    tail += 1;
-  }
-  const to = before.length - tail;
   const delta = after.length - before.length;
+  const oldEnd = editEnd === undefined ? -1 : editEnd - delta;
+  const placed =
+    editEnd !== undefined && oldEnd >= 0 && after.slice(editEnd) === before.slice(oldEnd);
+  let from = 0;
+  if (placed) {
+    // The edit replaced `before[from, oldEnd)` with `after[from, editEnd)`.
+    const bound = Math.min(oldEnd, editEnd);
+    while (from < bound && before[from] === after[from]) from += 1;
+  }
   return restored.flatMap((item) => {
     const end = item.start + item.content.length;
-    const moved =
-      to <= item.start ? { ...item, start: item.start + delta } : from >= end ? item : null;
-    return moved && after.startsWith(moved.content, moved.start) ? [moved] : [];
+    const moved = { ...item, start: item.start + delta };
+    const kept = placed
+      ? oldEnd <= item.start
+        ? moved
+        : from >= end
+          ? item
+          : null
+      : // Not told where: the text that follows it, or the text before it, left whole tells.
+        after.endsWith(before.slice(item.start))
+        ? moved
+        : after.startsWith(before.slice(0, end))
+          ? item
+          : null;
+    return kept && after.startsWith(kept.content, kept.start) ? [kept] : [];
   });
 }
 
@@ -325,7 +349,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         draft: action.draft,
         draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
         // A given-back text that left the composer (sent, cleared, edited) is no longer tracked.
-        restored: followed(state.restored, state.draft, action.draft),
+        restored: followed(state.restored, state.draft, action.draft, action.editEnd),
       };
     case "draft.restored":
       return {

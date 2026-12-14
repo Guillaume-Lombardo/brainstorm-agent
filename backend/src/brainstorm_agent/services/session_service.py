@@ -45,6 +45,7 @@ from brainstorm_agent.core.enums import (
     OpenQuestionStatus,
     Stage,
 )
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import only_proposal_words
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
@@ -234,13 +235,11 @@ def _still_put_off(graph_output: dict[str, Any]) -> list[str]:
         graph_output (dict[str, Any]): Completed graph state.
 
     Returns:
-        list[str]: Statements put off that the stage still holds.
+        list[str]: Statements put off that the stage still holds, as it holds them: a conflict
+            put off under another wording (`statement_key`) stays put off.
     """
-    return [
-        item
-        for item in graph_output["deferred_contradictions"]
-        if item in graph_output["analysis"]["contradictions"]
-    ]
+    put_off = {statement_key(item) for item in graph_output["deferred_contradictions"]}
+    return [item for item in graph_output["analysis"]["contradictions"] if statement_key(item) in put_off]
 
 
 class SessionService:  # noqa: PLR0904 - One application service per session use case

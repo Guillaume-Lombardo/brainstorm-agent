@@ -72,7 +72,8 @@ export function ChatPanel({
   running: boolean;
   queue: QueuedMessage[];
   draft: string;
-  onDraftChange: (draft: string) => void;
+  /** The new draft, and where the edit ends in it (the caret after typing, pasting or deleting). */
+  onDraftChange: (draft: string, editEnd?: number) => void;
   onSend: (message: string) => void;
   onSendQueue: () => void;
   onRemoveQueued: (id: string) => void;
@@ -141,12 +142,12 @@ export function ChatPanel({
       const caret = edit.start + edit.text.length - edit.caretFromEnd;
       input.setSelectionRange(caret, caret);
     }
-    onDraftChange(input.value);
+    onDraftChange(input.value, edit.start + edit.text.length);
   }
 
   function onChange(event: ChangeEvent<HTMLTextAreaElement>) {
-    const { value, selectionStart } = event.target;
-    onDraftChange(value);
+    const { value, selectionStart, selectionEnd } = event.target;
+    onDraftChange(value, selectionEnd);
     // Typing only: a pasted or deleted text is left as it is.
     const typed = (event.nativeEvent as InputEvent).inputType === "insertText";
     const edit = typed ? detectList(value, selectionStart) : null;
