@@ -14,6 +14,10 @@ from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE
 from brainstorm_agent.mcp_server import create_server
 
 SID = str(uuid4())
+TURN_ID = str(uuid4())
+RETRY_GUIDANCE = (
+    "Read the session (export_deliverable format=json, which lists the messages) before retrying."
+)
 PITCH = "stage_0_pitch"
 SESSION = {
     "session_id": SID,
@@ -82,11 +86,14 @@ def test_start_session(call):
     assert result.structured_content["message"] == "Bonjour"
 
 
-@pytest.mark.parametrize(
-    "prefix",
-    ["", 'event: message.delta\ndata: {"type":"message.delta","text":"draft"}\n\n: keepalive\n\n'],
-)
-def test_send_turn_preserves_guard_and_questions(call, prefix):
+async def _fragmented_stream(stream: str) -> AsyncIterator[bytes]:  # noqa: RUF029
+    # Split both CRLF and multibyte UTF-8 characters across reads.
+    for byte in stream.encode():
+        yield bytes([byte])
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_send_turn_preserves_guard_and_questions(call, newline):
     answer = {"question_id": "q", "question": "Who?", "option": "Staff", "stage": PITCH}
     turn = {"stage": PITCH, "answers": [answer], "content": "Staff need reports"}
     reply = {
@@ -94,7 +101,7 @@ def test_send_turn_preserves_guard_and_questions(call, prefix):
         "processed_stage": PITCH,
         "stage_clear_enough": False,
         "assistant_message": "When?",
-        "summary": "Reports",
+        "summary": "Reports\u2028weekly\u2029for\u0085staff",
         "facts": [],
         "assumptions": [],
         "decisions": [],
@@ -106,13 +113,19 @@ def test_send_turn_preserves_guard_and_questions(call, prefix):
         "next_stage": None,
     }
     event = {"type": "turn.completed", "turn_id": "t1", "language": "en", "output": reply}
-    stream = f"{prefix}event: turn.completed\ndata: {json.dumps(event)}\n\n"
-    (request,), result = call("send_turn", {"session_id": SID, **turn}, httpx.Response(200, text=stream))
+    delta = {"type": "message.delta", "delta": "draft\u2028\u2029event: error\u0085\u0085"}
+    stream = (
+        f"event: message.delta\ndata: {json.dumps(delta, ensure_ascii=False)}\n\n: keepalive\n\n"
+        f"event: turn.completed\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+    ).replace("\n", newline)
+    response = httpx.Response(200, content=_fragmented_stream(stream))
+    (request,), result = call("send_turn", {"session_id": SID, **turn}, response)
     assert request.url == f"{BASE}/{SID}/turns"
     assert request.headers["accept"] == "text/event-stream"
     assert request.method == "POST"
-    assert request.extensions["timeout"]["read"] is None
     assert json.loads(request.content) == turn
+    assert not result.is_error
+    assert result.structured_content["summary"] == reply["summary"]
     assert result.structured_content["open_questions"][0]["id"] == "q2"
     assert result.structured_content["assistant_message"] == "When?"
     assert not result.structured_content["stage_clear_enough"]
@@ -223,15 +236,35 @@ def test_turn_error_discards_untrusted_detail(call, caplog, payload, expected):
     assert "local-test-key" not in caplog.text
 
 
-async def _dropped_stream() -> AsyncIterator[bytes]:  # noqa: RUF029 - HTTPX requires an async byte stream
-    yield b'event: turn.started\ndata: {"type":"turn.started","turn_id":"t1"}\n\n'
-    raise httpx.ReadError("local-test-key")
+async def _interrupted_stream(failure) -> AsyncIterator[bytes]:  # noqa: RUF029
+    started = {"type": "turn.started", "turn_id": TURN_ID, "stage": PITCH}
+    yield f"event: turn.started\ndata: {json.dumps(started)}\n\n".encode()
+    if failure:
+        raise failure("local-test-key")
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadError, httpx.ReadTimeout, None])
+def test_interrupted_turn_reports_started_id(call, failure):
+    (request,), result = call(
+        "send_turn",
+        {"session_id": SID, "stage": PITCH, "content": "Staff need reports"},
+        httpx.Response(200, content=_interrupted_stream(failure)),
+    )
+    assert result.is_error
+    assert "unknown" in result.content[0].text
+    assert TURN_ID in result.content[0].text
+    assert RETRY_GUIDANCE in result.content[0].text
+    assert request.extensions["timeout"]["connect"] == 10
+    assert request.extensions["timeout"]["read"] == 60
 
 
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(200, content=_dropped_stream()),
+        httpx.Response(
+            200,
+            text='event: turn.started\ndata: {"turn_id":"local-test-key","stage":"stage_0_pitch"}\n\n',
+        ),
         httpx.Response(200, text=": keepalive\n\n"),
         *[httpx.Response(status, text="local-test-key") for status in (502, 503, 504)],
     ],
@@ -244,7 +277,7 @@ def test_unknown_turn_outcome_requires_read_before_retry(call, response):
     )
     assert result.is_error
     assert "unknown" in result.content[0].text
-    assert "Read the session before retrying" in result.content[0].text
+    assert RETRY_GUIDANCE in result.content[0].text
     assert request.url == f"{BASE}/{SID}/turns"
 
 

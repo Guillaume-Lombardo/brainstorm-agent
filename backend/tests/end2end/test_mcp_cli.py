@@ -25,6 +25,7 @@ def test_mcp_cli_stdio() -> None:
                 "export_deliverable",
             }
             assert "user's decision" in (tools["review_stage"].description or "")
+            assert "export_deliverable format=json" in (tools["send_turn"].description or "")
             for name in ("list_sessions", "read_document", "export_deliverable"):
                 hints = tools[name].annotations
                 assert hints is not None

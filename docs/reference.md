@@ -101,8 +101,10 @@ to cover both Compose (960 seconds) and [docker-box](../deploy/docker-box/README
 
 Use `list_sessions` or `start_session`, then `send_turn` with the stage shown to the user.
 The tool consumes the [live stream](#server-sent-events) and returns the committed output.
-If the stream drops or a proxy returns 502, 503 or 504, the turn may have been saved.
-Check the session with `export_deliverable` in `json` format before retrying.
+The server sends a keepalive every 15 seconds during quiet periods. The tool stops waiting after
+60 seconds without data. A timeout, a dropped stream or an HTTP 502, 503 or 504 can hide a saved
+turn. Before retrying, call `export_deliverable` in `json` format. If the error includes a turn ID,
+look for it in the `id` field of a user message in `result.payload.messages`.
 
 Show the result of `read_document` before calling `review_stage`. Only the user decides whether
 to approve. The client can act on all sessions of the configured owner

@@ -128,6 +128,8 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
     ) -> PostMessageResponse:
         """Send the user's text or chosen answers. Only the user decides whether to approve a stage.
 
+        Read the session (export_deliverable format=json, which lists the messages) before retrying.
+
         Args:
             session_id (UUID): Session to continue.
             stage (Stage): Stage shown to the user.

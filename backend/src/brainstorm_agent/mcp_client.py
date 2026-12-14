@@ -1,7 +1,10 @@
 """HTTP boundary for the local stdio server."""
 
+import re
+from contextlib import suppress
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
@@ -9,13 +12,16 @@ from pydantic import AnyHttpUrl, BaseModel, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from brainstorm_agent.api.schemas import PostMessageRequest, PostMessageResponse
-from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnCompleted, TurnError
+from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnCompleted, TurnError, TurnStarted
 from brainstorm_agent.core.enums import ConflictReason
 
 if TYPE_CHECKING:
-    from uuid import UUID
+    from collections.abc import AsyncIterator
 
-UNKNOWN_TURN = "Turn outcome unknown. Read the session before retrying."
+UNKNOWN_TURN = (
+    "Turn outcome unknown. "
+    "Read the session (export_deliverable format=json, which lists the messages) before retrying."
+)
 
 
 class MCPSettings(BaseSettings):
@@ -72,38 +78,54 @@ def _failure(response: httpx.Response) -> str:
     return f"Session API request failed (HTTP {status})."
 
 
-async def _read_turn(response: httpx.Response) -> PostMessageResponse:
-    """Read the terminal SSE frame, ignoring comments and tentative updates.
+async def _sse_lines(response: httpx.Response) -> AsyncIterator[str]:
+    """Split only on CRLF, CR and LF, preserving Unicode separators in JSON.
 
     Args:
         response (httpx.Response): Open turn stream.
 
-    Returns:
-        PostMessageResponse: Committed output in the tool's existing schema.
+    Yields:
+        str: One complete SSE line without its terminator.
+    """
+    partial: list[str] = []
+    after_cr = False
+    async for text in response.aiter_text():
+        chunk = text.removeprefix("\n") if after_cr else text
+        after_cr = chunk.endswith("\r")
+        *lines, tail = re.split(r"\r\n?|\n", chunk)
+        for line in lines:
+            partial.append(line)
+            yield "".join(partial)
+            partial.clear()
+        if tail:
+            partial.append(tail)
 
-    Raises:
-        ToolError: The turn failed or the stream ended before completion.
+
+async def _turn_events(response: httpx.Response) -> AsyncIterator[TurnStarted | TurnCompleted | TurnError]:
+    """Read the start and terminal events, ignoring comments and tentative updates.
+
+    Args:
+        response (httpx.Response): Open turn stream.
+
+    Yields:
+        TurnStarted | TurnCompleted | TurnError: Validated turn event.
     """
     event = ""
     data: list[str] = []
-    async for line in response.aiter_lines():
+    async for line in _sse_lines(response):
         if line.startswith("event:"):
             event = line[6:].strip()
         elif line.startswith("data:"):
             data.append(line[5:].removeprefix(" "))
         elif not line:
-            if event == "turn.completed":
-                completed = TurnCompleted.model_validate_json("\n".join(data))
-                return PostMessageResponse.model_validate(completed.output, from_attributes=True)
-            if event == "error":
-                error = TurnError.model_validate_json("\n".join(data))
-                if error.message == TURN_LOCKED_MESSAGE:
-                    raise ToolError(TURN_LOCKED_MESSAGE)
-                message = f"Turn failed ({error.reason or error.code}). Read the session before retrying."
-                raise ToolError(message)
+            if event == "turn.started":
+                yield TurnStarted.model_validate_json("\n".join(data))
+            elif event == "turn.completed":
+                yield TurnCompleted.model_validate_json("\n".join(data))
+            elif event == "error":
+                yield TurnError.model_validate_json("\n".join(data))
             event = ""
             data.clear()
-    raise ToolError(UNKNOWN_TURN)
 
 
 class SessionAPI:
@@ -175,7 +197,8 @@ class SessionAPI:
         Raises:
             ToolError: The request failed or its outcome is unknown.
         """
-        try:
+        turn_id = None
+        with suppress(httpx.HTTPError, ValueError, OSError):
             async with (
                 self._client() as client,
                 client.stream(
@@ -183,7 +206,7 @@ class SessionAPI:
                     f"sessions/{session_id}/turns",
                     headers={"Accept": "text/event-stream"},
                     json=payload.model_dump(mode="json", exclude_none=True, exclude_unset=True),
-                    timeout=httpx.Timeout(10, read=None),
+                    timeout=httpx.Timeout(10, read=60),
                 ) as response,
             ):
                 if response.status_code in {
@@ -196,9 +219,20 @@ class SessionAPI:
                 if not response.is_success:
                     await response.aread()
                     raise ToolError(_failure(response))
-                return await _read_turn(response)
-        except httpx.HTTPError, ValueError, OSError:
-            raise ToolError(UNKNOWN_TURN) from None
+                async for event in _turn_events(response):
+                    if isinstance(event, TurnStarted):
+                        turn_id = UUID(event.turn_id)
+                    elif isinstance(event, TurnCompleted):
+                        return PostMessageResponse.model_validate(event.output, from_attributes=True)
+                    elif event.message == TURN_LOCKED_MESSAGE:
+                        raise ToolError(TURN_LOCKED_MESSAGE)
+                    else:
+                        message = (
+                            f"Turn failed ({event.reason or event.code}). Read the session before retrying."
+                        )
+                        raise ToolError(message)
+        message = f"Turn ID {turn_id}. {UNKNOWN_TURN}" if turn_id else UNKNOWN_TURN
+        raise ToolError(message)
 
     def _client(self) -> httpx.AsyncClient:
         """Create a direct connection to the configured destination.
