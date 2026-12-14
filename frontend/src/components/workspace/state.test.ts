@@ -375,6 +375,25 @@ describe("workspaceReducer", () => {
     expect(twice.draft).toBe("In June\n\nIn June");
     twice = workspaceReducer(twice, { type: "draft.changed", draft: "In June", editEnd: 7 });
     expect(loaded(twice)).toBe("In June");
+    // Typed, then deleted key by key right before it: it was never edited.
+    const backspaced = typed(typed(given, 0, "P\n\n"), 3, -3);
+    expect(backspaced.draft).toBe("In June");
+    expect(loaded(backspaced)).toBe("");
+    // Typed between two messages given back, starting with the first letter of the next one.
+    let between = workspaceReducer(start, {
+      type: "draft.restored",
+      content: "Alpha",
+      turnId: "t-0",
+    });
+    between = workspaceReducer(between, {
+      type: "draft.restored",
+      content: "In June",
+      turnId: "t-1",
+    });
+    between = typed(between, 9, "Also\n\n");
+    expect(between.draft).toBe("In June\n\nAlso\n\nAlpha");
+    expect(loaded(between)).toBe("Also\n\nAlpha");
+    expect(between.restored.map((item) => item.turnId)).toEqual(["t-1", "t-0"]);
     // A paste over the start of the composer, the copy given back left whole after it.
     const pasted = workspaceReducer(given, {
       type: "draft.changed",
