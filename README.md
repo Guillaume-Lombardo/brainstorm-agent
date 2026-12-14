@@ -23,6 +23,7 @@ versioned document for every stage.
 - 🪜 **Eight fixed stages**, from the pitch to delivery slices. No skipping.
 - 🚦 **Quality gates in code**: required fields, measurable objectives and blocking questions are
   checked deterministically before any transition.
+- **Risk corrections** show the saved and proposed values for confirmation.
 - 📄 **Living documents**: facts, assumptions, decisions, risks and open questions, versioned with
   diffs, exported as Markdown, JSON or a ZIP of every document.
 - 🛠️ Optional [local MCP tools](docs/reference.md#local-mcp-server) let your client run a session and take the backlog and slices to your issue tracker.

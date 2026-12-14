@@ -98,7 +98,16 @@ def test_explicit_ratings_and_mitigations_override_rewrites_in_both_risk_lists(
             summary="",
             assistant_message="",
             risks=[RiskItem.model_validate(RISK)],
-            extracted_fields=RiskFields(risks_by_category=[RiskField.model_validate(RISK)]),
+            extracted_fields=RiskFields(
+                risks_by_category=[
+                    RiskField.model_validate({
+                        **RISK,
+                        "impact": impact,
+                        "probability": probability,
+                        "mitigation": mitigation,
+                    }),
+                ],
+            ),
         ),
         user_text=text,
     )
@@ -238,7 +247,30 @@ def test_one_revision_is_shared_between_both_risk_lists(text):
     assert isinstance(result.extracted_fields, RiskFields)
     assert [
         risk.mitigation for risk in [*result.risks, *(result.extracted_fields.risks_by_category or [])]
+    ] == [RISK["mitigation"]] * 2
+    (question,) = result.open_questions
+    assert question.risk_choice
+    assert question.risk_choice.candidates == ["Chiffrer les disques"]
+    activated = run_extract(
+        AssistantAnalysis(stage=stage, summary="", assistant_message=""),
+        previous=StageState(
+            stage=stage,
+            extracted_fields=result.extracted_fields,
+            risks=result.risks,
+            open_questions=result.open_questions,
+        ),
+        answers=match_answers(
+            [QuestionAnswer(question_id=question.id, question=question.question, option=question.options[1])],
+            [question],
+            [],
+            stage,
+        ),
+    )
+    assert isinstance(activated.extracted_fields, RiskFields)
+    assert [
+        r.mitigation for r in [*activated.risks, *(activated.extracted_fields.risks_by_category or [])]
     ] == ["Chiffrer les disques"] * 2
+    assert not activated.open_questions
 
 
 def test_model_cannot_confirm_empty_unknown_field():
@@ -253,3 +285,21 @@ def test_model_cannot_confirm_empty_unknown_field():
         user_text="constraints: SSO",
     )
     assert [q.id for q in result.open_questions] == ["who"]
+
+
+def test_negated_rerating_is_not_a_commit_even_when_the_provider_changes_the_register():
+    stage = Stage.STAGE_5_RISK_STORMING
+    saved = RiskField.model_validate(RISK)
+    changed = saved.model_copy(update={"probability": "high"})
+    result = run_extract(
+        AssistantAnalysis(
+            stage=stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=RiskFields(risks_by_category=[changed]),
+        ),
+        previous=StageState(stage=stage, extracted_fields=RiskFields(risks_by_category=[saved])),
+        user_text="risk-1: probability high? No, keep it as it is.",
+    )
+    assert result.extracted_fields == RiskFields(risks_by_category=[saved])
+    assert any(q.blocking and "risk-1" in q.question for q in result.open_questions)

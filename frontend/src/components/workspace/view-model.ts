@@ -261,6 +261,7 @@ function answeredQuestion(
   const check = gateCheck(answer.question_id);
   const wording = answer.question?.trim();
   const same = open.filter((question) => {
+    if (question.risk_choice) return false;
     if (check && gateCheck(question.id) !== check) return false;
     if (answer.unknown) {
       // Wording alone cannot identify an unknown after its ID changes.

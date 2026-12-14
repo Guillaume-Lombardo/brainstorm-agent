@@ -26,6 +26,7 @@ from brainstorm_agent.core.models import (
 )
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.question_help import apply_help
+from brainstorm_agent.core.risk_answers import reconcile_manual_risks
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections
@@ -151,6 +152,7 @@ class StageEditService:
             before (StageState): Stage before the edit.
             after (StageState): Validated stage after the edit; updated in place.
         """
+        reconcile_manual_risks(before, after)
         names = type(before.extracted_fields).model_fields
         old = before.extracted_fields.model_dump(mode="json")
         new = after.extracted_fields.model_dump(mode="json")

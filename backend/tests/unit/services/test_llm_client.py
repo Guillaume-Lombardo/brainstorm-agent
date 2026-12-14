@@ -16,6 +16,8 @@ from brainstorm_agent.core.models import (
     BrainstormSessionState,
     Clarification,
     ReadinessItem,
+    RiskAnalysis,
+    RiskItem,
     StageState,
 )
 from brainstorm_agent.exceptions import LLMResponseError
@@ -300,3 +302,36 @@ def test_extraction_context_only_adds_unresolved_non_field_checks():
         json.loads(line) for line in messages[-1]["content"].splitlines() if line.startswith('{"current":')
     )
     assert context["current"]["failed_checks"] == ["Missing target"]
+
+
+def test_typed_risk_edits_survive_provider_validation_without_granting_authority():
+    stage = Stage.STAGE_1_PROBLEM_FRAMING
+    saved = RiskItem(
+        id="R1",
+        category="privacy",
+        description="Leak",
+        impact="low",
+        probability="low",
+        action="Audit",
+        mitigation="Encrypt",
+    )
+    data = json.loads(payload())
+    data["risk_edits"] = [{"risk_id": "R1", "attribute": "impact", "value": "high"}]
+    data["open_questions"] = [
+        {
+            "question": "Approved?",
+            "risk_choice": {"risk_id": "R1", "attribute": "impact", "current": "low", "candidates": ["high"]},
+        },
+    ]
+    llm = make_llm([json.dumps(data)])
+    result = run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="R1 impact high",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=StageState(stage=stage, risks=[saved]),
+        ),
+    )
+    assert isinstance(result, RiskAnalysis)
+    assert result.risk_edits[0].model_dump(mode="json") == data["risk_edits"][0]
+    assert result.open_questions[0].risk_choice is None

@@ -21,6 +21,7 @@ from brainstorm_agent.core.models import (
     BrainstormSessionState,
     Clarification,
     FactItem,
+    RiskAnalysis,
     StageState,
 )
 from brainstorm_agent.core.partial_coverage import (
@@ -29,7 +30,7 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.risk_answers import preserve_risk_answers
+from brainstorm_agent.core.risk_answers import guard_risk_choices, preserve_risk_answers
 from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_gaps,
@@ -251,6 +252,8 @@ def _leave_unknown(
         return set()
     if "risks_by_category" in fields:
         analysis.risks = []
+        if isinstance(analysis, RiskAnalysis):
+            analysis.risk_edits = []
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(fields))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(contract).field not in fields]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in fields]
@@ -287,6 +290,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
         analysis = await _turn_patch(llm, state, session_state, current_stage_state, list(values.values()))
+        guard_risk_choices(analysis, current_stage_state, turn_language(state))
         unanswered = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
         if current_stage_state:
             unanswered.update(_leave_unknown(analysis, current_stage_state, answers))
@@ -332,7 +336,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             preserve_risk_answers(
                 merged,
                 current_stage_state,
-                "\n".join([said, *(item.option for item in values.values())]),
+                said,
+                choices=values,
+                language=turn_language(state),
             )
             if before != merged.extracted_fields:
                 merged.facts = follow_collections(merged.facts, before, merged.extracted_fields)
@@ -342,7 +348,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             *merged.contradictions,
         ])
         return {
-            "analysis": merged.model_dump(mode="json"),
+            "analysis": merged.model_dump(mode="json", exclude={"risk_edits"}),
             "deferred_contradictions": _kept_conflicts(
                 state,
                 current_stage_state,

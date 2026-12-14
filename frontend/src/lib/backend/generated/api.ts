@@ -1991,6 +1991,7 @@ export interface components {
        * @default null
        */
       recommended_option: string | null;
+      risk_choice?: components["schemas"]["RiskChoice"] | null;
       /** @default open */
       status: components["schemas"]["OpenQuestionStatus"];
       /**
@@ -2422,6 +2423,25 @@ export interface components {
        * @enum {string}
        */
       type: "review.required";
+    };
+    /**
+     * RiskAttribute
+     * @description Independent commitments on one risk.
+     * @enum {string}
+     */
+    RiskAttribute: "impact" | "probability" | "mitigation" | "action";
+    /**
+     * RiskChoice
+     * @description Server-owned snapshot that binds a choice to the displayed values.
+     */
+    RiskChoice: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Candidates */
+      candidates: string[];
+      /** Current */
+      current: string;
+      /** Risk Id */
+      risk_id: string;
     };
     /**
      * RiskField

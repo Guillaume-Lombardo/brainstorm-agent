@@ -318,6 +318,14 @@ describe("turn recovery", () => {
       stage: "stage_0_pitch" as const,
     };
     expect(stillOpen(session, [answer, { ...answer, question: "Which goal?" }])).toEqual([answer]);
+    open.risk_choice = {
+      risk_id: "R1",
+      attribute: "action",
+      current: "Review",
+      candidates: ["Sales"],
+    };
+    expect(stillOpen(session, [answer])).toEqual([]);
+    open.risk_choice = null;
     // Without its stage, the wording may come from another stage: only the id finds it.
     expect(stillOpen(session, [{ ...answer, stage: undefined }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);

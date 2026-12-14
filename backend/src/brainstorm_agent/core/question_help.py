@@ -111,7 +111,7 @@ def helped_question(item: QuestionHelp, questions: list[OpenQuestionItem]) -> Op
     Returns:
         OpenQuestionItem | None: Open question it is about.
     """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
+    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN and not q.risk_choice]
     found = _anchored(item, candidates)
     if found is None and _moves(item):
         found = _worded(item, candidates) or _by_field(item, candidates)
@@ -136,7 +136,7 @@ def assign_help(
     Returns:
         list[tuple[QuestionHelp, OpenQuestionItem]]: Each help with its question, in the order given.
     """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
+    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN and not q.risk_choice]
     found: dict[int, OpenQuestionItem] = {}
     for step in (_anchored, _worded, _by_field):
         for index, item in enumerate(help_items):

@@ -9,8 +9,8 @@ from brainstorm_agent.core.answers import QuestionAnswer
 from brainstorm_agent.core.application import StagePatch
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
-from brainstorm_agent.core.models import AssistantAnalysis, FactItem, RiskItem
-from brainstorm_agent.core.questions import OpenQuestionItem
+from brainstorm_agent.core.models import AssistantAnalysis, FactItem, RiskAnalysis, RiskItem
+from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEdit
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
 from brainstorm_agent.persistence.session import (
     create_all,
@@ -378,12 +378,19 @@ def test_saved_risk_document_keeps_explicit_ratings_and_measures(tmp_path):
     stage = Stage.STAGE_5_RISK_STORMING
     fields = _complete_fields(stage)
     risks = fields["risks_by_category"][:1]
+    original = RiskItem.model_validate(risks[0])
+    risks[0].update(
+        impact="medium",
+        probability="3%",
+        mitigation="Encrypt, verify and archive.",
+        action="Test twice.",
+    )
     patch = AssistantAnalysis(
         stage=stage,
         summary="Data loss",
         assistant_message="",
         extracted_fields=STAGE_MODELS[stage].model_validate({"risks_by_category": risks}),
-        risks=[RiskItem.model_validate(risks[0])],
+        risks=[original],
         facts=[FactItem(statement=f"risks_by_category: {format_field_value(risks)}")],
     )
     fake = FakeBrainstormLLM(prompt_loader=PromptLoader(), scripted_responses=[patch])
@@ -404,3 +411,68 @@ def test_saved_risk_document_keeps_explicit_ratings_and_measures(tmp_path):
         assert "Test twice." in stored.latest_markdown
         assert "Backup" not in stored.latest_markdown
         assert "Restore drill" not in stored.latest_markdown
+
+
+def test_risk_change_requires_the_stored_choice_after_reload(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'choice.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    stage = Stage.STAGE_5_RISK_STORMING
+    risks = _complete_fields(stage)["risks_by_category"]
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    for batch in (risks[:2], risks[2:]):
+        fake.scripted_responses.append(
+            RiskAnalysis(
+                stage=stage,
+                summary="Data loss",
+                assistant_message="",
+                extracted_fields=STAGE_MODELS[stage].model_validate({"risks_by_category": batch}),
+                risks=[RiskItem.model_validate(item) for item in batch],
+                risk_edits=[]
+                if len(batch) == 2
+                else [RiskEdit(risk_id="risk-0", attribute=RiskAttribute.PROBABILITY, value="medium")],
+                facts=[FactItem(statement=f"risks_by_category: {format_field_value(batch)}")],
+            ),
+        )
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        state = service.sessions.to_state(service.sessions.require(session_id))
+        state.current_stage = stage
+        service.sessions.save_state(session_id, state)
+        db.commit()
+        service.process_user_message(session_id=session_id, content="First two risks")
+        turn = service.process_user_message(
+            session_id=session_id,
+            content="Third risk. Make risk-0 probability medium.",
+        )
+        assert not turn.stage_clear_enough
+        q = next(item for item in turn.open_questions if item.risk_choice)
+        unknown = service.process_user_message(
+            session_id=session_id,
+            content="",
+            answers=[QuestionAnswer(question_id=q.id, unknown=True)],
+        )
+        assert any(item.id == q.id and item.unknown for item in unknown.open_questions)
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        fake.scripted_responses.append(
+            AssistantAnalysis(
+                stage=stage,
+                summary="",
+                assistant_message="",
+                resolved_item_ids=[q.id, "risk-0"],
+                resolved_question_ids=[q.id],
+            ),
+        )
+        blocked = service.process_user_message(session_id=session_id, content="No other risks.")
+        assert not blocked.stage_clear_enough
+        assert any(item.id == q.id for item in blocked.open_questions)
+        answer = QuestionAnswer(question_id=q.id, question=q.question, option=q.options[1])
+        done = service.process_user_message(session_id=session_id, content="", answers=[answer])
+        assert done.stage_clear_enough
+        stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
+        assert stored.risks[0].probability == "medium"
+        assert stored.extracted_fields.model_dump()["risks_by_category"][0]["probability"] == "medium"
+        assert "medium" in stored.latest_markdown
+        assert any("medium" in f.statement for f in stored.facts)

@@ -164,6 +164,7 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             return False
         if (
             item.kind is AnswerKind.UNKNOWN
+            or any(q.risk_choice and q.id == item.question_id for q in previous.open_questions)
             or item.proposal_action is not None
             or item.conflict_action is ConflictAction.DEFER
         ):

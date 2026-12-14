@@ -2,7 +2,7 @@
 
 ## Roadmap v2: working agent, delivery slicing, Next.js application (remaining work)
 
-- Status: `in progress` (lots 0 to 28 delivered)
+- Status: `in progress` (lots 0 to 28 delivered, lot 29 under review)
 - Context: the 2026-11-12 audit found a solid infrastructure layer (auth, rate limiting, metrics,
   migrations, deployment assets) but a product loop that does not work end to end:
   - in `openai` mode the prompt never states the required field names checked by the validator,
@@ -654,3 +654,13 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - Use one UI language per workspace, one question surface and unambiguous status and mobile tabs.
 - Reduce turn cost and use stable validation codes with localized presentation. Keep legacy
   documents readable. Verify contracts, journey, performance and screenshots before review.
+
+### Lot 29 follow-up — user-approved risk correction redesign
+
+1. Extract changes to existing risks as typed proposals keyed by ID and attribute.
+2. Validate deterministically, retain committed values and block on ambiguous edits until
+   the user explicitly chooses. Bind choices to this session, stage and stored value.
+3. Remove free-form risk parsing. Keep the two risk representations consistent.
+4. Repeat both live evaluations, publish all outcomes and request an independent council
+   on the redesign with each score strictly above 9.5.
+5. After approval, open the PR, verify checks, squash merge and recheck the journey.

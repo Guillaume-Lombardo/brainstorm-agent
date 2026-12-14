@@ -90,7 +90,9 @@ hidden_facts:
   and all four must verify the sample totals without a spreadsheet. Story B2 covers PDF export
   for R2. The downloaded figures must match the preview, and a changed revision must block it.
   B1 includes selecting an assigned client and closed month, blocking open months,
-  and checking income, expenses and net against the sample ledger in euros to two decimals.
+  and checking income, expenses and net against the ledger's on-screen monthly balance
+  for that same client and month in euros to two decimals. The pilot uses that live
+  balance as its sole reference, with no separate sample ledger.
   B1 and B2 both include API error retry. B2 must also reject open months, and its single A4 page includes client, month and those
   same three amounts. These are acceptance criteria, not separate stories.
   Spike B3 investigates R2 by reproducing the race and documenting the API revision check.

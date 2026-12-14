@@ -1,238 +1,292 @@
-"""Reconcile identified risk answers before the stage is checked or rendered."""
+"""Reconcile typed risk proposals. Only a choice on a stored question authorizes a revision."""
 
 from __future__ import annotations
 
-import re
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.models import RiskItem
+from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.models import RiskAnalysis
 from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.stage_contracts import RiskField, RiskFields
+from brainstorm_agent.core.questions import (
+    QUESTION_TEXT_LIMIT,
+    OpenQuestionItem,
+    RiskAttribute,
+    RiskChoice,
+)
+from brainstorm_agent.core.stage_contracts import RiskFields
 
 if TYPE_CHECKING:
-    from brainstorm_agent.core.models import AssistantAnalysis, StageState
+    from brainstorm_agent.core.answers import ChosenAnswer
+    from brainstorm_agent.core.models import AssistantAnalysis, RiskItem, StageState
+    from brainstorm_agent.core.stage_contracts import RiskField
 
-_KEYS = ("impact", "probability", "mitigation", "action")
-_TOKEN = re.compile(r"(?<![\w-])[\w-]+(?![\w-])")
-_NUMBERED_RISK = re.compile(r"(?:r|risk|risque)[-_]?\d+", re.IGNORECASE)
-_LEVEL = (
-    r"(?:low|medium|high|critical|faible|moyen(?:ne)?|élevée?|forte?|critique|\d+(?:[.,]\d+)?(?:\s?%|/\d+))"
-)
-_ATTRIBUTE = r"(?:impact|probability|probabilité|likelihood)"
-_RATING = re.compile(
-    rf"\b({_ATTRIBUTE})\s*(?:(?:passe\s+)?(?:from|de)\s+{_LEVEL}\s+)?"
-    rf"(?:(?:is|est|to|passe à|à)\s+|[:=]\s*)?({_LEVEL})(?!\w)"
-    rf"|(?<!\w)({_LEVEL})\s+({_ATTRIBUTE})\b",
-    re.IGNORECASE,
-)
-_MEASURE = re.compile(
-    r"\b(mitigation|atténuation|parade|action)\s*[:=]\s*([^;\n|]+?)"
-    rf"(?=[;\n|]|$|,?\s+(?:action|mitigation|atténuation|parade|{_ATTRIBUTE})\s*[:=])",
-    re.IGNORECASE,
-)
-
-
-def _plain_labels(text: str) -> str:
-    return re.sub(
-        rf"\*{{1,2}}((?:mitigation|atténuation|parade|action|{_ATTRIBUTE})\s*[:=]?)\*{{1,2}}",
-        r"\1",
-        text,
-        flags=re.IGNORECASE,
-    )
-
-
-def _answers(text: str, prose: str) -> dict[str, str]:
-    values: dict[str, set[str]] = {}
-    for name, after, before, label in _RATING.findall(prose):
-        key = "impact" if (name or label).casefold() == "impact" else "probability"
-        values.setdefault(key, set()).add(after or before)
-    for name, value in _MEASURE.findall(text):
-        if not value.strip():
-            continue
-        key = "action" if name.casefold() == "action" else "mitigation"
-        values.setdefault(key, set()).add(value.strip())
-    return {key: next(iter(items)) for key, items in values.items() if len(items) == 1}
-
-
-_BOUNDARY = re.compile(r"(?:^|(?<=[.!?;,\n|])|\s+(?:and|et)\s+)[\t *#-]*", re.IGNORECASE)
-_COMMAND = re.compile(
-    rf"(?:(?:do not|don['\u2019]t|never|ne|ne pas)\s+)?"
-    rf"(?:(?:change|set|lower|raise|update|modifier|réduire|baisser|changer|modifie|changez|passe)\s+)?"
-    rf"(?:pas\s+)?(?:(?:the|la|l['\u2019])\s*)?"
-    rf"(?:(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\s+(?:of|de)\s+)?"
-    rf"(?:(?:{_ATTRIBUTE})\s+{_LEVEL}\s+(?=for\b|pour\b))?"
-    rf"(?:(?:for|pour)\s+)?",
-    re.IGNORECASE,
-)
-_JOIN = re.compile(r"\s*(?:[&/]\s*|,\s*(?:(?:and|et)\s+)?|\s+(?:and|et)\s+)", re.IGNORECASE)
-_NEGATED = re.compile(r"\b(?:not|never|pas|jamais|aucun|aucune)\b|n['\u2019]t\b", re.IGNORECASE)
-
-
-def _headers(text: str, names: set[str]) -> list[tuple[int, list[str]]]:
-    """Read an optional command and a list of IDs at each clause boundary.
-
-    Args:
-        text (str): User answer.
-        names (set[str]): Known case-folded IDs.
-
-    Returns:
-        list[tuple[int, list[str]]]: Offsets and owners of recognized clauses.
-    """
-    headers: list[tuple[int, list[str]]] = []
-    end = 0
-    for boundary in _BOUNDARY.finditer(text):
-        if boundary.start() < end:
-            continue
-        command = _COMMAND.match(text, boundary.end())
-        if not command:
-            continue
-        pos = command.end()
-        keys = []
-        while token := _TOKEN.match(text, pos):
-            key = token[0].casefold()
-            if key not in names and not _NUMBERED_RISK.fullmatch(key):
-                break
-            keys.append(key)
-            end = token.end()
-            join = _JOIN.match(text, end)
-            if not join:
-                break
-            pos = join.end()
-        if not keys:
-            continue
-        if boundary[0].strip().casefold() in {"and", "et"} and not re.match(
-            rf"[\s*]*(?:[:=]|(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\b)",
-            text[end:],
-            re.IGNORECASE,
-        ):
-            continue
-        headers.append((boundary.start(), keys))
-    return headers
-
-
-def _by_risk(text: str, ids: set[str]) -> dict[str, str]:
-    """Parse headers at clause boundaries, keeping references inside a measure opaque.
-
-    Args:
-        text (str): Original answer.
-        ids (set[str]): Known risk identifiers.
-
-    Returns:
-        dict[str, str]: Complete passages for each uniquely identified risk.
-    """
-    names = {key.casefold(): key for key in ids}
-    counts = Counter(key.casefold() for key in ids)
-    headers = _headers(text, set(names))
-    if (
-        not headers
-        and len(ids) == 1
-        and not any(_NUMBERED_RISK.fullmatch(token) for token in _TOKEN.findall(text))
-    ):
-        return {next(iter(ids)): text}
-    results: dict[str, str] = {}
-    for index, (start, keys) in enumerate(headers):
-        stop = headers[index + 1][0] if index + 1 < len(headers) else len(text)
-        passage = text[start:stop].strip().removesuffix(",")
-        for key in keys:
-            if counts[key] == 1:
-                name = names[key]
-                results[name] = results.get(name, "") + "\n" + passage
-    return results
-
-
-def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | RiskField]) -> dict[str, str]:
-    """Resolve each named attribute once across both representations of a risk.
-
-    Args:
-        saved (dict[str, str]): Previously recorded attributes.
-        text (str): Passage about this risk alone.
-        candidates (list[RiskItem | RiskField]): Extracted versions of this risk.
-
-    Returns:
-        dict[str, str]: Preserved values and explicit replacements.
-    """
-    values = saved.copy()
-    labels = {
-        "mitigation": r"mitigation|parade|atténuation",
-        "action": "action",
-        "impact": "impact",
-        "probability": r"probability|probabilité|likelihood",
-    }
-    # Labelled measures own their entire body, including negative instructions.
-    # Only the remaining prose can supply a rating or ground a model-suggested edit.
-    prose = _MEASURE.sub(" ", _plain_labels(text))
-    clauses = [
-        part
-        for part in re.split(r"(?<=[.!?;])\s+|\n+|,\s*(?=but\b|mais\b)", prose, flags=re.IGNORECASE)
-        if not _NEGATED.search(re.split(r"\b(?:devient|becomes)\b", part, maxsplit=1, flags=re.IGNORECASE)[0])
-    ]
-    for key, label in labels.items():
-        matches = {
-            value.strip().rstrip(".").casefold(): value
-            for risk in candidates
-            if concrete(value := getattr(risk, key))
-            and any(
-                re.search(rf"\b(?:{label})\b", part, re.IGNORECASE)
-                and re.search(
-                    rf"(?<!\w){re.escape(value.strip().rstrip('.'))}(?!\w)",
-                    re.sub(r"\b(?:from|de)\s+.+?\s+(?:to|à)\s+", " ", part, flags=re.IGNORECASE),
-                    re.IGNORECASE,
-                )
-                for part in clauses
-            )
-        }
-        if len(matches) == 1:
-            values[key] = next(iter(matches.values()))
-    return values | _answers(_plain_labels(text), "\n".join(clauses))
+type Key = tuple[str, RiskAttribute]
+_FR = {
+    RiskAttribute.IMPACT: "impact",
+    RiskAttribute.PROBABILITY: "probabilité",
+    RiskAttribute.MITIGATION: "parade",
+    RiskAttribute.ACTION: "action",
+}
 
 
 def _register(state: StageState | AssistantAnalysis) -> list[RiskField]:
     fields = state.extracted_fields
-    if isinstance(fields, RiskFields):
-        return fields.risks_by_category or []
-    return []
+    return (fields.risks_by_category or []) if isinstance(fields, RiskFields) else []
 
 
-def _revised[T: (RiskItem, RiskField)](
-    risks: list[T],
-    revisions: dict[str, dict[str, str]],
-) -> list[T]:
-    counts = Counter(item.id for item in risks)
-    return [risk.model_copy(update=revisions[risk.id]) if counts[risk.id] == 1 else risk for risk in risks]
-
-
-def preserve_risk_answers(analysis: AssistantAnalysis, previous: StageState | None, text: str) -> None:
-    """Apply the same user commitments to the risk section and the stage 5 register.
+def _values(state: StageState | AssistantAnalysis) -> dict[Key, set[str]]:
+    """Collect both representations, ignoring duplicate IDs within one source.
 
     Args:
-        analysis (AssistantAnalysis): Merged stage, updated in place.
-        previous (StageState | None): Last stored stage. Unconfirmed proposals are not commitments.
-        text (str): User text and selected answers, without model or server instructions.
+        state (StageState | AssistantAnalysis): Snapshot or extraction.
+
+    Returns:
+        dict[Key, set[str]]: Concrete values grouped by identity, never position.
     """
-    register = _register(analysis)
-    if not register and not analysis.risks:
-        return
-    saved: dict[str, dict[str, str]] = {}
-    if previous and "risks_by_category" not in proposed_fields(previous.partial_fields):
-        for source in (previous.risks, _register(previous)):
-            counts = Counter(item.id for item in source)
-            for item in source:
-                if counts[item.id] == 1:
-                    saved.setdefault(item.id, {}).update({
-                        key: value for key in _KEYS if concrete(value := getattr(item, key))
-                    })
-    candidates: dict[str, list[RiskItem | RiskField]] = {}
-    for source in (analysis.risks, register):
+    result = defaultdict(set)
+    for source in (state.risks, _register(state)):
         counts = Counter(item.id for item in source)
         for risk in source:
-            if counts[risk.id] == 1:
-                candidates.setdefault(risk.id, []).append(risk)
-    answers = _by_risk(text, set(candidates))
-    revisions = {
-        key: _revision(saved.get(key, {}), answers.get(key, ""), items) for key, items in candidates.items()
-    }
-    analysis.risks = _revised(analysis.risks, revisions)
-    if register:
-        analysis.extracted_fields = RiskFields(risks_by_category=_revised(register, revisions))
+            if counts[risk.id] == 1 and risk.id.strip():
+                for attr in RiskAttribute:
+                    if concrete(value := getattr(risk, attr)):
+                        result[risk.id, attr].add(value)
+    return dict(result)
+
+
+def _saved(previous: StageState | AssistantAnalysis) -> dict[Key, str]:
+    # The stage register is authoritative if an older document disagrees with its summary.
+    result = {key: next(iter(values)) for key, values in _values(previous).items() if len(values) == 1}
+    register = _register(previous)
+    counts = Counter(item.id for item in register)
+    for risk in register:
+        if counts[risk.id] == 1:
+            for attr in RiskAttribute:
+                if concrete(value := getattr(risk, attr)):
+                    result[risk.id, attr] = value
+    return result
+
+
+def _question(choice: RiskChoice, language: Language) -> OpenQuestionItem:
+    fr = language is Language.FR
+    label = _FR[choice.attribute] if fr else choice.attribute.value
+    name = f"{choice.risk_id} · {label}"
+    prompt = f"{name} — Quelle valeur retenir ?" if fr else f"{name} — Which value should we use?"
+    keep = "Conserver" if fr else "Keep"
+    use = "Utiliser" if fr else "Use"
+    options = [f"{keep} · {name} · {choice.current}", *(f"{use} · {name} · {v}" for v in choice.candidates)]
+    # Never authorize the unseen tail of a clipped option.
+    if any(len(option) > QUESTION_TEXT_LIMIT for option in options):
+        choice = choice.model_copy(update={"candidates": []})
+        options = [f"{keep} · {name}"]
+        prompt += " Précisez une valeur plus courte." if fr else " Supply a shorter value."
+    return OpenQuestionItem(
+        question=prompt,
+        why_it_matters="La valeur enregistrée reste inchangée." if fr else "The saved value is unchanged.",
+        options=options,
+        risk_choice=choice,
+    )
+
+
+def reconcile_manual_risks(before: StageState, after: StageState) -> None:
+    """Align the other representation and discard choices invalidated by a direct edit.
+
+    Args:
+        before (StageState): Snapshot before editing.
+        after (StageState): User-edited stage, updated in place.
+    """
+    register = _register(after)
+    if register != _register(before):
+        after.risks = _apply(after.risks, _saved(after))
+    elif after.risks != before.risks and register:
+        values = _saved(after.model_copy(update={"extracted_fields": RiskFields()}))
+        after.extracted_fields = RiskFields(risks_by_category=_apply(register, values))
+    else:
+        return
+    values = _saved(after)
+    remaining = (
+        {item.id for item in register}
+        if isinstance(after.extracted_fields, RiskFields)
+        else {item.id for item in after.risks}
+    )
+    after.open_questions = [
+        q
+        for q in after.open_questions
+        if not (choice := q.risk_choice)
+        or (choice.risk_id in remaining and values.get((choice.risk_id, choice.attribute)) == choice.current)
+    ]
+
+
+def guard_risk_choices(
+    patch: AssistantAnalysis, previous: StageState | None, language: Language = Language.EN,
+) -> None:
+    """Prevent provider content from creating, replacing or resolving a server choice.
+
+    Args:
+        patch (AssistantAnalysis): Incoming analysis, modified before the generic merge.
+        previous (StageState | None): Last committed snapshot.
+        language (Language): Session language for identity conflicts.
+    """
+    protected = {q.id for q in previous.open_questions if q.risk_choice} if previous else set()
+    patch.open_questions = [q for q in patch.open_questions if not q.risk_choice and q.id not in protected]
+    patch.resolved_question_ids = [key for key in patch.resolved_question_ids if key not in protected]
+    if previous:
+        protected.update(q.risk_choice.risk_id for q in previous.open_questions if q.risk_choice)
+        existing = {key for key, _ in _saved(previous)}
+        repeated = {
+            key
+            for source in (patch.risks, _register(patch))
+            for key, count in Counter(item.id for item in source).items()
+            if count > 1 and key in existing
+        }
+        if repeated:
+            protected.update(repeated)
+            patch.risks = [r for r in patch.risks if r.id not in repeated]
+            if register := _register(patch):
+                patch.extracted_fields = RiskFields(
+                    risks_by_category=[r for r in register if r.id not in repeated],
+                )
+            ids = ", ".join(sorted(repeated))
+            prompt = (
+                f"Quelle modification faut-il retenir pour {ids} ?"
+                if language is Language.FR
+                else f"Which change should we keep for {ids}?"
+            )
+            patch.open_questions.append(OpenQuestionItem(question=prompt))
+    if isinstance(patch, RiskAnalysis):
+        protected.update(edit.risk_id for edit in patch.risk_edits)
+    patch.resolved_item_ids = [key for key in patch.resolved_item_ids if key not in protected]
+
+
+def _apply[T: (RiskItem, RiskField)](items: list[T], values: dict[Key, str]) -> list[T]:
+    counts = Counter(item.id for item in items)
+    return [
+        item.model_copy(
+            update={attr.value: values[item.id, attr] for attr in RiskAttribute if (item.id, attr) in values},
+        )
+        if counts[item.id] == 1
+        else item
+        for item in items
+    ]
+
+
+def _proposals(
+    analysis: AssistantAnalysis,
+    saved: dict[Key, str],
+    text: str,
+    language: Language,
+) -> dict[Key, set[str]]:
+    changes: dict[Key, set[str]] = defaultdict(set)
+    if isinstance(analysis, RiskAnalysis):
+        for edit in analysis.risk_edits:
+            key = (edit.risk_id, edit.attribute)
+            if key not in saved or not concrete(edit.value):
+                prompt = (
+                    f"Quel risque et quelle valeur faut-il modifier pour {edit.risk_id} ?"
+                    if language is Language.FR
+                    else f"Which risk and value should change for {edit.risk_id}?"
+                )
+                if not any(q.question == prompt for q in analysis.open_questions):
+                    analysis.open_questions.append(OpenQuestionItem(question=prompt))
+            elif edit.value != saved[key]:
+                changes[key].add(edit.value)
+        analysis.risk_edits = []
+    # Full-record echoes can drift on unrelated turns. Only offer literal differences.
+    for key, values in _values(analysis).items():
+        if key in saved:
+            changes[key].update(v for v in values if v != saved[key] and v.strip() in text)
+    return dict(changes)
+
+
+def _resolve(
+    previous: StageState,
+    choices: dict[str, ChosenAnswer],
+    saved: dict[Key, str],
+    proposed: dict[Key, set[str]],
+) -> list[OpenQuestionItem]:
+    """Resolve only matching stored choices and retain unanswered ones.
+
+    Args:
+        previous (StageState): Authoritative questions before this turn.
+        choices (dict[str, ChosenAnswer]): Matched clicks.
+        saved (dict[Key, str]): Values to apply, updated in place.
+        proposed (dict[Key, set[str]]): Proposals left to present, updated in place.
+
+    Returns:
+        list[OpenQuestionItem]: Still-pending questions.
+    """
+    pending = []
+    for question in previous.open_questions:
+        choice = question.risk_choice
+        if not choice:
+            continue
+        key = (choice.risk_id, choice.attribute)
+        if saved.get(key) != choice.current:
+            continue
+        click = choices.get(question.id)
+        if (
+            click
+            and click.option in question.options
+            and any(
+                question.options == _question(choice, lang).options for lang in (Language.FR, Language.EN)
+            )
+        ):
+            index = question.options.index(click.option)
+            if index:
+                saved[key] = choice.candidates[index - 1]
+            proposed.pop(key, None)
+        elif not proposed.get(key) or proposed[key] == set(choice.candidates):
+            pending.append(question)
+            proposed.pop(key, None)
+    return pending
+
+
+def preserve_risk_answers(
+    analysis: AssistantAnalysis,
+    previous: StageState | None,
+    text: str,
+    *,
+    choices: dict[str, ChosenAnswer] | None = None,
+    language: Language = Language.EN,
+) -> None:
+    """Apply approved edits to both lists, turning changed values into blocking choices.
+
+    Args:
+        analysis (AssistantAnalysis): Merged stage, modified in place.
+        previous (StageState | None): Snapshot on which choices were offered.
+        text (str): User text, never generated instructions.
+        choices (dict[str, ChosenAnswer] | None): Validated value clicks on this stage.
+        language (Language): Session language.
+    """
+    initial = _saved(analysis)
+    saved = (
+        _saved(previous)
+        if previous and "risks_by_category" not in proposed_fields(previous.partial_fields)
+        else {}
+    )
+    if not previous or not saved:
+        analysis.risks = _apply(analysis.risks, initial)
+        if register := _register(analysis):
+            analysis.extracted_fields = RiskFields(risks_by_category=_apply(register, initial))
+        return
+    proposed = _proposals(analysis, saved, text, language)
+    pending = _resolve(previous, choices or {}, saved, proposed)
+    for (risk_id, attr), options in proposed.items():
+        if options:
+            pending.append(
+                _question(
+                    RiskChoice(
+                        risk_id=risk_id,
+                        attribute=attr,
+                        current=saved[risk_id, attr],
+                        candidates=sorted(options),
+                    ),
+                    language,
+                ),
+            )
+    analysis.open_questions = [*pending, *(q for q in analysis.open_questions if not q.risk_choice)]
+    analysis.risks = _apply(analysis.risks, initial | saved)
+    if register := _register(analysis):
+        analysis.extracted_fields = RiskFields(risks_by_category=_apply(register, initial | saved))

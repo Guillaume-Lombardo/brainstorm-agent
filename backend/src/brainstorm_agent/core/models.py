@@ -26,6 +26,7 @@ from brainstorm_agent.core.partial_coverage import (  # noqa: TC001 - Evaluated 
 from brainstorm_agent.core.questions import (  # noqa: TC001 - Evaluated by Pydantic
     OpenQuestionItem,
     QuestionHelp,
+    RiskEdit,
 )
 from brainstorm_agent.core.research import BenchmarkSnapshot  # noqa: TC001
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
@@ -486,6 +487,12 @@ class AssistantAnalysis(BaseModel):
     extracted_fields: SerializeAsAny[StageFields] = Field(default_factory=StageFields)
     stage_is_clear_enough: bool = False
     transition_decision_reason: str = ""
+
+
+class RiskAnalysis(AssistantAnalysis):
+    """Extraction-only patch when a conversation already has risks."""
+
+    risk_edits: list[RiskEdit] = Field(default_factory=list)
 
 
 class AssistantTurnOutput(BaseModel):

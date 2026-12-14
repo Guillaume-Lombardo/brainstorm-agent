@@ -15,6 +15,7 @@ from brainstorm_agent.core.enums import ChallengePass, Language, LLMMode, Stage,
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     BrainstormSessionState,
+    RiskAnalysis,
     StageState,
 )
 from brainstorm_agent.core.quality_rules import reference_catalog
@@ -304,9 +305,15 @@ class OpenAICompatibleBrainstormLLM:
         Returns:
             AssistantAnalysis: Validated patch and actual usage.
         """
+        base = (
+            RiskAnalysis
+            if current_stage_state
+            and (current_stage_state.risks or current_stage_state.extracted_fields.get("risks_by_category"))
+            else AssistantAnalysis
+        )
         model = create_model(
             f"{STAGE_MODELS[stage].__name__}Analysis",
-            __base__=AssistantAnalysis,
+            __base__=base,
             stage=(Stage, stage),
             assistant_message=(str, ""),
             extracted_fields=(STAGE_MODELS[stage], ...),
@@ -367,7 +374,7 @@ class OpenAICompatibleBrainstormLLM:
             if "field" not in item.model_fields_set:
                 dumped.pop("field", None)
         data["partial_fields"] = decode_provider_partial_fields(data["partial_fields"])
-        analysis = AssistantAnalysis.model_validate({**data, "stage": stage})
+        analysis = base.model_validate({**data, "stage": stage})
         analysis.prompt_tokens = usage.prompt_tokens
         analysis.completion_tokens = usage.completion_tokens
         return analysis

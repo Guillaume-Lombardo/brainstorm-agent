@@ -47,11 +47,18 @@ risk ID names the ID to fix in stage 5. Each backlog item needs a distinct ID ac
 risk spikes, and cross-cutting work. To fix a collision, retract the old ID and give the affected
 items distinct IDs. When several lists share the ID, only lists supplied in the update lose it.
 An ID confined to a single list can be retracted without resending the list.
-When correcting a risk, include its ID and label its attributes, for example
-`R2 impact: high; probability: low; Mitigation: Check revisions; Action: Test reopening`.
-Recognized English and French labels bind the supplied values to that ID. A later turn
-preserves them unless you give an explicit correction. Unlabelled prose or ambiguous IDs
-do not have the same guarantee. Check the stored register before approving it.
+When correcting a saved risk, name its ID and the desired change, for example
+`Raise R2 impact to high. Keep its probability unchanged.` Check the proposed wording
+and choose whether to keep or replace each recorded impact, probability, mitigation
+or action. A pending change blocks advancement. Free text can suggest a different
+value. Only a choice commits a conversational revision to these attributes.
+
+A question with `risk_choice` includes the risk ID, attribute, current value and
+candidates. Send the exact displayed option, question and current question ID in
+`answers`. The first option keeps the saved value. Sending `unknown: true` without
+an option leaves the question open. A replacement question needs a fresh choice.
+Direct stage edits remain available. Check initial records and new risks before
+approval, as their first values still depend on extraction.
 
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.

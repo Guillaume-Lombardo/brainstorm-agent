@@ -2281,6 +2281,16 @@
             "default": null,
             "title": "Recommended Option"
           },
+          "risk_choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/OpenQuestionStatus",
             "default": "open"
@@ -3287,6 +3297,49 @@
           "review"
         ],
         "title": "ReviewRequired",
+        "type": "object"
+      },
+      "RiskAttribute": {
+        "description": "Independent commitments on one risk.",
+        "enum": [
+          "impact",
+          "probability",
+          "mitigation",
+          "action"
+        ],
+        "title": "RiskAttribute",
+        "type": "string"
+      },
+      "RiskChoice": {
+        "additionalProperties": false,
+        "description": "Server-owned snapshot that binds a choice to the displayed values.",
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/RiskAttribute"
+          },
+          "candidates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "current": {
+            "title": "Current",
+            "type": "string"
+          },
+          "risk_id": {
+            "title": "Risk Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_id",
+          "attribute",
+          "current",
+          "candidates"
+        ],
+        "title": "RiskChoice",
         "type": "object"
       },
       "RiskField": {

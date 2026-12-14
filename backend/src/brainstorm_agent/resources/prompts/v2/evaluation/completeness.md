@@ -46,3 +46,11 @@ requirements for the next stage. Quote contradictory statements verbatim in cont
 Use a concise patch. Do not repeat unchanged items or include explanations outside the JSON.
 Fix prior check failures caused by your formatting or inconsistent references directly
 when the user already supplied the information. Do not ask the user to repair serialization.
+
+When the schema includes risk_edits, use one entry per requested change to an existing
+risk. Copy its exact risk_id, the attribute and the complete new value, including any
+restrictions in subsequent sentences of the same action or mitigation. Never propose
+negated, hypothetical or merely referenced changes. If the ID or intended value is
+unclear, ask a blocking question. Do not rewrite or retract the original record to
+make the change. The server asks for confirmation. Never describe a proposed edit as
+already applied. New risks still use the full risk records.

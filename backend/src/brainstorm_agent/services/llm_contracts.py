@@ -46,8 +46,8 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
 
 # Question fields the server derives: a provider never writes them.
-SERVER_QUESTION_FIELDS = frozenset({"help_options", "conflict", "unknown"})
-SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind", "ConflictQuestion"})
+SERVER_QUESTION_FIELDS = frozenset({"help_options", "conflict", "unknown", "risk_choice"})
+SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind", "ConflictQuestion", "RiskChoice"})
 
 
 def _strip_title(node: dict[str, object]) -> None:

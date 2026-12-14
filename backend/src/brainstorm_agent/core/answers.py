@@ -252,7 +252,8 @@ def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem])
         same = [
             q
             for q in questions
-            if q.question.strip() == answer.question
+            if q.risk_choice is None
+            and q.question.strip() == answer.question
             and q.field == answer.field
             and len(q.question) < QUESTION_TEXT_LIMIT
             and (check is None or gate_check(q.id) == check)
@@ -295,6 +296,8 @@ def match_answers(
         question = next((q for q in questions if q.id == answer.question_id), None)
         if question is None and answer.stage is not None:
             question = _renewed_question(answer, questions)
+        if question and question.risk_choice and (answer.question_id != question.id or kind.requests_help):
+            continue
         # A copy cannot confirm a proposal or act on a conflict.
         if (
             question is None
