@@ -61,7 +61,9 @@ export function StageDetails({
             {failing.map((check) => (
               <li key={check.id} className="flex items-start gap-1.5">
                 <XIcon aria-hidden className="mt-px size-3.5 shrink-0 text-destructive" />
-                {serverText(check.message, t)}
+                {editable && !session.archived && check.id === "blocking_questions"
+                  ? t.stageDetails.blockingQuestions
+                  : serverText(check.message, t)}
               </li>
             ))}
           </ul>

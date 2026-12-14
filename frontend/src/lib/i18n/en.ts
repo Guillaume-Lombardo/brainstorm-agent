@@ -95,6 +95,7 @@ export const en = {
     checks: (passed: number, total: number) => `${passed} of ${total} checks passed`,
     /** The same count, short enough for the stage list. */
     checksShort: (passed: number, total: number) => `${passed}/${total} checks`,
+    blockingQuestions: "Answer blocking questions in chat.",
     coverage: { clear: "clear", partial: "partial", missing: "missing" },
     edit: (field: string) => `Edit ${field}`,
     value: (field: string) => `${field} value`,
@@ -154,6 +155,8 @@ export const en = {
     reviewNotes: "Review notes",
     addReviewNote: "Add review note",
     record: "Fields and checks",
+    checks: "Checks",
+    commentStage: "Comment on this stage",
     commentOn: (heading: string) => `Comment on ${heading}`,
     addComment: "Add comment",
     consumed: "(taken into account)",

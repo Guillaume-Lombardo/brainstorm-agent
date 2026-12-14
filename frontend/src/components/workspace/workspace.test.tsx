@@ -9,6 +9,7 @@ import type {
   SessionOverview,
   SessionSnapshot,
   Stage,
+  StepDocument,
   TurnEvent,
 } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
@@ -49,12 +50,13 @@ const documentBehind = vi.hoisted(() => ({
   value: false,
   ahead: false,
   stored: undefined as number | undefined,
+  review: undefined as string | undefined,
+  pushed: [] as StepDocument[],
   /** Reports, as the panel would, a version on screen newer than the session knows. */
   aheadNow: undefined as (() => void) | undefined,
   comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
   comments: [] as unknown[],
   dropped: 0,
-  asked: [] as string[],
 }));
 vi.mock("./document-panel", async () => {
   const { useEffect } = await import("react");
@@ -63,24 +65,27 @@ vi.mock("./document-panel", async () => {
       onBehind,
       onAhead,
       stored,
+      review,
+      pushed = [],
       onComment,
       comments,
       aheadDropped,
-      asked,
     }: {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
       stored?: number;
+      review?: string;
+      pushed?: StepDocument[];
       onComment?: (section: string, body: string) => Promise<boolean>;
       comments?: unknown[];
       aheadDropped?: number;
-      asked?: string[];
     }) => {
-      documentBehind.asked = asked ?? [];
       documentBehind.dropped = aheadDropped ?? 0;
       documentBehind.comment = onComment;
       documentBehind.comments = comments ?? [];
       documentBehind.stored = stored;
+      documentBehind.review = review;
+      documentBehind.pushed = pushed;
       documentBehind.aheadNow = onAhead;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
       useEffect(() => {
@@ -270,7 +275,6 @@ describe("Workspace layout", () => {
     documentBehind.ahead = false;
     documentBehind.stored = undefined;
     documentBehind.dropped = 0;
-    documentBehind.asked = [];
   });
 
   it("puts the benchmark in a tab beside the document once the pitch is framed", async () => {
@@ -1289,7 +1293,7 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
-  it("can decide on a completed turn while its session reload is still pending", async () => {
+  it("expands fields and enables decisions only once the review version is published", async () => {
     const review = {
       from_stage: PITCH,
       to_stage: PROBLEM,
@@ -1297,16 +1301,29 @@ describe("Workspace layout", () => {
       transition_decision_reason: "All gates passed.",
       requested_at: "2026-12-11T20:05:42.123456Z",
     } as const;
-    stored({ session: pitching, messages: [] });
+    const document = {
+      session_id: pitching.session_id,
+      stage: PITCH,
+      version: 2,
+      summary: "Pitch clear.",
+      markdown: "# Reviewed pitch",
+    } satisfies StepDocument;
+    stored({ session: { ...pitching, document_versions: { [PITCH]: 1 } }, messages: [] });
     const load = vi.mocked(api.getSession);
     let resolveReviewSnapshot!: (snapshot: SessionSnapshot) => void;
     load.mockReturnValueOnce(new Promise((resolve) => (resolveReviewSnapshot = resolve)));
     load.mockResolvedValueOnce({ session: opened, messages: [...pitchTurns, openingTurn] });
+    const completion = Promise.withResolvers<void>();
     vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
       for await (const event of turn(PITCH, PITCH, "Pitch understood")) {
-        yield event.type === "turn.completed"
-          ? { ...event, output: { ...event.output, pending_review: review } }
-          : event;
+        if (event.type === "turn.completed") {
+          yield { type: "document.updated", document };
+          yield { type: "review.required", review };
+          await completion.promise;
+          yield { ...event, output: { ...event.output, pending_review: review } };
+        } else {
+          yield event;
+        }
       }
     });
     const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(framing);
@@ -1317,7 +1334,17 @@ describe("Workspace layout", () => {
 
     await send("My pitch");
 
-    const approve = await screen.findByRole("button", { name: "Approve" });
+    const pendingApprove = await screen.findByRole("button", { name: "Approve" });
+    expect(pendingApprove).toBeDisabled();
+    expect(documentBehind.pushed).toEqual([]);
+    expect(documentBehind.review).toBe("waiting-for-document");
+
+    await act(async () => completion.resolve());
+
+    expect(documentBehind.pushed).toEqual([document]);
+    expect(documentBehind.stored).toBe(document.version);
+    expect(documentBehind.review).toBe("ready");
+    const approve = screen.getByRole("button", { name: "Approve" });
     expect(approve).toBeEnabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
@@ -1496,7 +1523,7 @@ describe("Workspace layout", () => {
     expect(submitReview.mock.calls[0][1].requested_at).toBe("2026-12-11T20:09:00Z");
   });
 
-  it("leaves to the document the options of the questions the conversation does not show", async () => {
+  it("points from the blocking readiness check to the questions in chat", async () => {
     const asked = ["technical", "scope", "ux", "security/compliance"].map((priority, index) =>
       questionFixture({
         id: `q${index}`,
@@ -1507,19 +1534,27 @@ describe("Workspace layout", () => {
     stored({
       session: {
         ...pitching,
-        stage_states: { [PITCH]: stageStateFixture(PITCH, { open_questions: asked }) },
+        stage_states: {
+          [PITCH]: stageStateFixture(PITCH, {
+            open_questions: asked,
+            readiness: [
+              {
+                id: "blocking_questions",
+                passed: false,
+                message: "Blocking questions remain open.",
+              },
+            ],
+          }),
+        },
       },
       messages: pitchTurns,
     });
     render(<Workspace sessionId={pitching.session_id} />);
-    // Three questions are asked at a time: the fourth keeps its options in the document.
-    await waitFor(() =>
-      expect(documentBehind.asked).toEqual([
-        "Question on scope?",
-        "Question on security/compliance?",
-        "Question on ux?",
-      ]),
-    );
+    const stages = within(await screen.findByTestId("stage-details"));
+    expect(stages.getByText("Answer blocking questions in chat.")).toBeVisible();
+    expect(stages.queryByText(/Question on/)).not.toBeInTheDocument();
+    const chat = within(screen.getByRole("region", { name: "Conversation" }));
+    expect(chat.getByRole("button", { name: /^Yes/ })).toBeVisible();
   });
 
   it("tells the document panel a stage without a stored document is at version 0", async () => {

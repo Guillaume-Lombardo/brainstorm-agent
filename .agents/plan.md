@@ -611,7 +611,7 @@ C, then D, then E.
       Markdown, and the Python and TypeScript Markdown readers and translators are removed
       (older versions stay readable). The typed snapshot is stored in the document's existing
       JSON payload. See [ADR 0018](../docs/adr/0018-structured-stage-documents.md).
-- [ ] D. UX: open questions shown in one place, help in the session language, the language known
+- [x] D. UX: open questions shown in one place, help in the session language, the language known
       at the end of a turn, a bounded composer on phones, filled fields visible during a review,
       and stage 0 deduces what is clear, unclear and missing instead of asking the user.
 - [x] E. Docs: [reference](../docs/reference.md) trimmed to the current behaviour, recent ADRs

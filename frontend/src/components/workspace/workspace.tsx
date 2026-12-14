@@ -431,6 +431,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   }
 
   const pendingReview = session.pending_human_review ?? null;
+  const reviewingStage = stage === pendingReview?.from_stage;
+  const documentReview = running ? "waiting-for-document" : "ready";
   // Outside review, keep queue and cancellation available while the final read settles.
   const waitingForTurn = running || (!pendingReview && requests.turnRunning);
   const busy = waitingForTurn || acting;
@@ -439,8 +441,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   // to decide without reading, as from the chat on a phone.
   const documentOnScreen =
     shownTab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
-  const reviewBehind =
-    documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
+  const reviewBehind = documentBehind && documentOnScreen && reviewingStage;
   const archived = session.archived === true;
   const blockedReason = archived
     ? t.workspace.blocked.archived
@@ -528,7 +529,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         onReview={review}
         onRead={
           // Nothing to open when the reviewed document is already the one on screen.
-          documentOnScreen && stage === pendingReview?.from_stage
+          documentOnScreen && reviewingStage
             ? undefined
             : (target) => {
                 setSelectedStage(target);
@@ -677,12 +678,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     ? undefined
                     : (session.document_versions[stage] ?? 0)
                 }
-                // The questions the conversation shows: their options are not repeated here.
-                asked={
-                  stage === session.current_stage
-                    ? questions.map((question) => question.question)
-                    : []
-                }
+                review={reviewingStage ? documentReview : undefined}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
                 onComment={(section, body) =>

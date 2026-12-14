@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
+import { MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n/locale";
 import {
   type DocumentDiff,
@@ -37,7 +38,7 @@ export function DocumentPanel({
   pushed = [],
   pushedBeforeFetch = 0,
   stored,
-  asked,
+  review,
   comments,
   readOnly,
   onComment,
@@ -59,9 +60,8 @@ export function DocumentPanel({
    * 0 when the stage has no document yet, undefined while a turn runs.
    */
   stored?: number;
-  /** The conversation offers the answer options of this stage's questions. */
-  /** Questions of this stage the conversation offers the answer options of. */
-  asked: string[];
+  /** Review state of the displayed stage, including while its version is still streaming. */
+  review?: "waiting-for-document" | "ready";
   comments: SectionComment[];
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
@@ -224,6 +224,9 @@ export function DocumentPanel({
       return [{ ...section, children }];
     },
   );
+  const reviewFields =
+    review === "ready" ? record.find((section) => section.kind === "fields") : undefined;
+  const foldedRecord = record.filter((section) => section !== reviewFields);
   // A stage whose content moved into Fields and checks still accepts comments in Review notes.
   const stageSection = selectedVersion.sections
     ?.find((section) => section.kind === "deliverable")
@@ -290,13 +293,14 @@ export function DocumentPanel({
         />
       ) : (
         <article data-testid="stage-document">
+          {reviewFields ? <SectionContent section={{ ...reviewFields, level: 2 }} /> : null}
           {sections ? (
             sections.map((section) => (
               <Section
                 key={section.kind}
                 section={section}
                 comments={stageComments}
-                hideOptionsOf={selectedVersion === latest ? asked : []}
+                language={language}
                 readOnly={readOnly}
                 onComment={onComment}
               />
@@ -304,13 +308,13 @@ export function DocumentPanel({
           ) : (
             <Markdown>{selectedVersion.markdown}</Markdown>
           )}
-          {record.length ? (
-            <details className="mt-4 border-t pt-3">
+          {foldedRecord.length ? (
+            <details key={review ?? "record"} className="mt-4 border-t pt-3">
               <summary className="cursor-pointer text-[13px] text-muted-foreground">
-                {t.record}
+                {reviewFields ? t.checks : t.record}
               </summary>
-              {record.map((section) => (
-                <SectionContent key={section.kind} section={section} hideOptionsOf={[]} />
+              {foldedRecord.map((section) => (
+                <SectionContent key={section.kind} section={section} />
               ))}
             </details>
           ) : null}
@@ -320,7 +324,7 @@ export function DocumentPanel({
               stageNote?.anchor ??
               (!sections && selectedVersion === latest ? "Review notes" : undefined)
             }
-            label={stageNote ? t.commentOn(stageNote.heading) : t.addReviewNote}
+            label={stageNote ? t.commentStage : t.addReviewNote}
             region={t.reviewNotes}
             notes={otherComments}
             showAnchor={!sections}
@@ -344,20 +348,14 @@ function Updating() {
   );
 }
 
-function SectionContent({
-  section,
-  hideOptionsOf,
-}: {
-  section: DocumentSection;
-  hideOptionsOf: readonly string[];
-}) {
+function SectionContent({ section }: { section: DocumentSection }) {
   const Heading = section.level === 1 ? "h1" : section.level === 2 ? "h2" : "h3";
   const text = section.items
     ?.filter((item) => item.kind !== "transition_reason")
     .map((item) =>
-      item.question && hideOptionsOf.includes(item.question)
-        ? item.markdown
-        : item.markdown + (item.answer_options ?? ""),
+      item.kind === "question" && item.question
+        ? `* ${item.question.replaceAll("\n", "\n  ")}`
+        : item.markdown,
     )
     .join("\n");
   return (
@@ -375,34 +373,34 @@ function SectionContent({
 function Section({
   section,
   comments,
-  hideOptionsOf,
+  language,
   readOnly,
   onComment,
 }: {
   section: DocumentSection;
-  /** The conversation shows the options of these questions. */
-  hideOptionsOf: readonly string[];
+  language?: Locale;
   comments: SectionComment[];
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
 }) {
   const t = useMessages().document;
+  const contentCopy = language ? MESSAGES[language].document : t;
   const { anchor } = section;
   return (
     <CommentableSection
       anchor={anchor}
-      label={t.commentOn(section.heading)}
+      label={section.kind === "stage" ? t.commentStage : contentCopy.commentOn(section.heading)}
       notes={anchor ? comments.filter((comment) => comment.section === anchor) : []}
-      readOnly={readOnly}
+      readOnly={readOnly || section.kind === "open_questions"}
       onComment={onComment}
     >
-      <SectionContent section={section} hideOptionsOf={hideOptionsOf} />
+      <SectionContent section={section} />
       {section.children?.map((child, index) => (
         <Section
           key={child.anchor ?? `${child.kind}-${index}`}
           section={child}
           comments={comments}
-          hideOptionsOf={hideOptionsOf}
+          language={language}
           readOnly={readOnly}
           onComment={onComment}
         />
