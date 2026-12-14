@@ -146,3 +146,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   on what stays open is kept, as on a turn of typed text alone. A field a click fills from nothing
   drops the reasons the analysis gave on it (the analysis read it empty), so a new gap told in the
   same turn is asked again only once the gate checks the stage.
+- Known limit: both code readers follow one container per line (a list item, quote markers, or a
+  quote opening a list item). A quote inside a list inside a quote, or indented code opening a
+  quote right after an item's text, would need a Markdown parser that tracks every container; such
+  code may get its part names escaped and translated like prose.

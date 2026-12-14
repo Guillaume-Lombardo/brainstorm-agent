@@ -275,8 +275,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   const changes = useRef(new Set<Promise<void>>());
   /** Turns still running, with the turns chained after them: the session changes until they end. */
   const turns = useRef(new Set<Promise<void>>());
-  /** Counts the turns started: one started after a read may have replaced it, then ended. */
-  const turnRuns = useRef(0);
+  /**
+   * Counts the turns and changes started: one started after a read may have replaced it, then
+   * ended without showing the session (a change that failed), which is then read again.
+   */
+  const workRuns = useRef(0);
   /** The `sessionReads` count whose session is on screen, read or answered by a change. */
   const shownRead = useRef(0);
   /**
@@ -291,7 +294,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    */
   async function refreshed(): Promise<boolean> {
     const busy = () => changes.current.size > 0 || turns.current.size > 0;
-    let turnsAt = turnRuns.current;
+    let workAt = workRuns.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((resolve) => {
       timer = setTimeout(() => resolve("late"), REFRESH_LIMIT_MS);
@@ -305,7 +308,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           if (!(await waited([Promise.all([...changes.current, ...turns.current])]))) return false;
         }
         if (first || shownRead.current !== sessionReads.current) {
-          turnsAt = turnRuns.current;
+          workAt = workRuns.current;
           void reload();
         }
         while (shownRead.current !== sessionReads.current) {
@@ -314,7 +317,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           if (live.length === 0) {
             // What replaced it may still show the session; otherwise it is read again after it. A
             // turn that already ended without showing it is read after too.
-            if (busy() || turnRuns.current !== turnsAt) break;
+            if (busy() || workRuns.current !== workAt) break;
             return false;
           }
           if (!(await waited([...live.map((entry) => entry.settled), added.current.promise]))) {
@@ -486,7 +489,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     runningRef.current = true;
     setRunning(true);
     const whole = deferred();
-    turnRuns.current += 1;
+    workRuns.current += 1;
     turns.current.add(whole.promise);
     try {
       await chainTurns(input);
@@ -550,6 +553,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
     // A read already running may answer after this change, with a session from before it.
     sessionReads.current += 1;
+    workRuns.current += 1;
     const done = deferred();
     started(done.promise, () => true);
     changes.current.add(done.promise);

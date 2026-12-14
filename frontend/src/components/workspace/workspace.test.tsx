@@ -368,27 +368,43 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
-  it("keeps the benchmark locked when a failed change replaced its session read", async () => {
-    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
-    stored({ session: framing, messages: pitchTurns });
-    render(<Workspace sessionId={pitching.session_id} />);
-    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
-    let answer: (snapshot: SessionSnapshot) => void = () => undefined;
-    vi.mocked(api.getSession).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    vi.spyOn(api, "addComment").mockRejectedValue(
-      new ApiError(503, "backend_unavailable", "Down."),
-    );
-    let read: Promise<boolean> | undefined;
-    act(() => {
-      read = benchmarkPanel.changed?.();
-    });
-    // A comment sent meanwhile makes that read out of date, then fails: no session is shown.
-    await act(async () => {
-      await documentBehind.comment?.("Facts", "Check this");
-    });
-    answer({ session: framing, messages: pitchTurns });
-    await expect(read).resolves.toBe(false);
-  });
+  it.each([
+    ["unlocks it", true],
+    ["keeps it locked", false],
+  ])(
+    "reads the session again for the benchmark once a failed change replaced its read, and %s",
+    async (_, readable) => {
+      vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+      stored({ session: framing, messages: pitchTurns });
+      render(<Workspace sessionId={pitching.session_id} />);
+      await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+      const reads = vi.mocked(api.getSession).mock.calls.length;
+      let answer: (snapshot: SessionSnapshot) => void = () => undefined;
+      vi.mocked(api.getSession).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      if (readable) {
+        vi.mocked(api.getSession).mockResolvedValueOnce({ session: framing, messages: pitchTurns });
+      } else {
+        vi.mocked(api.getSession).mockRejectedValueOnce(
+          new ApiError(503, "backend_unavailable", "Down."),
+        );
+      }
+      vi.spyOn(api, "addComment").mockRejectedValue(
+        new ApiError(503, "backend_unavailable", "Down."),
+      );
+      let read: Promise<boolean> | undefined;
+      act(() => {
+        read = benchmarkPanel.changed?.();
+      });
+      // A comment sent meanwhile makes that read out of date, then fails: no session is shown...
+      await act(async () => {
+        await documentBehind.comment?.("Facts", "Check this");
+      });
+      answer({ session: framing, messages: pitchTurns });
+      // ...so the benchmark reads it again, and that read decides.
+      await expect(read).resolves.toBe(readable);
+      expect(vi.mocked(api.getSession).mock.calls.length).toBe(reads + 2);
+    },
+  );
 
   it("unlocks the benchmark once a turn sent during its session read shows the stored session", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
