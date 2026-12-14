@@ -58,7 +58,7 @@ class Observation(BaseModel):
     """One attempted turn, including failed provider responses."""
 
     stage: Stage
-    expected: bool
+    expected: bool | None  # Follow-ups have no oracle decision.
     actual: bool = False
     latency_seconds: float = 0
     prompt_tokens: int = 0

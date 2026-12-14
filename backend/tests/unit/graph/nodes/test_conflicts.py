@@ -31,8 +31,8 @@ from brainstorm_agent.graph.nodes import (
 )
 from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
-from brainstorm_agent.services.session_turns import _still_put_off  # noqa: PLC2701 - stored by the service
 from brainstorm_agent.services.turn_input import proposal_turn_input
+from brainstorm_agent.services.turn_state import _still_put_off  # noqa: PLC2701 - stored by the service
 from tests.unit.graph.nodes.support import _click_turn, _server_click
 from tests.unit.graph.support import (
     click_on,

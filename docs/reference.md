@@ -615,10 +615,22 @@ Point `--scenarios` to a directory of YAML files. See the
 case specifies a persona, hidden facts, an answer mode, and ordered turn checkpoints. Each turn
 requires `stage`, `answer`, `should_advance`, and `recorded_analysis`, including in live mode.
 
-Replay and scripted cases send the written answer. Simulation runs only in live mode and receives
-the persona, hidden facts, and last complete reply with its open questions. It starts with a
-request for the pitch. The runner reports divergence against checkpoints and uses acceptance of
-stage 7 to measure workflow completion.
+Offline replay always sends the written answers and adds no turns. In live mode, scripted
+checkpoints use the written answer and simulated checkpoints use the persona and hidden facts.
+The simulator receives the last assistant reply with its open questions, starting with a request
+for the pitch. Both complete workflows use simulated answers in live mode.
+
+When a checkpoint expects advancement and the stage stays open, the first answer counts as a
+recall miss. In live mode the simulator then answers for up to three extra turns per stage,
+including in scripted cases. Schema and provider errors on the target use the same follow-up
+budget as a blocked stage. Set `--max-follow-ups N` to change this limit or use `0` to disable
+follow-ups. Each extra turn has `expected: null` in the JSON report and contributes to turns per stage,
+latency and token counts. It has no effect on precision or recall. The runner
+continues to the next checkpoint as soon as the stage advances. If the stage stays open after
+the last follow-up, the runner reports divergence and records subsequent checkpoints for
+unreached stages as unattempted. Failure labels count checkpoints from 1 and number follow-ups
+within each checkpoint (for example, `turn 1 follow-up 2`). Acceptance of stage 7 marks completion
+even if an earlier checkpoint failed.
 
 Reports include transition precision and recall, turns per stage, schema failures, latency, and
 token counts. Live judging reports specificity, traceability, and absence of invented facts on a
@@ -628,4 +640,5 @@ A judge failure leaves the measured gate outcome available without a score.
 
 The command returns `0` if all expectations pass and `1` if any fail. It overwrites `report.md`
 and `report.json` in `--output`, which defaults to the ignored `.evaluation-reports/` directory.
-The reports can contain project information and should stay outside version control.
+The maintained live baseline for the packaged scenarios lives in `docs/evaluation/`. Keep
+ad-hoc reports on private projects outside version control.

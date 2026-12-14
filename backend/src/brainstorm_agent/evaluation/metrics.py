@@ -16,22 +16,22 @@ def calculate_metrics(observations: list[Observation]) -> dict[str, object]:
     Failed attempts count as non-advancement and remain in the denominator.
 
     Args:
-        observations (list[Observation]): Attempted oracle checkpoints.
+        observations (list[Observation]): Checkpoint and follow-up observations.
 
     Returns:
         dict[str, object]: Counts, precision/recall, usage and latency.
     """
     actor_failures = sum(len(item.actor_errors) for item in observations)
     observations = [item for item in observations if item.target_attempted]
-    tp = sum(item.expected and item.actual for item in observations)
-    fp = sum(not item.expected and item.actual for item in observations)
-    fn = sum(item.expected and not item.actual for item in observations)
+    tp = sum(item.expected is True and item.actual for item in observations)
+    fp = sum(item.expected is False and item.actual for item in observations)
+    fn = sum(item.expected is True and not item.actual for item in observations)
     return {
         "actor_failures": actor_failures,
         "true_positive": tp,
         "false_positive": fp,
         "false_negative": fn,
-        "true_negative": sum(not item.expected and not item.actual for item in observations),
+        "true_negative": sum(item.expected is False and not item.actual for item in observations),
         "transition_precision": tp / (tp + fp) if tp + fp else None,
         "transition_recall": tp / (tp + fn) if tp + fn else None,
         "turns_per_stage": dict(Counter(item.stage.value for item in observations)),
