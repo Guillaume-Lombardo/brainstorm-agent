@@ -9,11 +9,10 @@ it is.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, get_args
-
-from pydantic import BaseModel
+from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.quality_rules import legacy_passed_checks
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.core.vocabulary import (
     BENCHMARK_LABELS_FR,
@@ -26,6 +25,7 @@ from brainstorm_agent.core.vocabulary import (
     STAGE_NAMES,
     WAVE_ISSUES_FR,
     field_label,
+    item_keys,
 )
 from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
@@ -43,6 +43,8 @@ _MISSING = re.compile(r"^Required field `(\w+)` is still missing\.$")
 # A field name is followed by its value, or ends its line when its value starts below.
 _FIELD_LINE = re.compile(r"^(\w+):( |$)")
 _CHECK_LINE = re.compile(r"^(\[[ x]\]) [\w:.-]+: (.+)$")
+# What a passed check says, by the failure wording older documents wrote it with.
+LEGACY_PASSED_CHECKS = legacy_passed_checks()
 _COVERAGE_LINE = re.compile(r"^(\w+): (clear|partial|missing)$")
 _TOTAL_LINE = re.compile(r"^(\d+/\d+) passed/total$")
 _LINE = re.compile(r"^(#{1,6}\s+|- |\* |\| |)(.+?)(\s*)$")
@@ -108,37 +110,31 @@ _BOOLEAN_FIELDS = frozenset(
     if info.annotation == (bool | None)
 )
 _QUESTION_PARTS = {"Open Questions and Uncertainties", "Open Questions"}
-# Fields listing structured items, whose parts the renderer writes `name: value`.
-_STRUCTURED_FIELDS = frozenset(
-    name
-    for model in STAGE_MODELS.values()
-    for name, info in model.model_fields.items()
-    if any(
-        isinstance(item, type) and issubclass(item, BaseModel)
-        for arg in get_args(info.annotation)
-        for item in get_args(arg)
-    )
-)
-# A part of an item opens the value or a line of it, or follows a separator the renderer writes:
-# `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
-# The longest first, so `ears_criteria` is not read as `ears`.
-_ITEM_KEYS = sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key))
+# Fields listing structured items, with the parts their items may have: the renderer writes each
+# `name: value`. A part opens the value or a line of it, or follows a separator the renderer
+# writes: `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
 # A part's label is followed by its text, or ends its line when its code block starts below.
-_ITEM_PART = re.compile(rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(_ITEM_KEYS)}):( |$)")
+_ITEM_PARTS = {
+    name: re.compile(rf"(?:^|(?<=, )|(?<=; )|(?<=: ))({'|'.join(keys)}):( |$)")
+    for name, keys in item_keys().items()
+}
 
 
-def _item_parts(value: str, language: Language) -> str:
+def _item_parts(value: str, language: Language, field: str) -> str:
     """Name the parts of the structured items a field value lists by their labels.
+
+    Only the parts the field's items may have are labels: another `word:` is what the user wrote.
 
     Args:
         value (str): Field value as the renderer wrote it, or one of its next lines.
         language (Language): Session language.
+        field (str): Field listing structured items.
 
     Returns:
         str: The value, each part named by its label.
     """
     text = value.lstrip(" ")
-    return value[: len(value) - len(text)] + _ITEM_PART.sub(
+    return value[: len(value) - len(text)] + _ITEM_PARTS[field].sub(
         lambda part: f"{ITEM_FIELD_LABELS[language][part.group(1)]}{COLON[language]}{part.group(2)}",
         text,
     )
@@ -176,9 +172,6 @@ def check_text(message: str, language: Language) -> str:
         label, colon, rest = message.partition(": ")
         if colon and label in CHECK_TEXTS_FR:
             return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {rest}"
-        # A passed check that lists nothing ends with its colon.
-        if message.endswith(":") and message[:-1] in CHECK_TEXTS_FR:
-            return f"{CHECK_TEXTS_FR[message[:-1]]}{COLON[language]}"
     return message
 
 
@@ -263,7 +256,11 @@ def _readiness_line(text: str, language: Language) -> str:
         str: The line for people.
     """
     if (check := _CHECK_LINE.match(text)) is not None:
-        return f"{check.group(1)} {check_text(check.group(2), language)}"
+        message = check.group(2)
+        if check.group(1) == "[x]":
+            # An older document wrote a passed check with its failure message.
+            message = LEGACY_PASSED_CHECKS.get(message.rstrip(), message)
+        return f"{check.group(1)} {check_text(message, language)}"
     if (coverage := _COVERAGE_LINE.match(text)) is not None:
         name, status = coverage.groups()
         return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]})"
@@ -287,9 +284,9 @@ def _assessed(section: str, text: str, language: Language) -> str:
     if section in {"Stage Fields", "Facts"}:
         written = _labelled(text, language, known_only=section == "Facts")
         field = _FIELD_LINE.match(text)
-        if section == "Stage Fields" and field is not None and field.group(1) in _STRUCTURED_FIELDS:
+        if section == "Stage Fields" and field is not None and field.group(1) in _ITEM_PARTS:
             value = text[field.end() :]
-            written = written.removesuffix(value) + _item_parts(value, language)
+            written = written.removesuffix(value) + _item_parts(value, language, field.group(1))
     elif section in _QUESTION_PARTS and (missing := _MISSING.match(text)) is not None:
         written = f"{STILL_MISSING[language]}{COLON[language]} {field_label(missing.group(1), language)}"
     elif section == "Readiness":
@@ -339,8 +336,8 @@ def localize_document(markdown: str, language: Language) -> str:
     """
     fence = NO_FENCE
     section = ""
-    # Whether the lines read last are those of a field listing structured items.
-    items = False
+    # The field listing structured items whose lines are read, if any.
+    items: str | None = None
     lines: list[str] = []
     # Code quoted in the document stays as written, whatever the rules rewrite around it.
     for line in guard(markdown).split("\n"):
@@ -356,10 +353,11 @@ def localize_document(markdown: str, language: Language) -> str:
         prefix, text, end = match.groups()
         if prefix:
             field = _FIELD_LINE.match(text)
-            items = section == "Stage Fields" and field is not None and field.group(1) in _STRUCTURED_FIELDS
-        elif items and text.startswith("  "):
+            listed = section == "Stage Fields" and field is not None and field.group(1) in _ITEM_PARTS
+            items = field.group(1) if listed and field is not None else None
+        elif items is not None and text.startswith("  "):
             # The next lines of an item's text, indented under its bullet, may hold its parts.
-            text = _item_parts(text, language)
+            text = _item_parts(text, language, items)
         if prefix.startswith("#"):
             section = text
             lines.append(prefix + _heading(text, language) + end)

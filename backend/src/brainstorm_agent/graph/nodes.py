@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import TYPE_CHECKING, get_args, get_origin
 from uuid import uuid4
 
@@ -47,6 +47,7 @@ from brainstorm_agent.core.gate_questions import (
     PROPOSED_REASON,
     SIMPLER_OPTION,
     confirms_proposals,
+    conflict_statements,
     defers_contradictions,
     gate_check,
     gate_id,
@@ -55,6 +56,7 @@ from brainstorm_agent.core.gate_questions import (
     is_proposal_copy,
     is_proposal_question,
     is_proposed,
+    listed_statements,
     on_conflict_question,
     only_proposal_words,
     proposal_detail,
@@ -68,6 +70,7 @@ from brainstorm_agent.core.models import (
     AssistantTurnOutput,
     BrainstormSessionState,
     Clarification,
+    CoverageStatus,
     FactItem,
     OpenQuestionItem,
     PartialField,
@@ -76,7 +79,9 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.validation import validate_stage
+from brainstorm_agent.core.validation import validate_stage, with_open_questions
+from brainstorm_agent.core.vocabulary import covered_summary
+from brainstorm_agent.services.document_language import check_text
 from brainstorm_agent.services.llm_client import StreamingReply
 from brainstorm_agent.services.markdown import MISSING_FIELD, format_field_value
 
@@ -348,33 +353,156 @@ def _server_applied(state: TurnGraphState) -> bool:
     return stored is not None and _server_clicks(state, StageState.model_validate(stored)) is not None
 
 
-def _keeps_conflict(state: TurnGraphState, previous: StageState | None) -> bool:
-    """Tell whether the stored conflicting statements stay, whatever the analysis says.
+def _conflict_choices(state: TurnGraphState) -> tuple[list[ChosenAnswer], list[ChosenAnswer]]:
+    """Split the turn's answers into chosen values and every answer.
 
-    Only an option of the conflict question naming a statement settles the conflict
-    (`settles_conflict`). "I will explain" leaves it standing, also beside typed text, and so does
-    a turn of clicks alone on other questions, even when the analysis reads the turn and omits it.
+    Args:
+        state (TurnGraphState): Current graph state.
+
+    Returns:
+        tuple[list[ChosenAnswer], list[ChosenAnswer]]: Values chosen, then every answer.
+    """
+    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
+    return [item for item in answers if item.kind is AnswerKind.VALUE], answers
+
+
+def _conflict_stands(state: TurnGraphState, answers: list[ChosenAnswer]) -> bool:
+    """Tell whether the turn leaves a stored conflict standing, whatever the analysis says.
+
+    Help asked on the conflict question, or a turn of clicks alone, explains nothing: the
+    analysis omitting the conflict or resolving its question then is no settlement.
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        answers (list[ChosenAnswer]): Every answer of the turn.
+
+    Returns:
+        bool: True when no analysis of the turn may settle the conflict.
+    """
+    return (
+        any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers)
+        or _clicks_only(state) is not None
+    )
+
+
+def _deferred_conflicts(
+    state: TurnGraphState,
+    previous: StageState | None,
+    resolved: Collection[str],
+    listed: Collection[str],
+) -> list[str]:
+    """Give the conflicting statements put off with "I will explain" that still wait for it.
+
+    A deferral puts off the statements stored when it is chosen, and only those: a conflict found
+    later is the analysis's to keep or drop. They wait until an option names a statement or the
+    analysis of a turn that may explain them resolves the conflict question (`_conflict_stands`)
+    and no longer lists them.
 
     Args:
         state (TurnGraphState): Current graph state.
         previous (StageState | None): Stored stage, if analysed before.
+        resolved (Collection[str]): Questions the turn resolves.
+        listed (Collection[str]): Conflicts the analysis of the turn still lists.
 
     Returns:
-        bool: True when the stored conflict must stay.
+        list[str]: Statements put off, among those stored, or as the analysis lists them again.
+    """
+    if previous is None:
+        return []
+    chosen, answers = _conflict_choices(state)
+    if any(settles_conflict(item) for item in chosen):
+        return []
+    if any(defers_contradictions(item) for item in chosen):
+        return list(previous.contradictions)
+    asked = {
+        q.id
+        for q in previous.open_questions
+        if on_conflict_question(
+            ChosenAnswer(
+                question_id=q.id,
+                question=q.question,
+                asked=q.question,
+                option="",
+                kind=AnswerKind.VALUE,
+            ),
+        )
+    }
+    put_off = [item for item in previous.contradictions if item in _put_off(previous, asked)]
+    if asked & set(resolved) and not _conflict_stands(state, answers):
+        # Resolving the question explains only what the analysis no longer lists; what it still
+        # lists, maybe worded a little differently (`statement_key`), stays put off as it is listed.
+        keys = {statement_key(item) for item in put_off}
+        return [item for item in listed if statement_key(item) in keys]
+    return put_off
+
+
+def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
+    """Give the statements a stored stage put off with "I will explain".
+
+    A stage stored before it kept them tells by its clarifications: when the last answer to a
+    conflict question put the choice off and a conflict question is still open, the statements
+    that question listed wait; a conflict found after it is the analysis's to keep or drop. When
+    the question no longer tells what it listed, every stored statement waits.
+
+    Args:
+        previous (StageState): Stored stage.
+        asked (Collection[str]): Conflict questions still open on it.
+
+    Returns:
+        list[str]: Statements put off.
+    """
+    if previous.deferred_contradictions is not None:
+        return previous.deferred_contradictions
+    answers = [
+        ChosenAnswer(
+            question_id=item.question_id,
+            question=item.question,
+            asked=item.question,
+            option=item.answer,
+            kind=AnswerKind.VALUE,
+        )
+        for item in previous.clarifications
+    ]
+    on_conflict = [item for item in answers if on_conflict_question(item)]
+    if not asked or not on_conflict or not defers_contradictions(on_conflict[-1]):
+        return []
+    listed = conflict_statements(on_conflict[-1].asked)
+    statements = None if listed is None else listed_statements(listed, previous.contradictions)
+    # A question that no longer tells what it listed puts off every stored statement: what was
+    # put off may be among them, and only an answer settles it.
+    return [item for item in previous.contradictions if statements is None or item in statements]
+
+
+def _kept_conflicts(
+    state: TurnGraphState,
+    previous: StageState | None,
+    resolved: Collection[str],
+) -> list[str]:
+    """Give the stored conflicting statements that stay, whatever the analysis says.
+
+    Only an option of the conflict question naming a statement settles the conflict
+    (`settles_conflict`). "I will explain" leaves it standing, also beside typed text, and so does
+    a turn of clicks alone on other questions, even when the analysis reads the turn and omits it.
+    What was put off also outlives later typed turns (`_deferred_conflicts`).
+
+    Args:
+        state (TurnGraphState): Current graph state.
+        previous (StageState | None): Stored stage, if analysed before.
+        resolved (Collection[str]): Questions the turn resolves.
+
+    Returns:
+        list[str]: Stored statements that must stay.
     """
     if previous is None or not previous.contradictions:
-        return False
-    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-    chosen = [item for item in answers if item.kind is AnswerKind.VALUE]
+        return []
+    chosen, answers = _conflict_choices(state)
     if any(settles_conflict(item) for item in chosen):
-        return False
+        return []
     # Putting the choice off, or asking for help on the conflict question, says the conflict
     # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
-    if any(defers_contradictions(item) for item in chosen) or any(
-        item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers
-    ):
-        return True
-    return _clicks_only(state) is not None
+    if any(defers_contradictions(item) for item in chosen) or _conflict_stands(state, answers):
+        return list(previous.contradictions)
+    return _deferred_conflicts(state, previous, resolved, ())
 
 
 def _as_stored(previous: StageState) -> AssistantAnalysis:
@@ -533,11 +661,19 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             # Typing only the confirmation of the proposals says what its click says: nothing more.
             wrote = _turn_clicks(state, current_stage_state) is None
             _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
-        if current_stage_state and _keeps_conflict(state, current_stage_state):
-            merged.contradictions = list(
-                dict.fromkeys([*current_stage_state.contradictions, *merged.contradictions]),
-            )
-        return {"analysis": merged.model_dump(mode="json")}
+        resolved = analysis.resolved_question_ids
+        merged.contradictions = list(
+            dict.fromkeys([*_kept_conflicts(state, current_stage_state, resolved), *merged.contradictions]),
+        )
+        return {
+            "analysis": merged.model_dump(mode="json"),
+            "deferred_contradictions": _deferred_conflicts(
+                state,
+                current_stage_state,
+                resolved,
+                merged.contradictions,
+            ),
+        }
 
     return extract_structured_state
 
@@ -1231,14 +1367,38 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
-        if _keeps_conflict(state, previous):
-            # Clicks that do not name a statement leave the conflict standing, whatever the model says.
-            challenged.contradictions = list(
-                dict.fromkeys([*analysis.contradictions, *challenged.contradictions]),
-            )
-        return {"analysis": challenged.model_dump(mode="json")}
+        # Clicks that do not name a statement leave the conflict standing, whatever the model says.
+        kept = _kept_conflicts(state, previous, analysis.resolved_question_ids)
+        challenged.contradictions = list(
+            dict.fromkeys([
+                *(item for item in analysis.contradictions if item in kept),
+                *challenged.contradictions,
+            ]),
+        )
+        return {
+            "analysis": challenged.model_dump(mode="json"),
+            # What the challenge still lists was not explained either.
+            "deferred_contradictions": _deferred_conflicts(
+                state,
+                previous,
+                analysis.resolved_question_ids,
+                challenged.contradictions,
+            ),
+        }
 
     return challenge_contradictions
+
+
+def _sentence(text: str) -> str:
+    """End a check with a full stop, as the summary reads it among other sentences.
+
+    Args:
+        text (str): Check in the session language.
+
+    Returns:
+        str: The check, ending with a full stop.
+    """
+    return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
 def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
@@ -1288,6 +1448,7 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
     confirmation = [q for q in questions if q.question in PROPOSAL_QUESTION.question.values()]
     others = [q for q in questions if q not in confirmation]
     analysis.open_questions = [*confirmation, *analysis.open_questions, *others]
+    validation = with_open_questions(validation, analysis.open_questions)
     if _said_nothing(state):
         # Help on a question, or the proposal question copied alone, says nothing about the
         # project: the stage keeps the verdict of its last analysed turn, in the document as in
@@ -1315,6 +1476,28 @@ def apply_stage_rules(state: TurnGraphState) -> dict[str, object]:
             ]
     analysis.stage_is_clear_enough = validation.stage_is_clear_enough
     analysis.transition_decision_reason = validation.transition_decision_reason
+    if not _said_nothing(state) and _server_applied(state):
+        # The model wrote the stored summary before these clicks: the server states what the
+        # stage covers now and what stays to clarify, so no summary names a gap a click closed.
+        analysis.summary = covered_summary(
+            stage,
+            [name for name, status in validation.coverage.items() if status is CoverageStatus.CLEAR],
+            [
+                item.id.removeprefix("field:")
+                for item in validation.readiness
+                if item.id.startswith("field:") and not item.passed
+            ],
+            [
+                _sentence(check_text(item.message, turn_language(state)))
+                for item in validation.readiness
+                # The questions themselves follow the summary: they are what is asked, not a fix.
+                if not item.id.startswith(("field:", "blocking_questions")) and not item.passed
+            ],
+            turn_language(state),
+            blocked=any(
+                item.id.startswith("blocking_questions") and not item.passed for item in validation.readiness
+            ),
+        )
     return {
         "analysis": analysis.model_dump(mode="json"),
         "validation": validation.model_dump(mode="json"),

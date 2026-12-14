@@ -1,9 +1,11 @@
 """Application contract, owner isolation and persistent editing tests."""
 
+import asyncio
 import io
 import json
 import zipfile
 from collections.abc import Iterator  # noqa: TC003
+from datetime import UTC, datetime, timedelta
 from pathlib import Path  # noqa: TC003
 from typing import Any
 
@@ -25,9 +27,9 @@ from brainstorm_agent.core.gate_questions import (
     SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
-from brainstorm_agent.core.models import StageState
-from brainstorm_agent.persistence.models import DocumentRecord
-from brainstorm_agent.persistence.repositories import SessionRepository
+from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StepDocument
+from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
+from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
 from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
@@ -111,6 +113,203 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     assert client.get(base + "/export/slice_specs").status_code == 409
     assert client.get(base + "/export/backlog_json").status_code == 409
     assert client.get(base + "/export/markdown").status_code == 200
+
+
+def test_exports_write_the_version_the_session_read_names_whatever_their_dates(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    assert isinstance(client.app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert client.post(base + f"/stages/{STAGE}/reopen").status_code == 200
+    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"pitch_summary": "A revised pitch"}})
+    assert edited.status_code == 200, edited.json()
+    assert client.get(base).json()["document_versions"][STAGE] == 2
+    # The clock moved back between the two versions: the latest is dated before the first.
+    with client.app.state.session_factory() as db:
+        for record in db.query(DocumentRecord).filter(DocumentRecord.session_id == sid):
+            record.created_at = datetime(2026, 1, 3 - record.version, tzinfo=UTC)
+        db.commit()
+    markdown = client.get(base + "/export/markdown").json()["markdown"]
+    assert "A revised pitch" in markdown
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        assert "A revised pitch" in archive.read(f"stages/{STAGE}.md").decode()
+
+
+def test_exports_mark_a_stage_a_reopening_left_stale(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert (
+        client.post(base + "/messages", json={"content": "problem: Teams need framing."}).status_code == 200
+    )
+    assert client.post(base + f"/stages/{STAGE}/reopen").json()["stage_states"]["stage_1_problem_framing"][
+        "stale"
+    ]
+    markdown = client.get(base + "/export/markdown").json()["markdown"]
+    # The pitch holds; the problem framing written on the old pitch is marked, not shown as current.
+    pitch, _, framing = markdown.partition("## Stage 1 - Problem framing (to review)")
+    assert framing.lstrip().startswith("> To review: ")
+    assert "(to review)" not in pitch
+    assert "> To review: " not in pitch
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        assert archive.read("stages/stage_1_problem_framing.md").decode().startswith("> To review: ")
+        assert not archive.read(f"stages/{STAGE}.md").decode().startswith("> To review: ")
+
+
+def test_an_archive_built_while_a_stage_is_reopened_agrees_with_itself(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
+    assert (
+        client.post(base + "/messages", json={"content": "problem: Teams need framing."}).status_code == 200
+    )
+    # The pitch is reopened, and its document rewritten, right after the export first reads the
+    # session: any later reading sees the framing stale, the pitch current and a newer pitch.
+    read_session = SessionService.get_session
+    read_state = SessionRepository.to_state
+    list_documents = DocumentRepository.list_all
+    reopened = False
+
+    def first_read(self: SessionService, session_id: str) -> SessionOverview:
+        nonlocal reopened
+        overview = read_session(self, session_id)
+        reopened = True
+        return overview
+
+    def state_read(record: SessionRecord) -> BrainstormSessionState:
+        state = read_state(record)
+        if reopened:
+            state.stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value].stale = True
+            record.current_stage = STAGE
+        return state
+
+    def documents_read(self: DocumentRepository, session_id: str) -> list[StepDocument]:
+        documents = list_documents(self, session_id)
+        if not reopened:
+            return documents
+        pitch = next(item for item in documents if item.stage.value == STAGE)
+        return [*documents, pitch.model_copy(update={"version": 99, "markdown": "# Rewritten pitch"})]
+
+    monkeypatch.setattr(SessionService, "get_session", first_read)
+    monkeypatch.setattr(SessionRepository, "to_state", staticmethod(state_read))
+    monkeypatch.setattr(DocumentRepository, "list_all", documents_read)
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        framing = archive.read("framing.md").decode()
+        stage = archive.read("stages/stage_1_problem_framing.md").decode()
+        pitch = archive.read(f"stages/{STAGE}.md").decode()
+    assert "(to review)" not in framing
+    assert not stage.startswith("> To review: ")
+    assert "- Current stage: Stage 1 - Problem framing" in framing
+    assert "Rewritten pitch" not in framing + pitch
+
+
+def test_an_archive_built_while_a_turn_is_stored_holds_the_session_before_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    before = client.get(base).json()
+    messages = len(client.get(base + "/messages").json()["items"])
+    read_session = SessionService.read_session
+    read_overview = SessionService.get_session
+    stored = False
+
+    def store_a_turn(service: SessionService) -> None:
+        nonlocal stored
+        if stored:
+            return
+        stored = True
+        # The pitch turn, stored by another request right after the export read the session.
+        with app.state.session_factory() as db:
+            other = SessionService(
+                db_session=db,
+                settings=app.state.settings,
+                owner_id=service.owner_id,
+                lock_manager=service.lock_manager,
+            )
+            asyncio.run(other.aprocess_user_message(session_id=sid, content=PITCH))
+
+    def snapshot_read(self: SessionService, session_id: str) -> tuple[SessionOverview, int]:
+        read = read_session(self, session_id)
+        store_a_turn(self)
+        return read
+
+    def overview_read(self: SessionService, session_id: str) -> SessionOverview:
+        overview = read_overview(self, session_id)
+        store_a_turn(self)
+        return overview
+
+    monkeypatch.setattr(SessionService, "read_session", snapshot_read)
+    monkeypatch.setattr(SessionService, "get_session", overview_read)
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        framing = archive.read("framing.md").decode()
+        names = archive.namelist()
+    monkeypatch.undo()
+    assert stored
+    assert len(client.get(base + "/messages").json()["items"]) > messages
+    # Every part of the archive is the session as it was read: the turn stored after is in none.
+    assert f"- Messages: {messages}\n" in framing
+    assert f"- Open questions: {len(before['open_questions'])}\n" in framing
+    assert names == ["framing.md", *[f"stages/{stage}.md" for stage in before["document_versions"]]]
+
+
+@pytest.mark.parametrize("path", ["/export/archive", "/export/markdown"])
+def test_an_export_of_a_session_written_during_every_reading_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    client = client_for(tmp_path)
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+    read_versions = DocumentRepository.latest_versions
+    writes = 0
+
+    def written_meanwhile(self: DocumentRepository, session_id: str) -> dict[str, int]:
+        nonlocal writes
+        writes += 1
+        # Another request stores something while this reading runs.
+        with app.state.session_factory() as db:
+            record = db.get(SessionRecord, session_id)
+            assert record is not None
+            record.updated_at = datetime.now(UTC) + timedelta(seconds=writes)
+            db.commit()
+        return read_versions(self, session_id)
+
+    monkeypatch.setattr(DocumentRepository, "latest_versions", written_meanwhile)
+    response = client.get(f"/api/v1/sessions/{sid}{path}")
+    # What was read may mix two states: the export is refused rather than written from them.
+    assert response.status_code == 409
+    assert writes >= 3
+
+
+def test_reading_a_session_reads_none_of_its_messages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    assert client.post(f"/api/v1/sessions/{sid}/messages", json={"content": PITCH}).status_code == 200
+
+    def unread(_repository: MessageRepository, session_id: str) -> None:
+        raise AssertionError(session_id)
+
+    # The workspace asks for the messages on their own: the session read leaves them out.
+    monkeypatch.setattr(MessageRepository, "list_for_session", unread)
+    monkeypatch.setattr(MessageRepository, "count_for_session", unread)
+    assert client.get(f"/api/v1/sessions/{sid}").status_code == 200
 
 
 @pytest.mark.parametrize(

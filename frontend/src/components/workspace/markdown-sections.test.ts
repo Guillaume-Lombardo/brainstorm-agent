@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES } from "@/lib/i18n";
@@ -8,6 +11,17 @@ import {
   splitSections,
   translateDocument,
 } from "./markdown-sections";
+
+/** Stored documents as the exports write them: the backend tests read the same examples. */
+const LOCALIZED = (
+  JSON.parse(
+    readFileSync(
+      // Vitest runs from the frontend folder.
+      resolve("../backend/tests/fixtures/localized_documents.json"),
+      "utf8",
+    ),
+  ) as { cases: { name: string; markdown: string; en: string; fr: string }[] }
+).cases;
 
 describe("splitSections", () => {
   it("splits on level-2 headings and keeps the preamble", () => {
@@ -274,14 +288,15 @@ describe("translateDocument", () => {
     expect(shown).toContain("`a |\nOptions: b`");
   });
 
-  it("reads yes and no fields and a passed conflict check in French", () => {
+  it("reads yes and no fields and an older passed conflict check in French", () => {
     const said =
       "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n### Readiness\n\n- [x] contradictions: Unresolved contradictions:";
     const shown = translateDocument(said, MESSAGES.fr);
     expect(shown).toContain("\u00a0: non");
     // A text field saying "yes" keeps what was said.
     expect(shown).toContain("Résumé du pitch\u00a0: yes");
-    expect(shown).toContain("- [x] Contradictions non résolues\u00a0:");
+    // An older document wrote the passed check with its failure label: it says what holds.
+    expect(shown).toContain("- [x] Aucune contradiction non résolue.");
     expect(shown).not.toContain("Unresolved");
   });
 
@@ -524,5 +539,12 @@ Alors it is saved`);
     expect(translateDocument(stories, MESSAGES.fr)).toContain(
       "\n  I send a quote, Objectif\u00a0: Win, Définition de terminé\u00a0: Sent",
     );
+  });
+});
+
+describe("the examples shared with the backend", () => {
+  it.each(LOCALIZED)("matches the exports: $name", ({ markdown, en, fr }) => {
+    expect(translateDocument(markdown, MESSAGES.en)).toBe(en);
+    expect(translateDocument(markdown, MESSAGES.fr)).toBe(fr);
   });
 });

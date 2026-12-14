@@ -225,7 +225,27 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
     return TurnError()
 
 
-class SessionService:
+def _still_put_off(graph_output: dict[str, Any], previous: StageState | None) -> list[str] | None:
+    """Give the conflicting statements still put off once the turn is applied.
+
+    Args:
+        graph_output (dict[str, Any]): Completed graph state.
+        previous (StageState | None): Stage as stored before the turn.
+
+    Returns:
+        list[str] | None: Statements put off that the stage still holds; what was stored when the
+            graph analysed nothing (None for a stage stored before the stage kept them).
+    """
+    if "deferred_contradictions" not in graph_output:
+        return previous.deferred_contradictions if previous else []
+    return [
+        item
+        for item in graph_output["deferred_contradictions"]
+        if item in graph_output["analysis"]["contradictions"]
+    ]
+
+
+class SessionService:  # noqa: PLR0904 - One application service per session use case
     """Orchestrate session creation and message processing."""
 
     @staticmethod
@@ -612,6 +632,7 @@ class SessionService:
                 stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
+                deferred_contradictions=_still_put_off(graph_output, previous),
                 partial_fields={
                     item["field"]: item["reason"] for item in graph_output["analysis"]["partial_fields"]
                 },
@@ -831,16 +852,52 @@ class SessionService:
             SessionOverview: Current session overview.
 
         """
+        return self._read_snapshot(session_id, count_messages=False)[0]
+
+    def read_session(self, session_id: str) -> tuple[SessionOverview, int]:
+        """Return the session overview and its number of messages, read together.
+
+        Args:
+            session_id (str): Session identifier.
+
+        Returns:
+            tuple[SessionOverview, int]: Overview with its document versions, and the number of
+                messages of the same state.
+
+        Raises:
+            ConflictError: The session was written to during every reading: what was read may
+                mix two states.
+        """
+        overview, messages, settled = self._read_snapshot(session_id, count_messages=True)
+        if not settled:
+            message = "The session is being written to; export it again."
+            raise ConflictError(message=message)
+        return overview, messages
+
+    def _read_snapshot(self, session_id: str, *, count_messages: bool) -> tuple[SessionOverview, int, bool]:
+        """Read the session state, its open questions, document versions and messages together.
+
+        Args:
+            session_id (str): Session identifier.
+            count_messages (bool): Whether to count the messages too (0 otherwise).
+
+        Returns:
+            tuple[SessionOverview, int, bool]: Overview with its document versions, the number of
+                messages, and whether no write landed while they were read.
+        """
         record = self.require_owned(session_id)
+        settled = False
         for _ in range(SNAPSHOT_READS):
             read_at = record.updated_at
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
-            # Every write of a document saves the session row in the same commit: an unchanged
-            # row means the versions read belong to the state read, not to a later one.
+            messages = self.messages.count_for_session(session_id) if count_messages else 0
+            # Every write of a document or a message saves the session row in the same commit: an
+            # unchanged row means what was read belongs to the state read, not to a later one.
             self.db_session.refresh(record)
             if record.updated_at == read_at:
+                settled = True
                 break
         else:
             # Still written to: versions read after the state can only be newer, which a review
@@ -848,9 +905,10 @@ class SessionService:
             state = self.sessions.to_state(record)
             questions = self.open_questions.list_open(session_id)
             versions = self.documents.latest_versions(session_id)
+            messages = self.messages.count_for_session(session_id) if count_messages else 0
         overview = self._overview_with_question_metadata(record, state, questions)
         overview.document_versions = versions
-        return overview
+        return overview, messages, settled
 
     def _overview_with_question_metadata(
         self,

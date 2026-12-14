@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import OpenQuestionItem
+from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.validation import validate_stage
 
 
@@ -31,3 +32,54 @@ def test_stage_with_blocking_open_questions_stays_blocked() -> None:
 
     assert result.stage_is_clear_enough is False
     assert "Blocking questions remain open." in result.blocking_reasons
+
+
+def test_a_passed_check_says_what_holds() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={"problem_statement": "Lead qualification is too manual."},
+        open_questions=[],
+    )
+    messages = {item.id: (item.passed, item.message) for item in result.readiness}
+
+    # Beside a tick, the failure wording would read as a problem the stage still has.
+    assert messages["blocking_questions"] == (True, "No blocking question remains open.")
+    assert messages["contradictions"] == (True, "No unresolved contradictions.")
+    failed = validate_stage(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={},
+        open_questions=[],
+        contradictions=["A vs B"],
+    )
+    assert "Unresolved contradictions: A vs B" in failed.blocking_reasons
+
+
+def test_a_passed_business_check_says_what_holds_or_why_it_did_not_apply() -> None:
+    relevant = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields={"event_storming_relevant": True, "domain_events": ["Quote sent"]},
+        open_questions=[],
+    )
+    messages = {item.id: (item.passed, item.message) for item in relevant.readiness}
+
+    # Ticked, "Justify why event storming is not relevant" would ask for what nobody has to give.
+    assert messages["irrelevance_justified"] == (
+        True,
+        "Event storming is not declared irrelevant, so no justification is needed.",
+    )
+    assert messages["relevant_events"] == (True, "Relevant event storming lists domain events.")
+    refused = validate_stage(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        extracted_fields={"event_storming_relevant": True},
+        open_questions=[],
+    )
+    assert {item.id: item.message for item in refused.readiness}["relevant_events"] == (
+        "Relevant event storming requires domain events."
+    )
+
+
+def test_a_passed_walking_skeleton_check_claims_no_contract_it_did_not_check() -> None:
+    rule = next(item for item in STAGE_RULES[Stage.STAGE_7_DELIVERY_SLICING] if item.id == "walking_skeleton")
+
+    # One slice-0 with no contract passes: what holds is the slice, not its contracts.
+    assert "contract" not in rule.holds

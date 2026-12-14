@@ -562,3 +562,29 @@ ADR impact: ADR 0015 corrected, ADR 0016 added.
       button looks pressed while open.
 - [x] `read_turn` computes once whether a turn says nothing and whether the server applies it; the
       extract node and the node tests are split.
+
+### Lot 26: Server summary after clicks, kept deferred conflicts, honest exports
+
+Validated scope: steps 1 to 5 proposed after the eleventh project-state review. The summary
+follows what a click changed, a deferred conflict waits for its answer, exports flag stale stages,
+the benchmark waits for a running turn, and screen and exports read a document the same way.
+ADR impact: ADR 0015 and ADR 0016 updated.
+
+- [x] A server-applied turn rewrites the summary from the checks it ran (clear fields, those still
+      to clarify, other failing checks), in the session language.
+- [x] A conflict deferred with "I will explain" stays on later turns, clicked or typed, until the
+      analysis of a turn that may explain them (not clicks alone, nor help) resolves its question;
+      only the statements put off are kept, and a stage stored
+      before they were kept reads them from its last conflict answer.
+- [x] The Markdown export and the archive (one reading of the session) mark a stale stage; a passed
+      check, business rules included, says what holds or why it did not apply; the Readiness part
+      repeats no field coverage a check states; the stage panel no longer claims a reopening.
+- [x] The benchmark reads the session only after a turn already running ended, whichever started
+      first, and reads it again when that turn could not; it gives up after three minutes and offers
+      to read again, and a read that succeeds clears the error of the failed one. A hanging turn
+      can be stopped from the composer; a replaced read that fails shows no error; a text given back
+      after a stopped read leaves the composer once a read shows it stored.
+- [x] Shared stored-document examples checked by the Python and the TypeScript tests; only the part
+      names a field's items may have are translated, and the renderer escapes one written inside an
+      item's prose (never in its code; diffs compare the stored Markdown); stage headings and the checks total read the same on screen; the frontend CI job
+      fails on a stale generated copy.

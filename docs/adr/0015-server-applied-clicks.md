@@ -26,6 +26,20 @@ also called the model and wrote a duplicate document version.
   sets `OpenQuestionItem.options_are_items` only when every option of the question is a candidate
   item of its text-list field (`prompts/v2/evaluation/completeness.md`). Questions stored by an
   older version, or whose options are actions, have no marker and are read by the analysis.
+- The summary the analysis wrote before such a turn no longer describes the stage: the server
+  rewrites it from the checks it just ran, naming the fields that are clear, those still to
+  clarify and the other checks that fail, in the session language (`covered_summary`); it says
+  every field is clear only when no check fails. A turn that says nothing keeps it.
+- A conflict deferred with "I will explain" stays open on every later turn, clicked or typed,
+  until an option names a statement or the analysis marks its question resolved; a turn of other
+  clicks alone keeps it too. The stage stores the statements put off
+  (`StageState.deferred_contradictions`): a conflict found after the deferral is the analysis's to
+  keep or drop. A stage stored before that field existed holds `null`: the last conflict question
+  it answered tells whether the statements that question listed were put off; when that question
+  was stored clipped, or its list reads back into the stored statements in no way or in more than
+  one, every statement is kept. The blocking-questions check is run again on the questions the server adds, so the
+  verdict and the summary never claim none is open beside them: the summary says a blocking
+  question stays open instead of calling every field clear.
 - Two different suggested values chosen for one text field are read by the analysis, which also
   decides which questions they answer; the server fills nothing in that field. A proposed list a
   click adds to stays to confirm, and no fact states it until it is confirmed, also in a turn the

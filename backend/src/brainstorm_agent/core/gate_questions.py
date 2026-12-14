@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -896,6 +896,54 @@ def on_conflict_question(answer: ChosenAnswer) -> bool:
             answer.asked.startswith(head) for head in heads
         )
     return rule == gate_rule(gate_id("contradictions"))
+
+
+def conflict_statements(question: str) -> str | None:
+    """Give the conflicting statements a conflict question listed, as it listed them.
+
+    Args:
+        question (str): Conflict question as it was stored, in either language.
+
+    Returns:
+        str | None: The statements, separated by `; `; None when the question does not tell them
+            all, such as a question cut at its length limit.
+    """
+    for text in RULE_QUESTIONS["contradictions"].question.values():
+        head, _, tail = text.partition("{items}")
+        if question.startswith(head) and question.endswith(tail) and len(question) >= len(head) + len(tail):
+            return question[len(head) : len(question) - len(tail)]
+    return None
+
+
+def listed_statements(listed: str, statements: Collection[str]) -> list[str] | None:
+    """Read a list of conflicting statements back into the statements it was written from.
+
+    A statement may hold `; ` itself: the list is read only when one reading alone fits it.
+
+    Args:
+        listed (str): Statements separated by `; `, as a conflict question listed them.
+        statements (Collection[str]): Statements it may list.
+
+    Returns:
+        list[str] | None: The statements listed; None when the list does not read as them, or
+            reads as more than one choice of them.
+    """
+    candidates = {item for item in statements if item}
+    # readings[i]: ways to read `listed[i:]`, at most two (two are enough to call it ambiguous).
+    readings: dict[int, list[list[str]]] = {}
+    for start in range(len(listed) - 1, -1, -1):
+        found: list[list[str]] = []
+        for item in candidates:
+            end = start + len(item)
+            if not listed.startswith(item, start):
+                continue
+            if end == len(listed):
+                found.append([item])
+            elif listed.startswith("; ", end):
+                found.extend([item, *reading] for reading in readings.get(end + 2, []))
+        readings[start] = found[:2]
+    choices = readings.get(0, [])
+    return choices[0] if len(choices) == 1 else None
 
 
 def defers_contradictions(answer: ChosenAnswer) -> bool:

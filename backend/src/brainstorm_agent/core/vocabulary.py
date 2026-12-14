@@ -6,7 +6,13 @@ The backend is their only source: the exports use them, and the interface reads 
 
 from __future__ import annotations
 
+from typing import get_args
+
+from pydantic import BaseModel
+
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.quality_rules import legacy_passed_checks
+from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -162,6 +168,9 @@ DOCUMENT_LINES_FR: dict[str, str] = {
 CHECK_TEXTS_FR: dict[str, str] = {
     "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
     "Unresolved contradictions": "Contradictions non résolues",
+    "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
+    "Check passed.": "Contrôle validé.",
+    "No unresolved contradictions.": "Aucune contradiction non résolue.",
     "All coded stage requirements are satisfied and no blocking questions remain.": (
         "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste."
     ),
@@ -203,6 +212,48 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "Affectez tous les travaux transverses une seule fois, à slice-0."
     ),
     "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.": (
+        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 "
+        "si elle n'est pas pertinente."
+    ),
+    # What a passed check says.
+    "The pitch describes the idea in at least five words.": "Le pitch décrit l'idée en au moins cinq mots.",
+    "Every objective has an explicit numeric target or metric value.": "Chaque objectif a une cible chiffrée.",
+    "MVP scope items exist in capabilities.": "Le périmètre du MVP reprend des fonctionnalités listées.",
+    "Event storming irrelevance is justified explicitly.": "L'absence de pertinence de l'event storming est justifiée.",
+    "Event storming is not declared irrelevant, so no justification is needed.": (
+        "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée."
+    ),
+    "Relevant event storming lists domain events.": "L'event storming pertinent liste des événements métier.",
+    "Event storming is not declared relevant, so no domain events are needed.": (
+        "L'event storming n'est pas déclaré pertinent, aucun événement métier n'est demandé."
+    ),
+    "Impact actors exist in stage 1 users/actors.": "Les acteurs d'impact figurent parmi ceux de l'étape 1.",
+    "Risk storming has at least three concrete risk items across two categories with concrete mitigations and actions.": (
+        "Il y a au moins trois risques concrets dans deux catégories, avec parades et actions."
+    ),
+    "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.": (
+        "Chaque élément du backlog a un objectif, une définition de fini, un lien vers un objectif, "
+        "un risque ou une hypothèse, et des critères EARS valides s'il en a."
+    ),
+    "Every MVP backlog capability exists in stage 2 MVP scope.": (
+        "Chaque fonctionnalité du backlog MVP figure dans le périmètre de l'étape 2."
+    ),
+    "Exactly one slice-0 walking skeleton is planned.": "Un seul lot slice-0, squelette complet, est prévu.",
+    "Every MVP backlog item is assigned to exactly one slice.": "Chaque élément du backlog MVP est affecté à un seul lot.",
+    "Slice backlog references exist in stage 6.": "Les éléments cités par les lots existent à l'étape 6.",
+    "Dependencies reference existing slices and form an acyclic graph.": (
+        "Les dépendances visent des lots existants, sans cycle."
+    ),
+    "Every contract has one owner; every consumed contract exists.": (
+        "Chaque contrat a un seul porteur et tout contrat consommé existe."
+    ),
+    "Every slice has at least one complete GWT or EARS integration scenario.": (
+        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS)."
+    ),
+    "All cross-cutting backlog work is assigned exactly once to slice-0.": (
+        "Tous les travaux transverses sont affectés une seule fois, à slice-0."
+    ),
+    "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.": (
         "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 "
         "si elle n'est pas pertinente."
     ),
@@ -316,13 +367,130 @@ def field_label(name: str, language: Language) -> str:
     return FIELD_LABELS[language].get(name, name)
 
 
+# Summary the server writes after clicks it applied, with no model to word it.
+COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "{stage} covers so far: {fields}.",
+    Language.FR: "{stage} couvre pour l'instant\u00a0: {fields}.",
+}
+NOTHING_COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "{stage} still needs clarification.",
+    Language.FR: "{stage} demande encore des précisions.",
+}
+STILL_OPEN_SUMMARY: dict[Language, str] = {
+    Language.EN: "Still to clarify: {fields}.",
+    Language.FR: "Reste à préciser\u00a0: {fields}.",
+}
+TO_FIX_SUMMARY: dict[Language, str] = {
+    Language.EN: "To fix: {checks}",
+    Language.FR: "À corriger\u00a0: {checks}",
+}
+BLOCKED_SUMMARY: dict[Language, str] = {
+    Language.EN: "A blocking question stays open.",
+    Language.FR: "Une question bloquante reste ouverte.",
+}
+ALL_COVERED_SUMMARY: dict[Language, str] = {
+    Language.EN: "Every required field is clear.",
+    Language.FR: "Tous les champs requis sont clairs.",
+}
+
+
+def covered_summary(  # noqa: PLR0913 - Each part the summary states is its own input
+    stage: Stage,
+    covered: list[str],
+    missing: list[str],
+    failed: list[str],
+    language: Language,
+    *,
+    blocked: bool = False,
+) -> str:
+    """Write the summary of a stage from what it covers and what stays to clarify or to fix.
+
+    Args:
+        stage (Stage): Stage summarized.
+        covered (list[str]): Fields that are clear.
+        missing (list[str]): Required fields that are not clear yet.
+        failed (list[str]): Other checks that fail, already in the session language.
+        language (Language): Session language.
+        blocked (bool): Whether a blocking question stays open.
+
+    Returns:
+        str: The summary, in the session language, with labels for people; it says every field is
+            clear only when no check fails and no blocking question stays open.
+    """
+    name = STAGE_NAMES[language][stage]
+    labels = ", ".join(field_label(item, language) for item in covered)
+    parts = [
+        COVERED_SUMMARY[language].format(stage=name, fields=labels)
+        if covered
+        else NOTHING_COVERED_SUMMARY[language].format(stage=name),
+    ]
+    if missing:
+        fields = ", ".join(field_label(item, language) for item in missing)
+        parts.append(STILL_OPEN_SUMMARY[language].format(fields=fields))
+    if failed:
+        parts.append(TO_FIX_SUMMARY[language].format(checks=" ".join(failed)))
+    if blocked:
+        parts.append(BLOCKED_SUMMARY[language])
+    if not missing and not failed and not blocked:
+        parts.append(ALL_COVERED_SUMMARY[language])
+    return " ".join(parts)
+
+
+def _item_models(annotation: object) -> list[type[BaseModel]]:
+    """Find the item models a field annotation lists, as `list[RiskItem] | None`.
+
+    Args:
+        annotation (object): Field annotation.
+
+    Returns:
+        list[type[BaseModel]]: The models found, outermost first.
+    """
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [model for arg in get_args(annotation) for model in _item_models(arg)]
+
+
+def _model_keys(model: type[BaseModel]) -> set[str]:
+    """Give the part names of an item model and of the items it nests.
+
+    Args:
+        model (type[BaseModel]): Item model.
+
+    Returns:
+        set[str]: Its field names and those of its nested items.
+    """
+    keys = set(model.model_fields)
+    for info in model.model_fields.values():
+        for nested in _item_models(info.annotation):
+            keys |= _model_keys(nested)
+    return keys
+
+
+def item_keys() -> dict[str, list[str]]:
+    """Give, for each field listing structured items, the part names its items may have.
+
+    Only these are labels in its value: the same word elsewhere is what the user wrote.
+
+    Returns:
+        dict[str, list[str]]: Labelled part names by field, the longest first so `ears_criteria`
+            is never read as `ears`.
+    """
+    found: dict[str, set[str]] = {}
+    for model in STAGE_MODELS.values():
+        for name, info in model.model_fields.items():
+            for item in _item_models(info.annotation):
+                found.setdefault(name, set()).update(_model_keys(item) & set(ITEM_FIELD_LABELS[Language.EN]))
+    return {name: sorted(keys, key=lambda key: (-len(key), key)) for name, keys in sorted(found.items())}
+
+
 def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
     Returns:
         dict[str, object]: Field labels, stage names, coverage and recommendation words and the
             labels of the parts of structured items by language, French document lines, checks,
-            benchmark labels and reasons the delivery waves fail.
+            benchmark labels, reasons the delivery waves fail, and what the passed checks of older
+            documents say.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -336,5 +504,7 @@ def vocabulary_export() -> dict[str, object]:
         "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
         "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
+        "item_keys": item_keys(),
         "wave_issues_fr": WAVE_ISSUES_FR,
+        "legacy_passed_checks": legacy_passed_checks(),
     }

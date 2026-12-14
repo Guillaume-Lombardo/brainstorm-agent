@@ -111,7 +111,10 @@ The interface is in French or English and has a light and a dark theme: it follo
 language and the system theme until the user picks another one (cookies `lang` and `theme`). The
 conversation keeps the language the user writes in. Documents are stored in English; the workspace
 shows them, and the Markdown export and archive write them, in the session language, with labels
-for people instead of field names (ADR 0016). The browser
+for people instead of field names (ADR 0016). While a turn runs, a stop button next to the send
+button stops waiting for its reply (one that hangs): the stored session is read again (pressed
+again, it stops that read too) and a text the backend did not keep goes back to the composer; given
+back because nothing told, it leaves the composer when a later read shows it stored. The browser
 only calls the Next.js server, which proxies to the
 backend with a short-lived signed JWT per call; passwords are checked through the backend login
 bridge.
@@ -885,7 +888,14 @@ picks no statement: the conflict stays.
 Such a turn changes nothing else. It resolves the clicked questions and records their
 clarifications; a field it fills gets a fact stating its new value, and the questions and the
 missing-field note about that field are dropped. Other questions, even on the same field ("Who
-validates?" next to "Who uses it?"), other fields, facts, conflicts and the summary stay as stored.
+validates?" next to "Who uses it?"), other fields, facts and conflicts stay as stored. The summary
+is rewritten by the server from the checks it just ran: the fields that are clear, those still to
+clarify and the other checks that fail, in the session language. A conflict deferred with "I will
+explain" stays open, on later turns too, until an option names a statement or the analysis marks
+its question resolved on a turn that may explain it (not clicks alone on other questions, nor help
+on the conflict question) and no longer lists it (`StageState.deferred_contradictions` lists what
+was put off; `null` for a
+stage stored before it existed, whose last conflict answer tells).
 The confirmation confirms every proposal; what was left open on a proposal stays as its partial
 reason. A suggested answer that replaces a proposed text settles it, and so does choosing the
 proposed text itself; a proposed list a click adds to stays to confirm unless the turn also
@@ -989,18 +999,29 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - GET `/sessions/{id}/stages/{stage}/documents`: immutable versions.
 - GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2`: unified diff.
 - GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs`: consolidated document,
-  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. `backlog_json` and `slice_specs` return 409 for a missing, invalid or stale delivery plan, or one whose stage gate still fails; `markdown` and `json` are always available.
+  snapshot, backlog with slice assignments, dependencies and waves, or validated slice specifications. `backlog_json` and `slice_specs` return 409 for a missing, invalid or stale delivery plan, or one whose stage gate still fails; `json` is always available, and `markdown` returns 409 only
+  when the session is written to during every reading of it (export it again).
 - GET `/sessions/{id}/export/archive`: ZIP of every document: `framing.md` (consolidated),
   `stages/<stage>.md` (latest version of each visited stage) and, when the delivery plan is
-  exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. It never returns 409: the
-  delivery files are left out until the plan is ready. The chat and older versions stay in the
+  exportable, `delivery/slices/<slice>.md` and `delivery/backlog.json`. An unready plan returns no
+  409: the delivery files are left out until it is ready. Like `markdown`, it returns 409 only when
+  the session is written to during every reading of it (export it again). The chat and older versions stay in the
   JSON export. `markdown`, `slice_specs` and the archive's `framing.md`, `stages/*.md` and
   `delivery/slices/*.md` are written in the session language (`SessionOverview.language`, `en|fr`), with field labels such as "Pitch
   summary" instead of `pitch_summary`, the parts of structured items (stories, risks, slices)
   named the same way, and the values of yes or no fields in that language; only
   template words are translated (benchmark labels and recommendations included), never what was
-  said, sourced nor quoted as inline code (read as CommonMark reads it). The JSON exports keep the
-  stored English documents.
+  said, sourced nor quoted as inline code (read as CommonMark reads it). A part named like a part
+  of another field's items stays as written, and the renderer escapes the colon of one written in the
+  prose of an item's text (`objective\: `), never in its code (fenced, indented, inline or in a
+  quote, also one opening a list item or nested with an indented marker), after doubling the backslashes the user wrote before it. A document diff compares the
+  stored Markdown, escapes included. A passed check an older version wrote with its failure
+  message reads as what holds.
+  Both exports, the backlog and the slice specifications are written from one reading of the
+  session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns, also after a quote marker. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
+  since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
+  in the archive. The JSON
+  exports keep the stored English documents.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.

@@ -180,36 +180,36 @@ const BOOLEAN_FIELDS: ReadonlySet<string> = new Set(
   ),
 );
 
-/** Fields listing structured items, whose parts the renderer writes `name: value`. */
-const STRUCTURED_FIELDS: ReadonlySet<string> = new Set(
-  Object.values(STAGE_FIELDS).flatMap((fields) =>
-    fields.filter(({ kind }) => kind === "structured").map(({ name }) => name),
-  ),
-);
 /**
- * A part of an item opens the value or a line of it, or follows a separator the renderer writes:
- * `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
+ * Fields listing structured items, with the parts their items may have: the renderer writes each
+ * `name: value`. A part opens the value or a line of it, or follows a separator the renderer
+ * writes: `, ` between parts, `; ` between items, `: ` before the first part of a nested item.
+ * The backend lists them longest first, so `ears_criteria` is not read as `ears`.
  */
 // A part's label is followed by its text, or ends its line when its code block starts below.
-const ITEM_PART = new RegExp(
-  `(?:^|(?<=, )|(?<=; )|(?<=: ))(${Object.keys(VOCABULARY.item_fields.en)
-    // The longest first, so `ears_criteria` is not read as `ears`.
-    .sort((first, second) => second.length - first.length)
-    .join("|")}):( |$)`,
-  "g",
+const ITEM_PARTS: ReadonlyMap<string, RegExp> = new Map(
+  Object.entries(VOCABULARY.item_keys).map(([name, keys]) => [
+    name,
+    new RegExp(`(?:^|(?<=, )|(?<=; )|(?<=: ))(${keys.join("|")}):( |$)`, "g"),
+  ]),
 );
 
-/** Names the parts of the structured items a field value, or one of its lines, lists. */
-function itemParts(value: string, messages: Messages): string {
-  const text = value.trimStart();
-  return (
-    value.slice(0, value.length - text.length) +
-    text.replace(
-      ITEM_PART,
-      (_, part: string, after: string) =>
-        `${messages.document.itemFields[part] ?? part}${messages.document.colon}${after}`,
-    )
-  );
+/**
+ * Names the parts of the structured items a field value, or one of its lines, lists. Only the
+ * parts the field's items may have are labels: another `word:` is what the user wrote.
+ */
+function itemParts(value: string, field: string, messages: Messages): string {
+  const part = ITEM_PARTS.get(field);
+  // Only spaces indent it, as the backend reads it: a no-break space is the user's text.
+  const text = value.replace(/^ +/, "");
+  return part
+    ? value.slice(0, value.length - text.length) +
+        text.replace(
+          part,
+          (_, name: string, after: string) =>
+            `${messages.document.itemFields[name] ?? name}${messages.document.colon}${after}`,
+        )
+    : value;
 }
 
 /** Readable label of a stage field, in the interface language when it has one. */
@@ -223,6 +223,13 @@ function checkText(message: string, messages: Messages): string {
   return field
     ? `${fieldLabel(field[1], messages)} (${messages.stageDetails.coverage[field[2] as CoverageStatus]})${field[3]}`
     : serverText(message, messages);
+}
+
+/** What a passed check says: an older document wrote it with its failure message. */
+function passedCheck(message: string): string {
+  const passed: Record<string, string> = VOCABULARY.legacy_passed_checks;
+  const written = message.trimEnd();
+  return Object.hasOwn(passed, written) ? passed[written] : message;
 }
 
 /** A list item of the assessment parts, in the interface language. */
@@ -247,8 +254,8 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     }
     const [, name, gap, value] = field;
     // Only a yes or no field is written `yes` or `no` by the renderer: a text keeps what was said.
-    const shown = STRUCTURED_FIELDS.has(name)
-      ? itemParts(value, messages)
+    const shown = ITEM_PARTS.has(name)
+      ? itemParts(value, name, messages)
       : BOOLEAN_FIELDS.has(name) && Object.hasOwn(messages.document.yesNo, value)
         ? messages.document.yesNo[value]
         : value;
@@ -258,7 +265,7 @@ function assessmentText(section: string, text: string, messages: Messages): stri
     const check = /^(\[[ x]\]) [\w:.-]+: (.+)$/.exec(text);
     const coverage = /^(\w+): (clear|partial|missing)$/.exec(text);
     return check
-      ? `${check[1]} ${checkText(check[2], messages)}`
+      ? `${check[1]} ${checkText(check[1] === "[x]" ? passedCheck(check[2]) : check[2], messages)}`
       : coverage
         ? `${fieldLabel(coverage[1], messages)} (${messages.stageDetails.coverage[coverage[2] as CoverageStatus]})`
         : text;
@@ -285,8 +292,8 @@ export function translateDocument(
 ): string {
   const words = messages.document;
   let section = "";
-  // Whether the lines read last are those of a field listing structured items.
-  let items = false;
+  // The field listing structured items whose lines are read, if any.
+  let items: string | null = null;
   // Code quoted in the document stays as written, whatever the rules rewrite around it.
   const translated = markdownLines(guardCode(markdown))
     .map(({ text: line, code }) => {
@@ -298,16 +305,23 @@ export function translateDocument(
       let text = match[2];
       if (marker) {
         const field = /^(\w+):( |$)/.exec(text);
-        items = section === "Stage Fields" && field !== null && STRUCTURED_FIELDS.has(field[1]);
-      } else if (items && text.startsWith("  ")) {
+        items =
+          section === "Stage Fields" && field !== null && ITEM_PARTS.has(field[1])
+            ? field[1]
+            : null;
+      } else if (items !== null && text.startsWith("  ")) {
         // The next lines of an item's text, indented under its bullet, may hold its parts.
-        text = itemParts(text, messages);
+        text = itemParts(text, items, messages);
       }
       if (marker.startsWith("#")) {
         section = text;
       }
       if (marker && Object.hasOwn(words.lines, text)) {
         return marker + words.lines[text] + end;
+      }
+      const stage = marker.startsWith("#") ? headingStage(text) : undefined;
+      if (stage !== undefined) {
+        return `${marker}${words.stage}${STAGES.indexOf(stage)} - ${messages.stages[stage]}${end}`;
       }
       if (marker.startsWith("#")) {
         return marker + text.replace(/^Slice (?=\S+$)/, words.slice) + end;

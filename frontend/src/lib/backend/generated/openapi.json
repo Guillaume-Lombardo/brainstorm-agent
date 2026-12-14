@@ -3671,6 +3671,21 @@
             "title": "Decisions",
             "type": "array"
           },
+          "deferred_contradictions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Deferred Contradictions"
+          },
           "extracted_fields": {
             "$ref": "#/components/schemas/StageFields"
           },

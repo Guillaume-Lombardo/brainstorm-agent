@@ -224,6 +224,44 @@ describe("workspaceReducer", () => {
     expect(state.draft).toBe("Interrupted\n\nQueued answers\n\nAlso this");
   });
 
+  it("takes a given-back message out of the composer once a read shows it stored", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    const stored = {
+      session: sessionFixture(),
+      messages: [turnFixture({ id: "t-kept", role: "user", content: "Interrupted" })],
+    };
+    const restored = (typed: string, turnId: string | null = "t-kept") =>
+      workspaceReducer(workspaceReducer(start, { type: "draft.changed", draft: typed }), {
+        type: "draft.restored",
+        content: "Interrupted",
+        turnId,
+      });
+    const loaded = (state: WorkspaceState) =>
+      workspaceReducer(state, { type: "snapshot.loaded", snapshot: stored }).draft;
+    expect(loaded(restored(""))).toBe("");
+    // What was typed while the turn ran stays.
+    expect(loaded(restored("Also this"))).toBe("Also this");
+    // A text the user edited since is theirs.
+    const edited = workspaceReducer(restored(""), { type: "draft.changed", draft: "Interrupted!" });
+    expect(loaded(edited)).toBe("Interrupted!");
+    // Sent again, it left the composer: the same words typed since are a new draft.
+    const resent = workspaceReducer(restored(""), { type: "draft.changed", draft: "" });
+    const retyped = workspaceReducer(resent, {
+      type: "draft.changed",
+      draft: "Interrupted\n\nOnly if procurement signs",
+    });
+    expect(loaded(retyped)).toBe("Interrupted\n\nOnly if procurement signs");
+    // A message given back with no announced turn never proved stored.
+    expect(loaded(restored("", null))).toBe("Interrupted");
+    // A read that does not show it leaves it, for a later read to tell.
+    const notYet = workspaceReducer(restored(""), {
+      type: "snapshot.loaded",
+      snapshot: { session: sessionFixture(), messages: [] },
+    });
+    expect(notYet.draft).toBe("Interrupted");
+    expect(loaded(notYet)).toBe("");
+  });
+
   it("restores the draft when the request itself is refused", () => {
     const state = workspaceReducer(submitted(), {
       type: "turn.failed",

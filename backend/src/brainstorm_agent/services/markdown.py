@@ -6,13 +6,25 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from brainstorm_agent.core.elicitation import selected_questions
+from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
+from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.stage_contracts import DeliveryFields
+from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS
 from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
+from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
+_PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key)))
+# A part name opening a line, after its indent, or following a separator the renderer writes: the
+# localizers would read it as the label of a part (`services/document_language.py`). The renderer
+# escapes its colon, after doubling the backslashes the user wrote before it: Markdown shows the
+# text as written, and no two texts are stored alike.
+_PART_COLON = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES})(\\*):(?= |$)")
+# Where the text of an item starts in the document: after the label of its field and part.
+_FIELD_BULLET = "- field: part: "
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage
@@ -45,7 +57,55 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-def _document_value(value: object, *, nested: bool = False) -> str:
+def _escaped_parts(text: str, *, own_lines: bool) -> str:
+    """Escape the colon after a part name a text inside an item holds, as `objective: x`.
+
+    The localizers read `name: ` after a separator as the label of a part: with a backslash before
+    its colon, the user's text stays as written, and Markdown still shows `name: `; backslashes the
+    user wrote there are doubled first, so a diff reads them back. Code keeps its
+    text: inline code, a fenced block and indented code, read where the document will hold the
+    text (after its label, each next line indented under the field's bullet). Line endings are
+    written as the document writes them.
+
+    Args:
+        text (str): Text of a part of an item.
+        own_lines (bool): Whether the text starts on a line of its own, below its label.
+
+    Returns:
+        str: The text, no part name in its prose read as a label.
+    """
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # The text as the document holds it: after the field's bullet, or on lines below it.
+    prefixes = ["  "] * len(lines)
+    if not own_lines:
+        prefixes[0] = _FIELD_BULLET
+    document = [prefix + line for prefix, line in zip(prefixes, lines, strict=True)]
+    if own_lines:
+        document.insert(0, _FIELD_BULLET.rstrip())
+    guarded = guard("\n".join(document)).split("\n")[len(document) - len(lines) :]
+    state = fenced(document[0], NO_FENCE)[0] if own_lines else NO_FENCE
+    written: list[str] = []
+    for line, held, prefix in zip(document[len(document) - len(lines) :], guarded, prefixes, strict=True):
+        state, code = fenced(line, state)
+        own = held[len(prefix) :]
+        written.append(own if code else _PART_COLON.sub(_escaped_colon, own))
+    return restore("\n".join(written))
+
+
+def _escaped_colon(part: re.Match[str]) -> str:
+    """Escape the colon of a part name and the backslashes the user wrote before it.
+
+    Args:
+        part (re.Match[str]): A part name, the backslashes before its colon, then its colon.
+
+    Returns:
+        str: The part name, each backslash doubled, then an escaped colon.
+    """
+    typed = part.group(2)
+    return f"{part.group(0)[: -1 - len(typed)]}{typed * 2}\\:"
+
+
+def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:
     """Write a field value for the stage document, as `format_field_value` does.
 
     A text holding a fenced code block inside a list or an item is set on its own lines, so the
@@ -54,22 +114,26 @@ def _document_value(value: object, *, nested: bool = False) -> str:
     Args:
         value (object): Field value, its empty parts left out.
         nested (bool): Whether the value is a part of a list or an item.
+        in_item (bool): Whether the value is a part of a structured item, or of a list in one.
 
     Returns:
         str: Readable text.
     """
     if isinstance(value, list):
-        texts = (_document_value(item, nested=True) for item in cast("list[object]", value))
+        texts = (_document_value(item, nested=True, in_item=in_item) for item in cast("list[object]", value))
         return "; ".join(text for text in texts if text.strip())
     if isinstance(value, dict):
         parts = (
-            (key, _document_value(item, nested=True))
+            (key, _document_value(item, nested=True, in_item=True))
             for key, item in cast("dict[str, object]", value).items()
         )
         # A code block set on its own lines leaves its label at the end of the line before.
         return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
     if nested and isinstance(value, str) and FENCE_LINE.search(value):
-        return f"\n{value.strip(chr(10))}\n"
+        text = value.strip(chr(10))
+        return f"\n{_escaped_parts(text, own_lines=True) if in_item else text}\n"
+    if in_item and isinstance(value, str):
+        return _escaped_parts(value, own_lines=False)
     return format_field_value(value)
 
 
@@ -379,7 +443,14 @@ class MarkdownRenderer:
                 f"- [{'x' if item.passed else ' '}] {item.id}: {item.message}"
                 for item in validation.readiness
             ],
-            *[f"- {name}: {status.value}" for name, status in validation.coverage.items()],
+            # A check already states the coverage of a required field; an optional field left
+            # partial has no check saying so.
+            *[
+                f"- {name}: {status.value}"
+                for name, status in validation.coverage.items()
+                if status is CoverageStatus.PARTIAL
+                and all(item.id != f"field:{name}" for item in validation.readiness)
+            ],
             "",
             *self._part(
                 "### Clarifications",

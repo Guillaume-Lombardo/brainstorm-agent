@@ -28,6 +28,8 @@ class TurnGraphState(TypedDict):
     # The assistant opens the stage: there is no user message.
     opening: NotRequired[bool]
     analysis: NotRequired[dict[str, Any]]
+    # Conflicting statements put off with "I will explain" that still wait for it.
+    deferred_contradictions: NotRequired[list[str]]
     # The turn says nothing of the project, as the proposal question copied alone.
     said_nothing: NotRequired[bool]
     # The server applies the turn itself, with no model call: clicks it applies, or nothing said.

@@ -6,6 +6,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SendIcon,
+  SquareIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -55,6 +56,7 @@ export function ChatPanel({
   onSendQueue,
   onRemoveQueued,
   onStart = null,
+  onStop = null,
   questions = null,
 }: {
   messages: ChatMessage[];
@@ -76,6 +78,8 @@ export function ChatPanel({
   onRemoveQueued: (id: string) => void;
   /** Lets the assistant start the current stage, when it did not yet. */
   onStart?: (() => void) | null;
+  /** Stops waiting for the running turn (a reply that hangs): the stored session is read again. */
+  onStop?: (() => void) | null;
   /** Answer options of the open questions, shown under the reply that asks them. */
   questions?: ReactNode;
 }) {
@@ -315,6 +319,19 @@ export function ChatPanel({
             onChange={onChange}
             onKeyDown={onKeyDown}
           />
+          {running && onStop ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              className="pointer-coarse:size-10"
+              aria-label={t.stop}
+              title={t.stop}
+              onClick={onStop}
+            >
+              <SquareIcon />
+            </Button>
+          ) : null}
           <Button
             type="submit"
             size="icon"

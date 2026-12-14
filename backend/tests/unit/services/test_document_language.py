@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from brainstorm_agent.core.delivery import DeliveryContract, DeliverySlice, IntegrationScenario
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import (
@@ -23,6 +28,11 @@ from brainstorm_agent.core.stage_contracts import (
 from brainstorm_agent.services.document_language import check_text, localize_document, stage_heading
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
+
+# The interface tests read the same examples: both sides write a document the same way.
+LOCALIZED = json.loads((Path(__file__).parents[2] / "fixtures" / "localized_documents.json").read_text())[
+    "cases"
+]
 
 
 def _document() -> str:
@@ -90,13 +100,14 @@ def test_a_french_export_reads_in_french_with_labels_for_people() -> None:
         "- 0/2 contrôles validés",
         "- [ ] Ambiguïtés (manquant)",
         "- [ ] Des questions bloquantes restent ouvertes.",
-        "- Résumé du pitch (clair)",
         "### Précisions",
         "- Q\u00a0: Pour qui ? / R\u00a0: Les PME",
         "- Étape assez claire\u00a0: non",
         "- Raison\u00a0: Ambiguïtés (manquant); Contradictions non résolues\u00a0: A vs B; C vs D",
     ]:
         assert line in localized.splitlines(), line
+    # The checks name each required field once: no coverage list repeats them below.
+    assert "- Résumé du pitch (clair)" not in localized.splitlines()
     # No contract name is left for the reader; what the user said stays as it was.
     assert "pitch_summary" not in localized
     assert "Un outil de devis." in localized
@@ -143,7 +154,7 @@ def test_code_quoted_after_an_escaped_backtick_or_in_a_reason_stays_as_written()
     assert "`a; b: c`" in localized
 
 
-def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
+def test_yes_no_fields_and_an_older_passed_conflict_check_read_in_french() -> None:
     markdown = (
         "### Stage Fields\n\n- event_storming_relevant: no\n- pitch_summary: yes\n\n"
         "### Readiness\n\n- [x] contradictions: Unresolved contradictions:\n"
@@ -152,7 +163,8 @@ def test_yes_no_fields_and_a_passed_conflict_check_read_in_french() -> None:
     assert "\u00a0: non" in localized
     # A text field saying "yes" keeps what was said.
     assert "Résumé du pitch\u00a0: yes" in localized
-    assert "- [x] Contradictions non résolues\u00a0:" in localized
+    # An older document wrote the passed check with its failure label: it says what holds.
+    assert "- [x] Aucune contradiction non résolue." in localized
     assert "Unresolved" not in localized
 
 
@@ -415,6 +427,128 @@ def test_the_parts_of_an_item_on_the_next_line_of_its_text_read_by_their_labels(
     assert "definition_of_done" not in localize_document(markdown, Language.EN)
 
 
+def test_a_part_name_the_user_wrote_in_an_item_stays_as_written() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    statement="Assign the quote, objective: is the literal CSV header,\nobjective: on its own line",
+                    objective="Win",
+                ),
+            ],
+        ),
+    )
+    # The renderer escapes the colon: Markdown shows `objective: ` and no localizer takes it for a label.
+    assert "objective\\: is the literal CSV header" in markdown
+    french = localize_document(markdown, Language.FR)
+    assert "Assign the quote, objective\\: is the literal CSV header," in french
+    assert "\n  objective\\: on its own line, Objectif\u00a0: Win" in french
+
+
+def test_a_part_name_in_the_prose_around_a_code_block_stays_as_written_and_code_gets_no_backslash() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(
+                    statement="Import it:\n\n    objective: indented code\n\n  objective: indented prose",
+                    objective="Win",
+                ),
+                BacklogItem(statement="```yaml\nobjective: fenced\n```\nobjective: after the block"),
+            ],
+        ),
+    )
+    french = localize_document(markdown, Language.FR)
+    # Code is shown as written: no backslash, no label.
+    assert "\n      objective: indented code\n" in french
+    assert "\n  objective: fenced\n" in french
+    # Prose indented under the item, or after its code block closes, is the user's text too.
+    assert "\n    objective\\: indented prose, Objectif\u00a0: Win" in french
+    assert "\n  objective\\: after the block" in french
+
+
+def test_inline_code_after_spaces_and_windows_line_endings_are_read_as_the_document_holds_them() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(statement="    `CSV, objective: raw`", objective="Win"),
+                BacklogItem(statement="Import\r\nobjective:\r\nthe header"),
+            ],
+        ),
+    )
+    # After its label the text is inline: the backticks quote code, which stays as written.
+    assert "`CSV, objective: raw`" in markdown
+    french = localize_document(markdown, Language.FR)
+    assert "`CSV, objective: raw`, Objectif\u00a0: Win" in french
+    assert "\r" not in markdown
+    assert "\n  objective\\:\n" in french
+
+
+def test_a_code_block_indented_with_tabs_is_code_in_the_document() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(statement="Import:\n\n\t\tCSV, objective: raw", objective="Win")],
+        ),
+    )
+    # A tab moves to the next multiple of four columns: two tabs indent a code block under the item.
+    assert "\tCSV, objective: raw" in markdown
+    assert "\tCSV, objective: raw" in localize_document(markdown, Language.FR)
+
+
+@pytest.mark.parametrize(
+    ("statement", "code"),
+    [
+        (
+            "Import:\n> ~~~yaml\n> CSV, objective: raw\n> ~~~\nThen, objective: x",
+            "\n  > CSV, objective: raw\n",
+        ),
+        # A quote opening a list item (`- > ~~~yaml`) holds the block as well.
+        (
+            "Import:\n- > ~~~yaml\n  > CSV, objective: raw\n  > ~~~\nThen, objective: x",
+            "\n    > CSV, objective: raw\n",
+        ),
+        # A nested quote marker may be indented up to three spaces.
+        (
+            "Import:\n>   > ~~~yaml\n>   > CSV, objective: raw\n>   > ~~~\nThen, objective: x",
+            "\n  >   > CSV, objective: raw\n",
+        ),
+        # A tab after a quote marker moves to the next tab stop, as CommonMark counts columns.
+        (
+            "Import:\n>\t~~~yaml\n>\tCSV, objective: raw\n>\t~~~\nThen, objective: x",
+            "\n  >\tCSV, objective: raw\n",
+        ),
+    ],
+    ids=["quote", "quote-in-a-list-item", "nested-quote", "tab-after-a-quote-marker"],
+)
+def test_a_code_block_in_a_quote_is_code_in_the_document(statement: str, code: str) -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(mvp_user_stories=[BacklogItem(statement=statement)]),
+    )
+    # The block ends with the quote: what follows is prose again.
+    assert code in markdown
+    assert "\n  Then, objective\\: x" in markdown
+    assert code in localize_document(markdown, Language.FR)
+
+
+def test_no_two_texts_before_a_part_name_are_stored_alike() -> None:
+    def stored(typed: str) -> str:
+        return _fields_document(
+            Stage.STAGE_6_BACKLOG_SYNTHESIS,
+            BacklogFields(mvp_user_stories=[BacklogItem(id="s-1", statement=typed, objective="Win")]),
+        )
+
+    # The renderer doubles the user's backslashes, then escapes the colon: Markdown shows each text
+    # as written, and a diff of the stored documents shows any change between them.
+    texts = ["objective: the header", "objective\\: the header", "objective\\\\: the header"]
+    assert [f"statement: {text}" in stored(text) for text in texts] == [False, False, False]
+    assert "statement: objective\\: the header" in stored(texts[0])
+    assert len({stored(text) for text in texts}) == len(texts)
+
+
 def test_a_code_block_indented_further_in_a_bullet_stays_code_and_ids_stay() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,
@@ -491,3 +625,9 @@ def test_a_list_opening_with_a_code_block_names_its_field_and_keeps_the_block() 
     )
     french = localize_document(markdown, Language.FR)
     assert "- Contraintes\u00a0:\n  ```yaml\n  id: quote\n  ```\n  ; On premises" in french
+
+
+@pytest.mark.parametrize("case", LOCALIZED, ids=[case["name"] for case in LOCALIZED])
+def test_the_exports_write_the_shared_examples_as_the_interface_does(case: dict[str, str]) -> None:
+    assert localize_document(case["markdown"], Language.EN) == case["en"]
+    assert localize_document(case["markdown"], Language.FR) == case["fr"]

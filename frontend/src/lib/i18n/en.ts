@@ -89,7 +89,8 @@ export const en = {
     resizeHint: "Drag to resize, double click to reset",
   },
   stageDetails: {
-    stale: "An earlier stage was reopened. Revalidate this stage before relying on it.",
+    stale:
+      "An earlier stage changed after this one was written. Validate this stage again before relying on it.",
     optional: "optional",
     checks: (passed: number, total: number) => `${passed} of ${total} checks passed`,
     /** The same count, short enough for the stage list. */
@@ -124,6 +125,7 @@ export const en = {
     send: "Send",
     queue: "Queue",
     queueHint: "Queue until the current turn ends",
+    stop: "Stop waiting for the reply",
     waiting: "Waiting answers",
     queued: "Sent together when the current turn ends.",
     unsent: "Not sent yet.",
@@ -166,7 +168,12 @@ export const en = {
     lines: {} as Record<string, string>,
     /** The same for the heading of a slice and for words inside the lines of one section. */
     slice: "Slice ",
-    sections: {} as Record<
+    /** Heading of a stage of the template, as the exports write it. */
+    stage: "Stage ",
+    sections: {
+      // Only the line of the total: a check may quote the words.
+      Readiness: [[/^(\d+\/\d+) passed\/total$/, "$1 checks passed"]],
+    } as Record<
       string,
       readonly (readonly [RegExp, string | ((found: string, ...groups: string[]) => string)])[]
     >,

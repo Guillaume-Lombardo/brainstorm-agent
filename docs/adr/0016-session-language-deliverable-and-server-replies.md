@@ -21,6 +21,10 @@ check asks about a short list did not close that check, so the gate asked it aga
   whether the server applies it; the other nodes read these flags instead of computing them again.
 - A stored conflict stays while the turn defers it ("I will explain") or asks for help on its
   question, whoever reads the turn and whatever is typed beside it; naming one statement settles it.
+  What was put off follows the same rule: a turn of clicks alone or help on the conflict question
+  keeps it, even when the analysis marks the conflict question resolved; so does an analysis (or
+  challenge) that marks it resolved yet still lists the conflict, worded the same but for case,
+  spacing or final punctuation (`statement_key`).
 - A click that adds an item on the gap question a stage check asks about a list field closes that
   gap; an item already in the list, an item the analysis left out of the list it set, or another
   question on the same field, leaves it open. Beside typed text, a new item the analysis read
@@ -56,7 +60,17 @@ check asks about a short list did not close that check, so the gate asked it aga
 - The parts of a structured item (a risk, a story, a slice) are written `name: value` without
   empty parts; ids stay, generated or not, as a slice refers to a story by its id;
   both localizers name them by their labels (`ITEM_FIELD_LABELS`), as they do field names, in
-  nested items and on the next lines of an item's text too. Versions stored before keep their empty parts.
+  nested items and on the next lines of an item's text too. Only the part names the field's items
+  (and the items they nest) may have are labels (`item_keys()`, generated for the frontend): a
+  story statement saying `goal: win` keeps it as written. A part name of that field written inside
+  an item's text (`objective: is the CSV header`) gets a backslash before its colon from the
+  renderer: Markdown still shows `objective: `, and no localizer reads it as a label. Backslashes
+  the user wrote before that colon are doubled first, so no two texts are stored alike. Versions
+  stored before keep their empty parts.
+- A diff between versions compares the stored Markdown, escapes included: versions stored before
+  the escaping hold the same text unescaped, so no decoding could read every version back exactly.
+  An item whose prose names a part therefore shows its escaped colon once, in the first version
+  rendered after the escaping.
 - The renderer indents the next lines of a value under its bullet, so a line of a value that looks
   like a bullet or a field (`- users_actors: support`) is never read as a line the template wrote.
   A part of a list or an item holding a fenced code block (a slice stub) is set on its own lines,
@@ -66,7 +80,20 @@ check asks about a short list did not close that check, so the gate asked it aga
 - A benchmark saved while a change (a comment, a decision) is still running reads the session only
   once that change answered: the change answers with the session from before the benchmark. A
   turn sent while the benchmark reads the session counts as work still running: the benchmark
-  unlocks once the turn's final read shows the stored session.
+  unlocks once the turn's final read shows the stored session. A turn whose reply hangs can be
+  stopped from the composer; the session is then read again (that read can be stopped too, and a
+  text the backend kept is not given back to the composer; one given back because nothing told
+  leaves the composer when a later read shows it stored, even after other turns or clicks, what
+  was typed beside it or an edit kept; sent again or cleared, it is no longer tracked) and the
+  benchmark can read it too. A
+  read replaced by a newer read or change shows no error when it fails.
+- A passed check that an older document wrote with its failure message reads as what holds (or
+  "Check passed." when the rule may not have applied), on screen and in the exports; the stored
+  versions stay as written (`legacy_passed_checks()`, generated for the frontend), the passed
+  contradictions check (`Unresolved contradictions:`) included.
+- Markdown indentation is counted in columns by both readers: a tab moves to the next multiple of
+  four, also after a quote marker. An archive is read from one settled snapshot of the session or refused (409), and both
+  exports write the document version that snapshot names, whatever the versions' dates.
 - Stored stage documents stay canonical English Markdown: their headings are parsed by the
   workspace and diffed between versions. The Markdown export and the archive's stage files are
   localized on the server (`services/document_language.py`) into the session language, as is
@@ -76,6 +103,26 @@ check asks about a short list did not close that check, so the gate asked it aga
 - One vocabulary (`core/vocabulary.py`: field labels, stage names, French document lines and check
   texts) is the source for both: the backend uses it for exports, and `pnpm generate:api` writes it
   to `frontend/src/lib/backend/generated/vocabulary.ts`, which the i18n dictionaries import.
+  The frontend CI job runs the generator and fails when the committed copy differs.
+- A part name the user wrote in the prose of an item's text has its colon escaped by the renderer
+  (`objective\: `), its code (inline, fenced or indented, read where the document holds the text)
+  is left as written, as the localizers read it. Code in a quote (`> ```yaml`, or `- > ```yaml`
+  opening a list item, or a nested marker indented up to three spaces, `>   > ```yaml`) is code
+  too: the block ends with the quote, in both readers.
+- The workspace and the exports write a stored document the same way, stage headings and the
+  checks total included. `backend/tests/fixtures/localized_documents.json` holds stored documents
+  with their English and French readings; the Python and the TypeScript tests both check it.
+- The Readiness part lists the checks; the coverage of a field is written under them only for an
+  optional field left partial, which no check states (older versions list every field and are still
+  read). A passed check says what holds ("No unresolved contradictions."), or why it did not apply
+  ("Event storming is not declared relevant, so no domain events are needed.").
+- A stale stage (an earlier stage reopened, or a new benchmark saved, after it was written) is
+  marked in both exports: "(to review)" after its heading in the Markdown export, a banner at the
+  top of its file in the archive. Both exports, the backlog and the slice specifications are written
+  from one reading of the session (state, document versions and message count read together): a
+  document version or a message written after it is left out.
+  Its document is kept: it is what was written, and the user decides what still holds when the
+  stage is validated again.
 
 ## Alternatives considered
 
@@ -93,7 +140,7 @@ check asks about a short list did not close that check, so the gate asked it aga
   documents is rule-based and leaves unknown lines as they are.
 - Risks: a heading added to the documents without its French line is exported in English; the
   generated vocabulary must be regenerated with `pnpm generate:api` when the backend one changes,
-  as the OpenAPI types must; no check catches a stale copy yet.
+  as the OpenAPI types must; the CI catches a stale copy.
 - Known limit: the gap rule guards against the server's own additions and against an analysis
   that repeats a list unchanged; when the analysis changes a list with typed text, its judgement
   on what stays open is kept, as on a turn of typed text alone. A field a click fills from nothing
