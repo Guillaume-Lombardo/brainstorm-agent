@@ -31,7 +31,7 @@ This change is forward-only because older versions of `OpenQuestionItem` reject 
 `conflict` key, so a rollback requires restoring data from before the upgrade.
 
 The stage 0 JSON snapshot keeps the user's pitch in `user_pitch`. The graph updates it from typed
-text and selected pitch answers. A direct pitch edit replaces it. This keeps validation independent
+text, comments and selected pitch answers. A direct pitch edit replaces it. This keeps validation independent
 of both the generated summary and the limited conversation history, even after reopening a stage.
 A missing or null value uses the stored pitch summary for older sessions. An empty string records
 that no pitch wording has been supplied. No database migration is needed.

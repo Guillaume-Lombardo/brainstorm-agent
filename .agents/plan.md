@@ -625,7 +625,7 @@ C, then D, then E.
 Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health review (main
 `24e6d38`). One PR per part: A, B, C and D in parallel, then E, then F.
 
-- [ ] A. Gates that refuse vague or broken work: backlog item ids are unique across the stage 6
+- [x] A. Gates that refuse vague or broken work: backlog item ids are unique across the stage 6
       lists, relevant event storming requires aggregates (stage 7 slices must own them), an empty
       objective list fails instead of passing, the pitch and objective rules reject realistic vague
       answers (a year is not a target), and a field's mark agrees with the checks on that field.
