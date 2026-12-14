@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -18,6 +20,7 @@ from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
     RiskFields,
 )
+from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.graph.nodes import (
     merge_analysis,
 )
@@ -223,3 +226,74 @@ def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
     merged = merge_analysis(previous=previous, patch=patch)
     reason = {item.field: item for item in merged.partial_fields}["users_actors"]
     assert reason.detail == "Who signs is unknown. What Ops does is unknown."
+
+
+def test_duplicate_ids_in_one_patch_reach_the_gate_without_losing_a_story():
+    stage = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    stories = [BacklogItem(id="report", statement=action) for action in ("Export", "Email")]
+    result = merge_analysis(
+        previous=StageState(stage=stage, extracted_fields=BacklogFields()),
+        patch=AssistantAnalysis(
+            stage=stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(mvp_user_stories=stories),
+        ),
+    )
+    assert result.extracted_fields.get("mvp_user_stories") == stories
+
+
+@pytest.mark.parametrize("reissue", [True, False])
+def test_renaming_a_spike_keeps_the_story_under_the_shared_id(*, reissue: bool) -> None:
+    story = BacklogItem(id="report", statement="Export")
+    spike = BacklogItem(id="report", statement="Explore file formats")
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=[story], risk_spikes=[spike]),
+    )
+    renamed = spike.model_copy(update={"id": "formats"})
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            resolved_item_ids=["report"],
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[story] if reissue else None,
+                risk_spikes=[renamed],
+            ),
+        ),
+    )
+    assert merged.extracted_fields.get("mvp_user_stories") == [story]
+    assert merged.extracted_fields.get("risk_spikes") == [renamed]
+
+
+@pytest.mark.parametrize("extra", [[], ["Email", "Print"]])
+def test_an_edit_by_ambiguous_id_preserves_stories_and_extra_occurrences(extra: list[str]) -> None:
+    stories = [BacklogItem(id="report", statement=action) for action in ("Export", "Email")]
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(mvp_user_stories=stories),
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[
+                    BacklogItem(id="report", statement=action) for action in ["Export CSV", *extra]
+                ],
+            ),
+        ),
+    )
+    expected = [*stories, BacklogItem(id="report", statement="Print")] if extra else stories
+    assert merged.extracted_fields.get("mvp_user_stories") == expected
+    result = validate_stage(
+        stage=previous.stage,
+        extracted_fields=merged.extracted_fields.model_dump(),
+        open_questions=[],
+    )
+    assert not next(item.passed for item in result.readiness if item.id == "unique_backlog_ids")

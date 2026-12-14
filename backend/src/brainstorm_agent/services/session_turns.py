@@ -376,7 +376,7 @@ class SessionTurns:
             "user_message": self._turn_context(state, None if opens else turn.model_input, comments),
             "user_text": "" if opens else turn.shown,
             "typed_text": "" if opens else turn.typed,
-            "comment_text": "\n".join(item.body for item in comments),
+            "comment_text": "\n\n".join(item.body for item in comments),
             **proposal_input,
             "opening": opens,
         }, comments
@@ -430,6 +430,7 @@ class SessionTurns:
                 # A stage left stale by a reopening stays stale.
                 stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
+                user_pitch=graph_output.get("user_pitch"),
                 contradictions=graph_output["analysis"]["contradictions"],
                 deferred_contradictions=_still_put_off(graph_output),
                 partial_fields={

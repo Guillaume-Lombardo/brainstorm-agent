@@ -155,3 +155,18 @@ def test_fake_reply_lists_selected_questions_without_their_options() -> None:
         ),
     )
     assert reply == "Encore quelques points.\n\n- **Pour qui ?**"
+
+
+def test_objective_list_keeps_french_decimal_targets_intact() -> None:
+    analysis = run_async(
+        FakeBrainstormLLM(prompt_loader=PromptLoader()).analyze(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            user_message="objectives: Réduire les délais de 12,5 %, traiter 20 dossiers par heure",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=None,
+        ),
+    )
+    assert analysis.extracted_fields.get("measurable_objectives") == [
+        "Réduire les délais de 12,5 %",
+        "traiter 20 dossiers par heure",
+    ]

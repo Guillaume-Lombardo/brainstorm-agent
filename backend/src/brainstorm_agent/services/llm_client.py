@@ -61,6 +61,7 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
     "stale",
     "transition_decision_reason",
     "updated_at",
+    "user_pitch",
 })
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
 
@@ -493,21 +494,22 @@ class OpenAICompatibleBrainstormLLM:
                 name: entry.reason for name, entry in current_stage_state.partial_fields.items()
             }
         earlier = session_state.earlier_stage_states(stage)
+        previous = {
+            key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
+        }
         context = {
             "current": current,
             "coverage": validate_stage(
                 stage=stage,
                 extracted_fields=current.get("extracted_fields", {}),
+                pitch_text=current_stage_state.user_pitch if current_stage_state else None,
                 open_questions=[],
                 partial_fields=current_stage_state.partial_fields if current_stage_state else None,
+                previous_fields=previous,
             ).model_dump(mode="json")["coverage"],
             # Only earlier stages that still hold ground the analysis (`earlier_stage_states`).
-            "reference_catalog": reference_catalog({
-                key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
-            }),
-            "previous_fields": {
-                key: value.extracted_fields.model_dump(exclude_none=True) for key, value in earlier.items()
-            },
+            "reference_catalog": reference_catalog(previous),
+            "previous_fields": previous,
             "transcript": _held_transcript(session_state.transcript, stage, earlier)[
                 -self.settings.llm_context_turns :
             ]

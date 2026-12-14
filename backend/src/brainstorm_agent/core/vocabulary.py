@@ -11,6 +11,7 @@ import re
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import HELP_KINDS
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
+from brainstorm_agent.core.quality_rules import BACKLOG_TRACEABILITY_MESSAGE, DUPLICATE_RISK_NOTE
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -187,12 +188,21 @@ CHECK_TEXTS_FR: dict[str, str] = {
     "Event storming irrelevance must be justified explicitly.": (
         "Justifiez pourquoi l'event storming n'est pas pertinent."
     ),
+    "Relevant event storming requires aggregates for delivery slices.": (
+        "Un event storming pertinent exige des agrégats pour les lots de livraison."
+    ),
+    "Each risk needs a unique identifier for backlog links.": (
+        "Chaque risque doit avoir un identifiant unique pour les liens du backlog."
+    ),
+    "Use a different identifier for every MVP story, risk spike and cross-cutting item.": (
+        "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse."
+    ),
     "Relevant event storming requires domain events.": "Un event storming pertinent demande des événements métier.",
     "Impact actors must exist in stage 1 users/actors.": "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
     "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.": (
         "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions."
     ),
-    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.": (
+    BACKLOG_TRACEABILITY_MESSAGE: (
         "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, "
         "un risque ou une hypothèse, et des critères EARS valides s'il en a."
     ),
@@ -203,6 +213,8 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés."
     ),
     "Assign every MVP backlog item to exactly one slice.": "Affectez chaque élément du backlog MVP à un seul lot.",
+    DUPLICATE_RISK_NOTE: "Corrigez les identifiants de risque en double à l'étape 5",
+    "Fix duplicate backlog IDs in stage 6": "Corrigez les identifiants en double du backlog à l'étape 6",
     "Slice backlog references must exist in stage 6.": "Les éléments cités par les lots doivent exister à l'étape 6.",
     "Dependencies must reference existing slices and form an acyclic graph.": (
         "Les dépendances doivent viser des lots existants, sans cycle."
@@ -228,6 +240,14 @@ CHECK_TEXTS_FR: dict[str, str] = {
     "Event storming is not declared irrelevant, so no justification is needed.": (
         "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée."
     ),
+    "Relevant event storming lists aggregates for delivery slices.": (
+        "L'event storming précise les agrégats des lots de livraison."
+    ),
+    "Event storming is not relevant, so no aggregates are needed.": (
+        "L'event storming n'est pas pertinent, aucun agrégat n'est demandé."
+    ),
+    "Each risk has a unique identifier.": "Chaque risque a un identifiant unique.",
+    "All backlog items have distinct identifiers.": "Les identifiants des éléments du backlog sont tous distincts.",
     "Relevant event storming lists domain events.": "L'event storming pertinent liste des événements métier.",
     "Event storming is not declared relevant, so no domain events are needed.": (
         "L'event storming n'est pas déclaré pertinent, aucun événement métier n'est demandé."
@@ -263,6 +283,9 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "si elle n'est pas pertinente."
     ),
 }
+CHECK_TEXTS_FR[f"{BACKLOG_TRACEABILITY_MESSAGE} {DUPLICATE_RISK_NOTE}"] = (
+    f"{CHECK_TEXTS_FR[BACKLOG_TRACEABILITY_MESSAGE]} {CHECK_TEXTS_FR[DUPLICATE_RISK_NOTE]}"
+)
 
 # How complete a required field is, in each language.
 COVERAGE_WORDS: dict[Language, dict[str, str]] = {

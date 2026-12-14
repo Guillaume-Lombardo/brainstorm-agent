@@ -2778,6 +2778,11 @@ export interface components {
        * Format: date-time
        */
       updated_at?: string;
+      /**
+       * User Pitch
+       * @default null
+       */
+      user_pitch: string | null;
     };
     /**
      * StepDocument

@@ -497,6 +497,8 @@ class StageState(BaseModel):
     coverage: dict[str, CoverageStatus] = Field(default_factory=dict)
     readiness: list[ReadinessItem] = Field(default_factory=list)
     stale: bool = False
+    # None on legacy stages. An explicitly empty pitch must never inherit generated wording.
+    user_pitch: str | None = None
     stage: Stage
     contradictions: list[str] = Field(default_factory=list)
     # Statements put off with "I will explain" stay until explained. Only older stored payloads

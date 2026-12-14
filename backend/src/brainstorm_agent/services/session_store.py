@@ -274,6 +274,7 @@ class SessionStore:
             ):
                 validation = validate_stage(
                     stage=pitch.stage,
+                    pitch_text=pitch.user_pitch,
                     extracted_fields=pitch.extracted_fields.model_dump(exclude_none=True),
                     open_questions=pitch.open_questions,
                     partial_fields=pitch.partial_fields,

@@ -366,3 +366,41 @@ STAGE_FIELD_ALIASES: dict[Stage, dict[str, tuple[str, ...]]] = {
         "cross_cutting_work": ("cross_cutting", "cross_cutting_work"),
     },
 }
+
+
+def pitch_lines(text: str) -> list[tuple[str | None, str]]:
+    """Read stage 0 labels with an inline value or a block of following lines.
+
+    Args:
+        text (str): Text of one turn.
+
+    Returns:
+        list[tuple[str | None, str]]: Field and value in order, with None for free text.
+    """
+    aliases = {
+        alias: name for name, names in STAGE_FIELD_ALIASES[Stage.STAGE_0_PITCH].items() for alias in names
+    }
+    lines: list[tuple[str | None, str]] = []
+    pending = None
+    block: list[str] = []
+    # A final blank closes a block even when the message ends without a newline.
+    for raw in [*text.splitlines(), ""]:
+        line = raw.strip()
+        label, colon, value = line.partition(":")
+        name = aliases.get(label.strip().casefold()) if colon else None
+        if block and (name or not line):
+            lines.append((pending, " ".join(block)))
+            block.clear()
+            pending = None
+        if not line:
+            continue
+        if name and value:
+            lines.append((name, value.strip()))
+            pending = None
+        elif name:
+            pending = name
+        elif pending:
+            block.append(line)
+        else:
+            lines.append((None, line))
+    return lines

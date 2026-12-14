@@ -266,3 +266,23 @@ def test_every_check_has_its_own_rule_key() -> None:
     keys = {gate_check(gate_id("contradictions", f"{n} or {n + 1} hours")) for n in range(2000)}
     assert len(keys) == 2000
     assert all(len(gate_id(check, "data")) == 36 for check in checks)
+
+
+def test_duplicate_in_other_lists_is_asked_even_when_a_story_question_is_open() -> None:
+    asked = OpenQuestionItem(question="Which users?", field="mvp_user_stories")
+    validation = validate_stage(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields={"risk_spikes": [{"id": "a"}], "cross_cutting_work": [{"id": "a"}]},
+        open_questions=[asked],
+    )
+    questions = gate_questions(
+        validation,
+        language=Language.EN,
+        partial_fields={},
+        contradictions=[],
+        model_questions=[asked],
+    )
+    duplicate = next(q for q in questions if gate_rule(q.id) == gate_rule(gate_id("unique_backlog_ids")))
+    assert duplicate.field is None
+    assert "retract" in duplicate.question.lower()
+    assert "distinct" in duplicate.question

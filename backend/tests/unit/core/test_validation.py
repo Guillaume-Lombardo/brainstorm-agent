@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import OpenQuestionItem
+from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.validation import validate_stage
 
@@ -94,3 +96,47 @@ def test_a_passed_walking_skeleton_check_claims_no_contract_it_did_not_check() -
 
     # One slice-0 with no contract passes: what holds is the slice, not its contracts.
     assert "contract" not in rule.holds
+
+
+@pytest.mark.parametrize("stage", list(Stage))
+def test_no_check_passes_on_an_empty_stage(stage: Stage) -> None:
+    result = validate_stage(stage=stage, extracted_fields={}, open_questions=[])
+    passed = {item.id for item in result.readiness if item.passed}
+    assert not passed
+
+
+def test_relevant_event_storming_needs_aggregates_for_delivery() -> None:
+    fields = {"event_storming_relevant": True, "domain_events": ["Order placed"]}
+    stage = Stage.STAGE_3_EVENT_STORMING
+    result = validate_stage(stage=stage, extracted_fields=fields, open_questions=[])
+    assert not result.stage_is_clear_enough
+    assert result.missing_fields == ["aggregates"]
+    assert validate_stage(
+        stage=stage,
+        extracted_fields={**fields, "aggregates": ["Order"]},
+        open_questions=[],
+    ).stage_is_clear_enough
+
+
+def test_a_short_pitch_is_partial_in_coverage_and_in_the_field_check() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields={"pitch_summary": "Planificateur de repas"},
+        open_questions=[],
+    )
+    assert result.coverage["pitch_summary"] is CoverageStatus.PARTIAL
+    assert not result.missing_fields
+    assert {item.id for item in result.readiness if not item.passed} == {
+        "field:pitch_summary",
+        "specific_pitch",
+    }
+
+
+def test_an_empty_pitch_does_not_pass_even_when_the_user_sent_a_long_message() -> None:
+    result = validate_stage(
+        stage=Stage.STAGE_0_PITCH,
+        extracted_fields={},
+        pitch_text="Can you tell me what to write?",
+        open_questions=[],
+    )
+    assert not any(check.passed for check in result.readiness)

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from itertools import starmap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from brainstorm_agent.core.facts import (
@@ -111,6 +112,74 @@ def _join_proposal(stored: PartialCoverage, found: str) -> PartialCoverage:
     return stored.model_copy(update={"detail": _with_detail(stored.detail or "", found).strip()})
 
 
+def _by_id(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Group revisions without hiding duplicate ids within a single patch from the gate.
+
+    Args:
+        items (list[dict[str, Any]]): Serialized risks or backlog items.
+
+    Returns:
+        dict[str, list[dict[str, Any]]]: All entries for each id, in insertion order.
+    """
+    groups = {}
+    for item in items:
+        groups.setdefault(item["id"], []).append(item)
+    return groups
+
+
+def _merge_items(
+    previous: list[dict[str, Any]],
+    updates: list[dict[str, Any]],
+    resolved: set[str],
+) -> list[dict[str, Any]]:
+    """Apply retractions before revisions in one risk or backlog list.
+
+    Args:
+        previous (list[dict[str, Any]]): Items held by this list.
+        updates (list[dict[str, Any]]): Items sent for this list.
+        resolved (set[str]): IDs to retract in this list.
+
+    Returns:
+        list[dict[str, Any]]: Items still present, including unresolved duplicates.
+    """
+    stored = _by_id(previous)
+    for key in resolved:
+        stored.pop(key, None)
+    for key, group in _by_id(updates).items():
+        # An ambiguous edit needs an explicit retraction and distinct replacement ids.
+        if len(existing := stored.get(key, [])) <= 1:
+            stored[key] = group
+        else:
+            existing.extend(group[len(existing) :])
+    return [item for group in stored.values() for item in group]
+
+
+def _merge_collections(
+    fields: dict[str, Any],
+    updates: dict[str, Any],
+    resolved: set[str],
+) -> None:
+    """Apply risk and backlog revisions to the patch in place.
+
+    Args:
+        fields (dict[str, Any]): Stored non-null fields.
+        updates (dict[str, Any]): Non-null fields supplied by this patch.
+        resolved (set[str]): IDs to retract before applying revisions.
+    """
+    # An ID shared by several lists can only be retracted in lists the patch addresses.
+    lists_per_id = Counter(
+        key for name in MERGED_COLLECTIONS for key in {item["id"] for item in fields.get(name, [])}
+    )
+    unambiguous = {key for key in resolved if lists_per_id[key] == 1}
+    for name in MERGED_COLLECTIONS:
+        if name in fields or name in updates:
+            updates[name] = _merge_items(
+                fields.get(name, []),
+                updates.get(name, []),
+                resolved if name in updates else unambiguous,
+            )
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -184,16 +253,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         },
     }
     patch.partial_fields = list(starmap(PartialField.on, partial_fields.items()))
-    for name, value in updates.items():
-        if name in MERGED_COLLECTIONS:
-            items = {item["id"]: item for item in fields.get(name, [])}
-            items.update({item["id"]: item for item in value})
-            fields[name] = list(items.values())
-        else:
-            fields[name] = value
-    for name in MERGED_COLLECTIONS:
-        if name in fields:
-            fields[name] = [item for item in fields[name] if item["id"] not in patch.resolved_item_ids]
+    _merge_collections(fields, updates, set(patch.resolved_item_ids))
+    fields.update(updates)
     patch.extracted_fields = type(patch.extracted_fields).model_validate(fields)
     names = type(previous.extracted_fields).model_fields
     changed = changed_fields(previous.extracted_fields, patch.extracted_fields)

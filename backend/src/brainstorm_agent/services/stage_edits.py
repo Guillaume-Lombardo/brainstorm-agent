@@ -251,6 +251,8 @@ class StageEditService:
             except ValidationError as exc:
                 message = "Edit does not match the stage contract."
                 raise ConflictError(message) from exc
+            if "pitch_summary" in patch.fields:
+                current.user_pitch = patch.fields["pitch_summary"] or ""
             current.facts = self.edited_facts(before, current, sent="facts" in patch.items)
             self.settle_edited_fields(before, current)
             analysis_data = {
@@ -261,13 +263,16 @@ class StageEditService:
             analysis_data["partial_fields"] = [
                 {"field": key, **value.model_dump()} for key, value in current.partial_fields.items()
             ]
-            validated = apply_stage_rules({
-                "session_id": session_id,
-                "current_stage": stage.value,
-                "session_state": state.model_dump(mode="json"),
-                "user_message": "",
-                "analysis": analysis_data,
-            })
+            validated = apply_stage_rules(
+                {
+                    "session_id": session_id,
+                    "current_stage": stage.value,
+                    "session_state": state.model_dump(mode="json"),
+                    "user_message": "",
+                    "analysis": analysis_data,
+                },
+                pitch_text=current.user_pitch,
+            )
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
             # Rebuilt gate questions get the help the user already asked for.

@@ -8,8 +8,8 @@ turns:
   should_advance: false
   recorded_analysis:
     stage: stage_0_pitch
-    summary: An app
+    summary: An app to make something better
     assistant_message: Please continue with the next project details.
     extracted_fields:
-      pitch_summary: app
+      pitch_summary: An app to make something better
 must_complete: false

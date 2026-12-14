@@ -23,6 +23,7 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
 )
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.vocabulary import check_text
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.models import QuestionHelp, StageState, StageValidationResult
@@ -191,6 +192,13 @@ FIELD_QUESTIONS: dict[str, Wording] = {
             "Quels événements métier se produisent dans le processus (par exemple « Commande passée ») ?",
         ),
     ),
+    "aggregates": Wording(
+        _text(
+            "Which aggregates or subsystems will the delivery slices own?",
+            "Quels agrégats ou sous-systèmes les lots de livraison prendront-ils en charge ?",
+        ),
+        target="aggregates",
+    ),
     "not_relevant_reason": Wording(
         _text(
             "Why is modelling the domain events not useful here?",
@@ -277,8 +285,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
             "Quel chiffre ou quelle valeur cible rend chaque objectif mesurable ?",
         ),
         _text(
-            "Each objective needs a number so you can check later whether it was reached.",
-            "Chaque objectif a besoin d'un chiffre pour vérifier ensuite s'il est atteint.",
+            "Give a target with a unit, a percentage, a change between values or a threshold. A year alone is insufficient.",
+            "Précisez une valeur avec son unité, un pourcentage, une variation chiffrée ou un seuil. Une année seule ne suffit pas.",
         ),
         target="measurable_objectives",
     ),
@@ -308,6 +316,7 @@ RULE_QUESTIONS: dict[str, Wording] = {
         ),
         target="not_relevant_reason",
     ),
+    "relevant_aggregates": FIELD_QUESTIONS["aggregates"],
     "relevant_events": Wording(
         _text(
             "Which domain events should be modelled?",
@@ -333,6 +342,19 @@ RULE_QUESTIONS: dict[str, Wording] = {
             ("Les remplacer par des utilisateurs de l'étape 1", "Les ajouter aux utilisateurs de l'étape 1"),
         ),
         target="influential_actors",
+    ),
+    "unique_risk_ids": Wording(
+        _text(
+            "Which distinct identifier should each risk use for backlog links?",
+            "Quel identifiant distinct donner à chaque risque pour les liens du backlog ?",
+        ),
+        target="risks_by_category",
+    ),
+    "unique_backlog_ids": Wording(
+        _text(
+            "Which old ID should we retract, and which distinct IDs should the affected backlog items use across all three lists?",
+            "Quel ancien identifiant retirer et quels identifiants distincts donner aux éléments concernés dans les trois listes du backlog ?",
+        ),
     ),
     "concrete_risks": Wording(
         _text(
@@ -395,12 +417,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
     ),
     "backlog_references": Wording(
         _text(
-            "Some slices reference backlog items that do not exist: which items did you mean?",
-            "Certaines tranches citent des éléments de backlog inexistants : lesquels vouliez-vous dire ?",
-        ),
-        _text(
-            "Slices can only reference stage 6 backlog items.",
-            "Les tranches ne peuvent citer que des éléments du backlog de l'étape 6.",
+            "Which stage 6 backlog items should the slices reference?",
+            "Quels éléments du backlog de l'étape 6 les tranches doivent-elles citer ?",
         ),
         target="slices",
     ),
@@ -699,7 +717,10 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     """
     asked = {q.field for q in model_questions if q.field and q.status is OpenQuestionStatus.OPEN}
     failed = [item for item in validation.readiness if not item.passed and item.id != "blocking_questions"]
+    # A rule alone can make a field partial. Ask its specific question instead of asking
+    # for the field again. Missing values and explicit analysis gaps keep their own questions.
     failed_fields = {item.id.removeprefix("field:") for item in failed if item.id.startswith("field:")}
+    failed_fields.intersection_update(set(validation.missing_fields) | partial_fields.keys())
     proposed = {
         name
         for name in failed_fields & proposed_fields(partial_fields)
@@ -728,6 +749,8 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
     for item in failed:
         if item.id.startswith("field:"):
             name = item.id.removeprefix("field:")
+            if name not in failed_fields:
+                continue
             partial = validation.coverage.get(name) is CoverageStatus.PARTIAL
             question = field_question(
                 name,
@@ -741,7 +764,9 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
             question = _question(
                 wording,
                 language=language,
-                why=wording.why[language],
+                why=check_text(item.message, language)
+                if item.id == "backlog_references"
+                else wording.why[language],
                 target=wording.target,
                 items="; ".join(contradictions),
             )

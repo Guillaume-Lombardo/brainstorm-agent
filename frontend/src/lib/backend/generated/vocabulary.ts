@@ -130,6 +130,12 @@ export const VOCABULARY = {
       "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
     "Event storming irrelevance must be justified explicitly.":
       "Justifiez pourquoi l'event storming n'est pas pertinent.",
+    "Relevant event storming requires aggregates for delivery slices.":
+      "Un event storming pertinent exige des agrégats pour les lots de livraison.",
+    "Each risk needs a unique identifier for backlog links.":
+      "Chaque risque doit avoir un identifiant unique pour les liens du backlog.",
+    "Use a different identifier for every MVP story, risk spike and cross-cutting item.":
+      "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse.",
     "Relevant event storming requires domain events.":
       "Un event storming pertinent demande des événements métier.",
     "Impact actors must exist in stage 1 users/actors.":
@@ -144,6 +150,10 @@ export const VOCABULARY = {
       "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés.",
     "Assign every MVP backlog item to exactly one slice.":
       "Affectez chaque élément du backlog MVP à un seul lot.",
+    "Fix duplicate risk IDs in stage 5":
+      "Corrigez les identifiants de risque en double à l'étape 5",
+    "Fix duplicate backlog IDs in stage 6":
+      "Corrigez les identifiants en double du backlog à l'étape 6",
     "Slice backlog references must exist in stage 6.":
       "Les éléments cités par les lots doivent exister à l'étape 6.",
     "Dependencies must reference existing slices and form an acyclic graph.":
@@ -166,6 +176,13 @@ export const VOCABULARY = {
       "L'absence de pertinence de l'event storming est justifiée.",
     "Event storming is not declared irrelevant, so no justification is needed.":
       "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée.",
+    "Relevant event storming lists aggregates for delivery slices.":
+      "L'event storming précise les agrégats des lots de livraison.",
+    "Event storming is not relevant, so no aggregates are needed.":
+      "L'event storming n'est pas pertinent, aucun agrégat n'est demandé.",
+    "Each risk has a unique identifier.": "Chaque risque a un identifiant unique.",
+    "All backlog items have distinct identifiers.":
+      "Les identifiants des éléments du backlog sont tous distincts.",
     "Relevant event storming lists domain events.":
       "L'event storming pertinent liste des événements métier.",
     "Event storming is not declared relevant, so no domain events are needed.":
@@ -194,6 +211,8 @@ export const VOCABULARY = {
       "Tous les travaux transverses sont affectés une seule fois, à slice-0.",
     "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
       "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
+    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria. Fix duplicate risk IDs in stage 5":
+      "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a. Corrigez les identifiants de risque en double à l'étape 5",
   },
   proposal_reason: {
     en: "proposed from the earlier stages, to confirm",

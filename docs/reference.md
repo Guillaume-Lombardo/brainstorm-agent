@@ -20,7 +20,29 @@ Each substantive turn updates the stage summary, facts, assumptions, decisions, 
 uncertainties, and questions. Stage checks determine readiness from the stored answers.
 Unconfirmed proposals, unresolved contradictions, and blocking questions can keep a gate open.
 At the pitch stage the assistant derives what is clear, ambiguous, and missing from the pitch and
-records these fields for the user to correct. The pitch needs at least five words.
+records these fields for the user to correct. The five-word minimum counts the user's own
+words typed, added in comments, or selected as pitch answers. Stage 0 keeps this wording in
+`user_pitch` across turns and reopenings. Free text and selected pitch answers add to it.
+A direct edit of `pitch_summary` or a line labelled `pitch:` or `summary:` replaces it.
+A label on its own takes the following lines up to the next recognized label or the first
+blank line after its content starts. Analysis fields, recognized help requests and copied
+confirmation questions add no words. Older sessions without `user_pitch` use the saved pitch
+summary. Assistant text pasted into a longer message and differently phrased help requests
+can still count, but a gap the assistant reports in the audience, problem, or outcome keeps
+the stage open.
+
+Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
+errors per month, or a wait below 5 minutes. A common unit can follow a number without a
+space, as in `200ms`, `24h` or `10k`. Dates, fiscal years, quarters, half-years, marked
+versions such as `v2`, ordinals, and digits in names like `B2B`, `OAuth2` or `2FA` do not
+qualify. Plain numbers in product names or standards can still count. Counts that look like
+years can be missed.
+
+Relevant event storming requires both domain events and aggregates. A backlog link to a duplicated
+risk ID names the ID to fix in stage 5. Each backlog item needs a distinct ID across MVP stories,
+risk spikes, and cross-cutting work. To fix a collision, retract the old ID and give the affected
+items distinct IDs. When several lists share the ID, only lists supplied in the update lose it.
+An ID confined to a single list can be retracted without resending the list.
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 
@@ -312,6 +334,8 @@ field changes, facts that state its old value are updated or removed from the cu
 Earlier document versions retain their facts. In a session snapshot or JSON export,
 `partial_fields` maps field names to coverage entries. `proposed` entries await confirmation and
 can record the original language. A `partial` entry can carry the remaining gap in `detail`.
+A failed rule also marks the affected values as `partial` in `coverage`. Its explanation appears
+in `readiness` and is recalculated whenever the stage is checked.
 
 ### Turn input
 

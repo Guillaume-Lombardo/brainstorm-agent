@@ -50,7 +50,7 @@ Out of the box, the stack runs an **offline stub model**: no API key, determinis
 `key: value` lines, so start a session with:
 
 ```text
-pitch: A weekly meal planner that builds the shopping list
+pitch: A weekly meal planner that builds shopping lists so busy parents stop forgetting ingredients
 clear: weekly plan, shopping list
 ambiguous: budget handling
 missing: pricing model
