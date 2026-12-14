@@ -338,6 +338,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.clarifications = _clarifications(analysis, analysed, current_stage_state, values, said)
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
+            provenance.facts.clear()
         elif current_stage_state and _confirms_proposals(state, answers):
             _confirm_proposals(analysis, current_stage_state)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)

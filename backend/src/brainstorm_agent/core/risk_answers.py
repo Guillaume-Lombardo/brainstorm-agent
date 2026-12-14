@@ -151,8 +151,9 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
     after.risks = _apply(after.risks, changes)
     if register:
         after.extracted_fields = RiskFields(risks_by_category=_apply(register, changes))
-    values = _snapshot(after)
     removed = {item.id for item in _register(before)} - {item.id for item in register}
+    after.risks = [risk for risk in after.risks if risk.id not in removed]
+    values = _snapshot(after)
     after.open_questions = [
         q
         for q in after.open_questions

@@ -304,7 +304,9 @@ def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
                     statements=contradictions,
                     defer_option=question.options[CONFLICT_DEFER_INDEX],
                 )
-        if question.field in asked:
+        # Only the register gate carries the per-gap resolution controls.
+        coverage_gate = item.id == "field:risks_by_category" and "risks_by_category" in partial_fields
+        if question.field in asked and not coverage_gate:
             continue
         # A rule question is about what makes its rule fail, such as the objectives without a
         # figure or the conflicting statements: its help must not follow it once those change.

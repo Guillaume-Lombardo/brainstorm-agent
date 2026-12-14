@@ -45,3 +45,19 @@ remains in document history. New evidence cannot disambiguate a duplicated
 register ID. The server verifies the reference and value, but cannot prove
 that arbitrary prose accurately explains that value. Review the initial
 extraction and resolve ambiguous targets before approval.
+
+Stage openings carry proposals and outstanding gaps only. They cannot establish
+evidence. References outside the risk register are ignored without discarding the
+underlying statement. Closing a gap suppresses a repeat in that turn, not a new
+report of the same problem in a later turn.
+
+A register coverage question stays available alongside other questions on
+individual risks. Confirming the opening proposal leaves unassigned detail
+open. Withdrawing a register row retires its summary copy, evidence and gaps.
+A summary-only risk remains until withdrawn from that view. New evidence may
+reuse an invalidated ID only for the same risk and attribute.
+
+Open gaps are questions, so a proposal can carry them while its evidence
+remains unconfirmed. A direct edit replaces the proposal status with partial
+coverage if questions remain. Clearing the register retires its rows but does
+not confirm any unassigned detail. New gaps require an existing risk ID.

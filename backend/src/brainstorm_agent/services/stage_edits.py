@@ -24,6 +24,7 @@ from brainstorm_agent.core.models import (
     StageState,
     StageValidationResult,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.question_help import apply_help
 from brainstorm_agent.core.risk_answers import reconcile_manual_risks
@@ -167,20 +168,32 @@ class StageEditService:
             for name in before.partial_fields
             if name in names and old.get(name) != new.get(name) and concrete(new.get(name))
         }
-        rewritten.discard(REGISTER)
-        after.open_questions = [
-            q
-            for q in after.open_questions
-            if q.field not in rewritten
-            and {item.field for item in after.question_help if item.question_id == q.id}.isdisjoint(rewritten)
-        ]
         after.partial_fields = {
             key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }
         if gap := before.partial_fields.get(REGISTER):
             gaps = retained_gaps(before, after)
             if gaps or gap.detail:
-                after.partial_fields[REGISTER] = gap.model_copy(update={"risk_gaps": gaps})
+                after.partial_fields[REGISTER] = (
+                    PartialCoverage(detail=gap.detail, risk_gaps=gaps)
+                    if old.get(REGISTER) != new.get(REGISTER)
+                    else gap.model_copy(update={"risk_gaps": gaps})
+                )
+                rewritten.discard(REGISTER)
+            elif gap.risk_gaps:
+                after.partial_fields.pop(REGISTER, None)
+                rewritten.add(REGISTER)
+        after.open_questions = [
+            q
+            for q in after.open_questions
+            if (q.field == REGISTER and q.unknown)
+            or (
+                q.field not in rewritten
+                and {item.field for item in after.question_help if item.question_id == q.id}.isdisjoint(
+                    rewritten,
+                )
+            )
+        ]
         # A question reworded on request may know its field only through its help.
         helped = {item.question_id: item.field for item in after.question_help}
         after.open_questions = [

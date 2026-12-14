@@ -204,7 +204,7 @@ def analysis_context(analysis: AssistantAnalysis) -> str:
 class ProviderPartialField(BaseModel):
     """Textual gap returned by the extraction prompt."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     field: str
     reason: str = Field(min_length=1)
     risk_ref: RiskRef | None = None

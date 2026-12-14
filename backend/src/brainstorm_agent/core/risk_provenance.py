@@ -33,7 +33,7 @@ def confirmations(coverage: PartialCoverage, language: Language) -> dict[str, Ri
     """
     prefix = "Résolu" if language is Language.FR else "Resolved"
     options: dict[str, RiskGap | None] = {}
-    if coverage.detail and coverage.status is PartialStatus.PARTIAL:
+    if coverage.detail and coverage.detail.strip() and coverage.status is PartialStatus.PARTIAL:
         label = "Registre" if language is Language.FR else "Register"
         options[f"{prefix} · {label} · {coverage.detail.strip()}"] = None
     for gap in coverage.risk_gaps:
@@ -47,6 +47,22 @@ def confirmations(coverage: PartialCoverage, language: Language) -> dict[str, Ri
         else f"{prefix} · #{index} · {clipped(label, QUESTION_TEXT_LIMIT - 40)}": gap
         for index, (label, gap) in enumerate(options.items(), 1)
     }
+
+
+def _withdrawn(before: StageState, after: StageState | AssistantAnalysis) -> set[str]:
+    """Find retired IDs, including risks that existed only in the summary.
+
+    Args:
+        before (StageState): Previous stage.
+        after (StageState | AssistantAnalysis): Updated risk lists.
+
+    Returns:
+        set[str]: IDs withdrawn from the register or from both views.
+    """
+    prior = {r.id for r in _register(before)}
+    current = {r.id for r in _register(after)}
+    summaries = {r.id for r in before.risks} - {r.id for r in after.risks}
+    return (prior | summaries) - current
 
 
 def retained_gaps(before: StageState, after: StageState | AssistantAnalysis) -> list[RiskGap]:
@@ -63,7 +79,7 @@ def retained_gaps(before: StageState, after: StageState | AssistantAnalysis) -> 
     if not coverage or not coverage.risk_gaps:
         return []
     old, new = _snapshot(before), _snapshot(after)
-    removed = {r.id for r in _register(before)} - {r.id for r in _register(after)}
+    removed = _withdrawn(before, after)
     result = []
     for gap in coverage.risk_gaps:
         key = (gap.risk_id, gap.attribute)
@@ -116,6 +132,11 @@ class RiskProvenance:
         Returns:
             RiskProvenance: Evidence to validate after the choice protocol.
         """
+        # Outside the risk register the reference has no authority. The plain
+        # statement still belongs to the normal field reconciliation path.
+        for fact in patch.facts:
+            if fact.field != REGISTER or REGISTER not in type(patch.extracted_fields).model_fields:
+                fact.risk_ref = None
         facts = [f for f in patch.facts if f.risk_ref]
         patch.facts = [f for f in patch.facts if not f.risk_ref]
         gaps = [g for p in patch.partial_fields if p.field == REGISTER for g in p.risk_gaps]
@@ -137,6 +158,44 @@ class RiskProvenance:
         """
         if REGISTER not in type(merged.extracted_fields).model_fields:
             return
+        field = next((p for p in merged.partial_fields if p.field == REGISTER), PartialField(field=REGISTER))
+        if field.status is PartialStatus.PROPOSED:
+            self.facts.clear()
+        removed = _withdrawn(previous, merged) if previous else set()
+        self._apply_facts(previous, merged, removed)
+
+        gaps = retained_gaps(previous, merged) if previous else []
+        old = previous.partial_fields.get(REGISTER) if previous else None
+        # A provider echo of the old question cannot reopen a settled decision.
+        active = {r.id for r in [*merged.risks, *_register(merged)]} - removed
+        incoming = [g for g in self.gaps if g.risk_id in active and (not old or g not in old.risk_gaps)]
+        gaps = list(dict.fromkeys(g for g in [*gaps, *incoming] if g not in confirmed))
+        detail = (field.detail or "").strip() or None
+        if old and old.detail and old.detail.strip():
+            if None in confirmed:
+                if detail == old.detail.strip():
+                    detail = None
+            else:
+                detail = "\n".join(
+                    dict.fromkeys(old.detail.strip().splitlines() + (detail or "").splitlines()),
+                )
+        merged.partial_fields = [p for p in merged.partial_fields if p.field != REGISTER]
+        if gaps or detail or field.status is PartialStatus.PROPOSED:
+            merged.partial_fields.append(field.model_copy(update={"risk_gaps": gaps, "detail": detail}))
+
+    def _apply_facts(
+        self,
+        previous: StageState | None,
+        merged: AssistantAnalysis,
+        removed: set[str],
+    ) -> None:
+        """Reserve surviving evidence IDs before accepting revised explanations.
+
+        Args:
+            previous (StageState | None): Stored facts and their original references.
+            merged (AssistantAnalysis): Result with authoritative attribute values.
+            removed (set[str]): Risk IDs retired this turn.
+        """
         stored = (
             [f for f in previous.facts if f.risk_ref and f.id not in merged.resolved_item_ids]
             if previous
@@ -144,30 +203,21 @@ class RiskProvenance:
         )
         ids = {f.id for f in stored}
         kept = [f for f in merged.facts if not f.risk_ref and f.id not in ids]
-        reserved = ids | {f.id for f in kept} | set(merged.resolved_item_ids)
+        prior_refs = {f.id: f.risk_ref for f in stored}
+        stored = scoped_facts(merged, stored)
+        reserved = {f.id for f in stored} | {f.id for f in kept} | set(merged.resolved_item_ids)
         additions = []
-        for fact in self.facts:
+        for fact in scoped_facts(merged, self.facts):
+            ref = fact.risk_ref
+            prior = prior_refs.get(fact.id)
+            if not ref or ref.risk_id in removed:
+                continue
+            if prior and (prior.risk_id, prior.attribute) != (ref.risk_id, ref.attribute):
+                continue
             if fact.id not in reserved:
                 additions.append(fact)
                 reserved.add(fact.id)
         merged.facts = kept + scoped_facts(merged, stored + additions)
-
-        gaps = retained_gaps(previous, merged) if previous else []
-        old = previous.partial_fields.get(REGISTER) if previous else None
-        # A provider echo of the old question cannot reopen a settled decision.
-        incoming = [g for g in self.gaps if not old or g not in old.risk_gaps]
-        gaps = list(dict.fromkeys(g for g in [*gaps, *incoming] if g not in confirmed))
-        field = next((p for p in merged.partial_fields if p.field == REGISTER), PartialField(field=REGISTER))
-        detail = field.detail
-        if old and old.status is PartialStatus.PARTIAL and old.detail:
-            if None in confirmed:
-                if detail == old.detail:
-                    detail = None
-            else:
-                detail = "\n".join(dict.fromkeys(old.detail.splitlines() + (detail or "").splitlines()))
-        merged.partial_fields = [p for p in merged.partial_fields if p.field != REGISTER]
-        if gaps or detail or field.status is PartialStatus.PROPOSED:
-            merged.partial_fields.append(field.model_copy(update={"risk_gaps": gaps, "detail": detail}))
 
 
 def coverage_choices(
@@ -182,11 +232,9 @@ def coverage_choices(
         coverage (PartialCoverage | None): Current coverage of the register.
         language (Language): Session language.
     """
-    if not coverage:
-        return
     for q in questions:
         if q.field == REGISTER and gate_check(q.id) and not rule_check(q.id, q.field):
-            options = confirmations(coverage, language)
+            options = confirmations(coverage, language) if coverage else {}
             q.options = [o for o in q.options if not o.startswith(("Resolved · ", "Résolu · "))]
             q.options.extend(options)
 

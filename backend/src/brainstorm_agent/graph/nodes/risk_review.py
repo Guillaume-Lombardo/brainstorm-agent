@@ -89,7 +89,7 @@ def refresh_risk_facts(
     kept = [
         fact
         for fact in merged.facts
-        if fact.bound_to(fields).field != name or statement_key(fact.statement) in stated
+        if fact.risk_ref or fact.bound_to(fields).field != name or statement_key(fact.statement) in stated
     ]
     if len(kept) != len(merged.facts):
         if register and not any(

@@ -557,6 +557,7 @@ def test_scoped_gaps_survive_reload_and_only_the_selected_gap_closes(tmp_path):
                 assistant_message="",
                 facts=[fact],
                 extracted_fields=STAGE_MODELS[stage].model_validate(_complete_fields(stage)),
+                open_questions=[OpenQuestionItem(question="Who owns risk-2?", field=key, blocking=False)],
                 partial_fields=[PartialField(field=key, detail="Confirm suppliers", risk_gaps=gaps)],
             ),
         ],
