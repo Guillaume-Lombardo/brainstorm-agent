@@ -22,12 +22,12 @@ from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
     MISSING_WHY,
     PROPOSAL_QUESTION,
-    PROPOSED_REASON,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StepDocument
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
 from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
 from brainstorm_agent.services.document_language import localize_document
@@ -491,12 +491,16 @@ def test_identical_edit_preserves_partial_coverage(tmp_path: Path) -> None:
         state = repository.to_state(repository.require(sid))
         stage = state.stage_states[STAGE]
         original = stage.extracted_fields.get("pitch_summary")
-        stage.partial_fields["pitch_summary"] = "Audience remains vague."
+        stage.partial_fields["pitch_summary"] = PartialCoverage(detail="Audience remains vague.")
         repository.save_state(sid, state)
         db.commit()
     result = client.patch(base + f"/stages/{STAGE}/fields/pitch_summary", json={"value": original}).json()
     assert result["stage_states"][STAGE]["coverage"]["pitch_summary"] == "partial"
     assert result["pending_human_review"] is None
+    expected = {"pitch_summary": {"status": "partial", "detail": "Audience remains vague.", "language": None}}
+    assert client.get(base).json()["stage_states"][STAGE]["partial_fields"] == expected
+    export = client.get(base + "/export/json").json()["payload"]["session"]
+    assert export["stage_states"][STAGE]["partial_fields"] == expected
 
 
 def _set_ready(client: TestClient, sid: str, *, ready: bool) -> None:
@@ -509,7 +513,7 @@ def _set_ready(client: TestClient, sid: str, *, ready: bool) -> None:
         db.commit()
 
 
-def _set_partial(client: TestClient, sid: str, partial_fields: dict[str, str]) -> None:
+def _set_partial(client: TestClient, sid: str, partial_fields: dict[str, PartialCoverage]) -> None:
     assert isinstance(client.app, FastAPI)
     with client.app.state.session_factory() as db:
         repository = SessionRepository(db)
@@ -618,7 +622,7 @@ def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: 
     }
     assert files["delivery/slices/reports.md"] == specs["specs"]["reports.md"]
     assert json.loads(files["delivery/backlog.json"]) == backlog
-    _set_partial(client, sid, {"slices": PROPOSED_REASON[Language.EN]})
+    _set_partial(client, sid, {"slices": PartialCoverage(status=PartialStatus.PROPOSED)})
     # A proposed plan is not exported before the user confirms it.
     assert client.get(base + "/export/slice_specs").status_code == 409
     assert client.get(base + "/export/backlog_json").status_code == 409

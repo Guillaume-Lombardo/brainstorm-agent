@@ -46,7 +46,6 @@ from brainstorm_agent.core.enums import (
     Stage,
 )
 from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.gate_questions import only_proposal_words
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -65,6 +64,7 @@ from brainstorm_agent.core.models import (
     StageState,
     StepDocument,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -89,6 +89,7 @@ from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.research_service import ResearchService
 from brainstorm_agent.services.stage_edits import StageEditService
+from brainstorm_agent.services.turn_input import proposal_turn_input
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings.app import TURN_SAVE_SECONDS
 
@@ -554,6 +555,52 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
         else:
             self._require_turn_allowed(state, stage)
 
+    def _graph_input(
+        self,
+        state: BrainstormSessionState,
+        turn: TurnText,
+        *,
+        may_open: bool,
+    ) -> tuple[dict[str, Any], list[SectionComment]]:
+        """Adapt incoming turn text and matched choices under the session lock.
+
+        Args:
+            state (BrainstormSessionState): Current session.
+            turn (TurnText): Original text and matched choices at API ingress.
+            may_open (bool): Whether the request may open an untouched stage.
+
+        Returns:
+            tuple[dict[str, Any], list[SectionComment]]: Graph input and the comments it reads.
+        """
+        stage = state.current_stage
+        held_comments = _held_comments(state)
+        proposal_input = proposal_turn_input(
+            turn.typed,
+            state.stage_states.get(stage.value),
+            turn.answers,
+            has_comments=bool(held_comments),
+        )
+        opens = turn.model_input is None or (
+            may_open
+            and stage is not Stage.STAGE_0_PITCH
+            and stage.value not in state.stage_states
+            and not turn.answers
+            and proposal_input.get("quiet_text", False)
+            and not held_comments
+        )
+        comments = [] if turn.asks_only_help else held_comments
+        return {
+            "session_id": state.session_id,
+            "session_state": state.model_dump(mode="json"),
+            "current_stage": stage.value,
+            "user_message": self._turn_context(state, None if opens else turn.model_input, comments),
+            "user_text": "" if opens else turn.shown,
+            "typed_text": "" if opens else turn.typed,
+            "comment_text": "\n".join(item.body for item in comments),
+            **proposal_input,
+            "opening": opens,
+        }, comments
+
     async def _process_turn(  # noqa: PLR0913 - Keyword-only turn inputs
         self,
         *,
@@ -593,33 +640,9 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
             self._require_turn_for(state, content, stage)
             current_stage = state.current_stage
             turn = TurnText.read(state, content, answers)
-            # Copying the proposal question, or its confirmation, on a stage after the pitch nobody
-            # worked on says nothing: the assistant opens the stage, as its opening would.
-            opens = content is None or (
-                may_open
-                and current_stage is not Stage.STAGE_0_PITCH
-                and current_stage.value not in state.stage_states
-                and not turn.answers
-                and only_proposal_words(turn.typed)
-                # A pending section comment says something: the turn is analysed with it.
-                and not _held_comments(state)
-            )
             self._reopen_llm()
-            comments = [] if turn.asks_only_help else _held_comments(state)
-            graph_output = await self._invoke_graph(
-                {
-                    "session_id": session_id,
-                    "session_state": state.model_dump(mode="json"),
-                    "current_stage": current_stage.value,
-                    "user_message": self._turn_context(state, None if opens else turn.model_input, comments),
-                    "user_text": "" if opens else turn.shown,
-                    "typed_text": "" if opens else turn.typed,
-                    "comment_text": "\n".join(item.body for item in comments),
-                    "answers": [item.model_dump(mode="json") for item in turn.answers],
-                    "opening": opens,
-                    "on_delta": on_delta,
-                },
-            )
+            graph_input, comments = self._graph_input(state, turn, may_open=may_open)
+            graph_output = await self._invoke_graph({**graph_input, "on_delta": on_delta})
             output = AssistantTurnOutput.model_validate(graph_output["assistant_output"])
             previous = state.stage_states.get(output.processed_stage.value)
             # Help, or a turn that says nothing, analyses nothing on a stage already analysed.
@@ -631,7 +654,10 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
                 contradictions=graph_output["analysis"]["contradictions"],
                 deferred_contradictions=_still_put_off(graph_output),
                 partial_fields={
-                    item["field"]: item["reason"] for item in graph_output["analysis"]["partial_fields"]
+                    item["field"]: PartialCoverage.model_validate(
+                        {key: value for key, value in item.items() if key != "field"},
+                    )
+                    for item in graph_output["analysis"]["partial_fields"]
                 },
                 coverage=output.coverage,
                 readiness=output.readiness,

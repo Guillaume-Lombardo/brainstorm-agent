@@ -1946,6 +1946,27 @@ export interface components {
      */
     OpenQuestionStatus: "open" | "resolved";
     /**
+     * PartialCoverage
+     * @description An incomplete field, with an optional remaining gap after confirmation.
+     */
+    PartialCoverage: {
+      /**
+       * Detail
+       * @default null
+       */
+      detail: string | null;
+      /** @default null */
+      language: components["schemas"]["Language"] | null;
+      /** @default partial */
+      status: components["schemas"]["PartialStatus"];
+    };
+    /**
+     * PartialStatus
+     * @description Why a field with a value is still incomplete.
+     * @enum {string}
+     */
+    PartialStatus: "partial" | "proposed";
+    /**
      * PendingHumanReview
      * @description Pending transition awaiting explicit human review.
      */
@@ -2640,7 +2661,7 @@ export interface components {
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       /** Partial Fields */
       partial_fields?: {
-        [key: string]: string;
+        [key: string]: components["schemas"]["PartialCoverage"];
       };
       /** Question Help */
       question_help?: components["schemas"]["QuestionHelp"][];

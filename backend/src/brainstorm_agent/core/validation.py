@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
-from brainstorm_agent.core.gate_questions import proposed_fields
 from brainstorm_agent.core.models import (
     CoverageStatus,
     OpenQuestionItem,
     ReadinessItem,
     StageValidationResult,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus, proposed_fields
 from brainstorm_agent.core.quality_rules import STAGE_RULES, concrete
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain boundary
@@ -21,7 +24,7 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
     stage: Stage,
     extracted_fields: dict[str, Any],
     open_questions: list[OpenQuestionItem],
-    partial_fields: dict[str, str] | None = None,
+    partial_fields: Mapping[str, PartialCoverage] | None = None,
     previous_fields: dict[str, Any] | None = None,
     contradictions: list[str] | None = None,
 ) -> StageValidationResult:
@@ -31,7 +34,7 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         stage (Stage): Active stage.
         extracted_fields (dict[str, Any]): Accumulated fields.
         open_questions (list[OpenQuestionItem]): All retained questions.
-        partial_fields (dict[str, str] | None): Proposed partial coverage with reasons.
+        partial_fields (Mapping[str, PartialCoverage] | None): Proposed partial coverage with reasons.
         previous_fields (dict[str, Any] | None): Earlier stage field snapshots.
         contradictions (list[str] | None): Unresolved contradictory findings.
 
@@ -42,7 +45,12 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
     coverage = {
         name: CoverageStatus.MISSING
         if not concrete(extracted_fields.get(name))
-        else (CoverageStatus.PARTIAL if partial.get(name, "").strip() else CoverageStatus.CLEAR)
+        else (
+            CoverageStatus.PARTIAL
+            if (gap := partial.get(name))
+            and (gap.status is PartialStatus.PROPOSED or (gap.detail or "").strip())
+            else CoverageStatus.CLEAR
+        )
         for name in STAGE_MODELS[stage].model_fields
     }
     required = (
@@ -65,7 +73,7 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
             id=f"field:{name}",
             passed=coverage[name] is CoverageStatus.CLEAR,
             message=f"Required field {name}: {coverage[name].value}"
-            + (f" ({partial[name]})" if coverage[name] is CoverageStatus.PARTIAL else ""),
+            + (f" ({partial[name].reason})" if coverage[name] is CoverageStatus.PARTIAL else ""),
         )
         for name in required
     ]

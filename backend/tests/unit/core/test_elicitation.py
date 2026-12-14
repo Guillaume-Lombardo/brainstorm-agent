@@ -5,6 +5,7 @@ import pytest
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
 from brainstorm_agent.core.models import AssistantAnalysis, AssumptionItem, OpenQuestionItem, QuestionPriority
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.validation import validate_stage
 
 
@@ -23,7 +24,7 @@ def test_gate_decision_table(missing, partial, blocking):
     result = validate_stage(
         stage=Stage.STAGE_0_PITCH,
         extracted_fields=fields,
-        partial_fields={"pitch_summary": "Audience unclear"} if partial else {},
+        partial_fields={"pitch_summary": PartialCoverage(detail="Audience unclear")} if partial else {},
         open_questions=[OpenQuestionItem(question="Who?", blocking=blocking)],
     )
     assert result.stage_is_clear_enough == (not missing and not partial and not blocking)
@@ -87,7 +88,7 @@ def test_conditional_required_fields_must_be_clear(fields, partial_name):
         stage=Stage.STAGE_3_EVENT_STORMING,
         extracted_fields=fields,
         open_questions=[],
-        partial_fields={partial_name: "Needs clarification"},
+        partial_fields={partial_name: PartialCoverage(detail="Needs clarification")},
     )
     assert not result.stage_is_clear_enough
     assert result.coverage[partial_name] == "partial"

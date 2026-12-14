@@ -1036,7 +1036,22 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   single reading, so a turn stored meanwhile may show in it.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
-and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.
+and stale markers. In `GET /api/v1/sessions/{id}` and other session responses, each
+`stage_states[stage].partial_fields` maps field names to objects. The JSON export at
+`GET /api/v1/sessions/{id}/export/json` uses the same shape under
+`payload.session.stage_states[stage].partial_fields`.
+
+```json
+{
+  "users_actors": {"status": "proposed", "detail": null, "language": "en"},
+  "problem_statement": {"status": "partial", "detail": "Which teams are affected?", "language": null}
+}
+```
+
+A `proposed` field has a value awaiting confirmation. A `partial` field still needs
+clarification. `detail` holds any remaining gap and can be null. `language` records the
+proposal's original language (`en` or `fr`) when known and is null otherwise.
+`CORS_ORIGINS` is an explicit JSON allowlist, empty by default.
 Run `cd frontend && pnpm generate:api` to regenerate the committed OpenAPI and TypeScript in
 `src/lib/backend/generated/` (including the stage field specs used by the coverage panel).
 

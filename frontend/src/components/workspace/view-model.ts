@@ -1,3 +1,4 @@
+import { VOCABULARY } from "@/lib/backend/generated/vocabulary";
 import {
   STAGE_FIELDS,
   type StageFieldKind,
@@ -113,13 +114,21 @@ export function stageFields(
   const values = (state?.extracted_fields ?? {}) as Record<string, unknown>;
   return STAGE_FIELDS[stage].map((spec) => {
     const value = values[spec.name] ?? null;
+    const partial = state?.partial_fields?.[spec.name];
+    const proposal = VOCABULARY.proposal_reason[partial?.language ?? "en"];
+    const reason =
+      partial?.status === "proposed"
+        ? partial.detail
+          ? `${proposal}: ${partial.detail}`
+          : proposal
+        : (partial?.detail ?? undefined);
     return {
       ...spec,
       label: messages.fields[spec.name] ?? spec.label,
       coverage: state?.coverage?.[spec.name] ?? (spec.required ? "missing" : null),
       value,
       lines: fieldLines(value, messages.common),
-      reason: state?.partial_fields?.[spec.name],
+      reason,
     };
   });
 }

@@ -18,10 +18,8 @@ from brainstorm_agent.core.answers import (
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
-    PROPOSED_REASON,
     SIMPLER_OPTION,
     gate_id,
-    is_proposed,
 )
 from brainstorm_agent.core.models import (
     SUGGEST_OPTION,
@@ -31,13 +29,13 @@ from brainstorm_agent.core.models import (
     Clarification,
     CoverageStatus,
     OpenQuestionItem,
-    PartialField,
     QuestionHelp,
     ReadinessItem,
     StageState,
     StageValidationResult,
     clipped,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,
@@ -57,6 +55,7 @@ from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.session_service import _still_put_off  # noqa: PLC2701 - stored by the service
+from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.support import (
     click_on,
     confirm_all,
@@ -233,14 +232,16 @@ def test_an_offered_option_sent_back_stripped_is_still_an_item():
 def test_an_item_added_to_a_proposed_list_states_no_fact_on_the_list():
     previous, click = _server_click("offered")
     previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"users_actors": PartialCoverage(status=PartialStatus.PROPOSED)}
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
         answers=[click],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
     assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
 
 
@@ -299,7 +300,7 @@ def test_two_suggestions_for_one_text_are_left_to_the_analysis():
 def test_an_item_clicked_beside_typed_text_leaves_its_proposed_list_to_confirm():
     previous, click = _server_click("offered")
     previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"users_actors": PartialCoverage(status=PartialStatus.PROPOSED)}
     analysis = run_extract(
         AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
         previous=previous,
@@ -307,7 +308,9 @@ def test_an_item_clicked_beside_typed_text_leaves_its_proposed_list_to_confirm()
         answers=[click],
     )
     assert analysis.extracted_fields.model_dump(exclude_none=True) == {"users_actors": ["Ops", "Sales"]}
-    assert is_proposed({item.field: item.reason for item in analysis.partial_fields}.get("users_actors"))
+    assert {item.field: item.status for item in analysis.partial_fields}[
+        "users_actors"
+    ] is PartialStatus.PROPOSED
     assert [fact.statement for fact in analysis.facts if fact.field == "users_actors"] == []
 
 
@@ -380,21 +383,21 @@ def test_an_ordinary_answer_beside_competing_suggestions_still_closes_its_questi
 def test_a_gap_found_beside_a_clicked_item_stays_open_on_the_proposed_list():
     previous, click = _server_click("offered")
     previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": PROPOSED_REASON[Language.EN]}
+    previous.partial_fields = {"users_actors": PartialCoverage(status=PartialStatus.PROPOSED)}
     analysis = run_extract(
         AssistantAnalysis(
             stage=previous.stage,
             summary="",
             assistant_message="",
-            partial_fields=[PartialField(field="users_actors", reason="Who validates quotes is unknown")],
+            partial_fields=[PartialField(field="users_actors", detail="Who validates quotes is unknown")],
         ),
         previous=previous,
         user_text="I still do not know who validates quotes.",
         answers=[click],
     )
-    reason = {item.field: item.reason for item in analysis.partial_fields}["users_actors"]
-    assert is_proposed(reason)
-    assert "Who validates quotes is unknown" in reason
+    reason = {item.field: item for item in analysis.partial_fields}["users_actors"]
+    assert reason.status is PartialStatus.PROPOSED
+    assert reason.detail == "Who validates quotes is unknown"
 
 
 def _defer_beside(option: str) -> tuple[StageState, list[ChosenAnswer]]:
@@ -876,7 +879,7 @@ def _support_gap(option: str) -> tuple[StageState, ChosenAnswer]:
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[gap],
         extracted_fields=ProblemFields(users_actors=["Support team"]),
-        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        partial_fields={"users_actors": PartialCoverage(detail="Who validates the quotes is unknown.")},
         question_help=[suggested_help(gap, option)],
     )
     return previous, click_on(gap, option)
@@ -956,6 +959,7 @@ def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # noqa: PLR0913, PL
     )
     state = _click_turn(previous, clicks)
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+    state.update(proposal_turn_input(typed, previous, clicks))
 
     async def run() -> AssistantAnalysis:
         return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
@@ -982,7 +986,7 @@ def test_an_item_the_typed_text_removes_beside_a_click_elsewhere_closes_the_gap(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[gap, other],
         extracted_fields=ProblemFields(users_actors=["Support team", "Finance"]),
-        partial_fields={"users_actors": "Whether Finance takes part is unclear."},
+        partial_fields={"users_actors": PartialCoverage(detail="Whether Finance takes part is unclear.")},
     )
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     # The analysis reads the typed text as dropping Finance, and finds no gap left.
@@ -1229,6 +1233,7 @@ def test_the_confirmation_typed_alone_is_told_as_its_click(mocker: MockerFixture
     typed = PROPOSAL_QUESTION.options[Language.EN][0]
     state = _click_turn(previous, [])
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+    state.update(proposal_turn_input(typed, previous, []))
     renderer = mocker.Mock()
     renderer.render.return_value = "# Document"
 
@@ -1253,7 +1258,7 @@ def test_a_click_on_the_gate_question_for_what_a_list_lacks_answers_that_gap(moc
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[gap],
         extracted_fields=ProblemFields(users_actors=["Sales"]),
-        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        partial_fields={"users_actors": PartialCoverage(detail="Who validates the quotes is unknown.")},
         question_help=[suggested_help(gap, "Finance validates the quotes")],
     )
     state = _click_turn(previous, [click_on(gap, "Finance validates the quotes")])
@@ -1285,7 +1290,7 @@ def test_an_item_already_in_the_list_leaves_its_gap_open(mocker: MockerFixture) 
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         open_questions=[gap],
         extracted_fields=ProblemFields(users_actors=["Sales"]),
-        partial_fields={"users_actors": "Who validates the quotes is unknown."},
+        partial_fields={"users_actors": PartialCoverage(detail="Who validates the quotes is unknown.")},
         question_help=[suggested_help(gap, "Sales")],
     )
     state = _click_turn(previous, [click_on(gap, "Sales")])
@@ -1307,7 +1312,7 @@ def test_an_item_already_in_the_list_leaves_its_gap_open(mocker: MockerFixture) 
 def test_a_click_on_another_question_of_an_incomplete_list_leaves_its_gap_open(mocker: MockerFixture) -> None:
     previous, click = _server_click("offered")
     previous.extracted_fields = ProblemFields(users_actors=["Ops"])
-    previous.partial_fields = {"users_actors": "Who validates the quotes is unknown."}
+    previous.partial_fields = {"users_actors": PartialCoverage(detail="Who validates the quotes is unknown.")}
     state = _click_turn(previous, [click])
 
     async def run() -> AssistantAnalysis:
@@ -1363,6 +1368,7 @@ def _run_turn(
     llm.analyze = mocker.AsyncMock(return_value=analysis)
     state = _click_turn(previous, clicks)
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+    state.update(proposal_turn_input(typed, previous, clicks))
 
     async def run() -> None:
         state["analysis"] = AssistantAnalysis.model_validate(
@@ -1445,7 +1451,7 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
             *([gate] if case in {"gate click", "stored risk chosen"} else []),
         ],
         extracted_fields=RiskFields(risks_by_category=stored),
-        partial_fields={"risks_by_category": reason},
+        partial_fields={"risks_by_category": PartialCoverage(detail=reason)},
     )
     # The analysis gives the stored risks back with fresh ids.
     risks = [item.model_copy(update={"id": f"new-{item.id}"}) for item in stored]
@@ -1470,11 +1476,11 @@ def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answ
         previous.open_questions = [pilot, chosen]
         clicks.append(click_on(chosen, stored[0].description))
         risks[0] = risks[0].model_copy(update={"mitigation": "Review it every week"})
-        partial = [PartialField(field="risks_by_category", reason=reason)]
+        partial = [PartialField(field="risks_by_category", detail=reason)]
     elif case == "gate click":
         clicks.append(click_on(gate, gate.options[0]))
         risks.append(_supplier_risk(gate.options[0]))
-        partial = [PartialField(field="risks_by_category", reason=reason)]
+        partial = [PartialField(field="risks_by_category", detail=reason)]
     elif case == "partial patch":
         risks = [stored[0]]
     elif case == "typed beside a repeated click":
@@ -1530,7 +1536,7 @@ def test_a_choice_nested_in_a_structured_item_counts_as_that_click(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
         open_questions=[asked],
         extracted_fields=BacklogFields(mvp_user_stories=[stored]),
-        partial_fields={"mvp_user_stories": reason},
+        partial_fields={"mvp_user_stories": PartialCoverage(detail=reason)},
     )
     story = BacklogItem(id="s-new", statement="As an auditor, I review quotes", ears_criteria=[criterion])
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
@@ -1540,7 +1546,7 @@ def test_a_choice_nested_in_a_structured_item_counts_as_that_click(
             summary="",
             assistant_message="",
             extracted_fields=BacklogFields(mvp_user_stories=[stored, story]),
-            partial_fields=[PartialField(field="mvp_user_stories", reason=reason)] if on_gate else [],
+            partial_fields=[PartialField(field="mvp_user_stories", detail=reason)] if on_gate else [],
         ),
     )
     typed = "The pilot starts in June."
@@ -1568,8 +1574,8 @@ def test_a_gap_a_click_answered_closes_though_the_analysis_repeats_its_reason(mo
             assistant_message="",
             extracted_fields=ProblemFields(users_actors=["Support team", "Finance"]),
             partial_fields=[
-                PartialField(field="users_actors", reason="Who validates the quotes is unknown."),
-                PartialField(field="constraints", reason="The budget is unknown."),
+                PartialField(field="users_actors", detail="Who validates the quotes is unknown."),
+                PartialField(field="constraints", detail="The budget is unknown."),
             ],
         ),
     )

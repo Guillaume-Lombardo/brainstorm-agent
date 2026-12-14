@@ -260,7 +260,7 @@ class StageEditService:
                 if key in AssistantAnalysis.model_fields and key != "partial_fields"
             }
             analysis_data["partial_fields"] = [
-                {"field": key, "reason": value} for key, value in current.partial_fields.items()
+                {"field": key, **value.model_dump()} for key, value in current.partial_fields.items()
             ]
             validated = apply_stage_rules({
                 "session_id": session_id,

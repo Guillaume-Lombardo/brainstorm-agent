@@ -14,6 +14,7 @@ from brainstorm_agent.core.gate_questions import (
     gate_rule,
 )
 from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.quality_rules import STAGE_RULES
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS
 from brainstorm_agent.core.validation import validate_stage
@@ -47,13 +48,13 @@ def test_gate_questions_follow_the_session_language() -> None:
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         extracted_fields={"problem_statement": "Les tournées sont planifiées à la main."},
         open_questions=[],
-        partial_fields={"problem_statement": "Périmètre flou"},
+        partial_fields={"problem_statement": PartialCoverage(detail="Périmètre flou")},
         contradictions=["Livraison en 24 h ou en 48 h"],
     )
     questions = gate_questions(
         validation,
         language=Language.FR,
-        partial_fields={"problem_statement": "Périmètre flou"},
+        partial_fields={"problem_statement": PartialCoverage(detail="Périmètre flou")},
         contradictions=["Livraison en 24 h ou en 48 h"],
         model_questions=[],
     )

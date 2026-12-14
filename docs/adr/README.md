@@ -35,3 +35,4 @@
 - [0014: Typed conflicts and stage-guarded turns](0014-typed-conflicts-and-stage-guarded-turns.md)
 - [0015: Server-applied clicks](0015-server-applied-clicks.md)
 - [0016: Session-language deliverable and server-written click replies](0016-session-language-deliverable-and-server-replies.md)
+- [0017: Typed coverage and turn boundaries](0017-typed-coverage-and-turn-boundaries.md)

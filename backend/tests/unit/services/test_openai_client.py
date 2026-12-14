@@ -25,6 +25,7 @@ from brainstorm_agent.core.models import (
     DecisionItem,
     StageState,
 )
+from brainstorm_agent.core.partial_coverage import PartialField
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.services.llm_client import (
     SERVER_OWNED_FIELDS,
@@ -158,6 +159,34 @@ def test_a_fact_whose_field_the_provider_left_out_is_still_bound_by_its_text():
         "problem_statement",
         None,
     ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("proposed from the earlier stages, to confirm", []),
+        ("proposé à partir des étapes précédentes, à confirmer", []),
+        (
+            "proposed from the earlier stages, to confirm: Who owns the quotes?",
+            [PartialField(field="problem_statement", detail="Who owns the quotes?")],
+        ),
+        (
+            "proposé à partir des étapes précédentes, à confirmer: Qui valide les devis ?",
+            [PartialField(field="problem_statement", detail="Qui valide les devis ?")],
+        ),
+        (
+            "Which team loses time?",
+            [PartialField(field="problem_statement", detail="Which team loses time?")],
+        ),
+    ],
+)
+def test_provider_partial_fields_keep_only_the_gap(reason, expected):
+    data = json.loads(payload())
+    data["partial_fields"] = [{"field": "problem_statement", "reason": reason}]
+
+    analysis = analyze(make_llm([json.dumps(data)]))
+
+    assert analysis.partial_fields == expected
 
 
 def test_analysis_without_server_owned_fields_is_accepted():

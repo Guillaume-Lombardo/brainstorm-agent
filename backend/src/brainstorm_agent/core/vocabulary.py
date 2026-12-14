@@ -11,6 +11,7 @@ from typing import get_args
 from pydantic import BaseModel
 
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 from brainstorm_agent.core.quality_rules import legacy_passed_checks
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 
@@ -500,6 +501,7 @@ def vocabulary_export() -> dict[str, object]:
         },
         "document_lines_fr": DOCUMENT_LINES_FR,
         "checks_fr": CHECK_TEXTS_FR,
+        "proposal_reason": PROPOSAL_REASON_TEXT,
         "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
         "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
