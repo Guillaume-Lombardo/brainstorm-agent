@@ -21,5 +21,6 @@ rules they describe also live in the domain code and the schemas.
   through that schema, without a new prompt version.
 - The server owns missing fields, completeness and transitions: a prompt asks the model for
   analysis, not for these decisions.
-- A wording change may update the current version when no contract changes; a change of output
-  shape or behaviour contract needs a new version directory.
+- When a prompt change ships with the server change it depends on, update the current version in
+  place and explain why in the commit. Create a new version directory when two prompt versions
+  must run against the same server, for example to compare them or roll back without a deploy.

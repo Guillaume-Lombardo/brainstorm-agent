@@ -304,10 +304,10 @@ def _settle_filled(
 ) -> None:
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
-    The model analysed the turn before the server filled the field: what it said about the field
-    is about the empty one. Its new questions, partial-coverage reason and missing-field note on it
-    go, and its fact states the new value. Another stored question on the same field asks something
-    else ("Who validates?" next to "Who uses it?"): it stays open until it is answered.
+    A suggestion applied after extraction can settle a question or a gap about the empty field.
+    A pitch suggestion is sent to extraction as the pitch, so its questions and gaps still apply.
+    Another stored question on the same field stays open until it is answered. The fact states the
+    value the user chose.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
@@ -323,17 +323,20 @@ def _settle_filled(
     }
     if not filled:
         return
+    settled = filled - {"pitch_summary"}
     # Stored questions on a filled field that the user did not answer; the model may restate them.
-    pending = {q.id for q in previous.open_questions if q.field in filled and q.id not in answered}
-    analysis.open_questions = [q for q in analysis.open_questions if q.field not in filled or q.id in pending]
+    pending = {q.id for q in previous.open_questions if q.field in settled and q.id not in answered}
+    analysis.open_questions = [
+        q for q in analysis.open_questions if q.field not in settled or q.id in pending
+    ]
     # Only a field that was empty: what the model found missing on one holding values is about
     # those values, and stays beside what was open on it.
-    empty = {name for name in filled if not concrete(getattr(previous.extracted_fields, name, None))}
+    empty = {name for name in settled if not concrete(getattr(previous.extracted_fields, name, None))}
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in empty]
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties
-        if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
+        if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in settled
     ]
     values = analysis.extracted_fields.model_dump(mode="json")
     analysis.facts = [

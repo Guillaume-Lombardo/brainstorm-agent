@@ -26,7 +26,9 @@ from brainstorm_agent.core.models import (
     OpenQuestionItem,
     StageState,
 )
+from brainstorm_agent.core.partial_coverage import PartialField
 from brainstorm_agent.core.stage_contracts import (
+    PitchFields,
     ProblemFields,
 )
 from brainstorm_agent.graph.builder import build_turn_graph
@@ -265,6 +267,57 @@ def test_a_suggested_pitch_goes_through_extraction_and_challenge(mocker: MockerF
         "ambiguities": ["No ambiguity identified."],
         "missing_information": ["No missing information identified."],
     }
+
+
+@pytest.mark.parametrize(
+    "partial_fields",
+    [[], [PartialField(field="pitch_summary", detail="The problem is unclear.")]],
+    ids=["question-only", "question-with-partial-coverage"],
+)
+def test_a_suggested_pitch_with_a_blocking_follow_up_does_not_advance(
+    mocker: MockerFixture,
+    partial_fields: list[PartialField],
+) -> None:
+    pitch = "Families with school age children"
+    question = OpenQuestionItem(question="Who is it for?", field="pitch_summary")
+    previous = StageState(
+        stage=Stage.STAGE_0_PITCH,
+        open_questions=[question],
+        question_help=[suggested_help(question, pitch)],
+    )
+    follow_up = OpenQuestionItem(
+        question="What problem do these families face?",
+        field="pitch_summary",
+        blocking=True,
+    )
+    uncertainty = "Required field `pitch_summary` is still missing."
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    mocker.patch.object(
+        llm,
+        "analyze",
+        return_value=AssistantAnalysis(
+            stage=previous.stage,
+            summary="The audience is known.",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary=None),
+            open_questions=[follow_up],
+            partial_fields=partial_fields,
+            uncertainties=[uncertainty],
+        ),
+    )
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+
+    async def run() -> dict[str, object]:
+        return await graph.ainvoke(_click_turn(previous, [click_on(question, pitch)]))
+
+    result = asyncio.run(run())
+    output = AssistantTurnOutput.model_validate(result["assistant_output"])
+    assert not output.stage_clear_enough
+    assert output.next_stage is None
+    assert any(q.question == follow_up.question and q.blocking for q in output.open_questions)
+    assert uncertainty in output.uncertainties
+    analysis = AssistantAnalysis.model_validate(result["analysis"])
+    assert analysis.partial_fields == partial_fields
 
 
 def test_a_click_the_server_applies_rewrites_the_summary_the_model_wrote_before_it(
