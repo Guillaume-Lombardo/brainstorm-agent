@@ -497,6 +497,10 @@ def test_identical_edit_preserves_partial_coverage(tmp_path: Path) -> None:
     result = client.patch(base + f"/stages/{STAGE}/fields/pitch_summary", json={"value": original}).json()
     assert result["stage_states"][STAGE]["coverage"]["pitch_summary"] == "partial"
     assert result["pending_human_review"] is None
+    expected = {"pitch_summary": {"status": "partial", "detail": "Audience remains vague.", "language": None}}
+    assert client.get(base).json()["stage_states"][STAGE]["partial_fields"] == expected
+    export = client.get(base + "/export/json").json()["payload"]["session"]
+    assert export["stage_states"][STAGE]["partial_fields"] == expected
 
 
 def _set_ready(client: TestClient, sid: str, *, ready: bool) -> None:

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from brainstorm_agent.core.enums import LLMMode, Stage
 from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, StageState
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
 from brainstorm_agent.evaluation.actors import EvaluationActors
 from brainstorm_agent.evaluation.metrics import calculate_metrics
 from brainstorm_agent.evaluation.models import AnswerMode, Observation, Scenario, load_scenarios
@@ -21,6 +22,7 @@ from brainstorm_agent.graph.builder import build_turn_graph
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM, build_llm
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
+from brainstorm_agent.services.turn_input import proposal_turn_input
 
 if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
@@ -33,6 +35,30 @@ def default_scenarios() -> Path:
         Path: Installed resource directory.
     """
     return Path(__file__).parents[1] / "resources" / "evaluation"
+
+
+def _recorded_analysis(data: dict[str, Any]) -> AssistantAnalysis:
+    """Read an analysis recorded with either textual reasons or typed coverage.
+
+    Args:
+        data (dict[str, Any]): Recorded provider response from the scenario.
+
+    Returns:
+        AssistantAnalysis: Validated analysis for replay.
+    """
+    if isinstance(partials := data.get("partial_fields"), list):
+        data = {
+            **data,
+            "partial_fields": [
+                PartialField.on(item["field"], PartialCoverage.model_validate(item["reason"]))
+                if isinstance(item, dict)
+                and item.keys() == {"field", "reason"}
+                and isinstance(item["reason"], str)
+                else item
+                for item in partials
+            ],
+        }
+    return AssistantAnalysis.model_validate(data)
 
 
 async def run_scenario(  # noqa: C901, PLR0912, PLR0915 - bounded sequential conversation trace
@@ -82,13 +108,16 @@ async def run_scenario(  # noqa: C901, PLR0912, PLR0915 - bounded sequential con
                         observation.target_attempted = False
                         failures.append(f"turn {index + 1}: simulator failed; target not evaluated")
                         continue
+                previous = state.stage_states.get(state.current_stage.value)
                 if isinstance(llm, FakeBrainstormLLM):
-                    llm.scripted_responses.append(AssistantAnalysis.model_validate(turn.recorded_analysis))
+                    # An ignored turn may leave its fixture unread.
+                    llm.scripted_responses = [_recorded_analysis(turn.recorded_analysis)]
                 result = await graph.ainvoke({
                     "session_id": state.session_id,
                     "session_state": state.model_dump(mode="json"),
                     "current_stage": state.current_stage.value,
                     "user_message": answer,
+                    **proposal_turn_input(answer, previous, []),
                 })
                 analysis = AssistantAnalysis.model_validate(result["analysis"])
                 output = result["assistant_output"]

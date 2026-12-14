@@ -5,7 +5,7 @@ from __future__ import annotations
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, ProposalAction
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, ProposalAction, assign_help, chosen_answer
 from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
@@ -82,23 +82,21 @@ def _confirmation(previous: StageState, answers: list[ChosenAnswer]) -> ChosenAn
     Returns:
         ChosenAnswer | None: Confirmation of the current proposal, if available.
     """
+    originals = {
+        question.id: help_item.asked
+        for help_item, question in assign_help(previous.open_questions, previous.question_help)
+    }
     for question in previous.open_questions:
-        if not is_proposal_question(question.id, question.question):
+        asked = originals.get(question.id, question.question)
+        if not is_proposal_question(question.id, asked):
             continue
         if any(answer.question_id == question.id for answer in answers):
             return None
         language = next(
-            (lang for lang, text in PROPOSAL_QUESTION.question.items() if text == question.question),
+            (lang for lang, text in PROPOSAL_QUESTION.question.items() if text == asked),
             Language.EN,
         )
-        return ChosenAnswer(
-            question_id=question.id,
-            question=question.question,
-            asked=question.question,
-            option=PROPOSAL_QUESTION.options[language][0],
-            kind=AnswerKind.VALUE,
-            proposal_action=ProposalAction.CONFIRM,
-        )
+        return chosen_answer(question, PROPOSAL_QUESTION.options[language][0], asked=asked)
     if not proposed_fields(previous.partial_fields):
         return None
     # Some earlier states held proposals without keeping the gate question.

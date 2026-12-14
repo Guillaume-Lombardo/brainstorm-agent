@@ -24,6 +24,7 @@ from brainstorm_agent.core.models import (
     RiskItem,
     StageState,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.quality_rules import reference_catalog
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
 from brainstorm_agent.core.validation import validate_stage
@@ -856,8 +857,11 @@ class OpenAICompatibleBrainstormLLM:
         for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):
             if "field" not in item.model_fields_set:
                 dumped.pop("field", None)
+        # The provider may echo the server's proposal marker from the current state.
         data["partial_fields"] = [
-            {"field": item["field"], "detail": item["reason"]} for item in data["partial_fields"]
+            {"field": item["field"], "detail": reason.detail}
+            for item in data["partial_fields"]
+            if (reason := PartialCoverage.model_validate(item["reason"])).detail is not None
         ]
         analysis = AssistantAnalysis.model_validate({**data, "stage": stage})
         analysis.prompt_tokens = usage.prompt_tokens
