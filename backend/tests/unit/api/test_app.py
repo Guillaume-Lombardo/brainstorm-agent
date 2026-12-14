@@ -188,13 +188,18 @@ def test_required_redis_refuses_to_start_without_it(tmp_path: Path) -> None:
 
 def test_required_redis_lost_after_start_fails_readiness(tmp_path: Path, mocker) -> None:
     redis = mocker.Mock()
-    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    connect = mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
     app = create_app(settings=_build_settings(tmp_path).model_copy(update={"redis_required": True}))
     client = TestClient(app)
     assert client.get("/readyz").status_code == 200
 
     redis.ping.side_effect = ConnectionError
+    pings = redis.ping.call_count
+    assert client.get("/healthz").status_code == 200
+    assert redis.ping.call_count == pings
     ready = client.get("/readyz")
 
     assert ready.status_code == 503
     assert ready.json()["redis"] == "degraded"
+    # A Redis that stops answering must not hang the probe or the startup check.
+    assert connect.call_args.kwargs == {"socket_connect_timeout": 2.0, "socket_timeout": 2.0}

@@ -30,17 +30,20 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
-def _redis_status(app: FastAPI) -> str:
-    """Tell whether Redis answers now.
+def _redis_status(app: FastAPI, *, ping: bool) -> str:
+    """Tell whether the application runs with Redis, and with `ping`, whether it answers now.
 
     Args:
         app (FastAPI): Application.
+        ping (bool): Ask Redis, bounded by `REDIS_SOCKET_TIMEOUT_SECONDS`; only the readiness probe does.
 
     Returns:
         str: `ok`, or `degraded` when the application runs without Redis or it stopped answering.
     """
     if app.state.redis is None:
         return "degraded"
+    if not ping:
+        return "ok"
     try:
         app.state.redis.ping()
     except Exception:
@@ -48,11 +51,12 @@ def _redis_status(app: FastAPI) -> str:
     return "ok"
 
 
-def _build_health_payload(app: FastAPI) -> dict[str, object]:
+def _build_health_payload(app: FastAPI, *, ping_redis: bool = False) -> dict[str, object]:
     """Build the shared health payload.
 
     Args:
         app: FastAPI application.
+        ping_redis (bool): Ask Redis whether it answers, for the readiness probe.
 
     Returns:
         dict[str, object]: Health payload.
@@ -66,7 +70,7 @@ def _build_health_payload(app: FastAPI) -> dict[str, object]:
     return {
         "status": "ok",
         "database": database_status,
-        "redis": _redis_status(app),
+        "redis": _redis_status(app, ping=ping_redis),
         "auth_enabled": app.state.settings.enable_auth,
         "human_review_required": app.state.settings.require_human_validation_for_transitions,
     }
@@ -114,7 +118,7 @@ def _register_health_routes(app: FastAPI) -> None:
 
     @app.get("/readyz")
     def readyz(response: Response) -> dict[str, object]:
-        payload = _build_health_payload(app)
+        payload = _build_health_payload(app, ping_redis=True)
         redis_down = app.state.settings.redis_required and payload["redis"] != "ok"
         if payload["database"] != "ok" or redis_down:
             response.status_code = 503

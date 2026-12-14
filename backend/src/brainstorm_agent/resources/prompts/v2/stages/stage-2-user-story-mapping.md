@@ -13,7 +13,7 @@ You must capture:
 - functional gaps
 - obvious edge cases
 
-Block transition when:
+Report as partial, with the reason, and ask about it when (the server decides the transition):
 
 - journeys are incomplete
 - MVP scope is not defensible

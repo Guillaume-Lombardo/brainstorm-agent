@@ -194,8 +194,10 @@ Core configuration:
 - `DATABASE_URL`
 - `REDIS_URL`
 - `REDIS_REQUIRED`: `true` refuses to start without Redis and fails `/readyz` when it stops
-  answering (the production stacks set it). `false` falls back to per-worker locks and login
-  limits, with a warning.
+  answering (the production stacks set it). `false` runs without session locks and with login
+  limits per worker, with a warning.
+- `REDIS_SOCKET_TIMEOUT_SECONDS` (default 2): bounds every Redis call, so a Redis that stops
+  answering fails the probe instead of hanging it.
 - `LLM_MODE`
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`

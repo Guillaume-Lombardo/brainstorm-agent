@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
     # Without Redis, locks and login limits only hold inside one worker: production refuses that.
     redis_required: bool = Field(default=False, validation_alias="REDIS_REQUIRED")
+    # Bounds every Redis call: a Redis that accepts connections but stops answering must not hang
+    # the startup check, the readiness probe (4 s in the image) or a request.
+    redis_socket_timeout_seconds: float = Field(
+        default=2.0,
+        gt=0,
+        validation_alias="REDIS_SOCKET_TIMEOUT_SECONDS",
+    )
     redis_lock_timeout_seconds: float = Field(
         default=240.0,
         validation_alias="REDIS_LOCK_TIMEOUT_SECONDS",

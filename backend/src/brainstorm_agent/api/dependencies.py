@@ -225,7 +225,11 @@ def configure_application_state(app: FastAPI, settings: Settings) -> None:
     app.state.metrics = MetricsRegistry()
     app.state.auth_service = AuthenticationService(settings)
     try:
-        redis_client = Redis.from_url(settings.redis_url)
+        redis_client = Redis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=settings.redis_socket_timeout_seconds,
+            socket_timeout=settings.redis_socket_timeout_seconds,
+        )
         redis_client.ping()
         app.state.redis = redis_client
         app.state.lock_manager = RedisSessionLockManager(
@@ -237,7 +241,7 @@ def configure_application_state(app: FastAPI, settings: Settings) -> None:
     except Exception as error:
         if settings.redis_required:
             raise RedisUnavailableError from error
-        _logger.warning("Redis unavailable: session locks and login limits hold per worker only.")
+        _logger.warning("Redis unavailable: no session locks, and login limits hold per worker only.")
         app.state.redis = None
         app.state.lock_manager = NoopSessionLockManager()
         app.state.rate_limiter = InMemoryRateLimiter()

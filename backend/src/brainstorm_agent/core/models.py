@@ -331,7 +331,7 @@ class StepDocument(BaseModel):
 class PendingHumanReview(BaseModel):
     """Pending transition awaiting explicit human review."""
 
-    # Always sent, older stored reviews included: a decision names the review it read by this time.
+    # Always sent: a decision names the review it read by this time.
     model_config = ConfigDict(json_schema_extra=lambda schema: schema["required"].append("requested_at"))
 
     from_stage: Stage
