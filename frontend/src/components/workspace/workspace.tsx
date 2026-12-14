@@ -432,6 +432,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   const pendingReview = session.pending_human_review ?? null;
   const reviewingStage = stage === pendingReview?.from_stage;
+  const documentReview = running ? "waiting-for-document" : "ready";
   // Outside review, keep queue and cancellation available while the final read settles.
   const waitingForTurn = running || (!pendingReview && requests.turnRunning);
   const busy = waitingForTurn || acting;
@@ -677,7 +678,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     ? undefined
                     : (session.document_versions[stage] ?? 0)
                 }
-                reviewing={reviewingStage && !running}
+                review={reviewingStage ? documentReview : undefined}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
                 onComment={(section, body) =>

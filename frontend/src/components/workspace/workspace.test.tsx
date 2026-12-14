@@ -50,7 +50,7 @@ const documentBehind = vi.hoisted(() => ({
   value: false,
   ahead: false,
   stored: undefined as number | undefined,
-  reviewing: false,
+  review: undefined as string | undefined,
   pushed: [] as StepDocument[],
   /** Reports, as the panel would, a version on screen newer than the session knows. */
   aheadNow: undefined as (() => void) | undefined,
@@ -65,7 +65,7 @@ vi.mock("./document-panel", async () => {
       onBehind,
       onAhead,
       stored,
-      reviewing = false,
+      review,
       pushed = [],
       onComment,
       comments,
@@ -74,7 +74,7 @@ vi.mock("./document-panel", async () => {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
       stored?: number;
-      reviewing?: boolean;
+      review?: string;
       pushed?: StepDocument[];
       onComment?: (section: string, body: string) => Promise<boolean>;
       comments?: unknown[];
@@ -84,7 +84,7 @@ vi.mock("./document-panel", async () => {
       documentBehind.comment = onComment;
       documentBehind.comments = comments ?? [];
       documentBehind.stored = stored;
-      documentBehind.reviewing = reviewing;
+      documentBehind.review = review;
       documentBehind.pushed = pushed;
       documentBehind.aheadNow = onAhead;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
@@ -1337,13 +1337,13 @@ describe("Workspace layout", () => {
     const pendingApprove = await screen.findByRole("button", { name: "Approve" });
     expect(pendingApprove).toBeDisabled();
     expect(documentBehind.pushed).toEqual([]);
-    expect(documentBehind.reviewing).toBe(false);
+    expect(documentBehind.review).toBe("waiting-for-document");
 
     await act(async () => completion.resolve());
 
     expect(documentBehind.pushed).toEqual([document]);
     expect(documentBehind.stored).toBe(document.version);
-    expect(documentBehind.reviewing).toBe(true);
+    expect(documentBehind.review).toBe("ready");
     const approve = screen.getByRole("button", { name: "Approve" });
     expect(approve).toBeEnabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();

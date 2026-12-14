@@ -38,7 +38,7 @@ export function DocumentPanel({
   pushed = [],
   pushedBeforeFetch = 0,
   stored,
-  reviewing = false,
+  review,
   comments,
   readOnly,
   onComment,
@@ -60,8 +60,8 @@ export function DocumentPanel({
    * 0 when the stage has no document yet, undefined while a turn runs.
    */
   stored?: number;
-  /** The displayed stage is awaiting a review. */
-  reviewing?: boolean;
+  /** Review state of the displayed stage, including while its version is still streaming. */
+  review?: "waiting-for-document" | "ready";
   comments: SectionComment[];
   /** Comments are disabled (turn or action in progress, archived session). */
   readOnly: boolean;
@@ -224,7 +224,8 @@ export function DocumentPanel({
       return [{ ...section, children }];
     },
   );
-  const reviewFields = reviewing ? record.find((section) => section.kind === "fields") : undefined;
+  const reviewFields =
+    review === "ready" ? record.find((section) => section.kind === "fields") : undefined;
   const foldedRecord = record.filter((section) => section !== reviewFields);
   // A stage whose content moved into Fields and checks still accepts comments in Review notes.
   const stageSection = selectedVersion.sections
@@ -308,7 +309,7 @@ export function DocumentPanel({
             <Markdown>{selectedVersion.markdown}</Markdown>
           )}
           {foldedRecord.length ? (
-            <details key={reviewing ? "review" : "record"} className="mt-4 border-t pt-3">
+            <details key={review ?? "record"} className="mt-4 border-t pt-3">
               <summary className="cursor-pointer text-[13px] text-muted-foreground">
                 {reviewFields ? t.checks : t.record}
               </summary>

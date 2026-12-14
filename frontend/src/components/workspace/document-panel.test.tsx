@@ -9,6 +9,7 @@ import { sessionFixture } from "@/test/fixtures";
 
 import { DocumentPanel } from "./document-panel";
 import { initialWorkspaceState, workspaceReducer } from "./state";
+import { Workspace } from "./workspace";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -435,7 +436,7 @@ describe("DocumentPanel", () => {
           sessionId={SESSION}
           stage="stage_0_pitch"
           revision={0}
-          reviewing={reviewing}
+          review={reviewing ? "ready" : undefined}
           comments={[]}
           readOnly={false}
           onComment={vi.fn(async () => true)}
@@ -449,6 +450,78 @@ describe("DocumentPanel", () => {
     rerender(display(true));
     expect(screen.getByText(field)).toBeVisible();
     expect(screen.getByText(check)).not.toBeVisible();
+  });
+
+  it("folds old fields and checks at review.required and shows new fields at turn.completed", async () => {
+    const oldField = "Pitch summary: A weekly meal planner.";
+    const newField = "Pitch summary: A meal planner for families.";
+    const check = "No blocking question remains open.";
+    const oldDocument = versionWithRecord(1, oldField);
+    const document = versionWithRecord(2, newField);
+    const stage = document.stage;
+    const review = {
+      from_stage: stage,
+      to_stage: "stage_1_problem_framing",
+      summary: document.summary,
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42Z",
+    } as const;
+    const session = sessionFixture({ document_versions: { [stage]: 1 } });
+    vi.spyOn(api, "listDocuments").mockResolvedValue([oldDocument]);
+    vi.spyOn(api, "getSession")
+      .mockResolvedValueOnce({ session, messages: [] })
+      .mockResolvedValue({
+        session: { ...session, pending_human_review: review, document_versions: { [stage]: 2 } },
+        messages: [],
+      });
+    const completion = Promise.withResolvers<void>();
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      yield { type: "turn.started", turn_id: "review", stage };
+      yield { type: "document.updated", document };
+      yield { type: "review.required", review };
+      await completion.promise;
+      yield {
+        type: "turn.completed",
+        turn_id: "review",
+        language: "en",
+        output: {
+          session_id: SESSION,
+          assistant_message: "Ready for review.",
+          current_stage: stage,
+          processed_stage: stage,
+          next_stage: null,
+          pending_review: review,
+          requires_human_review: true,
+          stage_clear_enough: true,
+          step_markdown: document.markdown,
+          summary: document.summary,
+          transition_decision_reason: review.transition_decision_reason,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+        },
+      };
+    });
+    render(<Workspace sessionId={SESSION} />);
+    await userEvent.click(await screen.findByText("Fields and checks"));
+    expect(screen.getByText(oldField)).toBeVisible();
+    expect(screen.getByText(check)).toBeVisible();
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "For families.");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByText("Fields and checks").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText(oldField)).not.toBeVisible();
+    expect(screen.getByText(check)).not.toBeVisible();
+    expect(screen.queryByText(newField)).not.toBeInTheDocument();
+
+    await act(async () => completion.resolve());
+
+    expect(screen.getByText(newField)).toBeVisible();
+    expect(screen.queryByText(oldField)).not.toBeInTheDocument();
+    expect(screen.getByText(check)).not.toBeVisible();
+    await userEvent.click(screen.getByText("Checks"));
+    expect(screen.getByText(check)).toBeVisible();
   });
 
   it("expands the selected version's fields only on the stage under review", async () => {
@@ -468,7 +541,7 @@ describe("DocumentPanel", () => {
           sessionId={SESSION}
           stage={stage}
           revision={0}
-          reviewing={reviewing}
+          review={reviewing ? "ready" : undefined}
           comments={[]}
           readOnly={false}
           onComment={vi.fn(async () => true)}
