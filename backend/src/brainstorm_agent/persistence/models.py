@@ -117,7 +117,7 @@ class DocumentRecord(Base):
     decisions_payload: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     uncertainties_payload: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     open_questions_payload: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    risks_payload: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    risks_payload: Mapped[list | dict] = mapped_column(JSON, default=list, nullable=False)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 

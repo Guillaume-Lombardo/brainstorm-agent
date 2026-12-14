@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
 
+from brainstorm_agent.core.document_sections import DocumentSection  # noqa: TC001
 from brainstorm_agent.core.enums import (
     AuthMode,
     HumanReviewDecision,
@@ -22,6 +23,7 @@ from brainstorm_agent.core.partial_coverage import (  # noqa: TC001 - Evaluated 
     PartialCoverage,
     PartialField,
 )
+from brainstorm_agent.core.research import ResearchSynthesis  # noqa: TC001
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
 
 
@@ -295,8 +297,60 @@ class ConversationTurn(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class StageValidationResult(BaseModel):
+    """Rule-based assessment for stage completeness."""
+
+    stage: Stage
+    coverage: dict[str, CoverageStatus] = Field(default_factory=dict)
+    readiness: list[ReadinessItem] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    blocking_reasons: list[str] = Field(default_factory=list)
+    stage_is_clear_enough: bool = False
+    transition_decision_reason: str
+
+
+class BenchmarkSnapshot(BaseModel):
+    """The benchmark content and owner selection shown in a document version."""
+
+    version: int
+    synthesis: ResearchSynthesis
+    selected_ids: list[str]
+
+
+class DocumentSnapshot(BaseModel):
+    """Versioned rendering inputs alongside the document's existing structured fields."""
+
+    validation: StageValidationResult
+    extracted_fields: SerializeAsAny[StageFields]
+    clarifications: list[Clarification]
+    benchmark: BenchmarkSnapshot | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def parse_fields(cls, value: object) -> object:
+        """Restore the extracted fields according to the stored stage.
+
+        Args:
+            value (object): Serialized snapshot or typed rendering inputs.
+
+        Returns:
+            object: Snapshot inputs with typed fields.
+        """
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        if isinstance(payload.get("extracted_fields"), StageFields):
+            return payload
+        if "validation" in payload and "extracted_fields" in payload:
+            validation = StageValidationResult.model_validate(payload["validation"])
+            payload["extracted_fields"] = STAGE_MODELS[validation.stage].model_validate(
+                payload["extracted_fields"],
+            )
+        return payload
+
+
 class StepDocument(BaseModel):
-    """Rendered Markdown artifact for a stage turn."""
+    """Versioned stage document, with a localized presentation when served."""
 
     id: str = Field(default_factory=lambda: str(uuid4()))
     session_id: str
@@ -312,6 +366,8 @@ class StepDocument(BaseModel):
     risks: list[RiskItem] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
+    sections: list[DocumentSection] | None = Field(default_factory=lambda: None)
+
     @model_validator(mode="after")
     def bind_facts(self) -> StepDocument:
         """Bind facts saved before facts named their field, as the stage state does.
@@ -322,6 +378,12 @@ class StepDocument(BaseModel):
         fields = STAGE_MODELS[self.stage].model_fields
         self.facts = [item.bound_to(fields) for item in self.facts]
         return self
+
+
+class StoredDocument(StepDocument):
+    """Document version and its internal rendering inputs."""
+
+    snapshot: DocumentSnapshot | None = Field(default=None, exclude=True)
 
 
 class PendingHumanReview(BaseModel):
@@ -499,18 +561,6 @@ class BrainstormSessionState(BaseModel):
         if pending is not None and pending.from_stage.value in later:
             # Its stage no longer holds: approving would move the session past it.
             self.pending_human_review = None
-
-
-class StageValidationResult(BaseModel):
-    """Rule-based assessment for stage completeness."""
-
-    stage: Stage
-    coverage: dict[str, CoverageStatus] = Field(default_factory=dict)
-    readiness: list[ReadinessItem] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
-    blocking_reasons: list[str] = Field(default_factory=list)
-    stage_is_clear_enough: bool = False
-    transition_decision_reason: str
 
 
 class AssistantAnalysis(BaseModel):

@@ -35,7 +35,6 @@ from brainstorm_agent.graph.nodes import (
 )
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import MarkdownRenderer
-from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.nodes.support import _apply_rules, _click_turn, _failing_llm, _server_click
 from tests.unit.graph.support import (
@@ -217,7 +216,7 @@ def test_a_click_the_server_applies_is_recorded_even_when_the_model_is_down(
     kind: str,
 ) -> None:
     previous, click = _server_click(kind)
-    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer())
     delivered: list[str] = []
 
     async def on_delta(part: str) -> None:
@@ -241,7 +240,7 @@ def test_a_click_the_server_applies_rewrites_the_summary_the_model_wrote_before_
     previous, click = _server_click("offered")
     previous.extracted_fields = ProblemFields(problem_statement="Quotes take three days to approve")
     previous.summary = "Problem framing lacks its users."
-    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer())
 
     async def run() -> dict[str, object]:
         return await graph.ainvoke(_click_turn(previous, [click]))
@@ -268,7 +267,7 @@ def test_the_summary_after_a_click_names_the_checks_that_still_fail(mocker: Mock
         initial_risks=["Adoption"],
         five_w_one_h="Sales approve quotes in the CRM every day",
     )
-    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer())
 
     async def run() -> dict[str, object]:
         return await graph.ainvoke(_click_turn(previous, [click]))
@@ -303,7 +302,7 @@ def test_the_summary_after_a_click_never_says_all_is_clear_beside_a_blocking_que
     previous.open_questions.append(
         OpenQuestionItem(id="q-3", question="Who approves exceptions?", blocking=True),
     )
-    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=_failing_llm(mocker), renderer=MarkdownRenderer())
 
     async def run() -> dict[str, object]:
         return await graph.ainvoke(_click_turn(previous, [click]))
@@ -323,7 +322,7 @@ def test_a_click_the_server_applies_is_recorded_when_the_help_asked_beside_it_fa
     previous.open_questions.append(other)
     llm = _failing_llm(mocker)
     llm.help_questions = mocker.AsyncMock(side_effect=RuntimeError("model down"))
-    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
     turn = _click_turn(previous, [click, click_on(other, SUGGEST_OPTION[Language.EN])])
 
     async def run() -> dict[str, object]:

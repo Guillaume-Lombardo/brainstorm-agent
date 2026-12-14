@@ -597,19 +597,20 @@ UX, machine-written slop, product, code), plus its points on the Markdown parsed
 complexity hotspots, and the prompts and docs. One PR per part, in order: A and B in parallel, then
 C, then D, then E.
 
-- [ ] A. Fail closed and prune: `REDIS_REQUIRED` (production stacks) refuses to start without
+- [x] A. Fail closed and prune: `REDIS_REQUIRED` (production stacks) refuses to start without
       Redis and fails `/readyz` when it stops answering; the legacy `POST /reviews` route is
       removed and a review decision must name the review it read (`requested_at`); the unused
       `v1` prompts are removed, `completeness.md` no longer asks for what the server decides, and
       question help no longer falls back to answers that fit any project.
-- [ ] B. Typed state and smaller modules: proposals and confirmations are typed values, not
+- [x] B. Typed state and smaller modules: proposals and confirmations are typed values, not
       localized strings read back; typed text becomes a structured answer at the transport
       boundary; `graph/nodes.py`, `session_service.py`, the fake model and `workspace.tsx`
       request sequencing are split; a file-size guard runs in CI.
-- [ ] C. One structured document: the backend renders each stage document from its structured
+- [x] C. One structured document: the backend renders each stage document from its structured
       state in the language asked for, the screen reads typed sections instead of parsing
       Markdown, and the Python and TypeScript Markdown readers and translators are removed
-      (older versions stay readable).
+      (older versions stay readable). The typed snapshot is stored in the document's existing
+      JSON payload. See [ADR 0018](../docs/adr/0018-structured-stage-documents.md).
 - [ ] D. UX: open questions shown in one place, help in the session language, the language known
       at the end of a turn, a bounded composer on phones, filled fields visible during a review,
       and stage 0 deduces what is clear, unclear and missing instead of asking the user.

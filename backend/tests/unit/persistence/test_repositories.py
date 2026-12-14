@@ -7,7 +7,7 @@ from brainstorm_agent.core.models import (
     BrainstormSessionState,
     ConversationTurn,
     OpenQuestionItem,
-    StepDocument,
+    StoredDocument,
 )
 from brainstorm_agent.persistence.repositories import (
     DocumentRepository,
@@ -66,7 +66,7 @@ def test_repositories_cover_state_history_documents_and_open_questions(tmp_path:
         assert len(messages.list_for_session("session-1")) == 1
 
         documents.create_version(
-            StepDocument(
+            StoredDocument(
                 session_id="session-1",
                 stage=Stage.STAGE_0_PITCH,
                 version=1,

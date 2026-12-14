@@ -20,10 +20,9 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.validation import validate_stage, with_open_questions
-from brainstorm_agent.core.vocabulary import covered_summary
+from brainstorm_agent.core.vocabulary import check_text, covered_summary
 from brainstorm_agent.graph.nodes.questions import _helped
 from brainstorm_agent.graph.nodes.turn import _said_nothing, _server_applied, turn_language
-from brainstorm_agent.services.document_language import check_text
 
 if TYPE_CHECKING:
     from brainstorm_agent.graph.state import TurnGraphState

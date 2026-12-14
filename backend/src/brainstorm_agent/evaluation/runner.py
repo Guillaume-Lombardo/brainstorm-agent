@@ -77,7 +77,7 @@ async def run_scenario(  # noqa: C901, PLR0912, PLR0915 - bounded sequential con
         if actors is None
         else build_llm(settings=settings, prompt_loader=loader)
     )
-    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(loader))
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
     state = BrainstormSessionState(session_id=str(uuid4()))
     observations: list[Observation] = []
     failures: list[str] = []

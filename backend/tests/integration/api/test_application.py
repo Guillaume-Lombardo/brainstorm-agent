@@ -26,11 +26,10 @@ from brainstorm_agent.core.gate_questions import (
     SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
-from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StepDocument
+from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StoredDocument
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
 from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
-from brainstorm_agent.services.document_language import localize_document
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.session_turns import SessionTurns
 from brainstorm_agent.services.users import UserService
@@ -116,6 +115,67 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     assert client.get(base + "/export/markdown").status_code == 200
 
 
+def test_document_versions_and_exports_follow_session_language(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    original = "Nous voulons un outil de devis pour les artisans."
+    assert client.post(base + "/messages", json={"content": f"pitch: {original}"}).is_success
+    assert client.get(base).json()["language"] == "fr"
+    first = client.get(base + "/document").json()
+    assert first["sections"]
+    assert "### Champs" in first["markdown"]
+    assert f"Résumé du pitch\u00a0: {original}" in first["markdown"]
+
+    revised = "Keep `objective: raw` and | Options: verbatim."
+    assert client.patch(base + f"/stages/{STAGE}/fields/pitch_summary", json={"value": revised}).is_success
+    versions = client.get(base + f"/stages/{STAGE}/documents").json()
+    assert versions[0] == first
+    latest = versions[-1]
+    assert f"Résumé du pitch\u00a0: {revised}" in latest["markdown"]
+    diff = client.get(base + f"/stages/{STAGE}/documents/diff?from_version=1&to_version=2").json()["diff"]
+    assert f"-- Résumé du pitch\u00a0: {original}" in diff
+    assert f"+- Résumé du pitch\u00a0: {revised}" in diff
+    exported = client.get(base + "/export/markdown").json()["markdown"]
+    assert latest["markdown"].strip() in exported
+    with zipfile.ZipFile(io.BytesIO(client.get(base + "/export/archive").content)) as archive:
+        assert archive.read(f"stages/{STAGE}.md").decode() == latest["markdown"]
+    assert client.get(base + "/export/json").json()["payload"]["documents"] == versions
+
+    assert client.post(
+        base + "/messages",
+        json={"content": "pitch: This is a tool for making quotes."},
+    ).is_success
+    assert client.get(base).json()["language"] == "en"
+    earlier = client.get(base + f"/stages/{STAGE}/documents").json()[0]
+    assert earlier["id"] == first["id"]
+    assert f"Pitch summary: {original}" in earlier["markdown"]
+
+
+def test_legacy_document_without_snapshot_stays_readable(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    assert isinstance(client.app, FastAPI)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    assert client.post(base + "/messages", json={"content": "pitch: Nous faisons des devis."}).is_success
+    stored = "# Stage Deliverable\n\n- pitch_summary: Historical document."
+    with client.app.state.session_factory() as db:
+        row = db.query(DocumentRecord).filter_by(session_id=sid).one()
+        row.markdown = stored
+        row.risks_payload = []
+        db.commit()
+
+    legacy = client.get(base + "/document").json()
+    assert legacy["sections"] is None
+    assert legacy["markdown"] == stored
+    assert stored in client.get(base + "/export/markdown").json()["markdown"]
+
+    assert client.patch(base + f"/stages/{STAGE}/fields/pitch_summary", json={"value": "Revised"}).is_success
+    diff = client.get(base + f"/stages/{STAGE}/documents/diff?from_version=1&to_version=2").json()["diff"]
+    assert "-- pitch_summary: Historical document." in diff
+    assert "+- Pitch summary: Revised" in diff
+
+
 def test_exports_write_the_version_the_session_read_names_whatever_their_dates(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     assert isinstance(client.app, FastAPI)
@@ -190,7 +250,7 @@ def test_an_archive_built_while_a_stage_is_reopened_agrees_with_itself(
             record.current_stage = STAGE
         return state
 
-    def documents_read(self: DocumentRepository, session_id: str) -> list[StepDocument]:
+    def documents_read(self: DocumentRepository, session_id: str) -> list[StoredDocument]:
         documents = list_documents(self, session_id)
         if not reopened:
             return documents
@@ -546,7 +606,7 @@ def test_archive_holds_the_latest_document_of_every_visited_stage(tmp_path: Path
     assert latest["version"] == 2
     assert set(files) == {"framing.md", f"stages/{STAGE}.md"}
     # The stored document, read in the session language with labels for people.
-    assert files[f"stages/{STAGE}.md"] == localize_document(latest["markdown"].strip(), Language.EN) + "\n"
+    assert files[f"stages/{STAGE}.md"] == latest["markdown"]
     assert "- Pitch summary: Projet révisé" in files[f"stages/{STAGE}.md"]
     assert "pitch_summary" not in files[f"stages/{STAGE}.md"]
     assert files["framing.md"] == client.get(base + "/export/markdown").json()["markdown"]
@@ -1403,5 +1463,5 @@ def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
         "pitch_summary: A framing coach for teams.",
     ]
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
-    assert "pitch_summary: A tool for teams to frame projects." in versions[0]["markdown"]
-    assert "pitch_summary: A tool for teams" not in versions[-1]["markdown"]
+    assert "Pitch summary: A tool for teams to frame projects." in versions[0]["markdown"]
+    assert "Pitch summary: A tool for teams" not in versions[-1]["markdown"]

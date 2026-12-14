@@ -6,13 +6,17 @@ from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, MISSING_WHY
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
+    AssumptionItem,
     Clarification,
     FactItem,
     OpenQuestionItem,
+    RiskItem,
     StageValidationResult,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.stage_contracts import (
+    BacklogFields,
+    BacklogItem,
     EventFields,
     PitchFields,
     ProblemFields,
@@ -21,12 +25,10 @@ from brainstorm_agent.core.stage_contracts import (
 )
 from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.services.markdown import MarkdownRenderer, format_field_value
-from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
 def test_markdown_renderer_emits_required_sections() -> None:
-    loader = PromptLoader()
-    renderer = MarkdownRenderer(loader)
+    renderer = MarkdownRenderer()
 
     markdown = renderer.render(
         stage=Stage.STAGE_0_PITCH,
@@ -60,7 +62,7 @@ def test_markdown_renderer_emits_required_sections() -> None:
 
 
 def test_gaps_skip_a_missing_field_already_asked_and_the_help_options() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             summary="Pitch.",
@@ -93,7 +95,7 @@ def test_gaps_skip_a_missing_field_already_asked_and_the_help_options() -> None:
 
 
 def test_a_stage_with_no_gap_has_no_gap_section() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(summary="Pitch.", assistant_message="Thanks."),
         validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Done."),
@@ -101,7 +103,7 @@ def test_a_stage_with_no_gap_has_no_gap_section() -> None:
 
     assert "Open Questions" not in markdown
     assert "### Readiness" in markdown
-    blank = MarkdownRenderer(PromptLoader()).render(
+    blank = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(summary="Pitch.", assistant_message="Thanks.", uncertainties=["", "  "]),
         validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Done."),
@@ -112,7 +114,7 @@ def test_a_stage_with_no_gap_has_no_gap_section() -> None:
 
 
 def test_stage_fields_are_written_as_text_not_python_values() -> None:
-    renderer = MarkdownRenderer(PromptLoader())
+    renderer = MarkdownRenderer()
 
     markdown = renderer.render(
         stage=Stage.STAGE_0_PITCH,
@@ -131,8 +133,8 @@ def test_stage_fields_are_written_as_text_not_python_values() -> None:
         ),
     )
 
-    assert "- pitch_summary: A meal planner" in markdown
-    assert "- clear_points: weekly plan; shopping list" in markdown
+    assert "- Pitch summary: A meal planner" in markdown
+    assert "- What is clear: weekly plan; shopping list" in markdown
     assert "['" not in markdown
     # An empty value says nothing: neither its line nor, alone, its part is written.
     empty = renderer.render(
@@ -157,7 +159,7 @@ def test_field_values_are_flattened_to_readable_text() -> None:
 
 
 def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             summary="Pitch.",
@@ -191,13 +193,13 @@ def test_question_lines_skip_the_generic_reason_and_python_lists() -> None:
 
     assert "* Who buys it? (blocking) | Options: Teams; Shops | Recommended: Teams" in markdown
     assert "* Which price?: Sets the margin.\n" in markdown
-    assert "### Clarifications\n\n- Q: Who uses it? / A: Sales\n- Q: Which price? / A: Low\n\n" in markdown
+    assert "### Clarifications\n\n- Q: Who uses it? / A: Sales\n- Q: Which\n  price? / A: Low\n\n" in markdown
     assert "->" not in markdown
 
 
 def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
     typed = "Sales teams use it; leads wait days."
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             summary="Framing.",
@@ -224,7 +226,7 @@ def test_questions_answered_by_the_same_text_share_one_clarification() -> None:
 
 
 def test_only_an_answer_a_fact_states_whole_is_not_listed_again_as_a_clarification() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -301,7 +303,7 @@ def test_only_an_answer_a_fact_states_whole_is_not_listed_again_as_a_clarificati
 
 
 def test_the_fact_on_a_one_item_list_never_hides_an_answer_to_another_question_on_it() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -329,7 +331,7 @@ def test_the_fact_on_a_one_item_list_never_hides_an_answer_to_another_question_o
 
 def test_a_yes_or_no_field_never_hides_an_answer_that_reads_yes_or_no() -> None:
     events = Stage.STAGE_3_EVENT_STORMING
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=events,
         analysis=AssistantAnalysis(
             stage=events,
@@ -353,7 +355,7 @@ def test_a_yes_or_no_field_never_hides_an_answer_that_reads_yes_or_no() -> None:
 
 
 def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(summary="", assistant_message="Thanks."),
         validation=StageValidationResult(
@@ -367,7 +369,7 @@ def test_a_stage_with_no_summary_and_no_gap_has_no_summary_part() -> None:
 
 
 def test_a_gap_written_on_several_lines_stays_in_its_bullet() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             summary="Pitch.",
@@ -381,8 +383,8 @@ def test_a_gap_written_on_several_lines_stays_in_its_bullet() -> None:
     assert "- Approval is unclear:\n  * Who approves? | Options: A; B\n  # Not a heading\n" in markdown
 
 
-def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+def test_a_multiline_question_keeps_its_options_in_the_same_item() -> None:
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             summary="Pitch.",
@@ -399,11 +401,13 @@ def test_a_question_written_on_several_lines_keeps_its_options_on_its_line() -> 
     )
 
     # The interface hides the options of a shown question on its line: they stay on it.
-    assert "* How often? (blocking): It sets the load. And the cost. | Options: Daily; Weekly\n" in markdown
+    assert (
+        "* How often? (blocking): It sets the load.\n  And the cost. | Options: Daily; Weekly\n" in markdown
+    )
 
 
 def test_a_fact_that_only_repeats_a_stage_field_line_is_not_listed_twice() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_0_PITCH,
@@ -417,12 +421,12 @@ def test_a_fact_that_only_repeats_a_stage_field_line_is_not_listed_twice() -> No
         ),
         validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
     )
-    assert markdown.count("- pitch_summary: Quote tool for Sales") == 1
+    assert markdown.count("- Pitch summary: Quote tool for Sales") == 1
     assert "- Sales retype every quote." in markdown
 
 
 def test_a_fact_that_only_repeats_an_item_of_its_list_field_is_not_listed() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -444,7 +448,7 @@ def test_a_fact_that_only_repeats_an_item_of_its_list_field_is_not_listed() -> N
 
 
 def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -466,7 +470,7 @@ def test_a_fact_stating_an_item_of_its_list_field_by_name_is_not_listed() -> Non
 
 
 def test_a_fact_stating_a_text_field_with_a_prefix_written_otherwise_is_not_listed_twice() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_0_PITCH,
@@ -491,7 +495,7 @@ def test_a_fact_stating_a_text_field_with_a_prefix_written_otherwise_is_not_list
 
 
 def test_a_fact_naming_no_field_that_states_one_with_a_prefix_written_otherwise_is_not_listed() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_0_PITCH,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_0_PITCH,
@@ -506,7 +510,7 @@ def test_a_fact_naming_no_field_that_states_one_with_a_prefix_written_otherwise_
 
 
 def test_a_fact_naming_no_field_that_is_a_field_value_or_item_word_for_word_is_not_listed() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -533,7 +537,7 @@ def test_a_fact_naming_no_field_that_is_a_field_value_or_item_word_for_word_is_n
 
 
 def test_a_fact_on_a_list_field_stating_an_answer_word_for_word_is_not_repeated_as_a_clarification() -> None:
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_1_PROBLEM_FRAMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_1_PROBLEM_FRAMING,
@@ -569,7 +573,7 @@ def test_a_fact_that_is_a_structured_item_as_written_is_not_listed() -> None:
         action="Ask legal",
     )
     statement = format_field_value(risk.model_dump(mode="json"))
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_5_RISK_STORMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_5_RISK_STORMING,
@@ -608,7 +612,7 @@ def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_
         open_questions=[],
         partial_fields=partial,
     )
-    markdown = MarkdownRenderer(PromptLoader()).render(
+    markdown = MarkdownRenderer().render(
         stage=Stage.STAGE_3_EVENT_STORMING,
         analysis=AssistantAnalysis(
             stage=Stage.STAGE_3_EVENT_STORMING,
@@ -620,7 +624,77 @@ def test_readiness_names_an_optional_field_left_partial_once_and_a_required_one_
     )
     readiness = markdown.partition("### Readiness")[2].partition("\n### ")[0].splitlines()
     # No check says the optional field is partial: its coverage line does.
-    assert "- commands: partial" in readiness
+    assert "- Commands (partial)" in readiness
     # The required field's check already says it: no coverage line repeats it.
-    assert "- event_storming_relevant: partial" not in readiness
-    assert any(line.startswith("- [ ] field:event_storming_relevant:") for line in readiness)
+    assert "- Is event storming useful here? (partial)" not in readiness
+    assert any(line.startswith("- [ ] Is event storming useful here? (partial)") for line in readiness)
+
+
+def test_french_renderer_localizes_template_parts_without_rewriting_prose() -> None:
+    raw = "Keep objective: raw, statement: raw and `probability: raw`."
+    question = "Which plan? | Options: verbatim"
+    analysis = AssistantAnalysis(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        summary="## Stage Fields",
+        assistant_message="Thanks.",
+        assumptions=[AssumptionItem(statement="Typed (to confirm)", to_confirm=True)],
+        risks=[
+            RiskItem(
+                category="Plan",
+                description="Keep | impact: typed",
+                impact=raw,
+                probability="low",
+                mitigation="Review",
+                action="Wait",
+            ),
+        ],
+        open_questions=[
+            OpenQuestionItem(
+                question=question,
+                why_it_matters="Reason | Options: verbatim",
+                options=["Keep; raw"],
+                recommended_option="Keep; raw",
+            ),
+        ],
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(statement=raw, objective="Win")]),
+    )
+    markdown = MarkdownRenderer().render(
+        stage=analysis.stage,
+        analysis=analysis,
+        validation=validate_stage(
+            stage=analysis.stage,
+            extracted_fields=analysis.extracted_fields.model_dump(),
+            open_questions=[],
+        ),
+        language=Language.FR,
+    )
+
+    assert "## Stage Fields" in markdown
+    assert "### Champs" in markdown
+    assert f"Énoncé\u00a0: {raw}" in markdown
+    assert "Objectif\u00a0: Win" in markdown
+    assert "Typed (to confirm) (à confirmer)" in markdown
+    assert f"Keep | impact: typed | impact\u00a0: {raw} | probabilité\u00a0: low" in markdown
+    assert (
+        f"{question} (bloquante)\u00a0: Reason | Options: verbatim"
+        " | Options\u00a0: Keep; raw | Recommandé\u00a0: Keep; raw"
+    ) in markdown
+    assert "- [x] Aucune contradiction non résolue." in markdown
+
+
+def test_french_renderer_localizes_boolean_but_keeps_text_with_the_same_value() -> None:
+    analysis = AssistantAnalysis(
+        stage=Stage.STAGE_3_EVENT_STORMING,
+        summary="Event storming",
+        assistant_message="Thanks.",
+        extracted_fields=EventFields(event_storming_relevant=False, not_relevant_reason="no"),
+    )
+    markdown = MarkdownRenderer().render(
+        stage=analysis.stage,
+        analysis=analysis,
+        validation=StageValidationResult(stage=analysis.stage, transition_decision_reason="Open."),
+        language=Language.FR,
+    )
+
+    assert "- L'event storming est-il utile ici\u00a0?\u00a0: non\n" in markdown
+    assert "- Pourquoi il n'est pas utile\u00a0: no\n" in markdown

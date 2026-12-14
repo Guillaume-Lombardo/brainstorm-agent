@@ -116,6 +116,7 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
             stage=stage,
             analysis=analysis,
             validation=validation,
+            language=turn_language(state),
         )
         return {"markdown": markdown, "analysis": analysis.model_dump(mode="json")}
 

@@ -6,14 +6,10 @@ The backend is their only source: the exports use them, and the interface reads 
 
 from __future__ import annotations
 
-from typing import get_args
-
-from pydantic import BaseModel
+import re
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
-from brainstorm_agent.core.quality_rules import legacy_passed_checks
-from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -150,17 +146,24 @@ DOCUMENT_LINES_FR: dict[str, str] = {
     "Facts (sourced snippets)": "Faits (extraits sourcés)",
     "Assumptions (to confirm)": "Hypothèses (à confirmer)",
     "Decisions (owner selected)": "Décisions (choisies par vous)",
-    # Lines of documents written by older versions.
-    "Open Questions": "Questions ouvertes",
     "Open questions": "Questions ouvertes",
-    "Questions to Continue": "Questions pour continuer",
-    "None explicitly confirmed yet.": "Aucun fait confirmé.",
-    "None explicitly recorded.": "Aucune hypothèse notée.",
-    "None taken yet.": "Aucune décision prise.",
-    "No explicit risks recorded yet.": "Aucun risque noté.",
-    "None currently identified.": "Aucune incertitude identifiée.",
-    "No further question required to complete this stage.": "Plus de question pour cette étape.",
-    "None.": "Aucune.",
+    "checks passed": "contrôles validés",
+    "blocking": "bloquante",
+    "Recommended": "Recommandé",
+    "to confirm": "à confirmer",
+    "Stage clear enough": "Étape assez claire",
+    "Reason": "Raison",
+    "yes": "oui",
+    "no": "non",
+    "A": "R",
+    "Slice": "Lot",
+    "Unavailable": "Indisponible",
+    "None": "Aucun",
+    "No dependencies": "Aucune",
+    "Cross-cutting foundation": "Socle transverse",
+    "Given": "Étant donné",
+    "When": "Quand",
+    "Then": "Alors",
     "Slice | Goal | Backlog |": "Lot | Objectif | Backlog |",
     "Contract | Owner | Consumers | Specification |": "Contrat | Porteur | Consommateurs | Spécification |",
 }
@@ -437,61 +440,63 @@ def covered_summary(  # noqa: PLR0913 - Each part the summary states is its own 
     return " ".join(parts)
 
 
-def _item_models(annotation: object) -> list[type[BaseModel]]:
-    """Find the item models a field annotation lists, as `list[RiskItem] | None`.
+COLON = {Language.EN: ":", Language.FR: "\u00a0:"}
+STAGE_WORD = {Language.EN: "Stage", Language.FR: "Étape"}
+_FIELD_CHECK = re.compile(r"^Required field (\w+): (clear|partial|missing)([\s\S]*)$")
+
+
+def document_word(text: str, language: Language) -> str:
+    """Name a fixed part of the document in the requested language.
 
     Args:
-        annotation (object): Field annotation.
+        text (str): English template label.
+        language (Language): Requested language.
 
     Returns:
-        list[type[BaseModel]]: The models found, outermost first.
+        str: Localized label.
     """
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        return [annotation]
-    return [model for arg in get_args(annotation) for model in _item_models(arg)]
+    return DOCUMENT_LINES_FR.get(text, text) if language is Language.FR else text
 
 
-def _model_keys(model: type[BaseModel]) -> set[str]:
-    """Give the part names of an item model and of the items it nests.
+def stage_heading(stage: Stage, language: Language) -> str:
+    """Name a numbered stage in the requested language.
 
     Args:
-        model (type[BaseModel]): Item model.
+        stage (Stage): Stage named.
+        language (Language): Requested language.
 
     Returns:
-        set[str]: Its field names and those of its nested items.
+        str: Numbered stage heading.
     """
-    keys = set(model.model_fields)
-    for info in model.model_fields.values():
-        for nested in _item_models(info.annotation):
-            keys |= _model_keys(nested)
-    return keys
+    return f"{STAGE_WORD[language]} {Stage.ordered().index(stage)} - {STAGE_NAMES[language][stage]}"
 
 
-def item_keys() -> dict[str, list[str]]:
-    """Give, for each field listing structured items, the part names its items may have.
+def check_text(message: str, language: Language) -> str:
+    """Localize the server's readiness message, preserving any attached detail.
 
-    Only these are labels in its value: the same word elsewhere is what the user wrote.
+    Args:
+        message (str): Deterministic check message.
+        language (Language): Requested language.
 
     Returns:
-        dict[str, list[str]]: Labelled part names by field, the longest first so `ears_criteria`
-            is never read as `ears`.
+        str: The localized check with its original detail.
     """
-    found: dict[str, set[str]] = {}
-    for model in STAGE_MODELS.values():
-        for name, info in model.model_fields.items():
-            for item in _item_models(info.annotation):
-                found.setdefault(name, set()).update(_model_keys(item) & set(ITEM_FIELD_LABELS[Language.EN]))
-    return {name: sorted(keys, key=lambda key: (-len(key), key)) for name, keys in sorted(found.items())}
+    if (field := _FIELD_CHECK.match(message)) is not None:
+        name, status, detail = field.groups()
+        return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]}){detail}"
+    if language is Language.FR:
+        label, colon, detail = message.partition(": ")
+        if colon and label in CHECK_TEXTS_FR:
+            return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {detail}"
+        return CHECK_TEXTS_FR.get(message, message)
+    return message
 
 
 def vocabulary_export() -> dict[str, object]:
     """Give the words the interface generates its copy from.
 
     Returns:
-        dict[str, object]: Field labels, stage names, coverage and recommendation words and the
-            labels of the parts of structured items by language, French document lines, checks,
-            benchmark labels, reasons the delivery waves fail, and what the passed checks of older
-            documents say.
+        dict[str, object]: Field labels, stage names, coverage, checks and benchmark recommendations.
     """
     return {
         "fields": {language.value: labels for language, labels in FIELD_LABELS.items()},
@@ -499,14 +504,8 @@ def vocabulary_export() -> dict[str, object]:
             language.value: {stage.value: name for stage, name in names.items()}
             for language, names in STAGE_NAMES.items()
         },
-        "document_lines_fr": DOCUMENT_LINES_FR,
         "checks_fr": CHECK_TEXTS_FR,
         "proposal_reason": PROPOSAL_REASON_TEXT,
         "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
-        "benchmark_labels_fr": BENCHMARK_LABELS_FR,
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},
-        "item_fields": {language.value: labels for language, labels in ITEM_FIELD_LABELS.items()},
-        "item_keys": item_keys(),
-        "wave_issues_fr": WAVE_ISSUES_FR,
-        "legacy_passed_checks": legacy_passed_checks(),
     }

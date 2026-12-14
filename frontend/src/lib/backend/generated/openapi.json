@@ -864,6 +864,102 @@
         "title": "DocumentDiff",
         "type": "object"
       },
+      "DocumentItem": {
+        "description": "One localized Markdown fragment with metadata for display.",
+        "properties": {
+          "answer_options": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Answer Options"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Question"
+          }
+        },
+        "required": [
+          "kind",
+          "markdown"
+        ],
+        "title": "DocumentItem",
+        "type": "object"
+      },
+      "DocumentSection": {
+        "description": "A heading and its contents, in document order.",
+        "properties": {
+          "anchor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Anchor"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSection"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "heading": {
+            "title": "Heading",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SectionKind"
+          },
+          "level": {
+            "default": 3,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "heading"
+        ],
+        "title": "DocumentSection",
+        "type": "object"
+      },
       "DocumentUpdated": {
         "description": "Committed document version.",
         "properties": {
@@ -1482,6 +1578,19 @@
         },
         "title": "IntegrationScenario",
         "type": "object"
+      },
+      "ItemKind": {
+        "description": "Role of a rendered item within a section.",
+        "enum": [
+          "text",
+          "bullet",
+          "question",
+          "check",
+          "table",
+          "transition_reason"
+        ],
+        "title": "ItemKind",
+        "type": "string"
       },
       "Language": {
         "description": "Languages with deterministic gate wording; other languages fall back to English.",
@@ -3288,6 +3397,28 @@
         "title": "SectionComment",
         "type": "object"
       },
+      "SectionKind": {
+        "description": "Role of a section in the stage document.",
+        "enum": [
+          "summary",
+          "stage",
+          "open_questions",
+          "deliverable",
+          "facts",
+          "assumptions",
+          "decisions",
+          "risks",
+          "fields",
+          "checks",
+          "clarifications",
+          "transition",
+          "benchmark",
+          "delivery",
+          "slice"
+        ],
+        "title": "SectionKind",
+        "type": "string"
+      },
       "SessionOverview": {
         "description": "Session snapshot returned by the API.",
         "properties": {
@@ -3794,7 +3925,7 @@
         "type": "object"
       },
       "StepDocument": {
-        "description": "Rendered Markdown artifact for a stage turn.",
+        "description": "Versioned stage document, with a localized presentation when served.",
         "properties": {
           "assumptions": {
             "items": {
@@ -3843,6 +3974,20 @@
             },
             "title": "Risks",
             "type": "array"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DocumentSection"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections"
           },
           "session_id": {
             "title": "Session Id",

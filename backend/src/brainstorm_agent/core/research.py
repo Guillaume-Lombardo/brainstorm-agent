@@ -6,6 +6,9 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
+# Decisions kept from a benchmark carry the feature id under this prefix.
+BENCHMARK_DECISION_PREFIX = "benchmark:"
+
 
 class Recommendation(StrEnum):
     """Owner-facing recommendation, never an automatic decision."""
@@ -124,47 +127,3 @@ def escape_markdown(text: str) -> str:
         str: Text without active Markdown or HTML syntax.
     """
     return re.sub(r"([\\`*_{}\[\]()<>!#+|~-])", r"\\\1", text)
-
-
-def render_benchmark(benchmarks: list[Benchmark]) -> str:
-    """Render the latest execution with explicit evidence and decision separation.
-
-    Args:
-        benchmarks (list[Benchmark]): Ordered execution history.
-
-    Returns:
-        str: Markdown section, or empty text before the first execution.
-    """
-    if not benchmarks:
-        return ""
-    benchmark = benchmarks[-1]
-    facts: list[str] = []
-    for product in benchmark.synthesis.products:
-        facts.append(
-            f"- [{escape_markdown(product.name)}](<{product.url}>): {escape_markdown(product.summary)}",
-        )
-        facts.extend(f"  - Evidence: {url}" for url in product.evidence_urls)
-        facts.extend(f"  - {escape_markdown(feature)}" for feature in product.key_features)
-        if product.pricing:
-            facts.append(f"  - Pricing (as reported): {escape_markdown(product.pricing)}")
-    assumptions = [f"- {escape_markdown(text)}" for text in benchmark.synthesis.assumptions] + [
-        f"- {escape_markdown(item.feature)}: {item.recommendation.value} — {escape_markdown(item.justification)}"
-        for item in benchmark.synthesis.features
-    ]
-    decisions = [
-        f"- {escape_markdown(item.feature)}"
-        for item in benchmark.synthesis.features
-        if item.id in benchmark.selected_ids
-    ]
-    questions = [f"- {escape_markdown(text)}" for text in benchmark.synthesis.open_questions]
-    lines = ["\n\n## Benchmark", f"\nVersion: {benchmark.version}"]
-    # A part with nothing in it is left out, as in the rest of the document.
-    for heading, part in (
-        ("Facts (sourced snippets)", facts),
-        ("Assumptions (to confirm)", assumptions),
-        ("Decisions (owner selected)", decisions),
-        ("Open questions", questions),
-    ):
-        if part:
-            lines.extend([f"\n### {heading}", *part])
-    return "\n".join(lines) + "\n"

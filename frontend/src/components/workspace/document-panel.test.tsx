@@ -133,25 +133,31 @@ describe("DocumentPanel", () => {
     expect(list).toHaveBeenCalledTimes(4);
   });
 
-  it("lets the user comment on the questions and gaps of the stage", async () => {
+  it("uses localized sections and keeps the original comment anchor", async () => {
+    const anchor = "Open Questions and Uncertainties";
+    const heading = "Questions ouvertes et incertitudes";
+    const question = "Qui achète ?";
+    const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       {
         ...version(1, "First take."),
-        markdown:
-          "# Structured Summary\n\nFirst take.\n\n## Open Questions and Uncertainties\n\n- Who buys?\n",
-      },
-    ]);
-    render(panel(0));
-    expect(
-      await screen.findByRole("button", { name: "Comment on Open Questions and Uncertainties" }),
-    ).toBeVisible();
-  });
-
-  it("writes the document in the session language, whatever the interface language", async () => {
-    vi.spyOn(api, "listDocuments").mockResolvedValue([
-      {
-        ...version(1, "First take."),
-        markdown: "# Structured Summary\n\nFirst take.\n\n## Facts\n\n- Who buys?\n",
+        markdown: "The structured display reads sections.",
+        sections: [
+          {
+            kind: "open_questions",
+            level: 2,
+            heading,
+            anchor,
+            items: [
+              {
+                kind: "question",
+                question,
+                markdown: `* ${question} (bloquante)`,
+                answer_options: " | Options : Administration",
+              },
+            ],
+          },
+        ],
       },
     ]);
     render(
@@ -159,16 +165,91 @@ describe("DocumentPanel", () => {
         sessionId={SESSION}
         stage="stage_0_pitch"
         revision={0}
+        asked={[question]}
+        comments={[
+          { stage: "stage_0_pitch", section: anchor, body: "Existing note", consumed: true },
+        ]}
+        readOnly={false}
+        onComment={submit}
+        language="fr"
+      />,
+    );
+
+    const section = (await screen.findByRole("heading", { name: heading })).closest("section");
+    expect(section).toHaveTextContent(question);
+    expect(section).toHaveTextContent("Existing note");
+    expect(screen.queryByText("Review notes")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Administration/)).not.toBeInTheDocument();
+    expect(screen.queryByText("The structured display reads sections.")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: `Comment on ${heading}` }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: `Comment on ${heading}` }),
+      "New note",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith(anchor, "New note");
+  });
+
+  it("keeps the original Markdown and review notes of a legacy version", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      { ...version(1, "First take."), markdown: "## Facts\n\n- Original text.", sections: null },
+    ]);
+    render(
+      <DocumentPanel
+        sessionId={SESSION}
+        stage="stage_0_pitch"
+        revision={0}
         asked={[]}
-        comments={[]}
+        comments={[
+          { stage: "stage_0_pitch", section: "Facts", body: "Legacy note", consumed: false },
+        ]}
         readOnly={false}
         onComment={vi.fn(async () => true)}
         language="fr"
       />,
     );
-    // The headings follow the session; the controls stay in the interface language.
-    expect(await screen.findByRole("heading", { name: "Faits" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Comment on Faits" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Facts" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Review notes" })).toHaveTextContent(
+      "Facts · Legacy note",
+    );
+  });
+
+  it("keeps the checks folded under the document", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      {
+        ...version(1, "First take."),
+        sections: [
+          {
+            kind: "deliverable",
+            level: 1,
+            heading: "Livrable de l'étape",
+            anchor: null,
+            children: [
+              {
+                kind: "checks",
+                level: 3,
+                heading: "Contrôles",
+                anchor: null,
+                items: [
+                  {
+                    kind: "check",
+                    markdown: "- [x] Aucune contradiction non résolue.",
+                    question: null,
+                    answer_options: null,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    render(panel(0));
+    const details = await screen.findByText("Fields and checks");
+    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
+    await userEvent.click(details);
+    expect(screen.getByRole("checkbox")).toBeChecked();
   });
 
   it("stays behind when the stored session names a version the panel could not read", async () => {

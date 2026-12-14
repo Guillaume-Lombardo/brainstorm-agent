@@ -6,6 +6,7 @@ import pytest
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, AssistantTurnOutput, OpenQuestionItem
+from brainstorm_agent.core.vocabulary import document_word
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade
 
 
@@ -40,7 +41,7 @@ class _FakeSessionService:
             stage_clear_enough=True,
             assistant_message="Stage accepted.",
             summary="Pitch clarified.",
-            step_markdown="# Structured Summary\n\nPitch clarified.",
+            step_markdown=f"# {document_word('Structured Summary', self.language)}\n\nPitch clarified.",
             transition_decision_reason="Ready for the next stage.",
             next_stage=Stage.STAGE_1_PROBLEM_FRAMING,
         )
@@ -123,6 +124,5 @@ def test_openai_facade_writes_the_deliverable_in_the_session_language() -> None:
         metadata={},
     )
 
-    # The stored document stays canonical English; a chat client reads it in the session language.
-    assert "# Structured Summary" not in result.content
+    assert "# Synthèse" in result.content
     assert "Pitch clarified." in result.content

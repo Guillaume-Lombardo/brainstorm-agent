@@ -4,19 +4,19 @@ import json
 
 import pytest
 
-from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import AssistantAnalysis
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.core.validation import validate_stage
-from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs, render_delivery
+from brainstorm_agent.services.delivery import delivery_sections, export_backlog_json, export_slice_specs
+from brainstorm_agent.services.document_sections import sections_markdown
 from brainstorm_agent.services.markdown import MarkdownRenderer
-from brainstorm_agent.services.prompt_loader import PromptLoader
 
 
 def test_exports_and_stage_renderer(delivery_plan):
     fields, previous = delivery_plan
     typed = DeliveryFields.model_validate(fields)
-    markdown = render_delivery(typed)
+    markdown = sections_markdown(delivery_sections(typed, Language.EN))
     for text in (
         "Delivery slices",
         "Wave 0: slice-0",
@@ -41,7 +41,7 @@ def test_exports_and_stage_renderer(delivery_plan):
         assistant_message="Ready",
         extracted_fields=typed,
     )
-    rendered = MarkdownRenderer(PromptLoader()).render(
+    rendered = MarkdownRenderer().render(
         stage=analysis.stage,
         analysis=analysis,
         validation=validate_stage(
@@ -61,18 +61,17 @@ def test_incomplete_plan_renders_but_cannot_export(delivery_plan):
     fields, previous = delivery_plan
     fields["slices"][0]["dependencies"] = ["reports"]
     typed = DeliveryFields.model_validate(fields)
-    assert "Unavailable" in render_delivery(typed)
+    assert "Unavailable" in sections_markdown(delivery_sections(typed, Language.EN))
     for export in (export_slice_specs, export_backlog_json):
         with pytest.raises(ValueError, match="not ready"):
             export(typed, previous)
     # A plan with no slice yet writes no empty heading nor header-only table.
-    assert not render_delivery(DeliveryFields())
+    assert not delivery_sections(DeliveryFields(), Language.EN)
 
 
 def test_a_slice_with_only_a_goal_writes_no_empty_part():
-    markdown = render_delivery(
-        DeliveryFields.model_validate({"slices": [{"id": "slice-0", "goal": "Foundation"}]}),
-    )
+    fields = DeliveryFields.model_validate({"slices": [{"id": "slice-0", "goal": "Foundation"}]})
+    markdown = sections_markdown(delivery_sections(fields, Language.EN))
     assert "### Goal\n\nFoundation" in markdown
     for heading in ("### Provided contracts", "### Integration scenarios", "### Required stubs"):
         assert heading not in markdown
@@ -84,6 +83,6 @@ def test_a_fenced_specification_and_stub_are_code_blocks_under_their_bullets(del
     fields["slices"][0]["stubs"] = ["```yaml\nid: quote\n```"]
     typed = DeliveryFields.model_validate(fields)
     sheet = export_slice_specs(typed, previous)[f"{fields['slices'][0]['id']}.md"]
-    for markdown in (render_delivery(typed), sheet):
+    for markdown in (sections_markdown(delivery_sections(typed, Language.EN)), sheet):
         assert "- api:\n  ```yaml\n  path: /reports\n  ```" in markdown
         assert "- ```yaml\n  id: quote\n  ```" in markdown

@@ -61,10 +61,16 @@ def test_benchmark_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, post
     assert len(selected) == 2
     selection_url = base + f"/research/{benchmark['id']}/selection"
     assert client.patch(selection_url, json={"selected_ids": ["unknown"]}).status_code == 409
+    history_url = base + "/stages/stage_1_problem_framing/documents"
+    before = client.get(history_url).json()
+    assert "### Decisions (owner selected)" not in before[-1]["markdown"]
     assert client.patch(selection_url, json={"selected_ids": selected}).status_code == 200
-    documents = client.get(base + "/stages/stage_1_problem_framing/documents").json()
+    documents = client.get(history_url).json()
+    assert documents[:-1] == before
     assert "## Benchmark" in documents[-1]["markdown"]
-    assert "### Decisions (owner selected)\n- Shared framing\n- Markdown export" in documents[-1]["markdown"]
+    assert (
+        "### Decisions (owner selected)\n\n- Shared framing\n- Markdown export" in documents[-1]["markdown"]
+    )
     assert client.get("/api/v1/sessions/missing/research").status_code == 404
     assert client.patch(base + "/research/missing/selection", json={"selected_ids": []}).status_code == 404
     fresh = TestClient(create_app(settings))

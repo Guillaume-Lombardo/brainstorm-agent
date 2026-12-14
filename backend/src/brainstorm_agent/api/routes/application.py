@@ -187,7 +187,7 @@ def stage_documents(session_id: str, stage: Stage, service: Service) -> list[Ste
     Returns:
         list[StepDocument]: Saved document versions for the requested stage.
     """
-    return [item for item in service.list_documents(session_id) if item.stage == stage]
+    return service.list_documents(session_id, stage=stage)
 
 
 @router.get("/{session_id}/stages/{stage}/documents/diff")

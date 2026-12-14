@@ -23,7 +23,6 @@ from brainstorm_agent.core.models import (
     PendingHumanReview,
     StageState,
     StageValidationResult,
-    StepDocument,
 )
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
@@ -279,17 +278,13 @@ class StageEditService:
             current.stage_is_clear_enough = validation.stage_is_clear_enough
             current.transition_decision_reason = validation.transition_decision_reason
             current.stale = False
-            current.latest_markdown = self.session.renderer.render(
-                stage=stage,
-                analysis=analysis,
-                validation=validation,
+            language = session_language("", state.transcript)
+            latest = self.session.research.reconcile_framing(session_id, current, language)
+            document = self.session.renderer.present(
+                self.session.renderer.new_version(session_id, current, latest),
+                language,
             )
-            if stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self.session.research.render_benchmark_stage(
-                    current,
-                    self.session.research.list_benchmarks(session_id),
-                    session_language("", state.transcript),
-                )
+            current.latest_markdown = document.markdown
             state.stage_states[stage.value] = current
             state.pending_human_review = (
                 PendingHumanReview(
@@ -302,22 +297,6 @@ class StageEditService:
                 and current.stage_is_clear_enough
                 and stage.next_stage() is not None
                 else None
-            )
-            versions = [
-                item.version for item in self.session.documents.list_all(session_id) if item.stage == stage
-            ]
-            document = StepDocument(
-                session_id=session_id,
-                stage=stage,
-                version=max(versions, default=0) + 1,
-                markdown=current.latest_markdown,
-                summary=current.summary,
-                facts=current.facts,
-                assumptions=current.assumptions,
-                decisions=current.decisions,
-                uncertainties=current.uncertainties,
-                open_questions=current.open_questions,
-                risks=current.risks,
             )
             self.session.documents.create_version(document)
             self.session.open_questions.sync_stage_questions(

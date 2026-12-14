@@ -12,9 +12,9 @@ from brainstorm_agent.core.application import BacklogExport, DocumentDiff, Slice
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.stage_contracts import DeliveryFields
+from brainstorm_agent.core.vocabulary import stage_heading
 from brainstorm_agent.exceptions import ConflictError, NotFoundError
 from brainstorm_agent.services.delivery import export_backlog_json, export_slice_specs
-from brainstorm_agent.services.document_language import localize_document, stage_heading
 
 # Header of the consolidated export, in each session language.
 EXPORT_WORDS = {
@@ -74,10 +74,14 @@ class ExportService:
         """
         latest = {
             item.stage: item
-            for item in self.session.list_documents(overview.session_id)
+            for item in self.session.documents.list_all(overview.session_id)
             if item.version == overview.document_versions.get(item.stage.value)
         }
-        return [latest[stage] for stage in Stage.ordered() if stage in latest]
+        return [
+            self.session.renderer.present(latest[stage], overview.language)
+            for stage in Stage.ordered()
+            if stage in latest
+        ]
 
     @staticmethod
     def _stale_stages(overview: SessionOverview) -> set[Stage]:
@@ -103,7 +107,7 @@ class ExportService:
         Returns:
             str: The document in the session language, opening with a warning when stale.
         """
-        text = localize_document(document.markdown.strip(), language)
+        text = document.markdown.rstrip("\n")
         return f"> {EXPORT_WORDS[language]['stale']}\n\n{text}" if stale else text
 
     def export_markdown(self, session_id: str) -> str:
@@ -186,7 +190,10 @@ class ExportService:
             ],
             "session": overview.model_dump(mode="json"),
             "messages": [item.model_dump(mode="json") for item in self.session.list_messages(session_id)],
-            "documents": [item.model_dump(mode="json") for item in self.session.list_documents(session_id)],
+            "documents": [
+                item.model_dump(mode="json")
+                for item in self.session.list_documents(session_id, language=overview.language)
+            ],
             "human_reviews": [
                 item.model_dump(mode="json") for item in self.session.list_human_reviews(session_id)
             ],
@@ -213,16 +220,21 @@ class ExportService:
         Raises:
             NotFoundError: Either version is missing.
         """
+        overview = self.session.get_session(session_id)
         versions = {
-            item.version: item for item in self.session.list_documents(session_id) if item.stage == stage
+            item.version: item for item in self.session.documents.list_all(session_id) if item.stage == stage
         }
         if from_version not in versions or to_version not in versions:
             message = "Document version was not found."
             raise NotFoundError(message)
+        before, after = versions[from_version], versions[to_version]
+        language = Language.EN if before.snapshot is None or after.snapshot is None else overview.language
+        before = self.session.renderer.present(before, language)
+        after = self.session.renderer.present(after, language)
         diff = "".join(
             difflib.unified_diff(
-                versions[from_version].markdown.splitlines(keepends=True),
-                versions[to_version].markdown.splitlines(keepends=True),
+                [f"{line}\n" for line in before.markdown.splitlines()],
+                [f"{line}\n" for line in after.markdown.splitlines()],
                 fromfile=str(from_version),
                 tofile=str(to_version),
             ),
@@ -317,10 +329,7 @@ class ExportService:
         fields, previous = self._delivery_context(overview)
         language = overview.language
         try:
-            specs = export_slice_specs(fields, previous)
-            return SliceSpecsExport(
-                specs={name: localize_document(content, language) for name, content in specs.items()},
-            )
+            return SliceSpecsExport(specs=export_slice_specs(fields, previous, language))
         except ValueError as exc:
             message = "Delivery plan is not ready for export."
             raise ConflictError(message) from exc

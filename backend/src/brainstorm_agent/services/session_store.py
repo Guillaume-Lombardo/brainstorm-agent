@@ -18,6 +18,7 @@ from brainstorm_agent.core.enums import (
 )
 from brainstorm_agent.core.language import (
     WELCOME,
+    session_language,
 )
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
@@ -41,6 +42,7 @@ from brainstorm_agent.persistence.repositories import (
     TransitionRepository,
 )
 from brainstorm_agent.services.locks import NoopSessionLockManager, SessionLockManager
+from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.users import UserService
 
 if TYPE_CHECKING:
@@ -86,6 +88,7 @@ class SessionStore:
         self.sessions = SessionRepository(db_session)
         self.messages = MessageRepository(db_session)
         self.documents = DocumentRepository(db_session)
+        self.renderer = MarkdownRenderer()
         self.transitions = TransitionRepository(db_session)
         self.open_questions = OpenQuestionRepository(db_session)
         self.human_reviews = HumanReviewRepository(db_session)
@@ -296,19 +299,33 @@ class SessionStore:
         )
         if document is None:
             raise NotFoundError.missing_document(session_id)
-        return document
+        return self.renderer.present(document, session_language("", state.transcript))
 
-    def list_documents(self, session_id: str) -> list[StepDocument]:
+    def list_documents(
+        self,
+        session_id: str,
+        *,
+        stage: Stage | None = None,
+        language: Language | None = None,
+    ) -> list[StepDocument]:
         """Return all documents for a session.
 
         Args:
-            session_id: Session identifier.
+            session_id (str): Session identifier.
+            stage (Stage | None): Optional stage filter.
+            language (Language | None): Language from a prior session read, when available.
 
         Returns:
-            list[StepDocument]: Versioned documents.
+            list[StepDocument]: Versioned documents in the session language.
         """
-        self.require_owned(session_id)
-        return self.documents.list_all(session_id)
+        record = self.require_owned(session_id)
+        if language is None:
+            language = session_language("", self.sessions.to_state(record).transcript)
+        return [
+            self.renderer.present(item, language)
+            for item in self.documents.list_all(session_id)
+            if stage is None or item.stage is stage
+        ]
 
     def list_sessions(self, *, offset: int, limit: int, include_archived: bool) -> SessionPage:
         """List live sessions for the active owner.

@@ -40,7 +40,7 @@ from brainstorm_agent.core.models import (
     PendingHumanReview,
     SectionComment,
     StageState,
-    StepDocument,
+    StoredDocument,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.exceptions import (
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.answers import (
         QuestionAnswer,
     )
+    from brainstorm_agent.core.enums import Language
     from brainstorm_agent.services.session_service import SessionService
 
 
@@ -445,29 +446,25 @@ class SessionTurns:
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            if quiet and previous is not None:
-                # The reply shows the stored document: the turn gives it no new content.
-                output.step_markdown = previous.latest_markdown
-            elif output.processed_stage is Stage.STAGE_1_PROBLEM_FRAMING:
-                self.session.research.render_benchmark_stage(
+            document = (
+                self._turn_document(
+                    output,
                     processed_stage_state,
-                    self.session.research.list_benchmarks(session_id),
                     session_language(turn.typed, state.transcript),
+                    quiet=quiet,
                 )
-                output.decisions, output.step_markdown = (
-                    processed_stage_state.decisions,
-                    processed_stage_state.latest_markdown,
-                )
+                if quiet or not turn.asks_only_help
+                else None
+            )
             state.stage_states[output.processed_stage.value] = processed_stage_state
-            proposed_next_stage = output.next_stage
             if (
                 self.session.settings.require_human_validation_for_transitions
                 and output.stage_clear_enough
-                and proposed_next_stage is not None
+                and output.next_stage is not None
             ):
                 pending_review = PendingHumanReview(
                     from_stage=output.processed_stage,
-                    to_stage=proposed_next_stage,
+                    to_stage=output.next_stage,
                     summary=output.summary,
                     transition_decision_reason=output.transition_decision_reason,
                 )
@@ -533,14 +530,47 @@ class SessionTurns:
             # A turn that only asks for help, or says nothing, changes nothing the document or the
             # gate records: the help lives in the questions, so neither a document version nor a
             # decision is written.
-            if not turn.asks_only_help and not quiet:
-                self._record_turn(session_id, output, graph_output, recorded)
+            if document is not None:
+                self._record_turn(document, output, graph_output, recorded)
             self.session.db_session.commit()
             return output
 
+    def _turn_document(
+        self,
+        output: AssistantTurnOutput,
+        state: StageState,
+        language: Language,
+        *,
+        quiet: bool,
+    ) -> StoredDocument | None:
+        """Capture a new version, or show the existing document on a quiet turn.
+
+        Args:
+            output (AssistantTurnOutput): Turn output, updated with the document and decisions.
+            state (StageState): Stage being written.
+            language (Language): Session language.
+            quiet (bool): Whether the turn keeps the previous document.
+
+        Returns:
+            StoredDocument | None: New document when the turn writes one.
+        """
+        if quiet:
+            saved = self.session.documents.get_latest_for_stage(output.session_id, output.processed_stage)
+            output.step_markdown = (
+                self.session.renderer.present(saved, language).markdown if saved else state.latest_markdown
+            )
+            return None
+        benchmark = self.session.research.reconcile_framing(output.session_id, state, language)
+        document = self.session.renderer.new_version(output.session_id, state, benchmark)
+        if benchmark is not None:
+            document = self.session.renderer.present(document, language)
+            state.latest_markdown = output.step_markdown = document.markdown
+            output.decisions = state.decisions
+        return document
+
     def _record_turn(
         self,
-        session_id: str,
+        document: StoredDocument,
         output: AssistantTurnOutput,
         graph_output: dict[str, Any],
         recorded: list[str] | None,
@@ -548,42 +578,20 @@ class SessionTurns:
         """Write the document version and the transition decision of an analysed turn.
 
         Args:
-            session_id (str): Session the turn belongs to.
+            document (StoredDocument): Version captured from the turn.
             output (AssistantTurnOutput): Turn output.
             graph_output (dict[str, Any]): Completed graph state.
             recorded (list[str] | None): Receives the id of the document version written.
         """
-        version = (
-            len([
-                item
-                for item in self.session.documents.list_all(session_id)
-                if item.stage is output.processed_stage
-            ])
-            + 1
-        )
-        document = self.session.documents.create_version(
-            StepDocument(
-                session_id=session_id,
-                stage=output.processed_stage,
-                version=version,
-                markdown=output.step_markdown,
-                summary=output.summary,
-                facts=output.facts,
-                assumptions=output.assumptions,
-                decisions=output.decisions,
-                uncertainties=output.uncertainties,
-                open_questions=graph_output["analysis"]["open_questions"],
-                risks=output.risks,
-            ),
-        )
+        stored = self.session.documents.create_version(document)
         self.session.transitions.add(
-            session_id=session_id,
+            session_id=document.session_id,
             from_stage=output.processed_stage,
             to_stage=output.next_stage,
             validation=graph_output["validation"],
         )
         if recorded is not None:
-            recorded.append(document.id)
+            recorded.append(stored.id)
 
     async def _invoke_graph(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Run the async graph and close owned transports in the same event loop.

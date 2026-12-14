@@ -23,6 +23,7 @@ export type HelpOption = Schemas["HelpOption"];
 export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type PendingHumanReview = Schemas["PendingHumanReview"];
 export type SectionComment = Schemas["SectionComment"];
+export type DocumentSection = Schemas["DocumentSection"];
 export type StepDocument = Schemas["StepDocument"];
 export type DocumentDiff = Schemas["DocumentDiff"];
 export type ConversationTurn = Schemas["ConversationTurn"];

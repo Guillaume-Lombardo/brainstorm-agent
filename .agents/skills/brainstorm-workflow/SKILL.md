@@ -46,7 +46,6 @@ Every assistant turn must produce:
 - `backend/src/brainstorm_agent/resources/prompts/v*/stages/`: one file per workflow stage
 - `backend/src/brainstorm_agent/resources/prompts/v*/evaluation/completeness.md`: completeness and blocking holes
 - `backend/src/brainstorm_agent/resources/prompts/v*/evaluation/contradiction-challenge.md`: contradiction and ambiguity review
-- `backend/src/brainstorm_agent/resources/prompts/v*/rendering/step-markdown.md`: Markdown rendering instructions
 
 ## Deliverables
 

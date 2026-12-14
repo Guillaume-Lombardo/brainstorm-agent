@@ -567,7 +567,7 @@ def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
         service = SessionService(db_session=db_session, settings=settings)
         session_id = service.create_session().session_id
         service.process_user_message(session_id=session_id, content="pitch: SaaS B2B")
-        latest = service.list_documents(session_id)[-1]
+        latest = service.documents.list_all(session_id)[-1]
         original = service.lock_manager.lock
         written: list[str] = []
 

@@ -1323,6 +1323,49 @@ export interface components {
       to_version: number;
     };
     /**
+     * DocumentItem
+     * @description One localized Markdown fragment with metadata for display.
+     */
+    DocumentItem: {
+      /**
+       * Answer Options
+       * @default null
+       */
+      answer_options: string | null;
+      kind: components["schemas"]["ItemKind"];
+      /** Markdown */
+      markdown: string;
+      /**
+       * Question
+       * @default null
+       */
+      question: string | null;
+    };
+    /**
+     * DocumentSection
+     * @description A heading and its contents, in document order.
+     */
+    DocumentSection: {
+      /**
+       * Anchor
+       * @default null
+       */
+      anchor: string | null;
+      /** Children */
+      children?: components["schemas"]["DocumentSection"][];
+      /** Heading */
+      heading: string;
+      /** Items */
+      items?: components["schemas"]["DocumentItem"][];
+      kind: components["schemas"]["SectionKind"];
+      /**
+       * Level
+       * @default 3
+       * @enum {integer}
+       */
+      level: 1 | 2 | 3;
+    };
+    /**
      * DocumentUpdated
      * @description Committed document version.
      */
@@ -1599,6 +1642,12 @@ export interface components {
        */
       when: string;
     };
+    /**
+     * ItemKind
+     * @description Role of a rendered item within a section.
+     * @enum {string}
+     */
+    ItemKind: "text" | "bullet" | "question" | "check" | "table" | "transition_reason";
     /**
      * Language
      * @description Languages with deterministic gate wording; other languages fall back to English.
@@ -2439,6 +2488,27 @@ export interface components {
       stage: components["schemas"]["Stage"];
     };
     /**
+     * SectionKind
+     * @description Role of a section in the stage document.
+     * @enum {string}
+     */
+    SectionKind:
+      | "summary"
+      | "stage"
+      | "open_questions"
+      | "deliverable"
+      | "facts"
+      | "assumptions"
+      | "decisions"
+      | "risks"
+      | "fields"
+      | "checks"
+      | "clarifications"
+      | "transition"
+      | "benchmark"
+      | "delivery"
+      | "slice";
+    /**
      * SessionOverview
      * @description Session snapshot returned by the API.
      */
@@ -2700,7 +2770,7 @@ export interface components {
     };
     /**
      * StepDocument
-     * @description Rendered Markdown artifact for a stage turn.
+     * @description Versioned stage document, with a localized presentation when served.
      */
     StepDocument: {
       /** Assumptions */
@@ -2722,6 +2792,8 @@ export interface components {
       open_questions?: components["schemas"]["OpenQuestionItem"][];
       /** Risks */
       risks?: components["schemas"]["RiskItem"][];
+      /** Sections */
+      sections?: components["schemas"]["DocumentSection"][] | null;
       /** Session Id */
       session_id: string;
       stage: components["schemas"]["Stage"];
