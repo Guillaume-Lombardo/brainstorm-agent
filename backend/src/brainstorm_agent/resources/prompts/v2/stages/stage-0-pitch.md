@@ -19,6 +19,12 @@ Blocking concerns include:
 - unclear domain/problem statement
 - contradictory statements in the pitch
 
+If the pitch and conversation do not establish who faces which problem and what outcome
+they seek, include `pitch_summary` in `partial_fields` with the specific gap as its reason.
+Ask about that gap even when the pitch is a full sentence. For example, “We want to make
+something better” supplies none of these details. Recording missing information alone does
+not flag the pitch as partial.
+
 The output should prepare the next stage, not prematurely complete it.
 
 The injected stage JSON schema defines the exact field names, types and descriptions.

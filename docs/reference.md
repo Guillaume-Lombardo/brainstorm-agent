@@ -20,7 +20,12 @@ Each substantive turn updates the stage summary, facts, assumptions, decisions, 
 uncertainties, and questions. Stage checks determine readiness from the stored answers.
 Unconfirmed proposals, unresolved contradictions, and blocking questions can keep a gate open.
 At the pitch stage the assistant derives what is clear, ambiguous, and missing from the pitch and
-records these fields for the user to correct. The pitch needs at least five words.
+records these fields for the user to correct. The pitch needs at least five words. A reported
+gap in the audience, problem, or intended outcome keeps it open.
+Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
+errors per month, or a wait below 5 minutes. A year alone is insufficient. Relevant event
+storming requires both domain events and aggregates. Risk IDs must be unique for backlog links.
+Each backlog item needs a distinct ID across MVP stories, risk spikes, and cross-cutting work.
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 
@@ -312,6 +317,8 @@ field changes, facts that state its old value are updated or removed from the cu
 Earlier document versions retain their facts. In a session snapshot or JSON export,
 `partial_fields` maps field names to coverage entries. `proposed` entries await confirmation and
 can record the original language. A `partial` entry can carry the remaining gap in `detail`.
+A failed rule also marks the affected values as `partial` in `coverage`. Its explanation appears
+in `readiness` and is recalculated whenever the stage is checked.
 
 ### Turn input
 

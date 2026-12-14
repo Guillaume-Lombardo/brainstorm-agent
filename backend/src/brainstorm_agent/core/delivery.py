@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.enums import Stage
 
+BACKLOG_LISTS = ("mvp_user_stories", "risk_spikes", "cross_cutting_work")
+
 
 class IntegrationScenario(BaseModel):
     """An executable integration example in GWT or EARS form."""
@@ -129,11 +131,7 @@ def delivery_checks(fields: dict[str, Any], previous: dict[str, Any]) -> dict[st
     """
     slices = [DeliverySlice.model_validate(s) for s in fields.get("slices") or []]
     backlog = previous.get(Stage.STAGE_6_BACKLOG_SYNTHESIS, {})
-    items = [
-        item
-        for name in ("mvp_user_stories", "risk_spikes", "cross_cutting_work")
-        for item in backlog.get(name) or []
-    ]
+    ids = Counter(item["id"] for name in BACKLOG_LISTS for item in backlog.get(name) or [])
     mvp = {item["id"] for item in backlog.get("mvp_user_stories") or []}
     transverse = {item["id"] for item in backlog.get("cross_cutting_work") or []}
     counts = Counter(key for s in slices for key in s.backlog_item_ids)
@@ -154,19 +152,20 @@ def delivery_checks(fields: dict[str, Any], previous: dict[str, Any]) -> dict[st
         graph_valid = True
     except ValueError:
         graph_valid = False
-    return {
+    checks = {
         "walking_skeleton": sum(s.id == "slice-0" for s in slices) == 1,
-        "mvp_assignment": bool(mvp) and all(counts[key] == 1 for key in mvp),
-        "backlog_references": set(counts) <= {item["id"] for item in items},
+        "mvp_assignment": bool(mvp) and all(ids[key] == counts[key] == 1 for key in mvp),
+        "backlog_references": bool(counts) and ids.total() == len(ids) and counts.keys() <= ids.keys(),
         "acyclic_dependencies": graph_valid,
         "contract_ownership": contracts_valid,
-        "integration_scenarios": bool(slices)
-        and all(
+        "integration_scenarios": all(
             s.integration_scenarios and all(x.is_complete() for x in s.integration_scenarios) for s in slices
         ),
-        "cross_cutting_foundation": all(counts[key] == 1 for key in transverse)
+        "cross_cutting_foundation": bool(transverse)
+        and all(ids[key] == counts[key] == 1 for key in transverse)
         and all(not transverse.intersection(s.backlog_item_ids) for s in slices if s.id != "slice-0"),
         "domain_ownership": len(owned) == len(set(owned))
         and all(domain in domains for domain in owned)
         and all(s.owned_domain for s in slices if s.id != "slice-0"),
     }
+    return {key: bool(slices) and passed for key, passed in checks.items()}

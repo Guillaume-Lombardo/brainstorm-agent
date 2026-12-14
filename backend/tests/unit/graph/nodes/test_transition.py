@@ -257,13 +257,14 @@ def test_an_optional_proposal_never_leaves_its_stage_unconfirmed():
                     event_storming_relevant=True,
                     domain_events=["Order placed"],
                     aggregates=["Order"],
+                    commands=["Place order"],
                 ),
                 partial_fields=[PartialField.on(name, PROPOSED) for name in proposed],
             ).model_dump(mode="json"),
         })
         return AssistantAnalysis.model_validate(result["analysis"])
 
-    waiting = rules("aggregates")
+    waiting = rules("commands")
     assert not waiting.stage_is_clear_enough
     assert [q.question for q in waiting.open_questions] == [PROPOSAL_QUESTION.question[Language.FR]]
     assert rules().stage_is_clear_enough

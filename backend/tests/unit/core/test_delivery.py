@@ -69,3 +69,14 @@ def test_waves_include_inferred_contract_edges_and_parallel_slices(delivery_plan
     slices[0].dependencies = ["last"]
     with pytest.raises(ValueError, match="acyclic"):
         delivery_waves(slices)
+
+
+def test_one_assignment_cannot_cover_two_stories_in_a_stored_backlog(delivery_plan):
+    fields, previous = delivery_plan
+    previous[Stage.STAGE_6_BACKLOG_SYNTHESIS]["mvp_user_stories"].append({
+        "id": "story",
+        "statement": "Schedule the export",
+    })
+    checks = delivery_checks(fields, previous)
+    assert not checks["mvp_assignment"]
+    assert not checks["backlog_references"]

@@ -53,20 +53,34 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         )
         for name in STAGE_MODELS[stage].model_fields
     }
-    required = (
-        *STAGE_CONTRACTS[stage].required_fields,
-        *(
-            name
-            for rule in STAGE_RULES.get(stage, ())
-            if rule.applies(extracted_fields)
-            for name in rule.required_fields
-        ),
-    )
+    required = list(STAGE_CONTRACTS[stage].required_fields)
+    checks = []
+    rules = STAGE_RULES[stage]
+    # Until relevance is known, neither the events nor the justification can be assessed.
+    if stage is Stage.STAGE_3_EVENT_STORMING and extracted_fields.get("event_storming_relevant") is None:
+        rules = ()
+    previous = previous_fields or {}
+    for rule in rules:
+        if rule.applies(extracted_fields):
+            required.extend(name for name in rule.required_fields if name not in required)
+        passed = rule.condition(extracted_fields, previous)
+        if not passed:
+            affected = rule.affected(extracted_fields, previous) if rule.affected else rule.required_fields
+            for name in affected:
+                if coverage[name] is CoverageStatus.CLEAR:
+                    coverage[name] = CoverageStatus.PARTIAL
+        checks.append(
+            ReadinessItem(
+                id=rule.id,
+                passed=passed,
+                message=rule.passed_message(extracted_fields) if passed else rule.message,
+            ),
+        )
     # Later stages read optional fields too: a proposal never leaves its stage unconfirmed.
     proposed = proposed_fields(partial)
     if stage is Stage.STAGE_0_PITCH:
         proposed -= PITCH_ANALYSIS_FIELDS
-    required += tuple(
+    required.extend(
         name
         for name, status in coverage.items()
         if status is CoverageStatus.PARTIAL and name in proposed and name not in required
@@ -76,20 +90,15 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
             id=f"field:{name}",
             passed=coverage[name] is CoverageStatus.CLEAR,
             message=f"Required field {name}: {coverage[name].value}"
-            + (f" ({partial[name].reason})" if coverage[name] is CoverageStatus.PARTIAL else ""),
+            + (
+                f" ({partial[name].reason})"
+                if coverage[name] is CoverageStatus.PARTIAL and name in partial
+                else ""
+            ),
         )
         for name in required
     ]
-    for rule in STAGE_RULES.get(stage, ()):
-        passed = rule.condition(extracted_fields, previous_fields or {})
-        checklist.append(
-            ReadinessItem(
-                id=rule.id,
-                passed=passed,
-                # A passed check says what holds: its failure wording would read as a problem.
-                message=rule.passed_message(extracted_fields) if passed else rule.message,
-            ),
-        )
+    checklist.extend(checks)
     # A passed check says what holds: its failure wording would read as a problem beside its tick.
     checklist.extend([
         _blocking_check(stage, open_questions),

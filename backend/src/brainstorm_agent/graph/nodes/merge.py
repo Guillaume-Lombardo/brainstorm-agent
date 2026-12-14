@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from itertools import starmap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from brainstorm_agent.core.facts import (
@@ -111,6 +111,21 @@ def _join_proposal(stored: PartialCoverage, found: str) -> PartialCoverage:
     return stored.model_copy(update={"detail": _with_detail(stored.detail or "", found).strip()})
 
 
+def _by_id(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Group revisions without hiding duplicate ids within a single patch from the gate.
+
+    Args:
+        items (list[dict[str, Any]]): Serialized risks or backlog items.
+
+    Returns:
+        dict[str, list[dict[str, Any]]]: All entries for each id, in insertion order.
+    """
+    groups = {}
+    for item in items:
+        groups.setdefault(item["id"], []).append(item)
+    return groups
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -186,9 +201,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     patch.partial_fields = list(starmap(PartialField.on, partial_fields.items()))
     for name, value in updates.items():
         if name in MERGED_COLLECTIONS:
-            items = {item["id"]: item for item in fields.get(name, [])}
-            items.update({item["id"]: item for item in value})
-            fields[name] = list(items.values())
+            items = _by_id(fields.get(name, [])) | _by_id(value)
+            fields[name] = [item for group in items.values() for item in group]
         else:
             fields[name] = value
     for name in MERGED_COLLECTIONS:

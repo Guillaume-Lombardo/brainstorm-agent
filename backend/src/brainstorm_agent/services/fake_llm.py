@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,6 +20,7 @@ from brainstorm_agent.core.models import (
     RiskItem,
     StageState,
 )
+from brainstorm_agent.core.partial_coverage import PartialField
 from brainstorm_agent.core.quality_rules import MINIMUM_PITCH_WORDS
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
 from brainstorm_agent.core.vocabulary import STAGE_NAMES, field_label
@@ -59,6 +61,17 @@ FAKE_PITCH_NOTES = {
         "missing_information": "Aucune information manquante relevée.",
     },
 }
+# The offline adapter simulates a gap for generic statements of intent. Match the
+# whole pitch so a concrete explanation following such an introduction still counts.
+_VAGUE_INTENT = re.compile(
+    r"(?:(?:we want|i want|an app) to (?:make (?:something|things) better|improve (?:something|things))"
+    r"|(?:nous voulons|je veux|on veut|une application pour) améliorer (?:quelque chose|les choses))[.!]?",
+    re.IGNORECASE,
+)
+FAKE_PITCH_GAP = {
+    Language.EN: "Who has which problem, and what should change for them?",
+    Language.FR: "Qui rencontre quel problème et quel résultat vise-t-on pour ces personnes ?",
+}
 FAKE_SHORT_PITCH = {
     Language.EN: "The idea needs more detail in the pitch (at least five words).",
     Language.FR: "L'idée doit être précisée dans le pitch (au moins cinq mots).",
@@ -70,7 +83,7 @@ FAKE_CLEAR_REPLY = {
 
 
 def _pitch_notes_for(pitch: str, language: Language) -> dict[str, str]:
-    """Derive fake pitch notes using the same minimum length as the gate.
+    """Derive pitch notes for short pitches and generic statements of intent.
 
     Args:
         pitch (str): Pitch summary.
@@ -82,6 +95,8 @@ def _pitch_notes_for(pitch: str, language: Language) -> dict[str, str]:
     notes = {"clear_points": pitch, **FAKE_PITCH_NOTES[language]}
     if len(pitch.split()) < MINIMUM_PITCH_WORDS:
         notes["missing_information"] = FAKE_SHORT_PITCH[language]
+    elif _VAGUE_INTENT.fullmatch(pitch):
+        notes["missing_information"] = FAKE_PITCH_GAP[language]
     return notes
 
 
@@ -117,17 +132,19 @@ def _pitch_notes(
     return generated
 
 
-def _split_items(raw: str) -> list[str]:
+def _split_items(raw: str, field_name: str) -> list[str]:
     """Split a semi-structured list field.
 
     Args:
-        raw: Raw delimited string.
+        raw (str): Raw delimited string.
+        field_name (str): Field whose entries are being read.
 
     Returns:
         list[str]: Parsed item list.
     """
-    items = [part.strip() for chunk in raw.split(";") for part in chunk.split(",")]
-    return [item for item in items if item]
+    # A comma between digits in a target such as 12,5 % belongs to the number.
+    separator = r";|(?<!\d),|,(?!\d)" if field_name == "measurable_objectives" else r"[;,]"
+    return [item.strip() for item in re.split(separator, raw) if item.strip()]
 
 
 def _risk_item_from_mapping(item: dict[str, object]) -> RiskItem:
@@ -220,7 +237,7 @@ class FakeBrainstormLLM:
             }:
                 extracted_fields[field_name] = extracted
             else:
-                extracted_fields[field_name] = _split_items(extracted)
+                extracted_fields[field_name] = _split_items(extracted, field_name)
 
         language = language or session_language(user_message, session_state.transcript)
         analysis_notes = (
@@ -246,6 +263,11 @@ class FakeBrainstormLLM:
             if field_name not in extracted_fields
         ]
         open_questions = [field_question(name, language=language) for name in missing_fields]
+        gaps = []
+        if stage is Stage.STAGE_0_PITCH and _VAGUE_INTENT.fullmatch(
+            extracted_fields.get("pitch_summary") or "",
+        ):
+            gaps.append(PartialField(field="pitch_summary", detail=FAKE_PITCH_GAP[language]))
         uncertainties = []
         for name in ("ambiguities", "missing_information"):
             uncertainties.extend(
@@ -268,10 +290,11 @@ class FakeBrainstormLLM:
             open_questions=open_questions,
             risks=risks,
             extracted_fields=STAGE_MODELS[stage].model_validate(extracted_fields),
-            stage_is_clear_enough=not open_questions,
+            partial_fields=gaps,
+            stage_is_clear_enough=not open_questions and not gaps,
             transition_decision_reason=(
                 "The fake analysis still needs mandatory clarifications."
-                if open_questions
+                if open_questions or gaps
                 else "The fake analysis found no missing blocking field."
             ),
         )

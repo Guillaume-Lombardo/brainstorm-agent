@@ -223,3 +223,18 @@ def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
     merged = merge_analysis(previous=previous, patch=patch)
     reason = {item.field: item for item in merged.partial_fields}["users_actors"]
     assert reason.detail == "Who signs is unknown. What Ops does is unknown."
+
+
+def test_duplicate_ids_in_one_patch_reach_the_gate_without_losing_a_story():
+    stage = Stage.STAGE_6_BACKLOG_SYNTHESIS
+    stories = [BacklogItem(id="report", statement=action) for action in ("Export", "Email")]
+    result = merge_analysis(
+        previous=StageState(stage=stage, extracted_fields=BacklogFields()),
+        patch=AssistantAnalysis(
+            stage=stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(mvp_user_stories=stories),
+        ),
+    )
+    assert result.extracted_fields.get("mvp_user_stories") == stories

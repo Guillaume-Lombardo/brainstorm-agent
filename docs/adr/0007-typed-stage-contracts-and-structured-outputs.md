@@ -15,7 +15,9 @@ One strict Pydantic field model per stage defines field types, descriptions and 
 metadata. Gate field lists and provider JSON schemas derive from these models. Nullable fields
 represent unchanged patch values; required business completeness is evaluated after server merge.
 Identified collections merge by id, questions resolve explicitly by id. Scalar and simple string
-list fields replace only when supplied. Backlog entries and risk fields have stable ids.
+list fields replace only when supplied. Risk ids must be unique, as must backlog ids across
+the three lists. A patch revises a stored id in place. If the patch itself repeats an id, the
+merge retains all those entries so the gate can flag the ambiguity before any item is lost.
 
 Use AsyncOpenAI with strict JSON schema by default. Explicit json_object and tool modes support
 providers without strict schemas. Retry malformed structured output once with its validation error;
@@ -59,8 +61,10 @@ with global SQL primary keys across sessions or stages. Updates reuse the curren
 
 Domain `Rule` records pair stable rule ids with predicates and rejection messages. A stage-keyed
 registry allows later stages to add rules without changing the validation engine. Field coverage
-is derived in code: empty values and explicit placeholders are missing; only present values may
-be partial, with a provider reason. Provider proposals use a closed-object list of field/reason
+is derived in code. Empty values and explicit placeholders are missing. A present value is
+partial when the analysis reports a gap, a proposal awaits confirmation, or a rule fails on that
+field. The server recomputes rule failures from the fields on each validation and keeps them
+separate from stored analysis gaps. Provider proposals use a closed-object list of field/reason
 records for strict JSON-schema compatibility; domain state converts them to a lookup. Conditional
 stage requirements also demand clear coverage. Readiness combines required clear fields, registered rules,
 all open blocking questions and explicit contradictions. Provider approval never overrides it.

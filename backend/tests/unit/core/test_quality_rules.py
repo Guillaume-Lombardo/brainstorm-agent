@@ -4,6 +4,7 @@ import pytest
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.quality_rules import STAGE_RULES, reference_catalog
+from brainstorm_agent.core.validation import validate_stage
 from brainstorm_agent.core.vocabulary import CHECK_TEXTS_FR
 from tests.unit.core.test_delivery import DELIVERY_CASES
 
@@ -56,6 +57,12 @@ CASES = [
         {"event_storming_relevant": True},
     ),
     (
+        S.STAGE_3_EVENT_STORMING,
+        "relevant_aggregates",
+        {"event_storming_relevant": True, "aggregates": ["Report"]},
+        {"event_storming_relevant": True, "aggregates": []},
+    ),
+    (
         S.STAGE_4_IMPACT_MAPPING,
         "consistent_actors",
         {"influential_actors": ["Admin"]},
@@ -66,6 +73,18 @@ CASES = [
         "concrete_risks",
         {"risks_by_category": RISKS},
         {"risks_by_category": RISKS[:2]},
+    ),
+    (
+        S.STAGE_5_RISK_STORMING,
+        "unique_risk_ids",
+        {"risks_by_category": [{"id": "a"}, {"id": "b"}]},
+        {"risks_by_category": [{"id": "a"}, {"id": "a"}]},
+    ),
+    (
+        S.STAGE_6_BACKLOG_SYNTHESIS,
+        "unique_backlog_ids",
+        {"risk_spikes": [{"id": "a"}], "cross_cutting_work": [{"id": "b"}]},
+        {"risk_spikes": [{"id": "a"}], "cross_cutting_work": [{"id": "a"}]},
     ),
     (
         S.STAGE_6_BACKLOG_SYNTHESIS,
@@ -135,3 +154,66 @@ def test_reference_ids_are_exposed():
     catalog = reference_catalog(PREVIOUS)
     assert catalog["r1"] == "Loss"
     assert catalog[f"{S.STAGE_1_PROBLEM_FRAMING.value}:measurable_objectives:0"] == "20 users"
+
+
+@pytest.mark.parametrize(
+    ("objective", "expected"),
+    [
+        ("Improve handoffs in 2027", False),
+        ("Améliorer les transmissions en 2027.", False),
+        ("Improve handoffs by Q2 2027", False),
+        ("Make version 2 easier to use", False),
+        ("Réduire le temps de saisie de 12,5 % en 2027", True),
+        ("Resolve tickets in 2 hours", True),
+        ("Cut missed handoffs from 6 to 2", True),
+        ("Passer de 12 à 4", True),
+        ("Keep monthly complaints below 5", True),
+        ("Maintenir les erreurs à moins de 3", True),
+        ("Keep the error count ≤ 10", True),
+        ("Reach 2027 subscribers", True),
+        ("Process 200 claims per day", True),
+        ("Traiter 20 dossiers par heure", True),
+        ("Cut costs by $50", True),
+    ],
+)
+def test_every_objective_needs_a_target(objective: str, *, expected: bool) -> None:
+    result = validate_stage(
+        stage=S.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields={"measurable_objectives": ["Reduce delays by 20 percent", objective]},
+        open_questions=[],
+    )
+    assert next(item.passed for item in result.readiness if item.id == "measurable_objectives") is expected
+    assert result.coverage["measurable_objectives"] == ("clear" if expected else "partial")
+
+
+@pytest.mark.parametrize("collection", ["mvp_user_stories", "risk_spikes", "cross_cutting_work"])
+def test_backlog_id_cannot_identify_two_items(collection: str) -> None:
+    fields = {
+        name: [{**ITEM, "id": name, "statement": name}]
+        for name in ("mvp_user_stories", "risk_spikes", "cross_cutting_work")
+    }
+    fields[collection].append({**ITEM, "id": "mvp_user_stories", "statement": "Schedule reports"})
+    result = validate_stage(
+        stage=S.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=fields,
+        open_questions=[],
+        previous_fields=PREVIOUS,
+    )
+    assert not result.stage_is_clear_enough
+    assert result.coverage[collection] == result.coverage["mvp_user_stories"] == "partial"
+    assert (
+        result.coverage["cross_cutting_work" if collection != "cross_cutting_work" else "risk_spikes"]
+        == "clear"
+    )
+
+
+def test_repeated_risk_id_would_hide_a_backlog_link() -> None:
+    risks = [{**risk, "id": str(i)} for i, risk in enumerate(RISKS)]
+    risks[2].update(id="0", description="Corrupted export")
+    result = validate_stage(
+        stage=S.STAGE_5_RISK_STORMING,
+        extracted_fields={"risks_by_category": risks},
+        open_questions=[],
+    )
+    assert not result.stage_is_clear_enough
+    assert result.coverage["risks_by_category"] == "partial"

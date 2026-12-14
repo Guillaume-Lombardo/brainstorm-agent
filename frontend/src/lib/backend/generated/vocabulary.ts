@@ -130,6 +130,12 @@ export const VOCABULARY = {
       "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
     "Event storming irrelevance must be justified explicitly.":
       "Justifiez pourquoi l'event storming n'est pas pertinent.",
+    "Relevant event storming requires aggregates for delivery slices.":
+      "Un event storming pertinent exige des agrégats pour les lots de livraison.",
+    "Each risk needs a unique identifier for backlog links.":
+      "Chaque risque doit avoir un identifiant unique pour les liens du backlog.",
+    "Use a different identifier for every MVP story, risk spike and cross-cutting item.":
+      "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse.",
     "Relevant event storming requires domain events.":
       "Un event storming pertinent demande des événements métier.",
     "Impact actors must exist in stage 1 users/actors.":
@@ -166,6 +172,13 @@ export const VOCABULARY = {
       "L'absence de pertinence de l'event storming est justifiée.",
     "Event storming is not declared irrelevant, so no justification is needed.":
       "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée.",
+    "Relevant event storming lists aggregates for delivery slices.":
+      "L'event storming précise les agrégats des lots de livraison.",
+    "Event storming is not relevant, so no aggregates are needed.":
+      "L'event storming n'est pas pertinent, aucun agrégat n'est demandé.",
+    "Each risk has a unique identifier.": "Chaque risque a un identifiant unique.",
+    "All backlog items have distinct identifiers.":
+      "Les identifiants des éléments du backlog sont tous distincts.",
     "Relevant event storming lists domain events.":
       "L'event storming pertinent liste des événements métier.",
     "Event storming is not declared relevant, so no domain events are needed.":

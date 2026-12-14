@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from brainstorm_agent.core.delivery import delivery_checks
+from brainstorm_agent.core.delivery import BACKLOG_LISTS, delivery_checks
 from brainstorm_agent.core.enums import Stage
 
 if TYPE_CHECKING:
@@ -15,6 +16,26 @@ if TYPE_CHECKING:
 MINIMUM_RISKS = 3
 MINIMUM_CATEGORIES = 2
 MINIMUM_PITCH_WORDS = 5
+
+# A calendar year or release number alone says nothing about the intended result.
+_NUMBER = r"\d+(?:[.,]\d+)?"
+_UNIT = (
+    r"percent|pour cent|ms|s|sec|mins?|h|hours?|heures?|minutes?|seconds?|secondes?|days?|jours?|"
+    r"weeks?|semaines?|months?|mois|points?|euros?|users?|utilisateurs?|subscribers?|abonnés?|"
+    r"clients?|customers?|tickets?|errors?|erreurs?"
+)
+_THRESHOLD = (
+    r"under|below|above|over|at least|at most|less than|more than|moins de|plus de|au moins|au plus|sous"
+)
+_TARGET = re.compile(
+    rf"\b{_NUMBER}\s*(?:[%€$£]|(?:{_UNIT})\b)"
+    rf"|[€$£]\s*{_NUMBER}\b"
+    rf"|\b{_NUMBER}\s+\w+\s+(?:per|par)\s+\w+"
+    rf"|\b(?:from|de)\s+{_NUMBER}\s+(?:to|à)\s+{_NUMBER}\b"
+    rf"|\b{_NUMBER}\s*(?:→|->)\s*{_NUMBER}\b"
+    rf"|(?:[<>≤≥]=?|\b(?:{_THRESHOLD})\s+)\s*{_NUMBER}\b",
+    re.IGNORECASE,
+)
 
 
 PLACEHOLDERS = frozenset({"tbd", "todo", "unknown", "n/a", "?", "something", "à définir", "to confirm"})
@@ -46,10 +67,12 @@ class Rule:
     condition: Callable[[dict[str, Any], dict[str, Any]], bool]
     message: str
     holds: str
-    required_fields: tuple[str, ...] = ()
+    required_fields: tuple[str, ...]
     applies: Callable[[dict[str, Any]], bool] = lambda _: True
     # What the check says when it does not apply to the fields; `holds` when empty.
     not_applicable: str = ""
+    # When a check spans several lists, only the offending lists need correction.
+    affected: Callable[[dict[str, Any], dict[str, Any]], set[str]] | None = None
 
     def passed_message(self, fields: dict[str, Any]) -> str:
         """Say what a passed check found, without the wording of its failure.
@@ -93,26 +116,59 @@ def reference_catalog(previous: dict[str, Any]) -> dict[str, str]:
     return catalog
 
 
-def _backlog(fields: dict[str, Any], previous: dict[str, Any]) -> bool:
+def _untraceable(fields: dict[str, Any], previous: dict[str, Any]) -> set[str]:
+    """Locate incomplete backlog items without marking unrelated lists partial.
+
+    Args:
+        fields (dict[str, Any]): Backlog lists.
+        previous (dict[str, Any]): Earlier stages providing link targets.
+
+    Returns:
+        set[str]: Lists containing at least one invalid item.
+    """
     catalog = reference_catalog(previous)
-    return all(
-        concrete(item.get("objective"))
-        and concrete(item.get("definition_of_done"))
-        and item.get("link") in catalog
-        and all(re.fullmatch(r"WHEN .+ THE SYSTEM SHALL .+", c) for c in item.get("ears_criteria", []))
-        for name in ("mvp_user_stories", "risk_spikes", "cross_cutting_work")
+    return {
+        name
+        for name in BACKLOG_LISTS
         for item in fields.get(name) or []
-    )
+        if not (
+            concrete(item.get("objective"))
+            and concrete(item.get("definition_of_done"))
+            and item.get("link") in catalog
+            and all(re.fullmatch(r"WHEN .+ THE SYSTEM SHALL .+", c) for c in item.get("ears_criteria", []))
+        )
+    }
+
+
+def _duplicate_ids(fields: dict[str, Any], _: dict[str, Any]) -> set[str]:
+    """Locate ambiguous references within the current stage.
+
+    Args:
+        fields (dict[str, Any]): Risk or backlog lists.
+        _ (dict[str, Any]): Earlier stages, unused.
+
+    Returns:
+        set[str]: Every list involved in an identifier collision.
+    """
+    ids = [
+        (name, item["id"])
+        for name in ("risks_by_category", *BACKLOG_LISTS)
+        for item in fields.get(name) or []
+    ]
+    counts = Counter(key for _, key in ids)
+    return {name for name, key in ids if counts[key] > 1}
 
 
 def _backlog_scope(fields: dict[str, Any], previous: dict[str, Any]) -> bool:
     scope = previous.get(Stage.STAGE_2_USER_STORY_MAPPING.value, {}).get("mvp_scope") or []
-    return all(item.get("capability") in scope for item in fields.get("mvp_user_stories") or [])
+    stories = fields.get("mvp_user_stories") or []
+    return bool(stories) and all(item.get("capability") in scope for item in stories)
 
 
 def _actors(fields: dict[str, Any], previous: dict[str, Any]) -> bool:
     actors = previous.get(Stage.STAGE_1_PROBLEM_FRAMING.value, {}).get("users_actors") or []
-    return all(actor in actors for actor in fields.get("influential_actors") or [])
+    influential = fields.get("influential_actors") or []
+    return bool(influential) and all(actor in actors for actor in influential)
 
 
 STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
@@ -122,22 +178,29 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
             lambda f, _: len((f.get("pitch_summary") or "").split()) >= MINIMUM_PITCH_WORDS,
             "Pitch must describe the idea in at least five words.",
             "The pitch describes the idea in at least five words.",
+            ("pitch_summary",),
         ),
     ),
     Stage.STAGE_1_PROBLEM_FRAMING: (
         Rule(
             "measurable_objectives",
-            lambda f, _: all(re.search(r"\d", x) for x in f.get("measurable_objectives") or []),
+            lambda f, _: (
+                bool(targets := f.get("measurable_objectives")) and all(_TARGET.search(x) for x in targets)
+            ),
             "Every objective needs an explicit numeric target or metric value.",
             "Every objective has an explicit numeric target or metric value.",
+            ("measurable_objectives",),
         ),
     ),
     Stage.STAGE_2_USER_STORY_MAPPING: (
         Rule(
             "mvp_capabilities",
-            lambda f, _: all(x in (f.get("capabilities") or []) for x in f.get("mvp_scope") or []),
+            lambda f, _: (
+                bool(scope := f.get("mvp_scope")) and all(x in (f.get("capabilities") or []) for x in scope)
+            ),
             "MVP scope items must exist in capabilities.",
             "MVP scope items exist in capabilities.",
+            ("mvp_scope",),
         ),
     ),
     Stage.STAGE_3_EVENT_STORMING: (
@@ -161,6 +224,15 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
             lambda f: f.get("event_storming_relevant") is True,
             "Event storming is not declared relevant, so no domain events are needed.",
         ),
+        Rule(
+            "relevant_aggregates",
+            lambda f, _: f.get("event_storming_relevant") is not True or concrete(f.get("aggregates")),
+            "Relevant event storming requires aggregates for delivery slices.",
+            "Relevant event storming lists aggregates for delivery slices.",
+            ("aggregates",),
+            lambda f: f.get("event_storming_relevant") is True,
+            "Event storming is not relevant, so no aggregates are needed.",
+        ),
     ),
     Stage.STAGE_4_IMPACT_MAPPING: (
         Rule(
@@ -168,6 +240,7 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
             _actors,
             "Impact actors must exist in stage 1 users/actors.",
             "Impact actors exist in stage 1 users/actors.",
+            ("influential_actors",),
         ),
     ),
     Stage.STAGE_5_RISK_STORMING: (
@@ -176,20 +249,39 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
             _risks,
             "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.",
             "Risk storming has at least three concrete risk items across two categories with concrete mitigations and actions.",
+            ("risks_by_category",),
+        ),
+        Rule(
+            "unique_risk_ids",
+            lambda f, p: bool(f.get("risks_by_category")) and not _duplicate_ids(f, p),
+            "Each risk needs a unique identifier for backlog links.",
+            "Each risk has a unique identifier.",
+            ("risks_by_category",),
         ),
     ),
     Stage.STAGE_6_BACKLOG_SYNTHESIS: (
         Rule(
             "backlog_traceability",
-            _backlog,
+            lambda f, p: any(f.get(name) for name in BACKLOG_LISTS) and not _untraceable(f, p),
             "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
             "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
+            BACKLOG_LISTS,
+            affected=_untraceable,
         ),
         Rule(
             "backlog_scope",
             _backlog_scope,
             "Every MVP backlog capability must exist in stage 2 MVP scope.",
             "Every MVP backlog capability exists in stage 2 MVP scope.",
+            ("mvp_user_stories",),
+        ),
+        Rule(
+            "unique_backlog_ids",
+            lambda f, p: any(f.get(name) for name in BACKLOG_LISTS) and not _duplicate_ids(f, p),
+            "Use a different identifier for every MVP story, risk spike and cross-cutting item.",
+            "All backlog items have distinct identifiers.",
+            BACKLOG_LISTS,
+            affected=_duplicate_ids,
         ),
     ),
 }
@@ -223,7 +315,13 @@ def _delivery_rule(rule_id: str) -> Rule:
     def condition(fields: dict[str, Any], previous: dict[str, Any]) -> bool:
         return delivery_checks(fields, previous)[rule_id]
 
-    return Rule(rule_id, condition, DELIVERY_RULE_MESSAGES[rule_id], DELIVERY_RULE_HOLDS[rule_id])
+    return Rule(
+        rule_id,
+        condition,
+        DELIVERY_RULE_MESSAGES[rule_id],
+        DELIVERY_RULE_HOLDS[rule_id],
+        ("slices",),
+    )
 
 
 STAGE_RULES[Stage.STAGE_7_DELIVERY_SLICING] = tuple(_delivery_rule(key) for key in DELIVERY_RULE_MESSAGES)

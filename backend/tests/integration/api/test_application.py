@@ -106,8 +106,8 @@ def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     )
     assert edited.status_code == 200
     state = edited.json()["stage_states"][STAGE]
-    assert state["coverage"]["pitch_summary"] == "clear"
-    assert state["readiness"]
+    assert state["coverage"]["pitch_summary"] == "partial"
+    assert not next(item["passed"] for item in state["readiness"] if item["id"] == "specific_pitch")
     assert state["facts"][0]["id"] == "fact-1"
     versions = client.get(base + f"/stages/{STAGE}/documents").json()
     assert len(versions) == 2
@@ -670,12 +670,14 @@ def test_delivery_exports_use_domain_plan_and_reject_stale_or_invalid(tmp_path: 
             "stage_3_event_storming": {"event_storming_relevant": False},
             "stage_6_backlog_synthesis": {
                 "mvp_user_stories": [{"id": "story", "statement": "Export reports"}],
+                "cross_cutting_work": [{"id": "health", "statement": "Expose service health"}],
             },
             "stage_7_delivery_slicing": {
                 "slices": [
                     {
                         "id": "slice-0",
                         "goal": "Walking skeleton",
+                        "backlog_item_ids": ["health"],
                         "provided_contracts": [{"id": "api", "specification": "GET /reports"}],
                         "integration_scenarios": [
                             {"given": "Running", "when": "Health requested", "then": "Ready"},

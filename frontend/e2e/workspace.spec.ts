@@ -553,6 +553,9 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
   await (await turn).text();
   await expect(page.getByTestId("streaming-turn")).toHaveCount(0);
 
+  await expect(
+    page.getByTestId("stage-details").locator('[data-field="pitch_summary"]'),
+  ).toContainText("partial");
   const reply = page.locator('[data-role="assistant"]').last();
   await expect(reply.locator("li")).toHaveCount(1);
   await expect(reply.locator("strong")).toHaveText(/décrire l'idée.*quoi, pour qui et pourquoi/);

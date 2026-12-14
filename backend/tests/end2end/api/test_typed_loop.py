@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis, FactItem, OpenQuestionItem
@@ -239,3 +241,35 @@ def test_vague_pitch_blocks_until_clarification_and_logs_answer(tmp_path):
         assert len(service.list_documents(session_id)) == 2
         state = service.sessions.to_state(service.sessions.require(session_id))
         assert state.stage_states[Stage.STAGE_0_PITCH].clarifications[0].question_id == question_id
+
+
+@pytest.mark.parametrize(
+    ("vague", "clarified"),
+    [
+        ("We want to make something better", "Nurses flag missing handoff notes before the next shift."),
+        (
+            "Nous voulons améliorer quelque chose",
+            "Les infirmiers signalent les transmissions manquantes avant la relève.",
+        ),
+    ],
+)
+def test_pitch_gap_blocks_until_the_audience_and_outcome_are_known(tmp_path, vague: str, clarified: str):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'pitch.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    with create_session_factory(engine)() as db:
+        service = SessionService(
+            db_session=db,
+            settings=settings,
+            llm=FakeBrainstormLLM(prompt_loader=PromptLoader()),
+        )
+        session_id = service.create_session().session_id
+        first = service.process_user_message(session_id=session_id, content=f"pitch: {vague}")
+        assert not first.stage_clear_enough
+        assert [q.field for q in first.open_questions] == ["pitch_summary"]
+        stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[
+            Stage.STAGE_0_PITCH
+        ]
+        assert stored.partial_fields["pitch_summary"].detail
+        second = service.process_user_message(session_id=session_id, content=f"pitch: {clarified}")
+        assert second.next_stage is Stage.STAGE_1_PROBLEM_FRAMING
