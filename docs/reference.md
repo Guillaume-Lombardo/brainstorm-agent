@@ -24,10 +24,13 @@ records these fields for the user to correct. The pitch needs at least five word
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 
-After a stage advances, the workspace requests an opening for the next one. It can propose answers
-based on earlier stages. A proposal becomes part of the confirmed framing only when the user
-confirms or replaces it. Reopening an earlier stage marks downstream stages stale and preserves
-their documents for review.
+The workspace requests an automatic opening only for a stage after the pitch with no saved state.
+That rule also applies when an earlier stage is reapproved. A benchmark run from problem framing
+can save that stage's state before its first turn, so the workspace skips its opening.
+
+An opening can propose answers based on earlier stages. A proposal becomes part of the confirmed
+framing only when the user confirms or replaces it. Reopening an earlier stage marks downstream
+stages stale and preserves their documents for review.
 
 ## Setup
 
@@ -105,7 +108,7 @@ service settings can override the file again. See
 | `REDIS_URL` | `redis://redis:6379/0` | Redis connection for session locks and request/login limits. |
 | `REDIS_REQUIRED` | `false` | Fail startup when Redis is unavailable and fail readiness when Redis stops responding. |
 | `REDIS_SOCKET_TIMEOUT_SECONDS` | `1` | Positive Redis connect/read timeout and total wait budget for the readiness ping. |
-| `REDIS_LOCK_TIMEOUT_SECONDS` | `240` | Maximum turn budget in seconds, including the time reserved to save it. |
+| `REDIS_LOCK_TIMEOUT_SECONDS` | `240` | Turn processing timeout in seconds, with a 10-second reserve for saving. |
 | `REDIS_LOCK_BLOCKING_TIMEOUT_SECONDS` | `5` | Maximum wait in seconds to acquire a session lock. |
 | `RATE_LIMIT_ENABLED` | `false` | Enable throttling on protected routes. The login bridge has its own budget. |
 | `RATE_LIMIT_REQUESTS` | `60` | Requests allowed per window and principal, or per client host without authentication. Must be positive when enabled. |
@@ -113,9 +116,9 @@ service settings can override the file again. See
 | `RATE_LIMIT_NAMESPACE` | `brainstorm-agent` | Prefix for Redis rate-limit keys. |
 
 Set `REDIS_LOCK_TIMEOUT_SECONDS` above five `OPENAI_TIMEOUT_SECONDS` plus 10 seconds for saving.
-Use seven call timeouts with `LLM_CHALLENGE_PASS=findings`. The processing deadline leaves that
-save time free. Redis renews the session lock while the turn saves. After a worker dies, the lock
-expires within one 30-second lease.
+Use seven call timeouts with `LLM_CHALLENGE_PASS=findings`. Redis renews the session lock through
+the save, even if saving runs past the configured timeout. After a worker dies, the lock expires
+within one 30-second lease.
 
 ### Authentication and account bootstrap
 
@@ -159,9 +162,11 @@ expires within one 30-second lease.
 
 The packaged prompt directory is `v2`. Choose `json_object` for providers that reject strict
 schemas. Structured responses that fail validation get one repair attempt. If that fails, the
-turn returns an error and persists no partial result. The request context uses the current stage
-and still-valid earlier stages. Reopening excludes exchanges from stages invalidated by that
-change while retaining them in the conversation.
+turn normally returns an error without saving. When the server applied clicks and only the
+requested help fails, it saves the clicks and reports that help is unavailable.
+
+The request context uses the current stage and still-valid earlier stages. Reopening excludes
+exchanges from stages invalidated by that change while retaining them in the conversation.
 
 ### Search providers
 
@@ -180,7 +185,9 @@ change while retaining them in the conversation.
 
 ## API
 
-Use the backend's `/openapi.json` or `/docs` for full request, response, and event schemas.
+Use the backend's `/openapi.json` or `/docs` for request and JSON response schemas and the event
+unions for application turns, openings, and research. The sections below describe the legacy
+message stream and facade events.
 Paths below use the default application prefix `/api/v1`. The facade sits at `/v1`.
 
 ### Authentication and ownership
@@ -222,7 +229,7 @@ creation and `{stage}` is a workflow stage identifier.
 | `POST /{id}/stages/{stage}/reopen` | Return to a previously visited stage and mark later stages stale. |
 | `PATCH /{id}/stages/{stage}` | Edit the active stage. `fields` sets typed values and `items` replaces supplied fact, assumption, decision, or risk collections. |
 | `PATCH /{id}/stages/{stage}/fields/{field}` | Set one active-stage field with `{"value": ...}`. |
-| `POST /{id}/comments` | Add a `stage`, `section`, and `body` for the next successful analysis of that stage. |
+| `POST /{id}/comments` | Add a `stage`, `section`, and `body`. The next successful analysis that includes the commented stage in its context consumes the comment. |
 | `POST /{id}/review` | Submit a decision for a [pending review](#human-review-gate). |
 | `GET /{id}/reviews` | Read the history of review decisions. |
 
@@ -255,18 +262,23 @@ is current when the turn runs.
 
 Use the question ID, wording, and chosen option from an open question. Send its `stage` and, when
 present, its `field`. If the ID has changed, the server can match a unique full wording for the same
-stage and field. Stale answers and options the question no longer offers are dropped. The last
-valid choice for a question wins. If every answer is stale and there is no typed text, reread the
-questions before submitting again. For clients without structured answers, the proposal question
-followed by its confirmation on the next line also confirms the proposals.
+stage and field. A business answer must still be offered. Recognized help labels are accepted on a
+matched open question. A proposal confirmation carries over to a new question ID only if the
+proposals are the same. The last valid choice for a question wins. If every answer is stale and
+there is no typed text, reread the questions before submitting again. For clients without
+structured answers, the proposal question followed by its confirmation on the next line also
+confirms the proposals.
 
 The server can apply supported choices directly on a turn of clicks. These include confirming
 proposals, deferring a conflict, and choosing a value for a text or text-list field where the
 question supports it. A deferred conflict stays open until it is resolved. Other choices and typed
 explanations go through analysis. A help request can offer candidate answers or simpler wording.
 A help-only turn leaves the stage, readiness, review status, and document version intact. Pending
-comments wait until the stage next goes through analysis. A turn that only copies an already
-displayed proposal question also keeps the saved stage and document.
+comments wait for the next analysis that includes them. Sending only a copy of the proposal
+question leaves an existing stage and its document as saved if no comment is pending for analysis.
+An eligible comment makes the turn go through analysis. On an untouched stage after the pitch,
+`/turns` can treat a bare copy as an opening if no comment is pending for analysis. The legacy
+message routes and the facade process it as a regular turn.
 
 ### Server-sent events
 
@@ -286,10 +298,11 @@ when one was written. `coverage.updated` follows with the processed stage's save
 transition can also emit `stage.changed` or `review.required`.
 
 A terminal `error` carries `turn_failed` or `conflict`. For a conflict, `reason` matches the HTTP
-`409` contract. Discard tentative deltas on failure. If the connection breaks, compare the
-announced `turn_id` with the stored conversation before resubmitting. Turn and research streams
-send `: keepalive` comments after 15 seconds of silence. Clients can ignore the comments. Streams
-have no reconnect or replay protocol.
+`409` contract. Discard tentative deltas on failure. If a user-message stream is interrupted,
+look for its announced `turn_id` among stored user messages before resubmitting. After an
+interrupted request to the opening route, reread the stage state. Turn and research streams send
+`: keepalive` comments after 15 seconds of silence. Clients can ignore the comments. Streams have
+no reconnect or replay protocol.
 
 The legacy `/messages/stream` returns `session.message.completed` and `done` after computing the
 turn. Use the opening route to begin the untouched current stage without a user message. A stage
@@ -305,8 +318,9 @@ review is pending. The final stage completes when its checks pass.
 Send `stage`, `action` (`approve`, `reject`, or `request_changes`), the pending review's exact
 `requested_at`, and an optional `note` to `POST /api/v1/sessions/{id}/review`. Approval accepts the
 stage and advances when a next stage exists. Rejection and change requests clear the review and
-leave the stage active. A decision for a replaced review returns `409`. Reopening or changing the
-benchmark can invalidate a review on a stage that becomes stale.
+leave the stage active. Reopening or saving a benchmark update cancels a pending review if its
+stage becomes stale. A benchmark update also refreshes `requested_at` on a pending problem-framing
+review. A decision with the old timestamp returns `409` with reason `stage_changed`.
 
 ### Session language
 
@@ -347,7 +361,8 @@ The routes below use `/api/v1/sessions/{id}` as their base.
 
 The consolidated Markdown and per-stage archive files identify stale stages. These exports use
 the document versions from a consistent read of the session and can return `409` under concurrent
-writes. Delivery exports return `409` if the plan is missing, invalid, or stale. The archive omits
+writes. Delivery exports require a valid, current plan and a passing stage 7 gate with no pending
+proposals. If any requirement fails, the delivery routes return `409` and the archive omits the
 unavailable delivery artifacts. A valid plan gives each MVP backlog item one slice and places
 cross-cutting work in slice-0. The backend derives waves from slice dependencies and from the owners
 of consumed contracts. See [ADR 0008](adr/0008-delivery-slicing-stage.md) for the delivery rules.
@@ -367,6 +382,9 @@ Use these owner-scoped routes under `/api/v1/sessions/{id}`.
 | `POST /research` | Run research and stream `research.started`, followed by `research.completed` or `error`. |
 | `PATCH /research/{benchmark_id}/selection` | Replace `selected_ids`, optionally guarded by the `read_ids` the user last saw. |
 
+In each research frame, `event:` holds the `ResearchEvent.type` and `data:` contains only the JSON
+payload from `ResearchEvent.data`.
+
 Search is disabled with `SEARCH_PROVIDER=none`. Each completed run or changed selection versions
 the framing and marks later stages stale. Edit selections on the latest benchmark. If `read_ids`
 no longer matches the stored selection, a different selection returns `409` with
@@ -375,10 +393,13 @@ See [search configuration](#search-providers) and [ADR 0012](adr/0012-similar-pr
 
 ### OpenAI-compatible facade
 
-`GET /v1/models` lists the configured public alias. `POST /v1/chat/completions` reads the last
-user message. `POST /v1/responses` accepts a string or message list as `input`. The facade uses
-persisted sessions. Leave `metadata.session_id` out to create a session, then send it on later
-requests to continue. Read the ID from `brainstorm.session_id` or `X-Brainstorm-Session-Id`.
+`GET /v1/models` lists the configured public alias. Both `POST /v1/chat/completions` and the list
+form of `POST /v1/responses` use only the last non-empty user message. A string `input` on
+`/v1/responses` supplies that message directly.
+
+Continuity comes from the stored session identified by `metadata.session_id`. Omit it to create
+a session, then send it on later requests to continue. Read the ID from `brainstorm.session_id`
+or `X-Brainstorm-Session-Id`.
 
 ```bash
 curl -fsS http://127.0.0.1:8000/v1/chat/completions \
@@ -419,8 +440,13 @@ and its master key. Set OpenWebUI's `OPENAI_API_BASE_URL` to the gateway's `/v1`
 ### Production deployment
 
 [`docker-compose.prod.yml`](../docker-compose.prod.yml) runs Caddy, the workspace, the API,
-PostgreSQL, Redis, and bundled LiteLLM. Run from the repository root with a protected environment
-file containing the deployment values.
+PostgreSQL, Redis, and bundled LiteLLM. Run from the repository root. Put Compose variables in
+the protected file passed to `--env-file`. Put optional service settings in `backend/.env` and
+`frontend/.env`, respectively.
+
+Compose overrides `OPENAI_TIMEOUT_SECONDS` with `BRAINSTORM_LLM_TIMEOUT_SECONDS` (120 seconds by
+default) and `REDIS_LOCK_TIMEOUT_SECONDS` with `BRAINSTORM_REDIS_LOCK_TIMEOUT_SECONDS` (960 seconds
+by default).
 
 ```bash
 docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
@@ -488,10 +514,13 @@ shared simulator and judge alias. The target defaults to `glm-5.3-flash` and the
 
 Point `--scenarios` to a directory of YAML files. See the
 [packaged scenarios](../backend/src/brainstorm_agent/resources/evaluation/) for the schema. Each
-case specifies a persona, hidden facts, an answer mode, and ordered turn checkpoints. Scripted
-cases send their written answers. Simulated cases expose only the persona, hidden facts, and last
-questions to the simulator. The runner reports divergence against checkpoints and uses acceptance
-of stage 7 to measure workflow completion.
+case specifies a persona, hidden facts, an answer mode, and ordered turn checkpoints. Each turn
+requires `stage`, `answer`, `should_advance`, and `recorded_analysis`, including in live mode.
+
+Replay and scripted cases send the written answer. Simulation runs only in live mode and receives
+the persona, hidden facts, and last complete reply with its open questions. It starts with a
+request for the pitch. The runner reports divergence against checkpoints and uses acceptance of
+stage 7 to measure workflow completion.
 
 Reports include transition precision and recall, turns per stage, schema failures, latency, and
 token counts. Live judging reports specificity, traceability, and absence of invented facts on a

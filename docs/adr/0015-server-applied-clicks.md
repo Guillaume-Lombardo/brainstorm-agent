@@ -9,8 +9,9 @@ facts. Copying the proposal question alone also ran analysis and added a duplica
 
 ## Decision
 
-The server applies a turn of clicks without running `analyze` or `challenge` when every choice
-is one of these values:
+With saved stage state, the server can apply business choices directly if the turn has no
+substantive typed text or pending comment to analyze. The turn may also request help. The server
+skips `analyze` and `challenge` when every business choice meets the rules below.
 
 - Confirm every proposal, or choose to explain which proposals should change.
 - Defer a conflict with “Both, depending on the context: I will explain”.
@@ -42,9 +43,9 @@ Two different suggestions for one text field go through analysis. Analysis decid
 questions the turn resolves. Conflict choices, rule actions, and other options that need
 interpretation follow the same path as typed text. That path can update any stage field.
 
-On an analyzed stage, a turn that only copies the proposal question keeps the saved stage, checks,
-questions, and summary. It writes no document version or transition decision. It receives a fixed
-reply, or the help reply if the user also asked for help.
+With saved stage state and no pending comment to analyze, a turn that only copies the proposal
+question keeps the saved stage, checks, questions, and summary. It writes no document version or
+transition decision. It receives a fixed reply, or the help reply if the user also asked for help.
 
 [ADR 0016](0016-session-language-deliverable-and-server-replies.md) makes the server write replies
 to these clicks and refines the rules for deferred conflicts and list questions.

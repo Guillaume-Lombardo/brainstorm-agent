@@ -31,12 +31,14 @@ and help on the conflict question preserve the deferred conflict.
 A click on a stage check's list question answers that gap if it adds a new item that the final list
 contains. Repeating an item, clicking an option omitted from the final list, or answering a different
 question on the same field keeps the gap open. A structured item can include the chosen text in a
-nested part, such as an acceptance criterion, and still answer the gate question. When a click
-answers the gap, close it even if analysis repeats its previous reason.
+nested part, such as an acceptance criterion, and still answer the gate question. If a stored
+item already contains the chosen text, the click leaves the gap open even if analysis rewords the
+item. When a click answers the gap, close it even if analysis repeats its previous reason.
 
 In a mixed turn, typed text can address a list gap by adding a value beyond the stored items and
-clicked values, removing a stored item, or confirming the list as it stands. A patch that only
-repeats some items in a list merged by ID removes nothing. For an edit to an existing item's ID,
+clicked values, removing a stored item, or confirming the list as it stands. A removal counts
+only when the merged list retains neither the item's content nor its ID. A patch that only repeats
+some items in a list merged by ID removes nothing. For an edit to an existing item's ID,
 check the text it adds. Compare structured items by content, normalizing the case, spacing, and
 punctuation of the text in each item. A repeated click cannot hide a separate change made by typing.
 

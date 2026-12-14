@@ -16,8 +16,10 @@ Two default options offered suggestions or simpler wording but recorded only a c
 A turn accepts `answers: [{question_id, question, option, stage?, field?}]` alongside `content`.
 The user can send either or both. Match an answer to a current open question by ID. If the ID has
 changed, accept the full wording only when the answer names the current stage and exactly one
-open question for that field has the same untruncated wording. Require an option the question
-still offers. Drop stale answers before analysis. Keep the last answer submitted for each question.
+open question for that field has the same untruncated wording. Require an offered option for a
+business answer. Recognized help labels can still match an open question. A proposal confirmation
+carries over only for the same proposals. Drop stale answers before analysis. Keep the last valid
+answer for each question.
 Clients that send only `content` can still confirm a proposal with the question and choice on two
 successive lines.
 
@@ -25,19 +27,19 @@ A business answer resolves the question and records a clarification. Classify re
 suggestions (`SUGGEST`) and simpler wording (`SIMPLER`) from their fixed phrases in each language.
 These are the two default options.
 Expose these choices as `help_options: [{kind, option}]`, derived by the server and omitted from the
-analysis response schema. Remove “Not decided yet” and any recommended help option when loading
-older questions. Present help separately for each question. Grouped clicks apply to business
-answers only.
+analysis response schema. Remove “Not decided yet” when loading questions. Keep help choices
+available and clear `recommended_option` when it points to one, including on older questions.
+Present help separately for each question. Grouped clicks apply to business answers only.
 
 ### Providing and retaining help
 
 Run `help_questions` after the stage checks. For an open question, request two to four distinct
 candidate answers or a simpler wording using `QuestionHelpBatch`. Candidates replace help choices
 and have no recommendation. A rewrite keeps the options. Missing suggestions, fewer than two
-usable candidates, and empty or unchanged rewrites get one repair attempt. Fail the turn if that
-repair still produces unusable help. Judge candidates as displayed, after truncation, removal of
-retired options, and deduplication. Use the pitch and earlier stages as context, up to the current
-stage.
+usable candidates, and empty or unchanged rewrites get one repair attempt. If it fails, save
+any server-applied business clicks and report that help is unavailable. Other turns fail without
+saving. Judge candidates as displayed, after truncation, removal of retired options, and
+deduplication. Use the pitch and earlier stages as context, up to the current stage.
 
 Store `StageState.question_help` with the question ID. Match stored help to open questions as a
 batch. First try the ID or the check that raised the question. Then try the same field and wording,

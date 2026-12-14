@@ -37,4 +37,3 @@
 - [0016: Session-language deliverable and server-written click replies](0016-session-language-deliverable-and-server-replies.md)
 - [0017: Typed coverage and turn boundaries](0017-typed-coverage-and-turn-boundaries.md)
 - [0018: Structured stage documents](0018-structured-stage-documents.md)
-- [0018: Structured stage documents](0018-structured-stage-documents.md)
