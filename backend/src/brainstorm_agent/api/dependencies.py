@@ -9,6 +9,8 @@ from redis import Redis
 from sqlalchemy.orm import Session  # noqa: TC002
 
 from brainstorm_agent.core.enums import AuthMode
+from brainstorm_agent.exceptions import RedisUnavailableError
+from brainstorm_agent.logging import get_logger
 from brainstorm_agent.persistence.session import (
     create_all,
     create_engine_from_settings,
@@ -32,6 +34,8 @@ from brainstorm_agent.services.rate_limit import (
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings  # noqa: TC001
+
+_logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -206,6 +210,9 @@ def configure_application_state(app: FastAPI, settings: Settings) -> None:
     Args:
         app: FastAPI application.
         settings: Application settings.
+
+    Raises:
+        RedisUnavailableError: Redis does not answer and `REDIS_REQUIRED` is set.
     """
     if settings.run_db_migrations_on_startup:
         upgrade_database(database_url=settings.database_url)
@@ -218,7 +225,11 @@ def configure_application_state(app: FastAPI, settings: Settings) -> None:
     app.state.metrics = MetricsRegistry()
     app.state.auth_service = AuthenticationService(settings)
     try:
-        redis_client = Redis.from_url(settings.redis_url)
+        redis_client = Redis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=settings.redis_socket_timeout_seconds,
+            socket_timeout=settings.redis_socket_timeout_seconds,
+        )
         redis_client.ping()
         app.state.redis = redis_client
         app.state.lock_manager = RedisSessionLockManager(
@@ -227,7 +238,10 @@ def configure_application_state(app: FastAPI, settings: Settings) -> None:
             blocking_timeout_seconds=settings.redis_lock_blocking_timeout_seconds,
         )
         app.state.rate_limiter = RedisRateLimiter(redis_client, namespace=settings.rate_limit_namespace)
-    except Exception:
+    except Exception as error:
+        if settings.redis_required:
+            raise RedisUnavailableError from error
+        _logger.warning("Redis unavailable: no session locks, and login limits hold per worker only.")
         app.state.redis = None
         app.state.lock_manager = NoopSessionLockManager()
         app.state.rate_limiter = InMemoryRateLimiter()

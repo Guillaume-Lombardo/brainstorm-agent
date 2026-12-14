@@ -171,6 +171,7 @@ describe("HttpBackend", () => {
       stage: "stage_0_pitch",
       action: "approve",
       note: null,
+      requested_at: "2026-01-01T00:00:00Z",
     });
     expect(String(fetchImpl.mock.calls[0][0])).toBe(
       `http://backend:8000/api/v1/sessions/${SESSION}/stages/stage_0_pitch/fields/clear_points`,

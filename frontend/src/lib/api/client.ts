@@ -90,7 +90,7 @@ export const api = {
   },
   submitReview(
     sessionId: string,
-    input: { stage: Stage; action: ReviewAction; note?: string; requested_at?: string },
+    input: { stage: Stage; action: ReviewAction; note?: string; requested_at: string },
   ): Promise<SessionOverview> {
     return request(`${sessionPath(sessionId)}/review`, {
       method: "POST",

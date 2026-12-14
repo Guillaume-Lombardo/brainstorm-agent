@@ -169,6 +169,17 @@ class LockAcquisitionError(PackageError):
         return f"{self.message} session_id={self.session_id}"
 
 
+class RedisUnavailableError(PackageError):
+    """Raised at startup when Redis is required (`REDIS_REQUIRED`) but does not answer."""
+
+    def __init__(self) -> None:
+        """Build the startup error."""
+        super().__init__(
+            "Redis does not answer and REDIS_REQUIRED is set: without it, session locks and "
+            "login limits would only hold inside one worker.",
+        )
+
+
 @dataclass
 class UnsupportedOpenAIModelError(PackageError):
     """Raised when the OpenAI-compatible facade receives an unknown model alias."""

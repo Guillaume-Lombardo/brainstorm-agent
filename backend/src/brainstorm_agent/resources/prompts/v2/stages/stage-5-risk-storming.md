@@ -19,7 +19,8 @@ For each risk, capture:
 - mitigation
 - a concrete follow-up action
 
-Block transition when major risk areas are ignored or mitigation is purely generic.
+Report as partial, with the reason, and ask about it when major risk areas are ignored or a
+mitigation is purely generic (the server decides the transition).
 
 The injected stage JSON schema defines the exact field names, types and descriptions.
 Use the current accumulated values and coverage to return only grounded updates.

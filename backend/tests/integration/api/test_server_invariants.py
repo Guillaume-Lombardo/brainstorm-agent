@@ -172,7 +172,7 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
     """A session saved with a review on a stage made stale since then can go on by the chat."""
     client = _client(tmp_path)
     base = _framed(client)
-    _at_stage_two_under_review(client, base)
+    shown = _at_stage_two_under_review(client, base)
     assert isinstance(client.app, FastAPI)
     sid = base.rsplit("/", 1)[1]
     with client.app.state.session_factory() as db:
@@ -185,13 +185,26 @@ def test_a_review_of_a_stale_stage_neither_advances_nor_blocks_the_chat(tmp_path
         db.commit()
 
     assert client.get(base).json()["pending_human_review"] is None
-    approval = {"stage": STORIES.value, "action": "approve"}
+    approval = {"stage": STORIES.value, "action": "approve", "requested_at": shown}
     refused = client.post(base + "/review", json=approval)
     assert refused.status_code == 409
     assert refused.json()["reason"] == "stage_changed"
-    assert client.post(base + "/reviews", json={"decision": "approved"}).status_code == 409
     assert client.get(base).json()["current_stage"] == STORIES.value
     assert client.post(base + "/messages", json={"content": "Teams map their stories."}).status_code == 200
+
+
+def test_a_review_decides_only_the_review_it_names(tmp_path: Path) -> None:
+    """A decision must name the review it read: an unnamed one, or the old route, decides nothing."""
+    client = _client(tmp_path)
+    base = _framed(client)
+    _at_stage_two_under_review(client, base)
+    pending = client.get(base).json()["pending_human_review"]
+
+    unnamed = client.post(base + "/review", json={"stage": STORIES.value, "action": "approve"})
+
+    assert unnamed.status_code == 422
+    assert client.post(base + "/reviews", json={"decision": "approved"}).status_code == 405
+    assert client.get(base).json()["pending_human_review"] == pending
 
 
 @pytest.mark.parametrize("path", ["/messages", "/messages/stream", "/turns"])
@@ -241,7 +254,8 @@ def test_a_review_sent_again_after_archiving_tells_the_session_is_archived(tmp_p
         )
         repository.save_state(sid, state)
         db.commit()
-    decision = {"stage": FRAMING.value, "action": "approve"}
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
+    decision = {"stage": FRAMING.value, "action": "approve", "requested_at": shown}
     assert client.post(base + "/review", json=decision).status_code == 200
     assert client.patch(base, json={"archived": True}).status_code == 200
 
@@ -261,8 +275,11 @@ def test_a_review_sent_again_after_archiving_tells_the_session_is_archived(tmp_p
         ("patch", f"/stages/{FRAMING.value}", {"fields": {}}),
         ("patch", f"/stages/{FRAMING.value}/fields/problem_statement", {"value": "Teams lose time."}),
         ("post", "/comments", {"stage": FRAMING.value, "section": "Facts", "body": "Check adoption"}),
-        ("post", "/review", {"stage": FRAMING.value, "action": "approve"}),
-        ("post", "/reviews", {"decision": "approved"}),
+        (
+            "post",
+            "/review",
+            {"stage": FRAMING.value, "action": "approve", "requested_at": "2026-01-01T00:00:00Z"},
+        ),
         ("post", "/research", None),
         ("patch", "", {"title": "Renamed"}),
     ],
@@ -288,8 +305,12 @@ def test_an_archived_session_is_read_only(
         )
         repository.save_state(sid, state)
         db.commit()
-    if not path.endswith("review") and not path.endswith("reviews"):
-        client.post(base + "/review", json={"stage": FRAMING.value, "action": "reject"})
+    if not path.endswith("review"):
+        shown = client.get(base).json()["pending_human_review"]["requested_at"]
+        client.post(
+            base + "/review",
+            json={"stage": FRAMING.value, "action": "reject", "requested_at": shown},
+        )
     before = client.get(base).json()
     assert client.patch(base, json={"archived": True}).status_code == 200
 

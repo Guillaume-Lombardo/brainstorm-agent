@@ -11,7 +11,7 @@ You must capture:
 - deliverables or features
 - value hypotheses
 
-Block transition when:
+Report as partial, with the reason, and ask about it when (the server decides the transition):
 
 - the business goal is not explicit
 - actor influence is unclear

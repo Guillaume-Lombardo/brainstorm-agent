@@ -193,6 +193,13 @@ Core configuration:
 
 - `DATABASE_URL`
 - `REDIS_URL`
+- `REDIS_REQUIRED`: `true` refuses to start without Redis and fails `/readyz` when it stops
+  answering (the production stacks set it). `false` runs without session locks and with login
+  limits per worker, with a warning.
+- `REDIS_SOCKET_TIMEOUT_SECONDS` (default 1): bounds each Redis network step, so a Redis that
+  stops answering does not hang startup or a request. `/readyz` waits at most this long in all
+  for Redis: keep it under the image's 4 s probe. `socket_timeout` or `socket_connect_timeout`
+  set in `REDIS_URL` take precedence over the per-step bound.
 - `LLM_MODE`
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`
@@ -247,7 +254,6 @@ Business endpoints:
 - `GET /sessions/{session_id}/export/markdown`
 - `GET /sessions/{session_id}/export/json`
 - `GET /sessions/{session_id}/reviews`
-- `POST /sessions/{session_id}/reviews`
 
 Operational endpoints:
 
@@ -315,15 +321,18 @@ In that mode:
 
 - turn responses may include `"requires_human_review": true`
 - the session exposes `pending_human_review`
-- `POST /api/v1/sessions/{session_id}/reviews` approves or rejects the transition
+- `POST /api/v1/sessions/{session_id}/review` approves, rejects or requests changes; the decision
+  names the review it read by its stage and `requested_at`
 
 Example:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/sessions/<session_id>/reviews \
+curl -X POST http://localhost:8000/api/v1/sessions/<session_id>/review \
   -H "Content-Type: application/json" \
   -d '{
-    "decision": "approved",
+    "stage": "stage_0_pitch",
+    "action": "approve",
+    "requested_at": "<pending_human_review.requested_at>",
     "note": "Transition accepted by project lead."
   }'
 ```
@@ -478,7 +487,8 @@ uv run brainstorm-agent hash-api-key "replace-me" --pepper "server-side-secret"
 - Enable Redis-backed throttling with `RATE_LIMIT_ENABLED=true`.
 - Every HTTP response includes an `X-Request-Id` header.
 - `GET /metrics` exposes Prometheus-style counters for requests, auth failures, and rate-limit rejections.
-- `GET /readyz` fails with `503` when the database check does not pass.
+- `GET /readyz` fails with `503` when the database check does not pass, or when Redis does not
+  answer and `REDIS_REQUIRED=true`.
 
 ## Production deployment
 
@@ -994,10 +1004,9 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
 - POST `/sessions/{id}/comments`: `stage,section,body`; feeds the next successful analysis (a turn
   that only asks for help on questions is not analysed and leaves them pending). A comment on a
   later or a stale stage waits until that stage holds again.
-- POST `/sessions/{id}/review`: `stage,action,note?,requested_at?`; actions are
+- POST `/sessions/{id}/review`: `stage,action,requested_at,note?`; actions are
   `approve|reject|request_changes`. `requested_at` is the `pending_human_review.requested_at` the
   user reviewed: a 409 refuses the decision when an edit or a turn replaced that review since.
-  The plural legacy reviews endpoint remains supported.
 - GET `/sessions/{id}/stages/{stage}/documents`: immutable versions.
 - GET `/sessions/{id}/stages/{stage}/documents/diff?from_version=1&to_version=2`: unified diff.
 - GET `/sessions/{id}/export/markdown|json|backlog_json|slice_specs`: consolidated document,

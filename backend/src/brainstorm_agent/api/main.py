@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from contextlib import suppress
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -30,11 +32,58 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
-def _build_health_payload(app: FastAPI) -> dict[str, object]:
+_REDIS_READINESS_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _redis_status(app: FastAPI, *, ping: bool) -> str:
+    """Tell whether the application runs with Redis, and with `ping`, whether it answers now.
+
+    Args:
+        app (FastAPI): Application.
+        ping (bool): Ask Redis, waiting at most `REDIS_SOCKET_TIMEOUT_SECONDS` in all; only the
+            readiness probe does.
+
+    Returns:
+        str: `ok`, or `degraded` when the application runs without Redis or it stopped answering.
+    """
+    if app.state.redis is None:
+        return "degraded"
+    if not ping:
+        return "ok"
+    # A Redis that stops answering mid-reply can hold redis-py past its socket timeout (handshake
+    # replies, then each reply chunk). Each probe pings on its own daemon thread and stops waiting
+    # at the deadline: a stuck ping neither delays the next probe nor holds the process at exit.
+    # Stuck pings are capped per process: a probe waits for a slot within the same deadline.
+    deadline = perf_counter() + app.state.settings.redis_socket_timeout_seconds
+    if not _REDIS_READINESS_SLOTS.acquire(timeout=app.state.settings.redis_socket_timeout_seconds):
+        return "degraded"
+    finished = threading.Event()
+    answered: list[bool] = []
+
+    def ping_redis() -> None:
+        try:
+            with suppress(Exception):
+                app.state.redis.ping()
+                answered.append(True)
+        finally:
+            _REDIS_READINESS_SLOTS.release()
+            finished.set()
+
+    try:
+        threading.Thread(target=ping_redis, name="redis-readiness", daemon=True).start()
+    except RuntimeError:
+        _REDIS_READINESS_SLOTS.release()
+        return "degraded"
+    in_time = finished.wait(max(deadline - perf_counter(), 0))
+    return "ok" if in_time and answered else "degraded"
+
+
+def _build_health_payload(app: FastAPI, *, ping_redis: bool = False) -> dict[str, object]:
     """Build the shared health payload.
 
     Args:
         app: FastAPI application.
+        ping_redis (bool): Ask Redis whether it answers, for the readiness probe.
 
     Returns:
         dict[str, object]: Health payload.
@@ -48,7 +97,7 @@ def _build_health_payload(app: FastAPI) -> dict[str, object]:
     return {
         "status": "ok",
         "database": database_status,
-        "redis": "ok" if app.state.redis is not None else "degraded",
+        "redis": _redis_status(app, ping=ping_redis),
         "auth_enabled": app.state.settings.enable_auth,
         "human_review_required": app.state.settings.require_human_validation_for_transitions,
     }
@@ -96,8 +145,9 @@ def _register_health_routes(app: FastAPI) -> None:
 
     @app.get("/readyz")
     def readyz(response: Response) -> dict[str, object]:
-        payload = _build_health_payload(app)
-        if payload["database"] != "ok":
+        payload = _build_health_payload(app, ping_redis=True)
+        redis_down = app.state.settings.redis_required and payload["redis"] != "ok"
+        if payload["database"] != "ok" or redis_down:
             response.status_code = 503
         return payload
 

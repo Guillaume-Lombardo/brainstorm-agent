@@ -2,7 +2,7 @@
 
 ## Roadmap v2: working agent, delivery slicing, Next.js application (remaining work)
 
-- Status: `planned`
+- Status: `in progress` (lots 0 to 26 delivered)
 - Context: the 2026-11-12 audit found a solid infrastructure layer (auth, rate limiting, metrics,
   migrations, deployment assets) but a product loop that does not work end to end:
   - in `openai` mode the prompt never states the required field names checked by the validator,
@@ -29,8 +29,9 @@
 - D1. Authentication: login/password in the frontend, plus OIDC when configured. Multi-user, every
   session has an owner, no groups for now.
 - D2. Monorepo: backend moved to `backend/`, frontend in `frontend/`.
-- D3. Generated stage content follows the user's language; section headings and schema keys stay
-  in English.
+- D3. Generated stage content follows the user's language; schema keys stay in English. Since
+  lot 25 the deliverable and its exports also show their headings and labels in the session
+  language.
 - D4. An earlier stage can be reopened; downstream stages are marked `stale` until revalidated.
 - D5. Non-critical gaps may be recorded as default assumptions, always flagged "to confirm";
   critical fields can never default.
@@ -588,3 +589,29 @@ ADR impact: ADR 0015 and ADR 0016 updated.
       names a field's items may have are translated, and the renderer escapes one written inside an
       item's prose (never in its code; diffs compare the stored Markdown); stage headings and the checks total read the same on screen; the frontend CI job
       fails on a stale generated copy.
+
+### Lot 27: Project health review follow-up
+
+Validated scope: recommendations 2 to 5 of the 2026-12-14 project health review (three reviewers:
+UX, machine-written slop, product, code), plus its points on the Markdown parsed twice, the
+complexity hotspots, and the prompts and docs. One PR per part, in order: A and B in parallel, then
+C, then D, then E.
+
+- [ ] A. Fail closed and prune: `REDIS_REQUIRED` (production stacks) refuses to start without
+      Redis and fails `/readyz` when it stops answering; the legacy `POST /reviews` route is
+      removed and a review decision must name the review it read (`requested_at`); the unused
+      `v1` prompts are removed, `completeness.md` no longer asks for what the server decides, and
+      question help no longer falls back to answers that fit any project.
+- [ ] B. Typed state and smaller modules: proposals and confirmations are typed values, not
+      localized strings read back; typed text becomes a structured answer at the transport
+      boundary; `graph/nodes.py`, `session_service.py`, the fake model and `workspace.tsx`
+      request sequencing are split; a file-size guard runs in CI.
+- [ ] C. One structured document: the backend renders each stage document from its structured
+      state in the language asked for, the screen reads typed sections instead of parsing
+      Markdown, and the Python and TypeScript Markdown readers and translators are removed
+      (older versions stay readable).
+- [ ] D. UX: open questions shown in one place, help in the session language, the language known
+      at the end of a turn, a bounded composer on phones, filled fields visible during a review,
+      and stage 0 deduces what is clear, unclear and missing instead of asking the user.
+- [ ] E. Docs: `docs/reference.md` trimmed to the current behaviour, recent ADRs rewritten in plain
+      sentences.

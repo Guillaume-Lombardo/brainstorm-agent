@@ -50,6 +50,21 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
+def _shown_review(service: SessionService, session_id: str) -> PendingHumanReview:
+    """Read the pending review as the interface shows it, for a decision on it.
+
+    Args:
+        service (SessionService): Session service.
+        session_id (str): Session identifier.
+
+    Returns:
+        PendingHumanReview: The review a decision must name.
+    """
+    pending = service.get_session(session_id).pending_human_review
+    assert pending is not None
+    return pending
+
+
 def _build_settings(tmp_path: Path) -> Settings:
     return Settings(
         database_url=f"sqlite+pysqlite:///{tmp_path / 'service.db'}",
@@ -188,6 +203,8 @@ def test_session_service_requires_human_review_when_enabled(tmp_path: Path) -> N
             session_id=session.session_id,
             approved=True,
             note="Approved for progression.",
+            expected_stage=_shown_review(service, session.session_id).from_stage,
+            expected_requested_at=_shown_review(service, session.session_id).requested_at,
         )
         assert approved.current_stage is Stage.STAGE_1_PROBLEM_FRAMING
         assert approved.pending_human_review is None
@@ -215,6 +232,8 @@ def test_session_service_reject_review_keeps_stage_and_clears_pending_review(tmp
             session_id=session.session_id,
             approved=False,
             note="More review is needed before transition.",
+            expected_stage=_shown_review(service, session.session_id).from_stage,
+            expected_requested_at=_shown_review(service, session.session_id).requested_at,
         )
         assert rejected.current_stage is Stage.STAGE_0_PITCH
         assert rejected.pending_human_review is None
@@ -708,12 +727,13 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
             content="pitch: A project framing service for teams.",
         )
         state = service.sessions.to_state(service.require_owned(session_id))
-        state.pending_human_review = PendingHumanReview(
+        shown = PendingHumanReview(
             from_stage=Stage.STAGE_0_PITCH,
             to_stage=Stage.STAGE_1_PROBLEM_FRAMING,
             summary="Pitched.",
             transition_decision_reason="Gate passed.",
         )
+        state.pending_human_review = shown
         service.sessions.save_state(session_id, state)
         db_session.commit()
 
@@ -721,7 +741,12 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
             events = service.stream_turn(session_id, "problem: Teams need framing.")
             started = await anext(events)
             # Another tab approves the review once the stream told the stage it read.
-            service.review_pending_transition(session_id=session_id, approved=True)
+            service.review_pending_transition(
+                session_id=session_id,
+                approved=True,
+                expected_stage=shown.from_stage,
+                expected_requested_at=shown.requested_at,
+            )
             return [started, *[event async for event in events]]
 
         events = asyncio.run(consume())

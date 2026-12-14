@@ -69,9 +69,15 @@ def test_application_migrations_ids_and_reviews_on_postgres() -> None:
         },
     )
     assert "event: review.required" in complete.text
+    shown = client.get(base).json()["pending_human_review"]["requested_at"]
     review = client.post(
         base + "/review",
-        json={"stage": "stage_0_pitch", "action": "request_changes", "note": "Refine the audience."},
+        json={
+            "stage": "stage_0_pitch",
+            "action": "request_changes",
+            "note": "Refine the audience.",
+            "requested_at": shown,
+        },
     )
     assert review.status_code == 200
     assert client.get(base + "/reviews").json()["items"][-1]["decision"] == "request_changes"

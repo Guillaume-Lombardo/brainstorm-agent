@@ -14,7 +14,8 @@ You must capture:
 - initial risks
 - who, what, when, where, why, and how
 
-Block transition when any of the following remains too vague:
+Report as partial, with the reason, and ask about any of the following that remains too vague
+(the server decides the transition):
 
 - problem statement
 - target users or actors

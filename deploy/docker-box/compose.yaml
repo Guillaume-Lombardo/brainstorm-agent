@@ -16,6 +16,7 @@ x-backend-env: &backend-env
   LOG_JSON: "true"
   DATABASE_URL: postgresql+psycopg://brainstorm:${BRAINSTORM_POSTGRES_PASSWORD:?set BRAINSTORM_POSTGRES_PASSWORD as a Dockhand secret variable}@postgres:5432/brainstorm
   REDIS_URL: redis://redis:6379/0
+  REDIS_REQUIRED: "true"
   AUTO_CREATE_SCHEMA: "false"
   # The one-shot `init` service applies migrations before the API starts.
   RUN_DB_MIGRATIONS_ON_STARTUP: "false"
