@@ -431,7 +431,9 @@ def test_risk_change_requires_the_stored_choice_after_reload(tmp_path):
                 risk_edits=[]
                 if len(batch) == 2
                 else [RiskEdit(risk_id="risk-0", attribute=RiskAttribute.PROBABILITY, value="medium")],
-                facts=[FactItem(statement=f"risks_by_category: {format_field_value(batch)}")],
+                facts=[FactItem(statement="risk-0 probability is low", field="risks_by_category")]
+                if len(batch) == 2
+                else [],
             ),
         )
     with create_session_factory(engine)() as db:
@@ -475,4 +477,55 @@ def test_risk_change_requires_the_stored_choice_after_reload(tmp_path):
         assert stored.risks[0].probability == "medium"
         assert stored.extracted_fields.model_dump()["risks_by_category"][0]["probability"] == "medium"
         assert "medium" in stored.latest_markdown
+        assert "risk-0 probability is low" not in stored.latest_markdown
         assert any("medium" in f.statement for f in stored.facts)
+
+
+def test_followup_completes_an_existing_risk_by_id_without_rewriting_it(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'missing.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    stage = Stage.STAGE_5_RISK_STORMING
+    risks = _complete_fields(stage)["risks_by_category"]
+    risks[0]["mitigation"] = ""
+    first = AssistantAnalysis(
+        stage=stage,
+        summary="Risk register",
+        assistant_message="",
+        extracted_fields=STAGE_MODELS[stage].model_validate({"risks_by_category": risks}),
+        risks=[RiskItem.model_validate(item) for item in risks],
+        facts=[FactItem(statement=f"risks_by_category: {format_field_value(risks)}")],
+    )
+    second = RiskAnalysis(
+        stage=stage,
+        summary="Protection",
+        assistant_message="",
+        risk_edits=[
+            RiskEdit(risk_id="risk-0", attribute=RiskAttribute.MITIGATION, value="Encrypt backups daily."),
+        ],
+    )
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader(), scripted_responses=[first, second])
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        state = service.sessions.to_state(service.sessions.require(session_id))
+        state.current_stage = stage
+        service.sessions.save_state(session_id, state)
+        db.commit()
+        start = service.process_user_message(
+            session_id=session_id,
+            content="Three risks, I need to check risk-0 mitigation.",
+        )
+        assert not start.stage_clear_enough
+        done = service.process_user_message(
+            session_id=session_id,
+            content="risk-0 mitigation: Encrypt backups daily.",
+        )
+        assert done.stage_clear_enough
+        stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
+        assert stored.risks[0].mitigation == "Encrypt backups daily."
+        assert (
+            stored.extracted_fields.model_dump()["risks_by_category"][0]["mitigation"]
+            == "Encrypt backups daily."
+        )
+        assert any("Encrypt backups daily." in f.statement for f in stored.facts)

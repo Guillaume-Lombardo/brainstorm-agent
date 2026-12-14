@@ -71,3 +71,17 @@ After specifying that restrictions in following sentences belong to the action,
 both proposed the complete action and the impact, with no change to R2. This
 one-turn check is separate from the reported totals and is not a guarantee of
 general extraction fidelity. The persistence test covers explicit confirmation.
+
+The [synthetic correction fixture](../../backend/tests/unit/evaluation/revision.json)
+contains the initial stage, exact message and both validated extraction outputs after
+the prompt change. The replay exercises the current extraction node, including the
+confirmation guard. From `backend/`, run the first command offline. The second command
+makes two live extractions using the provider settings above and writes a new trace
+outside the repository.
+
+```bash
+uv run pytest tests/unit/evaluation/test_revision.py
+LLM_MODE=openai LLM_OUTPUT_MODE=json_object OPENAI_TIMEOUT_SECONDS=300 \
+REDIS_LOCK_TIMEOUT_SECONDS=1800 LLM_MAX_TOKENS=32768 \
+uv run python -m brainstorm_agent.evaluation.revision > /tmp/brainstorm-risk-revision.json
+```

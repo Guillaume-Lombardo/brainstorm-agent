@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.enums import Language
-from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis
+from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis, RiskAnalysis
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
 from brainstorm_agent.services.llm_help import HelpItem  # noqa: TC001 - Evaluated by Pydantic
 
@@ -147,6 +147,8 @@ def provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str,
     """
     limited = _drop_server_fields(schema, model)
     _strip_gate_metadata(limited)
+    if issubclass(model, AssistantAnalysis) and not issubclass(model, RiskAnalysis):
+        limited["$defs"].pop("RiskAttribute", None)
     return limited
 
 

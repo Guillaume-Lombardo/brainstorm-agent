@@ -50,7 +50,8 @@ An ID confined to a single list can be retracted without resending the list.
 When correcting a saved risk, name its ID and the desired change, for example
 `Raise R2 impact to high. Keep its probability unchanged.` Check the proposed wording
 and choose whether to keep or replace each recorded impact, probability, mitigation
-or action. A pending change blocks advancement. Free text can suggest a different
+or action. A pending change blocks advancement. One unambiguous answer can fill a
+missing attribute directly. Competing answers require a choice. Free text can suggest a different
 value. Only a choice commits a conversational revision to these attributes.
 
 A question with `risk_choice` includes the risk ID, attribute, current value and

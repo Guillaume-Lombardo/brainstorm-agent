@@ -15,10 +15,11 @@ from brainstorm_agent.core.models import (
     BrainstormSessionState,
     Clarification,
     DecisionItem,
+    RiskAnalysis,
     StageState,
 )
 from brainstorm_agent.core.partial_coverage import PartialField
-from brainstorm_agent.services.llm_contracts import SERVER_OWNED_FIELDS
+from brainstorm_agent.services.llm_contracts import SERVER_OWNED_FIELDS, provider_schema
 from tests.unit.services.llm_support import analyze, make_llm, payload
 
 if TYPE_CHECKING:
@@ -285,3 +286,10 @@ def test_framing_distinguishes_targets_from_measurement_and_risk_plans():
 def test_stage_references_require_exact_labels(stage, source):
     prompt = make_llm([]).prompt_loader.stage_prompt(stage)
     assert f"exactly from {source}" in prompt
+
+
+def test_only_the_edit_schema_needs_the_risk_attribute_enum():
+    for model in (AssistantAnalysis, RiskAnalysis):
+        definitions = provider_schema(model.model_json_schema(), model)["$defs"]
+        assert "RiskChoice" not in definitions
+        assert ("RiskAttribute" in definitions) == (model is RiskAnalysis)

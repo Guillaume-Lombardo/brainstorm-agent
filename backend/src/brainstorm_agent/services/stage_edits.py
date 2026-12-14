@@ -152,7 +152,6 @@ class StageEditService:
             before (StageState): Stage before the edit.
             after (StageState): Validated stage after the edit; updated in place.
         """
-        reconcile_manual_risks(before, after)
         names = type(before.extracted_fields).model_fields
         old = before.extracted_fields.model_dump(mode="json")
         new = after.extracted_fields.model_dump(mode="json")
@@ -241,8 +240,7 @@ class StageEditService:
             current = state.stage_states.get(stage.value, StageState(stage=stage))
             data = current.model_dump()
             data["extracted_fields"].update(patch.fields)
-            allowed = {"facts", "assumptions", "decisions", "risks"}
-            if patch.items.keys() - allowed:
+            if patch.items.keys() - {"facts", "assumptions", "decisions", "risks"}:
                 message = "Unknown item collection."
                 raise ConflictError(message)
             self.check_sent_facts(current, patch)
@@ -255,6 +253,7 @@ class StageEditService:
                 raise ConflictError(message) from exc
             if "pitch_summary" in patch.fields:
                 current.user_pitch = patch.fields["pitch_summary"] or ""
+            reconcile_manual_risks(before, current)
             current.facts = self.edited_facts(before, current, sent="facts" in patch.items)
             self.settle_edited_fields(before, current)
             analysis_data = {

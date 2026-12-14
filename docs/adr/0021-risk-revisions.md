@@ -16,13 +16,19 @@ value. The provider cannot supply the server's choice metadata. Edits are transi
 A full record with a changed value copied from the user's text can also propose that
 value. Neither path authorizes a change to an already recorded concrete attribute.
 
-The server groups candidates by ID and attribute. It stores a blocking question with
+The server groups candidates by ID and attribute. A single value for a missing
+attribute or an opening suggestion supplies an initial answer. Competing values
+require confirmation even when the previous attribute was empty. For a revision
+to a concrete commitment, the server always asks the user. It stores a blocking question with
 the old value and the alternatives. The user can keep the old value, accept one option
 or leave the decision open. Replacing the alternatives creates a new question ID.
 A click must match an open question on this stage and its stored options. The server
 rechecks the original value and applies the selected value to both representations
 by ID. Unrecognized targets and duplicate revisions require clarification. A direct
-stage edit remains an explicit write and invalidates superseded choices.
+stage edit remains an explicit write and invalidates superseded choices, including
+when the user clears a value. An additional change written alongside a click is
+offered against the newly selected value. Superseded facts bound to a changed
+register are replaced by its current representation.
 
 ## Consequences
 

@@ -1,0 +1,142 @@
+{
+  "input": "Raise R1 impact to high. Do not change R2 probability to high. R1 action: Verify the checks. Do not retain client data.",
+  "outputs": {
+    "GLM-5.3-Flash": {
+      "assistant_message": "",
+      "assumptions": [],
+      "clarifications": [],
+      "completion_tokens": 333,
+      "confirmed_fields": [],
+      "contradictions": [],
+      "decisions": [],
+      "extracted_fields": {
+        "risks_by_category": null
+      },
+      "facts": [],
+      "open_questions": [],
+      "partial_fields": [],
+      "prompt_tokens": 2489,
+      "resolved_item_ids": [],
+      "resolved_question_ids": [],
+      "risk_edits": [
+        {
+          "attribute": "impact",
+          "risk_id": "R1",
+          "value": "high"
+        },
+        {
+          "attribute": "action",
+          "risk_id": "R1",
+          "value": "Verify the checks. Do not retain client data."
+        }
+      ],
+      "risks": [],
+      "stage": "stage_5_risk_storming",
+      "stage_is_clear_enough": false,
+      "summary": "Noted. I've recorded the proposed change to raise the impact of the PDF disclosure risk to high, and to replace its follow-up action with \"Verify the checks. Do not retain client data.\" The probability of the CSV disclosure risk stays unchanged, as requested. Both changes are proposals for you to confirm before they take effect.",
+      "transition_decision_reason": "",
+      "uncertainties": []
+    },
+    "claude-opus-5-5": {
+      "assistant_message": "",
+      "assumptions": [],
+      "clarifications": [],
+      "completion_tokens": 466,
+      "confirmed_fields": [],
+      "contradictions": [],
+      "decisions": [],
+      "extracted_fields": {
+        "risks_by_category": null
+      },
+      "facts": [],
+      "open_questions": [],
+      "partial_fields": [],
+      "prompt_tokens": 4388,
+      "resolved_item_ids": [],
+      "resolved_question_ids": [],
+      "risk_edits": [
+        {
+          "attribute": "impact",
+          "risk_id": "R1",
+          "value": "high"
+        },
+        {
+          "attribute": "action",
+          "risk_id": "R1",
+          "value": "Verify the checks. Do not retain client data."
+        }
+      ],
+      "risks": [],
+      "stage": "stage_5_risk_storming",
+      "stage_is_clear_enough": false,
+      "summary": "Proposed updates to R1: impact raised to high, and the follow-up action set to \"Verify the checks. Do not retain client data.\" These will apply once you confirm them. R2 stays unchanged.",
+      "transition_decision_reason": "",
+      "uncertainties": []
+    }
+  },
+  "previous": {
+    "assistant_message": "",
+    "assumptions": [],
+    "clarifications": [],
+    "contradictions": [],
+    "coverage": {},
+    "decisions": [],
+    "deferred_contradictions": [],
+    "extracted_fields": {
+      "risks_by_category": [
+        {
+          "action": "Audit",
+          "category": "technical",
+          "description": "PDF disclosure",
+          "id": "R1",
+          "impact": "low",
+          "mitigation": "Encrypt",
+          "probability": "low"
+        },
+        {
+          "action": "Audit",
+          "category": "technical",
+          "description": "CSV disclosure",
+          "id": "R2",
+          "impact": "low",
+          "mitigation": "Encrypt",
+          "probability": "low"
+        }
+      ]
+    },
+    "facts": [],
+    "latest_markdown": "",
+    "open_questions": [],
+    "partial_fields": {},
+    "question_help": [],
+    "readiness": [],
+    "risks": [
+      {
+        "action": "Audit",
+        "category": "technical",
+        "description": "PDF disclosure",
+        "id": "R1",
+        "impact": "low",
+        "mitigation": "Encrypt",
+        "probability": "low"
+      },
+      {
+        "action": "Audit",
+        "category": "technical",
+        "description": "CSV disclosure",
+        "id": "R2",
+        "impact": "low",
+        "mitigation": "Encrypt",
+        "probability": "low"
+      }
+    ],
+    "stage": "stage_5_risk_storming",
+    "stage_is_clear_enough": false,
+    "stale": false,
+    "summary": "",
+    "transition_decision_reason": "",
+    "uncertainties": [],
+    "updated_at": "2026-12-14T18:09:23.205581Z",
+    "user_pitch": null
+  }
+}

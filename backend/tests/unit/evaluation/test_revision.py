@@ -1,0 +1,23 @@
+"""Replay the captured risk revisions through the production extraction node."""
+
+import json
+from pathlib import Path
+
+from brainstorm_agent.core.models import RiskAnalysis, StageState
+from tests.unit.graph.support import run_extract
+
+
+def test_captured_edits_preserve_negative_instructions_and_wait_for_confirmation():
+    case = json.loads(Path(__file__).with_name("revision.json").read_text())
+    assert set(case["outputs"]) == {"GLM-5.3-Flash", "claude-opus-5-5"}
+    for model, raw in case["outputs"].items():
+        previous = StageState.model_validate(case["previous"])
+        result = run_extract(RiskAnalysis.model_validate(raw), previous=previous, user_text=case["input"])
+        assert result.risks == previous.risks, model
+        assert result.extracted_fields == previous.extracted_fields, model
+        choices = [q.risk_choice for q in result.open_questions if q.blocking and q.risk_choice]
+        assert len(choices) == 2, model
+        assert {(c.risk_id, c.attribute): c.candidates for c in choices} == {
+            ("R1", "impact"): ["high"],
+            ("R1", "action"): ["Verify the checks. Do not retain client data."],
+        }, model

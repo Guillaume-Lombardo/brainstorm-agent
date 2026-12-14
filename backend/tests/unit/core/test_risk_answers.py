@@ -2,11 +2,16 @@
 
 import pytest
 
-from brainstorm_agent.core.answers import chosen_answer
+from brainstorm_agent.core.answers import QuestionAnswer, chosen_answer, match_answers
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.models import RiskAnalysis, RiskItem, StageState
+from brainstorm_agent.core.models import FactItem, RiskAnalysis, RiskItem, StageState
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.core.questions import RiskAttribute, RiskEdit
-from brainstorm_agent.core.risk_answers import guard_risk_choices, preserve_risk_answers
+from brainstorm_agent.core.risk_answers import (
+    guard_risk_choices,
+    preserve_risk_answers,
+    reconcile_manual_risks,
+)
 from brainstorm_agent.core.stage_contracts import RiskField, RiskFields
 from brainstorm_agent.graph.nodes.merge import merge_analysis
 from brainstorm_agent.services.stage_edits import StageEditService
@@ -193,7 +198,7 @@ def test_manual_change_invalidates_only_the_superseded_choice():
     assert isinstance(after.extracted_fields, RiskFields)
     assert after.extracted_fields.risks_by_category
     after.extracted_fields.risks_by_category[0].impact = "medium"
-    StageEditService.settle_edited_fields(previous, after)
+    reconcile_manual_risks(previous, after)
     assert after.open_questions == [previous.open_questions[1]]
     assert after.risks[0].impact == "medium"
 
@@ -208,3 +213,138 @@ def test_repeated_id_in_provider_register_does_not_replace_a_commitment():
     preserve_risk_answers(patch, previous, "R1 impact high")
     assert patch.extracted_fields == previous.extracted_fields
     assert any(q.blocking for q in patch.open_questions)
+
+
+@pytest.mark.parametrize("blank_all", [False, True])
+@pytest.mark.parametrize("echo", [False, True])
+def test_typed_edit_fills_a_missing_measure_even_without_any_saved_attributes(blank_all, echo):
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    for risk in [*previous.risks, *previous.extracted_fields.risks_by_category]:
+        risk.mitigation = ""
+        if blank_all:
+            risk.action = risk.probability = risk.impact = "TBD"
+    patch = _patch(previous, ("R1", "mitigation", "Encrypt backups daily.")).model_copy(deep=True)
+    if echo:
+        patch.risks[0].mitigation = "Encrypt backups daily."
+    preserve_risk_answers(patch, previous, "R1 mitigation: Encrypt backups daily.")
+    assert not patch.open_questions
+    assert isinstance(patch.extracted_fields, RiskFields)
+    assert patch.extracted_fields.risks_by_category
+    assert patch.extracted_fields.risks_by_category[0].mitigation == "Encrypt backups daily."
+    assert patch.risks[0].mitigation == "Encrypt backups daily."
+    assert not previous.risks[0].mitigation
+
+
+def test_click_and_different_written_revision_still_ask_about_the_new_value():
+    previous = _state("R1")
+    first = _patch(previous, ("R1", "impact", "high"))
+    preserve_risk_answers(first, previous, "high")
+    [q] = first.open_questions
+    previous.open_questions = [q]
+    patch = _patch(previous, ("R1", "impact", "medium"))
+    preserve_risk_answers(patch, previous, "Actually medium", choices={q.id: chosen_answer(q, q.options[1])})
+    assert patch.risks[0].impact == "high"
+    [new] = patch.open_questions
+    assert new.id != q.id
+    assert new.risk_choice
+    assert new.risk_choice.current == "high"
+    assert new.risk_choice.candidates == ["medium"]
+
+
+@pytest.mark.parametrize(("text", "expected"), [("High.", True), ("Higher", False)])
+def test_full_record_proposals_match_whole_words(text, expected):
+    previous = _state("R1")
+    patch = _patch(previous).model_copy(deep=True)
+    patch.risks[0].impact = "high"
+    preserve_risk_answers(patch, previous, text)
+    assert bool(patch.open_questions) == expected
+    assert patch.risks == previous.risks
+
+
+@pytest.mark.parametrize("value", ["", "TBD"])
+@pytest.mark.parametrize("edit_register", [True, False])
+def test_manual_clear_invalidates_choice_and_survives_subsequent_turn(value, edit_register):
+    previous = _state("R1")
+    previous.facts = [FactItem(field="risks_by_category", statement="R1 impact is low.")]
+    patch = _patch(previous, ("R1", "impact", "high"))
+    preserve_risk_answers(patch, previous, "high")
+    previous.open_questions = patch.open_questions
+    after = previous.model_copy(deep=True)
+    assert isinstance(after.extracted_fields, RiskFields)
+    assert after.extracted_fields.risks_by_category
+    target = after.extracted_fields.risks_by_category if edit_register else after.risks
+    target[0].impact = value
+    reconcile_manual_risks(previous, after)
+    assert not after.open_questions
+    after.facts = StageEditService.edited_facts(previous, after, sent=False)
+    StageEditService.settle_edited_fields(previous, after)
+    assert all(f.statement != "R1 impact is low." for f in after.facts)
+    followup = _patch(after)
+    preserve_risk_answers(followup, after, "Unrelated")
+    assert followup.risks[0].impact == value
+    assert followup.extracted_fields.model_dump()["risks_by_category"][0]["impact"] == value
+
+
+def test_typed_edit_updates_the_stage_opening_proposal():
+    previous = _state("R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(
+        status=PartialStatus.PROPOSED,
+        language=Language.EN,
+    )
+    patch = _patch(previous, ("R1", "impact", "high"))
+    preserve_risk_answers(patch, previous, "Set R1 impact high")
+    assert patch.risks[0].impact == "high"
+    assert patch.extracted_fields.model_dump()["risks_by_category"][0]["impact"] == "high"
+
+
+@pytest.mark.parametrize("language", [Language.EN, Language.FR])
+@pytest.mark.parametrize("candidate", ["medium", "x" * 2001], ids=["padded", "long"])
+def test_keep_is_actionable_for_padded_values_and_oversized_candidates(language, candidate):
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.extracted_fields.risks_by_category[0].impact = "low "
+    patch = _patch(previous, ("R1", "impact", candidate))
+    preserve_risk_answers(patch, previous, candidate, language=language)
+    [q] = patch.open_questions
+    previous.open_questions = [q]
+    [click] = match_answers(
+        [QuestionAnswer(question_id=q.id, question=q.question, option=q.options[0])],
+        [q],
+        [],
+        previous.stage,
+        language,
+    )
+    preserve_risk_answers(patch, previous, "", choices={q.id: click}, language=language)
+    assert not patch.open_questions
+    assert patch.risks[0].impact == "low "
+
+
+@pytest.mark.parametrize("stage", [Stage.STAGE_1_PROBLEM_FRAMING, Stage.STAGE_5_RISK_STORMING])
+def test_manual_change_outside_register_preserves_only_other_choices(stage):
+    previous = StageState(stage=stage, risks=[_risk("R1"), _risk("R2")])
+    patch = _patch(previous, ("R1", "impact", "high"), ("R2", "impact", "high"))
+    preserve_risk_answers(patch, previous, "high")
+    previous.open_questions = patch.open_questions
+    after = previous.model_copy(deep=True)
+    after.risks[0].impact = "medium"
+    reconcile_manual_risks(previous, after)
+    assert after.open_questions == [previous.open_questions[1]]
+
+
+def test_competing_values_for_a_blank_stay_pending_across_a_provider_echo():
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.extracted_fields.risks_by_category[0].impact = previous.risks[0].impact = "TBD"
+    patch = _patch(previous, ("R1", "impact", "medium"), ("R1", "impact", "high"))
+    preserve_risk_answers(patch, previous, "medium or high")
+    [q] = patch.open_questions
+    previous.open_questions = [q]
+    echo = _patch(previous).model_copy(deep=True)
+    echo.risks[0].impact = "high"
+    preserve_risk_answers(echo, previous, "Another topic")
+    assert echo.risks[0].impact == "TBD"
+    assert echo.open_questions == [q]

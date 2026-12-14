@@ -15,6 +15,7 @@ from brainstorm_agent.core.answers import (
 )
 from brainstorm_agent.core.elicitation import filter_defaults
 from brainstorm_agent.core.enums import Language, Stage
+from brainstorm_agent.core.facts import current_facts
 from brainstorm_agent.core.gate_questions import is_proposal_question, proposal_question_wordings
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -38,7 +39,7 @@ from brainstorm_agent.graph.nodes.clicked_coverage import (
     _settle_clicked,
 )
 from brainstorm_agent.graph.nodes.conflicts import _distinct_statements, _kept_conflicts
-from brainstorm_agent.graph.nodes.merge import follow_collections, merge_analysis
+from brainstorm_agent.graph.nodes.merge import merge_analysis
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _answered_by_click,
@@ -271,6 +272,23 @@ def _leave_unknown(
     return set(pending)
 
 
+def _refresh_risk_facts(merged: AssistantAnalysis) -> None:
+    """Replace superseded claims about individual risk attributes with the updated register.
+
+    Args:
+        merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
+    """
+    # A bound fact can describe one attribute in arbitrary prose. Restate
+    # the authoritative register instead of carrying stale assertions forward.
+    name = "risks_by_category"
+    kept = current_facts(merged.facts, type(merged.extracted_fields).model_fields, {name})
+    if len(kept) != len(merged.facts):
+        register = merged.extracted_fields.model_dump(mode="json").get(name)
+        if register:
+            kept.append(FactItem(field=name, statement=f"{name}: {format_field_value(register)}"))
+        merged.facts = kept
+
+
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -341,7 +359,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 language=turn_language(state),
             )
             if before != merged.extracted_fields:
-                merged.facts = follow_collections(merged.facts, before, merged.extracted_fields)
+                _refresh_risk_facts(merged)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),

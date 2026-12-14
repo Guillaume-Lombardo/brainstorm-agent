@@ -56,17 +56,45 @@ def _values(state: StageState | AssistantAnalysis) -> dict[Key, set[str]]:
     return dict(result)
 
 
-def _saved(previous: StageState | AssistantAnalysis) -> dict[Key, str]:
-    # The stage register is authoritative if an older document disagrees with its summary.
-    result = {key: next(iter(values)) for key, values in _values(previous).items() if len(values) == 1}
-    register = _register(previous)
-    counts = Counter(item.id for item in register)
-    for risk in register:
-        if counts[risk.id] == 1:
+def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
+    """Collect all attributes, including blanks, for unambiguous risk IDs.
+
+    Args:
+        state (StageState | AssistantAnalysis): Snapshot or extraction.
+
+    Returns:
+        dict[Key,str]: Register values take precedence over a narrative summary.
+    """
+    result: dict[Key, str] = {}
+    ambiguous = set()
+    for source in (state.risks, _register(state)):
+        counts = Counter(risk.id for risk in source)
+        for risk in source:
+            if counts[risk.id] != 1 or not risk.id.strip():
+                ambiguous.add(risk.id)
+                continue
             for attr in RiskAttribute:
-                if concrete(value := getattr(risk, attr)):
-                    result[risk.id, attr] = value
-    return result
+                key = (risk.id, attr)
+                value = getattr(risk, attr)
+                if key not in result or concrete(value):
+                    result[key] = value
+    return {key: v for key, v in result.items() if key[0] not in ambiguous}
+
+
+def _saved(state: StageState | AssistantAnalysis) -> dict[Key, str]:
+    return {key: v for key, v in _snapshot(state).items() if concrete(v)}
+
+
+def _quoted(text: str, value: str) -> bool:
+    # Offer full-record differences only when a whole value occurs in the message.
+    phrase = value.strip().casefold()
+    start = text.find(phrase)
+    while start >= 0:
+        end = start + len(phrase)
+        if (not start or not text[start - 1].isalnum()) and (end == len(text) or not text[end].isalnum()):
+            return True
+        start = text.find(phrase, start + 1)
+    return False
 
 
 def _question(choice: RiskChoice, language: Language) -> OpenQuestionItem:
@@ -78,7 +106,7 @@ def _question(choice: RiskChoice, language: Language) -> OpenQuestionItem:
     use = "Utiliser" if fr else "Use"
     options = [f"{keep} · {name} · {choice.current}", *(f"{use} · {name} · {v}" for v in choice.candidates)]
     # Never authorize the unseen tail of a clipped option.
-    if any(len(option) > QUESTION_TEXT_LIMIT for option in options):
+    if not choice.candidates or any(len(option) > QUESTION_TEXT_LIMIT for option in options):
         choice = choice.model_copy(update={"candidates": []})
         options = [f"{keep} · {name}"]
         prompt += " Précisez une valeur plus courte." if fr else " Supply a shorter value."
@@ -99,17 +127,16 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
     """
     register = _register(after)
     if register != _register(before):
-        after.risks = _apply(after.risks, _saved(after))
-    elif after.risks != before.risks and register:
-        values = _saved(after.model_copy(update={"extracted_fields": RiskFields()}))
-        after.extracted_fields = RiskFields(risks_by_category=_apply(register, values))
+        values = _snapshot(after.model_copy(update={"risks": []}))
+        after.risks = _apply(after.risks, values)
+    elif after.risks != before.risks:
+        values = _snapshot(after.model_copy(update={"extracted_fields": RiskFields()}))
+        if register:
+            after.extracted_fields = RiskFields(risks_by_category=_apply(register, values))
     else:
         return
-    values = _saved(after)
     remaining = (
-        {item.id for item in register}
-        if isinstance(after.extracted_fields, RiskFields)
-        else {item.id for item in after.risks}
+        {item.id for item in register} if register or _register(before) else {item.id for item in after.risks}
     )
     after.open_questions = [
         q
@@ -136,7 +163,7 @@ def guard_risk_choices(
     patch.resolved_question_ids = [key for key in patch.resolved_question_ids if key not in protected]
     if previous:
         protected.update(q.risk_choice.risk_id for q in previous.open_questions if q.risk_choice)
-        existing = {key for key, _ in _saved(previous)}
+        existing = {key for key, _ in _snapshot(previous)}
         repeated = {
             key
             for source in (patch.risks, _register(patch))
@@ -196,9 +223,10 @@ def _proposals(
                 changes[key].add(edit.value)
         analysis.risk_edits = []
     # Full-record echoes can drift on unrelated turns. Only offer literal differences.
+    text = text.casefold()
     for key, values in _values(analysis).items():
         if key in saved:
-            changes[key].update(v for v in values if v != saved[key] and v.strip() in text)
+            changes[key].update(v for v in values if v != saved[key] and _quoted(text, v))
     return dict(changes)
 
 
@@ -228,17 +256,20 @@ def _resolve(
         if saved.get(key) != choice.current:
             continue
         click = choices.get(question.id)
+        options = [option.strip() for option in question.options]
         if (
             click
-            and click.option in question.options
+            and click.option in options
             and any(
-                question.options == _question(choice, lang).options for lang in (Language.FR, Language.EN)
+                options == [o.strip() for o in _question(choice, lang).options]
+                for lang in (Language.FR, Language.EN)
             )
         ):
-            index = question.options.index(click.option)
+            index = options.index(click.option)
             if index:
                 saved[key] = choice.candidates[index - 1]
-            proposed.pop(key, None)
+            if key in proposed:
+                proposed[key].discard(saved[key])
         elif not proposed.get(key) or proposed[key] == set(choice.candidates):
             pending.append(question)
             proposed.pop(key, None)
@@ -263,31 +294,30 @@ def preserve_risk_answers(
         language (Language): Session language.
     """
     initial = _saved(analysis)
-    saved = (
-        _saved(previous)
-        if previous and "risks_by_category" not in proposed_fields(previous.partial_fields)
-        else {}
-    )
-    if not previous or not saved:
+    if not previous:
         analysis.risks = _apply(analysis.risks, initial)
         if register := _register(analysis):
             analysis.extracted_fields = RiskFields(risks_by_category=_apply(register, initial))
         return
-    proposed = _proposals(analysis, saved, text, language)
-    pending = _resolve(previous, choices or {}, saved, proposed)
-    for (risk_id, attr), options in proposed.items():
-        if options:
-            pending.append(
-                _question(
-                    RiskChoice(
-                        risk_id=risk_id,
-                        attribute=attr,
-                        current=saved[risk_id, attr],
-                        candidates=sorted(options),
-                    ),
-                    language,
-                ),
-            )
+    snapshot = _snapshot(previous)
+    proposed = _proposals(analysis, snapshot, text, language)
+    pending = _resolve(previous, choices or {}, snapshot, proposed)
+    unconfirmed = "risks_by_category" in proposed_fields(previous.partial_fields)
+    # Even a blank becomes protected while a choice between competing values is open.
+    protected = {
+        (q.risk_choice.risk_id, q.risk_choice.attribute) for q in previous.open_questions if q.risk_choice
+    }
+    saved = {key: v for key, v in snapshot.items() if key in protected or (concrete(v) and not unconfirmed)}
+    for key, options in proposed.items():
+        if not options:
+            continue
+        if key not in saved and len(options) == 1:
+            initial[key] = next(iter(options))
+            continue
+        saved[key] = snapshot[key]
+        risk_id, attr = key
+        choice = RiskChoice(risk_id=risk_id, attribute=attr, current=saved[key], candidates=sorted(options))
+        pending.append(_question(choice, language))
     analysis.open_questions = [*pending, *(q for q in analysis.open_questions if not q.risk_choice)]
     analysis.risks = _apply(analysis.risks, initial | saved)
     if register := _register(analysis):
