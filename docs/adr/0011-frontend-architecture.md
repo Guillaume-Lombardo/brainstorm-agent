@@ -120,7 +120,8 @@ details after a recognized label and shows unknown text as received.
 
 The backend renders each new document version from a typed snapshot in the session language
 ([ADR 0018](0018-structured-stage-documents.md)). The document tab reads the typed sections
-directly and displays stored Markdown for older versions without a snapshot.
+directly and displays stored Markdown for older versions without a snapshot. It folds the stage
+assessment (fields, checks, transition) and hides sections left empty; exports keep everything.
 
 **Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
 in the right column, beside the document and the delivery plan, instead of a band above the
