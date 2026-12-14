@@ -114,12 +114,14 @@ follow `color-scheme`; components use tokens only, never a per-theme variant. Te
 dictionaries in `lib/i18n/` (`fr` must have every key of `en`), without a library. Switching
 language renders the server components again and keeps the client state, a running turn included.
 
-The language of the interface does not change the conversation, which follows the language the user
-writes in, nor stored documents and exports. The workspace translates on display what the backend
-writes in English: fixed lines of the document template, readiness messages and errors, by exact
-text. An unknown text is shown as received. The document tab also leaves out the question lists
-older versions repeated and folds the assessment of the stage (fields, readiness, transition),
-with any heading left with nothing under it; exports keep everything.
+Changing the interface language leaves the conversation, documents and exports in the session
+language. The workspace translates known readiness messages and errors for display. It preserves
+details after a recognized label and shows unknown text as received.
+
+The backend renders each new document version from a typed snapshot in the session language
+([ADR 0018](0018-structured-stage-documents.md)). The document tab reads the typed sections
+directly and displays stored Markdown for older versions without a snapshot. It folds the stage
+assessment (fields, checks, transition) and hides sections left empty; exports keep everything.
 
 **Benchmark.** From stage 1, where the deployment searches the web, the benchmark has its own tab
 in the right column, beside the document and the delivery plan, instead of a band above the
@@ -183,8 +185,8 @@ brand: Next.js bundles the module more than once (route handlers, Auth.js callba
   already enforced.
 - An i18n library and localized routes: the interface is private, has two languages and no text to
   index; a typed dictionary is enough.
-- Backend texts by code instead of by English text: cleaner, but changes the contract and stored
-  documents. A changed sentence falls back to English until the dictionary follows.
+- Identifying readiness messages by code would change the API contract. A changed English
+  message stays in English until the dictionary includes it.
 - Nonce-based CSP: requires dynamic rendering of every page and middleware; deferred until scripts
   from other origins are needed.
 

@@ -117,8 +117,9 @@ service settings can override the file again. See
 
 Set `REDIS_LOCK_TIMEOUT_SECONDS` above five `OPENAI_TIMEOUT_SECONDS` plus 10 seconds for saving.
 Use seven call timeouts with `LLM_CHALLENGE_PASS=findings`. Redis renews the session lock through
-the save, even if saving runs past the configured timeout. After a worker dies, the lock expires
-within one 30-second lease.
+the save, even if saving runs past the configured timeout. If Redis fails during lock release,
+the worker logs a warning and preserves the turn result. Any remaining lock expires within
+30 seconds, just as it does when a worker dies.
 
 ### Authentication and account bootstrap
 

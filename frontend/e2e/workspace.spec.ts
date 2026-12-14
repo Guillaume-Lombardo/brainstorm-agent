@@ -860,13 +860,22 @@ test("on a phone the review opens the document it asks to validate", async ({ pa
   await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
   const panels = page.getByRole("group", { name: "Panels" });
   await panels.getByRole("button", { name: "Document" }).click();
-  await page.getByRole("tab", { name: "Delivery" }).click();
+  const delivery = page.getByRole("tab", { name: "Delivery" });
+  const documentTab = page.getByRole("tab", { name: "Document" });
+  await delivery.click();
+  await expect(delivery).toHaveAttribute("aria-selected", "true");
+  await expect(documentTab).toBeInViewport();
+  await documentTab.click();
+  await expect(documentTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("stage-document")).toBeInViewport();
+
+  await delivery.click();
   await panels.getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "Read the document" }).click();
   await expect(page.getByRole("region", { name: "Conversation" })).toBeHidden();
   // The document is on screen: the bar no longer offers to open it.
   await expect(page.getByRole("button", { name: "Read the document" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Document" })).toHaveCount(0);
+  await expect(documentTab).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("stage-document")).toBeInViewport();
   await expect(page.getByTestId("document-stage")).toHaveText("Pitch");
   await expect(

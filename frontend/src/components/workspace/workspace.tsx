@@ -657,11 +657,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           <Tabs value={shownTab} onValueChange={setTab} className="min-h-0 flex-1">
             <TabsList className="lg:pl-9">
               {tabs.map((id) => (
-                <TabsTrigger
-                  key={id}
-                  value={id}
-                  className={id === "document" ? "max-lg:hidden" : undefined}
-                >
+                <TabsTrigger key={id} value={id}>
                   {t.workspace.tabs[id]}
                 </TabsTrigger>
               ))}

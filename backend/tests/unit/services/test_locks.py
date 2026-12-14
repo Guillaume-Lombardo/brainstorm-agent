@@ -67,6 +67,29 @@ def _held_lock(mocker: MockerFixture) -> tuple[Mock, Mock]:
     return client, held
 
 
+@pytest.mark.parametrize("operation", ["owned", "release"])
+def test_redis_cleanup_failure_only_warns_after_a_successful_turn(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    operation: str,
+) -> None:
+    """Keep the turn result and avoid logging sensitive details on cleanup failure.
+
+    Args:
+        mocker (MockerFixture): Mock factory.
+        caplog (pytest.LogCaptureFixture): Captured log records.
+        operation (str): Redis lock method that fails during cleanup.
+    """
+    client, held = _held_lock(mocker)
+    getattr(held, operation).side_effect = RedisConnectionError("private connection details")
+
+    with RedisSessionLockManager(client).lock("private-session"):
+        pass
+
+    assert any(record.levelname == "WARNING" and "lock" in record.message for record in caplog.records)
+    assert "private" not in caplog.text
+
+
 def test_redis_lock_lease_stays_short_when_turns_may_be_long(mocker: MockerFixture) -> None:
     # A killed process cannot release its lock: only a short lease frees the session.
     client, _ = _held_lock(mocker)
