@@ -228,7 +228,8 @@ class SessionAPI:
                         raise ToolError(TURN_LOCKED_MESSAGE)
                     else:
                         message = (
-                            f"Turn failed ({event.reason or event.code}). Read the session before retrying."
+                            f"Turn failed ({event.reason or event.code}). "
+                            "Read the session (export_deliverable format=json) before retrying."
                         )
                         raise ToolError(message)
         message = f"Turn ID {turn_id}. {UNKNOWN_TURN}" if turn_id else UNKNOWN_TURN
