@@ -166,13 +166,7 @@ export const en = {
     together: (count: number) => `One answer for these ${count} questions:`,
     help: {
       title: "Need help with a question?",
-      suggest: "Suggest answers",
-      simpler: "Simpler question",
     },
-    /** On phones, one button per question opens both help actions. */
-    helpMenu: "Help",
-    /** A help request in the conversation: which help, about which question. */
-    helpAbout: (help: string, name: string) => `${help}: ${name}`,
   },
   research: {
     region: "Benchmark",

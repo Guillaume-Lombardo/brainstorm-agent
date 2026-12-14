@@ -102,33 +102,32 @@ describe("OpenQuestions", () => {
     expect(onAnswer).toHaveBeenCalledWith([questions[1]], simpler);
   });
 
-  it("gathers the help of a question behind one button on phones", async () => {
-    const suggest = "Suggest a few answers I can choose from";
-    const simpler = "Ask me a simpler question about it";
+  it("shows session-language actions at every width in an English interface", async () => {
+    const suggest = "Propose-moi quelques réponses à choisir";
+    const simpler = "Pose-moi une question plus simple à ce sujet";
     const question = questionFixture({
-      id: "q-1",
-      question: "Which goal?",
+      question: "Qui utilise cet outil ?",
+      field: "users_actors",
       options: [suggest, simpler],
       recommended_option: null,
       help_options: [
-        { kind: "suggest" as const, option: suggest },
-        { kind: "simpler" as const, option: simpler },
+        { kind: "suggest", option: suggest },
+        { kind: "simpler", option: simpler },
       ],
     });
     const onAnswer = vi.fn();
-    render(<OpenQuestions questions={[question]} disabled={false} onAnswer={onAnswer} />);
-    const menu = screen.getByRole("button", { name: "Help: Which goal?" });
-    // Hidden from wider screens by its class, as the actions are on phones until it opens.
-    expect(menu).toHaveClass("sm:hidden");
-    expect(menu).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByTestId("help-actions")).toHaveClass("hidden", "sm:flex");
-    await userEvent.click(menu);
-    expect(menu).toHaveAttribute("aria-expanded", "true");
-    // Open, it reads as pressed: its style follows the state it announces.
-    expect(menu).toHaveClass("aria-expanded:border-primary", "aria-expanded:bg-accent");
-    expect(screen.getByTestId("help-actions")).not.toHaveClass("hidden");
-    await userEvent.click(screen.getByRole("button", { name: "Suggest answers: Which goal?" }));
+    render(
+      <OpenQuestions questions={[question]} language="fr" disabled={false} onAnswer={onAnswer} />,
+    );
+    expect(screen.getByRole("region", { name: "Questions to answer" })).toBeVisible();
+    const action = screen.getByRole("button", {
+      name: /^Proposer des réponses.*Utilisateurs et acteurs/,
+    });
+    expect(action).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Help:/ })).not.toBeInTheDocument();
+    await userEvent.click(action);
     expect(onAnswer).toHaveBeenCalledWith([question], suggest);
+    expect(screen.getByRole("button", { name: /^Question plus simple/ })).toBeVisible();
   });
 
   it("names questions on the same field by their wording", () => {

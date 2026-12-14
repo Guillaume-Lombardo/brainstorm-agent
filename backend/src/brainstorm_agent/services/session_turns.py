@@ -725,7 +725,7 @@ class SessionTurns:
                 yield StageChanged(from_stage=processed, to_stage=output.current_stage)
             if output.pending_review:
                 yield ReviewRequired(review=output.pending_review)
-            yield TurnCompleted(turn_id=turn_id, output=output)
+            yield TurnCompleted(turn_id=turn_id, language=overview.language, output=output)
         except Exception as exc:
             self.session.db_session.rollback()
             yield _turn_error(exc, session_id, turn_id)

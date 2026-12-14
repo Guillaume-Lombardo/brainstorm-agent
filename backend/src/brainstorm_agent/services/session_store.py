@@ -28,6 +28,7 @@ from brainstorm_agent.core.models import (
     SessionOverview,
     StepDocument,
 )
+from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
 from brainstorm_agent.exceptions import (
     ConflictError,
     NotFoundError,
@@ -257,12 +258,22 @@ class SessionStore:
         Returns:
             SessionOverview: Session snapshot with ordered, enriched open questions.
         """
+        # Older sessions may still have these questions stored in both the pitch and its rows.
+        retired: set[str] = set()
+        if (pitch := state.stage_states.get(Stage.STAGE_0_PITCH.value)) is not None:
+            retired = {q.id for q in pitch.open_questions if q.field in PITCH_ANALYSIS_FIELDS}
+            pitch.open_questions = [q for q in pitch.open_questions if q.id not in retired]
+            pitch.question_help = [
+                item for item in pitch.question_help if item.field not in PITCH_ANALYSIS_FIELDS
+            ]
         metadata = {
             question.id: question
             for stage_state in state.stage_states.values()
             for question in stage_state.open_questions
         }
-        questions = [metadata.get(question.id, question) for question in open_questions]
+        questions = [
+            metadata.get(question.id, question) for question in open_questions if question.id not in retired
+        ]
         return self.sessions.overview(record, state, questions)
 
     def list_messages(self, session_id: str) -> list[ConversationTurn]:

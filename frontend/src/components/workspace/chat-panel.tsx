@@ -25,7 +25,7 @@ import { useMessages } from "@/components/preferences/provider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isConflict } from "@/lib/backend/errors";
-import type { Stage } from "@/lib/backend/types";
+import type { Language, Stage } from "@/lib/backend/types";
 import { cn } from "@/lib/utils";
 
 import type { StreamingTurn, TurnFailure } from "./state";
@@ -44,6 +44,7 @@ function scrollToEnd(log: HTMLElement | null) {
 export function ChatPanel({
   messages,
   stage,
+  language = "en",
   streaming,
   error,
   blockedReason,
@@ -62,6 +63,7 @@ export function ChatPanel({
   messages: ChatMessage[];
   /** Current stage of the session. */
   stage: Stage;
+  language?: Language;
   streaming: StreamingTurn | null;
   error: TurnFailure | null;
   /** Why sending is disabled (pending review, archived session). */
@@ -84,8 +86,7 @@ export function ChatPanel({
   /** Answer options of the open questions, shown under the reply that asks them. */
   questions?: ReactNode;
 }) {
-  const allMessages = useMessages();
-  const t = allMessages.chat;
+  const t = useMessages().chat;
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Follow new text only while the reader is at the bottom, so they can scroll up mid-reply.
@@ -209,7 +210,7 @@ export function ChatPanel({
               {previous === message.stage ? null : (
                 <StageDivider from={previous} to={message.stage} />
               )}
-              <MessageBubble role={message.role} content={message.content} />
+              <MessageBubble role={message.role} content={message.content} language={language} />
             </Fragment>
           );
         })}
@@ -274,9 +275,9 @@ export function ChatPanel({
             <ul className="flex max-h-32 flex-col gap-1 overflow-y-auto">
               {queue.map((item) => (
                 <li key={item.id} className="flex items-start gap-1">
-                  {/* A help request shows its short label, in the language of the interface. */}
+                  {/* A help request shows its short label, in the session language. */}
                   <p className="flex-1 whitespace-pre-wrap">
-                    {shownUserText(item.content, allMessages)}
+                    {shownUserText(item.content, language)}
                   </p>
                   {running && item.held ? (
                     <span className="text-muted-foreground">{t.kept}</span>
@@ -358,11 +359,12 @@ export function ChatPanel({
 const MessageBubble = memo(function MessageBubble({
   role,
   content,
+  language = "en",
 }: {
   role: ChatMessage["role"];
   content: string;
+  language?: Language;
 }) {
-  const messages = useMessages();
   return (
     <div
       data-role={role}
@@ -376,7 +378,7 @@ const MessageBubble = memo(function MessageBubble({
       {role === "assistant" ? (
         <Markdown className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">{content}</Markdown>
       ) : (
-        shownUserText(content, messages)
+        shownUserText(content, language)
       )}
     </div>
   );

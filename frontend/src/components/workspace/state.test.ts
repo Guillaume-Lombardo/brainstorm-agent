@@ -30,6 +30,7 @@ function apply(state: WorkspaceState, ...events: TurnEvent[]): WorkspaceState {
 const completed: TurnEvent = {
   type: "turn.completed",
   turn_id: "t1",
+  language: "fr",
   output: {
     session_id: session.session_id,
     assistant_message: "Hi there",
@@ -74,6 +75,7 @@ describe("workspaceReducer", () => {
 
     state = apply(state, completed);
     expect(state.streaming).toBeNull();
+    expect(state.session.language).toBe("fr");
     expect(state.messages.at(-1)).toEqual({
       id: "t1",
       role: "assistant",
@@ -161,10 +163,13 @@ describe("workspaceReducer", () => {
         to_stage: "stage_3_event_storming",
       },
     );
-    expect(state.documentRevision).toBe(1);
+    expect(state.pushedDocuments).toEqual([]);
+    const committed = apply(state, completed);
+    expect(committed.session.language).toBe("fr");
+    expect(committed.documentRevision).toBe(1);
     // The pushed version is shown as is: the panels do not read the documents again.
     expect(state.documentFetch).toBe(0);
-    expect(state.pushedDocuments.map((document) => document.version)).toEqual([3]);
+    expect(committed.pushedDocuments.map((document) => document.version)).toEqual([3]);
     expect(state.streaming?.status).toBe("document");
     expect(state.session.stage_states?.stage_2_user_story_mapping).toBe(coverage);
     expect(state.session.stage_states?.stage_0_pitch).toBe(session.stage_states?.stage_0_pitch);
@@ -466,7 +471,7 @@ describe("workspaceReducer", () => {
   });
 
   it("reads the documents again after a reload only when no turn pushed them", () => {
-    const pushed = apply(submitted(), {
+    const received = apply(submitted(), {
       type: "document.updated",
       document: {
         session_id: session.session_id,
@@ -476,6 +481,7 @@ describe("workspaceReducer", () => {
         summary: "",
       },
     });
+    const pushed = apply(received, completed);
     const snapshot = { session: sessionFixture(), messages: [] };
     const known = workspaceReducer(pushed, {
       type: "snapshot.loaded",

@@ -29,6 +29,24 @@ def test_fake_llm_asks_for_missing_required_fields() -> None:
     assert all(item.help_options and item.recommended_option is None for item in analysis.open_questions)
 
 
+def test_fake_llm_prepares_pitch_analysis_from_the_pitch_alone() -> None:
+    llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    pitch = "A weekly meal planner for families."
+    analysis = run_async(
+        llm.analyze(
+            stage=Stage.STAGE_0_PITCH,
+            user_message=f"pitch: {pitch}",
+            session_state=BrainstormSessionState(session_id="session-1"),
+            current_stage_state=None,
+        ),
+    )
+    fields = analysis.extracted_fields.model_dump()
+    assert fields["clear_points"] == [pitch]
+    assert fields["ambiguities"] == ["No ambiguity identified."]
+    assert fields["missing_information"] == ["No missing information identified."]
+    assert analysis.open_questions == []
+
+
 def test_fake_llm_asks_missing_fields_in_the_user_language() -> None:
     llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
     analysis = run_async(

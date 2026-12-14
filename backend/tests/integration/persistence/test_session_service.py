@@ -87,7 +87,7 @@ def test_list_sessions_query_count_is_independent_of_page_size(tmp_path: Path) -
             session_id = service.create_session(title=f"Project {index}").session_id
             service.process_user_message(
                 session_id=session_id,
-                content="pitch: A project framing service for teams.",
+                content="pitch: Project framing service.",
             )
             overview = service.get_session(session_id)
             assert overview.open_questions
@@ -811,7 +811,7 @@ def test_a_session_read_gives_the_versions_of_the_state_it_returns(
 
 def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
     """The stage read before the lock may move meanwhile: the events tell the one processed."""
-    settings = _build_settings(tmp_path)
+    settings = _build_settings(tmp_path).model_copy(update={"require_human_validation_for_transitions": True})
     engine = create_engine_from_settings(settings)
     create_all(engine)
 
@@ -822,16 +822,8 @@ def test_stream_turn_reports_the_stage_it_processed(tmp_path: Path) -> None:
             session_id=session_id,
             content="pitch: A project framing service for teams.",
         )
-        state = service.sessions.to_state(service.require_owned(session_id))
-        shown = PendingHumanReview(
-            from_stage=Stage.STAGE_0_PITCH,
-            to_stage=Stage.STAGE_1_PROBLEM_FRAMING,
-            summary="Pitched.",
-            transition_decision_reason="Gate passed.",
-        )
-        state.pending_human_review = shown
-        service.sessions.save_state(session_id, state)
-        db_session.commit()
+        shown = service.get_session(session_id).pending_human_review
+        assert shown is not None
 
         async def consume() -> list[TurnEvent]:
             events = service.stream_turn(session_id, "problem: Teams need framing.")

@@ -218,6 +218,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
   async function runTurn(input: TurnInput): Promise<SessionOverview | null> {
     const controller = new AbortController();
     abortRef.current = controller;
+    setRunning(true);
     // A session read still running holds the state from before this turn.
     requests.invalidate();
     setActionError(null);
@@ -276,6 +277,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           turnId = event.turn_id;
         } else if (event.type === "turn.completed") {
           terminal = "completed";
+          setRunning(false);
+          if (event.output.pending_review) {
+            // Decisions may start a new turn. Let their write supersede this background read.
+            void readStored(true);
+            return null;
+          }
         } else if (event.type === "error") {
           terminal = "failed";
         }
@@ -331,7 +338,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
    */
   async function runTurns(input: TurnInput) {
     const end = requests.beginWrite("turn");
-    setRunning(true);
     try {
       await chainTurns(input);
     } finally {
@@ -421,7 +427,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     }
   }
 
-  const busy = running || acting;
+  const pendingReview = session.pending_human_review ?? null;
+  // Outside review, keep queue and cancellation available while the final read settles.
+  const waitingForTurn = running || (!pendingReview && requests.turnRunning);
+  const busy = waitingForTurn || acting;
   // The document of the stage under review is on screen, but not its latest version yet: a
   // decision now would be about a version nobody read. Without it on screen, the user chose
   // to decide without reading, as from the chat on a phone.
@@ -429,7 +438,6 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     shownTab === "document" && (largeScreen ? !documentColumn.collapsed : view === "document");
   const reviewBehind =
     documentBehind && documentOnScreen && stage === session.pending_human_review?.from_stage;
-  const pendingReview = session.pending_human_review ?? null;
   const archived = session.archived === true;
   const blockedReason = archived
     ? t.workspace.blocked.archived
@@ -539,7 +547,10 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             type="button"
             aria-pressed={view === id}
             aria-controls={`${id}-panel`}
-            onClick={() => setView(id)}
+            onClick={() => {
+              if (id === "document") setTab("document");
+              setView(id);
+            }}
             className="h-9 cursor-pointer rounded-sm text-[13px] text-muted-foreground aria-pressed:bg-card aria-pressed:font-semibold aria-pressed:text-foreground aria-pressed:shadow-xs"
           >
             {t.workspace.views[id]}
@@ -589,11 +600,12 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           <ChatPanel
             messages={state.messages}
             stage={session.current_stage}
+            language={session.language}
             streaming={state.streaming}
             error={state.turnError}
             blockedReason={blockedReason}
             pending={acting}
-            running={running}
+            running={waitingForTurn}
             queue={queue}
             draft={state.draft}
             onDraftChange={(draft, editEnd) => dispatch({ type: "draft.changed", draft, editEnd })}
@@ -609,6 +621,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             questions={
               <OpenQuestions
                 questions={questions}
+                language={session.language}
                 reply={
                   state.messages.at(-1)?.role === "assistant"
                     ? (state.messages.at(-1)?.content ?? null)
@@ -633,7 +646,11 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           <Tabs value={shownTab} onValueChange={setTab} className="min-h-0 flex-1">
             <TabsList className="lg:pl-9">
               {tabs.map((id) => (
-                <TabsTrigger key={id} value={id}>
+                <TabsTrigger
+                  key={id}
+                  value={id}
+                  className={id === "document" ? "max-lg:hidden" : undefined}
+                >
                   {t.workspace.tabs[id]}
                 </TabsTrigger>
               ))}

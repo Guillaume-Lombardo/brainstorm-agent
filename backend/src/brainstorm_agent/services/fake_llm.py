@@ -48,10 +48,40 @@ FAKE_BLOCKED_REPLY = {
     Language.EN: "Please answer the blocking questions so we can continue this stage.",
     Language.FR: "Répondez aux questions bloquantes pour poursuivre cette étape.",
 }
+FAKE_PITCH_NOTES = {
+    Language.EN: {
+        "ambiguities": "No ambiguity identified.",
+        "missing_information": "No missing information identified.",
+    },
+    Language.FR: {
+        "ambiguities": "Aucune ambiguïté relevée.",
+        "missing_information": "Aucune information manquante relevée.",
+    },
+}
 FAKE_CLEAR_REPLY = {
     Language.EN: "{stage} is clear enough. We can move to the next stage.",
     Language.FR: "{stage} est assez clair. Nous pouvons passer à l'étape suivante.",
 }
+
+
+def _pitch_notes(stage: Stage, fields: dict[str, Any], language: Language) -> dict[str, str]:
+    """Fill omitted pitch analysis in fake mode while preserving fixture values and corrections.
+
+    Args:
+        stage (Stage): Stage being analysed.
+        fields (dict[str, Any]): Accumulated fields, updated in place.
+        language (Language): Session language.
+
+    Returns:
+        dict[str, str]: Default notes to omit from the facts and uncertainties.
+    """
+    if stage is not Stage.STAGE_0_PITCH or not (pitch := fields.get("pitch_summary")):
+        return {}
+    notes = FAKE_PITCH_NOTES[language]
+    fields.setdefault("clear_points", [pitch])
+    for name, note in notes.items():
+        fields.setdefault(name, [note])
+    return notes
 
 
 def _split_items(raw: str) -> list[str]:
@@ -118,11 +148,11 @@ class FakeBrainstormLLM:
         """Produce a deterministic structured analysis.
 
         Args:
-            stage: Active stage.
-            user_message: Latest user message.
-            session_state: Current session state.
-            current_stage_state: Current stage state snapshot.
-            language: Session language, detected from the message when absent.
+            stage (Stage): Active stage.
+            user_message (str): Latest user message.
+            session_state (BrainstormSessionState): Current session state.
+            current_stage_state (StageState | None): Current stage state snapshot.
+            language (Language | None): Session language, detected from the message when absent.
 
         Returns:
             AssistantAnalysis: Deterministic analysis payload.
@@ -161,10 +191,13 @@ class FakeBrainstormLLM:
 
         extracted_fields = {**previous, **extracted_fields}
         extracted_fields = self._backlog_fields(stage, extracted_fields)
+        language = language or session_language(user_message, session_state.transcript)
+        analysis_notes = _pitch_notes(stage, extracted_fields, language)
         facts = [
             FactItem(statement=f"{field_name}: {format_field_value(value)}", field=field_name)
             for field_name, value in extracted_fields.items()
             if field_name not in {"hypotheses", "risks_by_category"}
+            and value != [analysis_notes.get(field_name)]
         ]
         assumptions = [
             AssumptionItem(statement=item) for item in self._as_list(extracted_fields.get("hypotheses"))
@@ -178,20 +211,14 @@ class FakeBrainstormLLM:
             for field_name in STAGE_CONTRACTS[stage].required_fields
             if field_name not in extracted_fields
         ]
-        language = language or session_language(user_message, session_state.transcript)
         open_questions = [field_question(name, language=language) for name in missing_fields]
         uncertainties = []
-        if "ambiguities" in extracted_fields:
-            uncertainties.extend(self._as_list(extracted_fields["ambiguities"]))
-        if "missing_information" in extracted_fields:
-            uncertainties.extend(self._as_list(extracted_fields["missing_information"]))
+        for name in ("ambiguities", "missing_information"):
+            uncertainties.extend(
+                item for item in self._as_list(extracted_fields.get(name)) if item != analysis_notes.get(name)
+            )
         uncertainties.extend(
             [f"Required field `{field_name}` is still missing." for field_name in missing_fields],
-        )
-        reason = (
-            "The fake analysis still needs mandatory clarifications."
-            if open_questions
-            else "The fake analysis found no missing blocking field."
         )
         assistant_message = (
             FAKE_BLOCKED_REPLY[language]
@@ -213,7 +240,11 @@ class FakeBrainstormLLM:
             risks=risks,
             extracted_fields=STAGE_MODELS[stage].model_validate(extracted_fields),
             stage_is_clear_enough=not open_questions,
-            transition_decision_reason=reason,
+            transition_decision_reason=(
+                "The fake analysis still needs mandatory clarifications."
+                if open_questions
+                else "The fake analysis found no missing blocking field."
+            ),
         )
 
     async def challenge(

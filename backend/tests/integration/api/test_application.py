@@ -20,16 +20,28 @@ from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
-    MISSING_WHY,
+    FIELD_QUESTIONS,
     PROPOSAL_QUESTION,
+    RULE_QUESTIONS,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
-from brainstorm_agent.core.models import BrainstormSessionState, SessionOverview, StageState, StoredDocument
+from brainstorm_agent.core.models import (
+    BrainstormSessionState,
+    OpenQuestionItem,
+    SessionOverview,
+    StageState,
+    StoredDocument,
+)
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
-from brainstorm_agent.persistence.repositories import DocumentRepository, MessageRepository, SessionRepository
+from brainstorm_agent.persistence.repositories import (
+    DocumentRepository,
+    MessageRepository,
+    OpenQuestionRepository,
+    SessionRepository,
+)
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.session_turns import SessionTurns
 from brainstorm_agent.services.users import UserService
@@ -37,6 +49,7 @@ from brainstorm_agent.settings import Settings
 
 PITCH = "pitch: A tool for teams to frame projects.\nclear: Staged workflow\nambiguities: Audience\nmissing: Adoption target"
 STAGE = "stage_0_pitch"
+FRAMING = "stage_1_problem_framing"
 
 
 def client_for(tmp_path: Path) -> TestClient:
@@ -466,13 +479,18 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    client.post(base + "/messages", json={"content": "pitch: A project framing service for teams."})
+    client.post(base + "/messages", json={"content": "pitch: Framing service"})
     before = client.get(base).json()["stage_states"][STAGE]
     assert not before["stage_is_clear_enough"]
+    assert {q["field"] for q in before["open_questions"]} == {"pitch_summary"}
+    document = client.get(base + "/document").json()
+    fields = next(section for section in document["sections"] if section["kind"] == "fields")
+    assert "- What is clear: Framing service" in {item["markdown"] for item in fields["items"]}
     result = client.patch(
         base + f"/stages/{STAGE}",
         json={
             "fields": {
+                "pitch_summary": "A project framing service for teams.",
                 "clear_points": ["Guided framing"],
                 "ambiguities": ["Audience"],
                 "missing_information": ["Adoption target"],
@@ -481,11 +499,14 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     )
     assert result.status_code == 200
     edited = result.json()["stage_states"][STAGE]
-    # The fields written by hand answer the questions asked for them: nothing blocks the stage.
     assert edited["stage_is_clear_enough"]
     assert client.patch(base + f"/stages/{STAGE}", json={"items": {"open_questions": []}}).status_code == 409
     assert all(check["passed"] for check in edited["readiness"])
     assert not any(question["id"].startswith("gate:") for question in edited["open_questions"])
+    assert edited["extracted_fields"]["ambiguities"] == ["Audience"]
+    document = client.get(base + "/document").json()
+    fields = next(section for section in document["sections"] if section["kind"] == "fields")
+    assert "- Ambiguities: Audience" in {item["markdown"] for item in fields["items"]}
 
 
 def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: Path) -> None:
@@ -493,22 +514,27 @@ def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: 
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
-    before = client.get(base).json()["stage_states"][STAGE]
-    assert [item for item in before["open_questions"] if item["field"] == "clear_points"]
-    assert "Required field `clear_points` is still missing." in before["uncertainties"]
+    client.post(base + "/messages", json={"content": PITCH})
+    client.post(base + "/messages", json={"content": "problem: Teams need guidance."})
+    before = client.get(base).json()["stage_states"][FRAMING]
+    assert [item for item in before["open_questions"] if item["field"] == "users_actors"]
+    assert "Required field `users_actors` is still missing." in before["uncertainties"]
 
-    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"clear_points": ["Guided framing"]}})
+    edited = client.patch(base + f"/stages/{FRAMING}", json={"fields": {"users_actors": ["Product teams"]}})
 
     assert edited.status_code == 200
-    stage = edited.json()["stage_states"][STAGE]
-    assert not [item for item in stage["open_questions"] if item["field"] == "clear_points"]
-    assert "Required field `clear_points` is still missing." not in stage["uncertainties"]
-    assert "Required field `ambiguities` is still missing." in stage["uncertainties"]
-    assert ("clear_points", "clear_points: Guided framing") in {
+    stage = edited.json()["stage_states"][FRAMING]
+    assert not [item for item in stage["open_questions"] if item["field"] == "users_actors"]
+    assert "Required field `users_actors` is still missing." not in stage["uncertainties"]
+    assert "Required field `constraints` is still missing." in stage["uncertainties"]
+    assert ("users_actors", "users_actors: Product teams") in {
         (item["field"], item["statement"]) for item in stage["facts"]
     }
-    assert "Which points of the idea are already settled?" not in stage["latest_markdown"]
+    document = client.get(base + "/document").json()
+    questions = next(section for section in document["sections"] if section["kind"] == "open_questions")
+    assert FIELD_QUESTIONS["users_actors"].question[Language.EN] not in {
+        item["question"] for item in questions["items"]
+    }
 
 
 def test_edit_rebuilds_pending_review(tmp_path: Path) -> None:
@@ -836,7 +862,7 @@ def test_new_session_welcomes_in_the_interface_language(tmp_path: Path) -> None:
     # A first message in no clear language follows the interface instead of English.
     client.post(f"/api/v1/sessions/{sid}/messages", json={"content": "pitch: SaaS B2B"})
     questions = client.get(f"/api/v1/sessions/{sid}").json()["stage_states"][STAGE]["open_questions"]
-    assert MISSING_WHY[Language.FR] in {item["why_it_matters"] for item in questions}
+    assert RULE_QUESTIONS["specific_pitch"].question[Language.FR] in {item["question"] for item in questions}
     english = client.post("/api/v1/sessions").json()["message"]
     assert english.startswith("Describe your project")
 
@@ -850,11 +876,25 @@ def _answer(question: dict[str, object], option: str) -> dict[str, object]:
     return {"question_id": question["id"], "question": question["question"], "option": option}
 
 
+def _start_framing_in_french(client: TestClient, base: str) -> None:
+    """Give stage 1 a French problem statement and leave its other fields open.
+
+    Args:
+        client (TestClient): Client of the fake-mode API.
+        base (str): Session URL.
+    """
+    client.post(base + "/messages", json={"content": "pitch: Un outil de cadrage pour aider les équipes."})
+    client.post(
+        base + "/messages",
+        json={"content": "problem: Nos équipes ont du mal à cadrer leurs projets."},
+    )
+
+
 def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    _start_framing_in_french(client, base)
     first, second, *_ = _open_questions(client, sid)
     assert first["options"] == list(DEFAULT_OPTIONS[Language.FR])
 
@@ -876,11 +916,11 @@ def test_chosen_answers_drive_a_turn_without_typed_text(tmp_path: Path) -> None:
     ]
     assert helped[first["question"]]["recommended_option"] is None
     session = client.get(base).json()
-    assert len(session["stage_states"]["stage_0_pitch"]["question_help"]) == 2
+    assert len(session["stage_states"][FRAMING]["question_help"]) == 2
 
     candidate = helped[first["question"]]
     client.post(base + "/messages", json={"answers": [_answer(candidate, "Réponse proposée 2")]})
-    stage = client.get(base).json()["stage_states"]["stage_0_pitch"]
+    stage = client.get(base).json()["stage_states"][FRAMING]
     # The fake model fills no field: the suggested answer chosen fills the field of its question.
     assert [(item["question"], item["answer"]) for item in stage["clarifications"]] == [
         (first["question"], "Réponse proposée 2"),
@@ -1002,18 +1042,48 @@ def test_the_review_notice_speaks_the_session_language(tmp_path: Path) -> None:
     assert output["assistant_message"].endswith(HUMAN_VALIDATION[Language.FR])
 
 
+def test_legacy_pitch_analysis_questions_are_retired_for_existing_sessions(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
+    obsolete = OpenQuestionItem(question="Which parts are clear?", field="clear_points")
+    assert isinstance(client.app, FastAPI)
+    with client.app.state.session_factory() as db:
+        sessions = SessionRepository(db)
+        state = sessions.to_state(sessions.require(sid))
+        questions = state.stage_states[STAGE].open_questions
+        questions.append(obsolete)
+        sessions.save_state(sid, state)
+        OpenQuestionRepository(db).sync_stage_questions(
+            session_id=sid,
+            stage=Stage.STAGE_0_PITCH,
+            questions=questions,
+        )
+        db.commit()
+
+    snapshot = client.get(base).json()
+    assert {q["field"] for q in snapshot["stage_states"][STAGE]["open_questions"]} == {"pitch_summary"}
+    assert obsolete.id not in {q["id"] for q in snapshot["open_questions"]}
+    result = client.post(
+        base + "/messages",
+        json={"answers": [_answer(obsolete.model_dump(), SUGGEST_OPTION[Language.EN])]},
+    )
+    assert result.status_code == 409
+
+
 def test_a_direct_edit_keeps_the_help_given_to_questions_still_open(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions", json={"language": "fr"}).json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    client.post(base + "/messages", json={"content": "pitch: SaaS B2B"})
-    question = next(item for item in _open_questions(client, sid) if item["field"] != "ambiguities")
+    _start_framing_in_french(client, base)
+    question = next(item for item in _open_questions(client, sid) if item["field"] == "users_actors")
     client.post(base + "/messages", json={"answers": [_answer(question, SUGGEST_OPTION[Language.FR])]})
 
-    edited = client.patch(base + f"/stages/{STAGE}", json={"fields": {"ambiguities": ["Le public"]}})
+    edited = client.patch(base + f"/stages/{FRAMING}", json={"fields": {"constraints": ["Le budget"]}})
 
     assert edited.status_code == 200
-    stage = edited.json()["stage_states"][STAGE]
+    stage = edited.json()["stage_states"][FRAMING]
     helped = next(item for item in stage["open_questions"] if item["question"] == question["question"])
     assert helped["options"][0] == "Réponse proposée 1"
     assert len(stage["question_help"]) == 1
@@ -1447,10 +1517,10 @@ def test_a_fact_shows_the_current_value_of_its_field(tmp_path: Path) -> None:
     base = f"/api/v1/sessions/{sid}"
     client.post(base + "/messages", json={"content": "pitch: A tool for teams to frame projects."})
     client.post(base + f"/stages/{STAGE}/reopen")
-    client.post(base + "/messages", json={"content": "pitch: A coach for teams to frame their projects."})
+    client.post(base + "/messages", json={"content": "pitch: Project framing coach."})
     facts = client.get(base).json()["stage_states"][STAGE]["facts"]
     assert [item["statement"] for item in facts if item["field"] == "pitch_summary"] == [
-        "pitch_summary: A coach for teams to frame their projects.",
+        "pitch_summary: Project framing coach.",
     ]
 
     edited = client.patch(

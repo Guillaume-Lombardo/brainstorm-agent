@@ -126,6 +126,7 @@ async function* turn(stage: Stage, next: Stage, reply: string): AsyncGenerator<T
   yield { type: "turn.started", turn_id: `t-${stage}-${reply}`, stage };
   yield {
     type: "turn.completed",
+    language: "en",
     turn_id: `t-${stage}-${reply}`,
     output: {
       session_id: pitching.session_id,
@@ -1288,6 +1289,53 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
+  it("can decide on a completed turn while its session reload is still pending", async () => {
+    const review = {
+      from_stage: PITCH,
+      to_stage: PROBLEM,
+      summary: "Pitch clear.",
+      transition_decision_reason: "All gates passed.",
+      requested_at: "2026-12-11T20:05:42.123456Z",
+    } as const;
+    stored({ session: pitching, messages: [] });
+    const load = vi.mocked(api.getSession);
+    let resolveReviewSnapshot!: (snapshot: SessionSnapshot) => void;
+    load.mockReturnValueOnce(new Promise((resolve) => (resolveReviewSnapshot = resolve)));
+    load.mockResolvedValueOnce({ session: opened, messages: [...pitchTurns, openingTurn] });
+    vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
+      for await (const event of turn(PITCH, PITCH, "Pitch understood")) {
+        yield event.type === "turn.completed"
+          ? { ...event, output: { ...event.output, pending_review: review } }
+          : event;
+      }
+    });
+    const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(framing);
+    vi.spyOn(api, "openStage").mockImplementation(() =>
+      turn(PROBLEM, PROBLEM, "Prepared proposals"),
+    );
+    render(<Workspace sessionId={pitching.session_id} />);
+
+    await send("My pitch");
+
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    expect(approve).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Stop waiting for the reply" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+    await userEvent.click(approve);
+    expect(submitReview).toHaveBeenCalledOnce();
+    expect(await screen.findByText("Prepared proposals")).toBeVisible();
+
+    await act(async () =>
+      resolveReviewSnapshot({
+        session: { ...pitching, pending_human_review: review },
+        messages: pitchTurns,
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
   it("approves the review that was on screen", async () => {
     const review = {
       from_stage: PITCH,
@@ -1490,6 +1538,7 @@ describe("Workspace layout", () => {
     expect(conversation).not.toHaveClass("max-lg:hidden");
 
     await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveClass("max-lg:hidden");
     expect(chat).toHaveAttribute("aria-pressed", "false");
     expect(conversation).toHaveClass("max-lg:hidden");
     expect(document.getElementById("document-panel")!.closest("aside")).not.toHaveClass(

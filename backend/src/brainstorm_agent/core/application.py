@@ -172,6 +172,7 @@ class TurnCompleted(BaseModel):
 
     type: Literal["turn.completed"] = "turn.completed"
     turn_id: str
+    language: Language
     output: AssistantTurnOutput
 
 

@@ -32,7 +32,7 @@ def test_typed_stream_orders_deltas_and_committed_events(tmp_path: Path) -> None
     response = client.post(
         base + "/turns",
         json={
-            "content": "pitch: Project framing for teams.\nclear: Workflow\nambiguities: Audience\nmissing: Adoption",
+            "content": "pitch: Un outil de cadrage pour aider les équipes.",
         },
     )
     assert response.status_code == 200
@@ -41,6 +41,7 @@ def test_typed_stream_orders_deltas_and_committed_events(tmp_path: Path) -> None
     assert types[:2] == ["turn.started", "analysis.status"]
     assert types[-1] == "turn.completed"
     assert types.index("message.delta") < types.index("document.updated") < types.index("coverage.updated")
+    assert events[-1]["language"] == "fr"
     output = events[-1]["output"]
     assert (
         "".join(item["delta"] for item in events if item["type"] == "message.delta")

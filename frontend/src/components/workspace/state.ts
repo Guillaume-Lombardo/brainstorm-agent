@@ -17,6 +17,8 @@ export interface StreamingTurn {
   /** Tentative reply text (`message.delta`), discarded if the turn fails. */
   text: string;
   status: TurnStatus | null;
+  /** Held until completion supplies the language it was written in. */
+  document?: StepDocument;
   /** The assistant starts the stage by itself: no message was sent. */
   opening?: boolean;
 }
@@ -240,9 +242,7 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
     case "document.updated":
       return {
         ...state,
-        streaming: { ...streaming, status: "document" },
-        documentRevision: state.documentRevision + 1,
-        pushedDocuments: [...state.pushedDocuments, event.document],
+        streaming: { ...streaming, status: "document", document: event.document },
       };
     case "coverage.updated":
       return {
@@ -256,7 +256,8 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
       return { ...state, session: { ...session, current_stage: event.to_stage } };
     case "review.required":
       return { ...state, session: { ...session, pending_human_review: event.review } };
-    case "turn.completed":
+    case "turn.completed": {
+      const document = streaming.document;
       // The output tells where the session stands, even when no stage event came (another tab
       // moved it) and the reload that follows fails. The message sent belongs to the stage the
       // turn processed.
@@ -264,9 +265,15 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         ...state,
         session: {
           ...session,
+          language: event.language,
+          document_versions: document
+            ? { ...session.document_versions, [document.stage]: document.version }
+            : session.document_versions,
           current_stage: event.output.current_stage,
           pending_human_review: event.output.pending_review,
         },
+        documentRevision: state.documentRevision + (document ? 1 : 0),
+        pushedDocuments: document ? [...state.pushedDocuments, document] : state.pushedDocuments,
         messages: [
           ...state.messages.map(({ local, ...message }) =>
             local ? { ...message, stage: event.output.processed_stage } : message,
@@ -280,6 +287,7 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
         ],
         streaming: null,
       };
+    }
     case "error":
       return failTurn(state, {
         // A conflict needs the user to read the stored session again; anything else can be retried.
