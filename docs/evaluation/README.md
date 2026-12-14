@@ -1,7 +1,8 @@
 # Live evaluation baseline
 
 The lot 29 run uses the four packaged synthetic projects and the production turn graph
-at revision `439d680`. Each target worked on two independent pairs of scenarios concurrently.
+during development of `56c6b17`, before final manual-edit and duplicate-ID guards and a
+clarification to the multi-sentence edit prompt. Each target worked on two independent pairs of scenarios concurrently.
 The runner combined the observations and added actor usage across the pairs. The simulator
 and judge both used `claude-opus-5-5`. A blocked positive checkpoint allowed up to three
 follow-ups. The negative cases had one attempt each.
@@ -32,24 +33,41 @@ have separate totals. Token counts are not currency or a controlled estimate of 
 
 ## Observations
 
-| Target | Monthly ledger report | Local CSV conversion | Precision | Recall | Target tokens |
-| --- | --- | --- | ---: | ---: | ---: |
-| GLM-5.3-Flash | Blocked at 6 | Completed 7 | 1.00 | 0.87 | 202,025 |
-| claude-opus-5-5 | Completed 7 | Blocked at 4 | 1.00 | 0.77 | 240,853 |
+| Target | Monthly ledger report | Local CSV conversion | Precision | First-attempt recall | Target tokens | Tokens/turn | Target seconds |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| GLM-5.3-Flash | Blocked at 7 | Completed 7 | 1.00 | 13/16 | 254,717 | 11,075 | 672.0 |
+| claude-opus-5-5 | Completed 7 | Completed 7 | 1.00 | 14/16 | 256,480 | 12,824 | 426.8 |
 
-Each completed path took nine turns including a clarification at stage 4. Both targets
-held the vague pitch and identified the contradiction. All three observed risk registers
-matched the supplied ratings, actions and mitigations. The judge scored all 40 documents.
-One further target attempt returned invalid structured output even after retry and
-produced no document. Neither actor failed.
+Both targets held both negative controls and preserved all ratings, mitigations and
+actions in the four risk registers. All 43 documents received a score. No judge retry,
+actor failure or unrecovered schema failure occurred. The totals include the negative
+controls. Target seconds sum individual calls across concurrent runs.
 
-The strict check **fails**. Both completed paths missed a first-attempt checkpoint and
-neither target completed both branches. GLM could not resolve the sample ledger reference
-in the backlog acceptance criteria. The other target could not establish which two
-behavior changes the bookkeeper checks per file. Those scenarios also have unattempted
-checkpoints with no scores. No stage was manually advanced or patched.
+The strict check **fails**. Each completed path needed one clarification at stage 4
+or 6. The remaining ledger path needed a definition of done for the race investigation
+at stage 6. It then exhausted three follow-ups at stage 7. The simulated user could
+not confirm how the ledger contract exposes assignments and closed months. This is
+a real unresolved decision in that conversation. No transition was forced.
 
-This is one full run of the revised briefs. During development, earlier versions stopped
-on missing decisions such as overwrite behavior and the treatment of stale previews.
-The briefs were expanded before this run. They cover informed users who volunteer many
-details, so completion rates should not be extrapolated to first-time users.
+The completed ledger plan puts assignment checks and the race investigation before
+preview and export. The CSV plans isolate the shared row contract before validation
+and print layout. The backlog links and slice dependencies are visible in the trace.
+
+Lot 28 completed neither positive path on either target, with recall of 0.33 on
+each. The earlier lot 29 run at `439d680` completed two of four paths. This run
+clarified the monthly balance used for comparison and the checks recorded per CSV
+file. Completion rose to three of four. GLM recall fell from 0.87 to 0.81 and
+target consumption rose from 202,025 to 254,717 tokens. The other target improved
+from 0.77 to 0.88 recall and used 256,480 tokens against 240,853. Briefs and
+trajectory lengths differ. These results cannot isolate the effect of code changes
+or predict completion for novices.
+
+## Separate risk revision check
+
+A synthetic turn raised R1 impact, explicitly denied changing R2 probability and
+requested the action “Verify the checks. Do not retain client data.” Both targets
+left the saved values unchanged. One initially proposed only the first sentence.
+After specifying that restrictions in following sentences belong to the action,
+both proposed the complete action and the impact, with no change to R2. This
+one-turn check is separate from the reported totals and is not a guarantee of
+general extraction fidelity. The persistence test covers explicit confirmation.
