@@ -258,6 +258,8 @@ class OpenAICompatibleBrainstormLLM:
                         stage=stage.value,
                         message="Invalid structured output after one retry. Check LLM_OUTPUT_MODE and model schema support; retry the turn.",
                         raw_output_excerpt="",
+                        prompt_tokens=usage.prompt_tokens if usage else 0,
+                        completion_tokens=usage.completion_tokens if usage else 0,
                     ) from exc
                 messages.append({
                     "role": "user",
@@ -302,6 +304,11 @@ class OpenAICompatibleBrainstormLLM:
             else {}
         )
         if current_stage_state:
+            current["failed_checks"] = [
+                check.message
+                for check in current_stage_state.readiness
+                if not check.passed and not check.id.startswith("field:")
+            ]
             current["partial_fields"] = {
                 name: entry.reason for name, entry in current_stage_state.partial_fields.items()
             }

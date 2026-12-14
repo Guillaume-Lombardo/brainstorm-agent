@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { isConflict } from "@/lib/backend/errors";
-import type { SessionOverview, SessionSnapshot, Stage } from "@/lib/backend/types";
+import type { QuestionAnswer, SessionOverview, SessionSnapshot, Stage } from "@/lib/backend/types";
 
 import { STOPPED, type SessionRequests } from "./session-requests";
 import type { WorkspaceAction } from "./state";
@@ -44,7 +44,7 @@ export function useTurnRunner({
   const { add, take, hold } = turnQueue;
   const [running, setRunning] = useState(false);
   /** Questions answered by the running turn; the stored state drops them when it ends. */
-  const [answeringIds, setAnsweringIds] = useState<string[]>([]);
+  const [answering, setAnswering] = useState<QuestionAnswer[]>([]);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -181,7 +181,7 @@ export function useTurnRunner({
     } finally {
       // A failed turn, a review or a stage change leaves the queue to the user.
       hold();
-      setAnsweringIds([]);
+      setAnswering([]);
       setRunning(false);
       end();
     }
@@ -191,7 +191,7 @@ export function useTurnRunner({
   async function chainTurns(input: TurnInput) {
     let next: TurnInput | null = input;
     while (next !== null) {
-      setAnsweringIds("answers" in next ? next.answers.map((item) => item.question_id) : []);
+      setAnswering("answers" in next ? next.answers : []);
       const turn: TurnInput = next;
       const turnStage: Stage = "opening" in turn ? turn.opening : turn.stage;
       const stored = await runTurn(turn);
@@ -210,5 +210,5 @@ export function useTurnRunner({
     }
   }
 
-  return { running, answeringIds, runTurns, stopTurn };
+  return { running, answering, runTurns, stopTurn };
 }

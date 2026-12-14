@@ -13,7 +13,9 @@ from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
 from brainstorm_agent.core.enums import ChallengePass, Language, Stage, StructuredOutputMode
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
+    BrainstormSessionState,
     Clarification,
+    ReadinessItem,
     StageState,
 )
 from brainstorm_agent.exceptions import LLMResponseError
@@ -94,8 +96,9 @@ def test_a_fact_whose_field_the_provider_left_out_is_still_bound_by_its_text():
 
 def test_invalid_twice_is_actionable():
     llm = make_llm(["bad", "bad"])
-    with pytest.raises(LLMResponseError, match="LLM_OUTPUT_MODE"):
+    with pytest.raises(LLMResponseError, match="LLM_OUTPUT_MODE") as error:
         analyze(llm)
+    assert (error.value.prompt_tokens, error.value.completion_tokens) == (20, 10)
     assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 2
 
 
@@ -271,3 +274,29 @@ def test_clear_stage_without_questions_reuses_summary_without_a_reply_call():
     reply = run_async(llm.reply(stage=analysis.stage, analysis=analysis, user_message="Oui"))
     assert reply == analysis.summary
     assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 1
+
+
+def test_extraction_context_only_adds_unresolved_non_field_checks():
+    llm = make_llm([payload()])
+    stage = Stage.STAGE_1_PROBLEM_FRAMING
+    current = StageState(
+        stage=stage,
+        readiness=[
+            ReadinessItem(id="field:users_actors", passed=False, message="Missing users"),
+            ReadinessItem(id="complete", passed=True, message="Complete"),
+            ReadinessItem(id="numeric", passed=False, message="Missing target"),
+        ],
+    )
+    run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="Update",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=current,
+        ),
+    )
+    messages = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"]
+    context = next(
+        json.loads(line) for line in messages[-1]["content"].splitlines() if line.startswith('{"current":')
+    )
+    assert context["current"]["failed_checks"] == ["Missing target"]

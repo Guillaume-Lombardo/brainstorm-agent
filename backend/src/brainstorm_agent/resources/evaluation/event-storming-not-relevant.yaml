@@ -19,6 +19,7 @@ hidden_facts:
   probability, so match headers by name. I expect the fixed layout to eliminate clipping.
   My laptop runs Windows 11. I am the only operator and clients receive paper copies.
 - &journey >-
+  I remain the sole operator. No colleague needs to use this tool.
   As the bookkeeper I select a UTF-8 CSV from our accounting software, check the columns
   and save a printable A4 PDF. CSV validation and PDF formatting are the whole MVP.
   The first row contains the exact headers name and amount in either order. The separator
@@ -26,8 +27,17 @@ hidden_facts:
   two digits after it. Files contain 1 to 200 rows. Reject the entire file for missing,
   duplicate or extra headers, blank names or invalid amounts. Show the first bad row
   number so I can fix the source and retry. Never produce a partial PDF.
+  Reject files outside the 1 to 200 data row range. Signed decimal amounts including
+  negatives are valid. Only the name and amount table appears. CSV validation includes
+  file selection and error display. PDF formatting includes overwrite confirmation.
+  The missing print preview and batch selection are known functional gaps outside the MVP.
   Use portrait A4 with a repeated header, wrapped names and right-aligned amounts.
-  Ask before overwriting an existing PDF. Add print preview in iteration one and batch
+  Save beside the CSV with the same base name and a .pdf extension. Ask before
+  overwriting. If I decline, cancel without changing anything. On a read or write error
+  show the cause, keep any old PDF intact and let me retry. Depend only on the local
+  file system, the accounting export and a bundled PDF renderer with embedded fonts.
+  Use the local print dialog outside the tool. A blank row counts as an error.
+  Add print preview in iteration one and batch
   selection in iteration two. The exporter cannot preview print layout.
   Reject a missing column and wrap long names instead of clipping them.
 - &events >-
@@ -39,6 +49,9 @@ hidden_facts:
   Last month I reprinted five files for clipping. I will log reprints alongside elapsed
   time and check for zero clipped names across the next 20 files.
 - &risks |-
+  These are all the material risks for our pilot. My colleague handles absences manually.
+  Logging is part of my existing checklist and any new CSV format is rejected until reviewed.
+  We have no other material planning, training or staffing concerns for this pilot.
   R1 is a technical risk with high impact and medium probability. Reordered columns can swap
   values. Mitigation: Match headers by name. Action: Test reversed columns.
   R2 is a usability risk with medium impact and high probability. Long names can be clipped.

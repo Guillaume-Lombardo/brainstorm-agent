@@ -75,3 +75,48 @@ def test_an_action_referring_to_high_impact_cases_does_not_rate_the_risk():
     analysis = AssistantAnalysis(summary="", assistant_message="", risks=[item])
     preserve_risk_answers(analysis, None, "R5: Action: Prioritize high impact cases.")
     assert analysis.risks == [item.model_copy(update={"action": "Prioritize high impact cases."})]
+
+
+def test_cross_reference_inside_mitigation_does_not_change_action_owner():
+    analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1"), _risk("R2")])
+    preserve_risk_answers(
+        analysis,
+        None,
+        "R1: Mitigation: Apply controls for R2 as well. Action: Audit both.",
+    )
+    assert analysis.risks[0].mitigation == "Apply controls for R2 as well."
+    assert analysis.risks[0].action == "Audit both."
+    assert analysis.risks[1] == _risk("R2")
+
+
+def test_risk_corrections_in_prose_and_local_labels():
+    saved = _risk("R1").model_copy(update={"probability": "high"})
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[saved])
+    for text, key, value in [
+        ("Lower R1's probability to low, we added MFA.", "probability", "low"),
+        ("R1 mitigation should be weekly backups instead", "mitigation", "weekly backups"),
+        (
+            "Pour r1, remplace la mitigation par une rotation hebdomadaire",
+            "mitigation",
+            "une rotation hebdomadaire",
+        ),
+        ("r1 : parade : Chiffrer les disques.", "mitigation", "Chiffrer les disques."),
+    ]:
+        analysis = AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            risks=[_risk("R1").model_copy(update={key: value})],
+        )
+        preserve_risk_answers(analysis, previous, text)
+        assert analysis.risks == [saved.model_copy(update={key: value})]
+
+
+def test_markdown_labels_do_not_become_part_of_the_answer():
+    analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1")])
+    preserve_risk_answers(
+        analysis,
+        None,
+        "- **R1:** *Mitigation:* Compare totals. **Action:** Test the export.",
+    )
+    assert analysis.risks[0].mitigation == "Compare totals."
+    assert analysis.risks[0].action == "Test the export."

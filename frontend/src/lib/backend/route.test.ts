@@ -166,6 +166,9 @@ describe("request validation", () => {
     expect(optionalAnswers({ answers: [staged] }, "answers")).toEqual([staged]);
     const unknown = { question_id: "q-1", unknown: true };
     expect(optionalAnswers({ answers: [unknown] }, "answers")).toEqual([unknown]);
+    expect(
+      optionalAnswers({ answers: [{ ...unknown, question: null, option: null }] }, "answers"),
+    ).toEqual([unknown]);
     for (const invalid of [
       { ...unknown, unknown: "yes" },
       { ...answer, unknown: true },

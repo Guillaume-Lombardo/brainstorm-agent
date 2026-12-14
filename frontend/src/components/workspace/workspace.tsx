@@ -49,9 +49,9 @@ import {
   type WorkspaceAction,
 } from "./state";
 import { useSessionRequests } from "./session-requests";
-import { mergeQueue, queuedAnswerText, queuedQuestionIds, useTurnQueue } from "./turn-queue";
+import { mergeQueue, queuedAnswers, queuedAnswerText, useTurnQueue } from "./turn-queue";
 import { useTurnRunner } from "./turn-runner";
-import { canOpen, currentQuestions } from "./view-model";
+import { canOpen, currentQuestions, pendingQuestions } from "./view-model";
 
 /** Tabs of the document column. */
 const TABS = ["document", "benchmark", "delivery"] as const;
@@ -221,7 +221,7 @@ function WorkspacePanels({
   }, [reload]);
   const refreshed = () => requests.refresh(() => reload());
 
-  const { running, answeringIds, runTurns, stopTurn } = useTurnRunner({
+  const { running, answering, runTurns, stopTurn } = useTurnRunner({
     session,
     dispatch,
     requests,
@@ -306,7 +306,13 @@ function WorkspacePanels({
     : pendingReview
       ? t.workspace.blocked.review
       : null;
-  const questions = currentQuestions(session, [...answeringIds, ...queuedQuestionIds(queue)]);
+  const pending = pendingQuestions(session, [...answering, ...queuedAnswers(queue)]);
+  const questions = currentQuestions(
+    session,
+    pending.flatMap(({ question }) => question.id ?? []),
+  );
+  const reply = state.messages.findLast((message) => message.role === "assistant");
+  const chatQuestions = [...pending.map(({ question }) => question), ...questions];
 
   /** A shared option answers its whole group. An unknown answer names just one question. */
   function answer(answered: OpenQuestionItem[], option: string | null) {
@@ -491,11 +497,8 @@ function WorkspacePanels({
             questions={
               <OpenQuestions
                 questions={questions}
-                reply={
-                  state.messages.at(-1)?.role === "assistant"
-                    ? (state.messages.at(-1)?.content ?? null)
-                    : null
-                }
+                chatQuestions={chatQuestions}
+                reply={reply?.stage === session.current_stage ? reply.content : null}
                 disabled={acting || blockedReason !== null}
                 // Only while a turn runs: the read that follows it is no analysis.
                 queueing={state.streaming !== null}
@@ -526,7 +529,7 @@ function WorkspacePanels({
                 stage={stage}
                 revision={state.documentFetch}
                 chatQuestions={
-                  stage === session.current_stage ? questions.map((item) => item.question) : []
+                  stage === session.current_stage ? chatQuestions.map((item) => item.question) : []
                 }
                 pushed={state.pushedDocuments}
                 pushedBeforeFetch={state.pushedBeforeFetch}

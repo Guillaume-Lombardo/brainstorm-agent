@@ -44,13 +44,13 @@ export function mergeQueue(queue: QueuedMessage[]): TurnMessage {
       .filter((item) => !item.answer)
       .map((item) => item.content)
       .join("\n\n"),
-    answers: queue.flatMap((item) => item.answer ?? []),
+    answers: queuedAnswers(queue),
   };
 }
 
-/** Questions the queued messages answer. */
-export function queuedQuestionIds(queue: QueuedMessage[]): string[] {
-  return queue.flatMap((item) => item.answer?.question_id ?? []);
+/** Structured answers in the queue, with their original stage and wording. */
+export function queuedAnswers(queue: QueuedMessage[]): QuestionAnswer[] {
+  return queue.flatMap((item) => item.answer ?? []);
 }
 
 /**

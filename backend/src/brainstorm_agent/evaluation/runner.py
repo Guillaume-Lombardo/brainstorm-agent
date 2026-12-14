@@ -171,6 +171,8 @@ class _Conversation:
                 except Exception as exc:
                     observation.actor_errors["judge"] = type(exc).__name__
         except (ValidationError, LLMResponseError) as exc:
+            observation.prompt_tokens = getattr(exc, "prompt_tokens", 0)
+            observation.completion_tokens = getattr(exc, "completion_tokens", 0)
             observation.schema_failure = True
             observation.error = type(exc).__name__
         except Exception as exc:

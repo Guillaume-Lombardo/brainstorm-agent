@@ -24,7 +24,7 @@ def selected_questions(
     questions: list[OpenQuestionItem],
     first: Sequence[str] = (),
 ) -> list[OpenQuestionItem]:
-    """Select up to three active questions in domain priority order.
+    """Show explicit help first, then fresh questions, then unknowns in domain priority order.
 
     Args:
         questions (list[OpenQuestionItem]): Full retained question collection.
@@ -37,7 +37,11 @@ def selected_questions(
     priorities = list(QuestionPriority)
     return sorted(
         (q for q in questions if q.status is OpenQuestionStatus.OPEN),
-        key=lambda q: (first.index(q.id) if q.id in first else len(first), priorities.index(q.priority)),
+        key=lambda q: (
+            first.index(q.id) if q.id in first else len(first),
+            q.unknown,
+            priorities.index(q.priority),
+        ),
     )[:QUESTION_BUDGET]
 
 

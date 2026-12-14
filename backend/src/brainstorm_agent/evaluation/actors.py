@@ -83,6 +83,13 @@ class EvaluationActors:
         if stage and (brief := scenario.stage_facts.get(stage)):
             payload["current_topic"] = stage.label
             payload["current_facts"] = brief
+            order = stage.ordered()
+            payload["prior_facts"] = [
+                scenario.stage_facts[key]
+                for key in order[: order.index(stage)]
+                if key in scenario.stage_facts
+            ]
+            system += " Keep earlier commitments. Use prior facts only to resolve questions."
             if not follow_up:
                 system += (
                     " Volunteer all current facts even if the last message only acknowledged "

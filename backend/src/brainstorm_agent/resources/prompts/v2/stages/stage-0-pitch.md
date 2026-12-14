@@ -19,6 +19,9 @@ Blocking concerns include:
 - unclear domain/problem statement
 - contradictory statements in the pitch
 
+Record incompatible requirements in contradictions, quoting the conflicting wording exactly.
+Keep them visible even if the audience, objective or problem is also missing.
+
 If the pitch and conversation do not establish who faces which problem and what outcome
 they seek, include `pitch_summary` in `partial_fields` with the specific gap as its reason.
 Ask about that gap even when the pitch is a full sentence. For example, “We want to make

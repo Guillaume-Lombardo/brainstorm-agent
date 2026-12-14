@@ -12,7 +12,8 @@ Consider these areas where they apply to the project:
 - adoption risks
 - planning and dependency risks
 
-Use a distinct ID per risk. Keep the same IDs and values in risks_by_category and risks.
+Preserve the exact user ID in each id property, including capitalization and punctuation.
+Never renumber, prefix or expand it. Use a distinct ID per risk. Keep the same IDs and values in risks_by_category and risks.
 Copy the user's mitigation and follow-up action separately, without rewording or combining them.
 For each risk, capture:
 
@@ -21,8 +22,9 @@ For each risk, capture:
 - mitigation
 - a concrete follow-up action
 
-Report as partial, with the reason, and ask about it when major risk areas are ignored or a
-mitigation is purely generic (the server decides the transition).
+Ask about a missing rating, concrete action or mitigation. Do not require a risk per category.
+Treat a reviewed and explicitly excluded area as out of scope. Never invent potential gaps
+as blocking questions just to cover more categories.
 
 The injected stage JSON schema defines the exact field names, types and descriptions.
 Use the current accumulated values and coverage to return only grounded updates.

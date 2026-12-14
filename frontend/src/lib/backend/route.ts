@@ -141,7 +141,7 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
       (stage == null || (typeof stage === "string" && isStage(stage))) &&
       (field == null || typeof field === "string") &&
       (unknown === true
-        ? option === undefined && (question === undefined || typeof question === "string")
+        ? option == null && (question == null || typeof question === "string")
         : (unknown === undefined || unknown === false) &&
           typeof question === "string" &&
           typeof option === "string")
@@ -155,7 +155,7 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
   }
   return value.map(({ question_id, question, option, stage, field, unknown }) => ({
     question_id,
-    ...(question !== undefined ? { question } : {}),
+    ...(question != null ? { question } : {}),
     ...(unknown ? { unknown: true } : { option }),
     ...(stage ? { stage } : {}),
     ...(field ? { field } : {}),

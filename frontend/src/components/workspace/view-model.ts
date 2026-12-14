@@ -179,8 +179,8 @@ const QUESTION_PRIORITIES: OpenQuestionItem["priority"][] = [
 
 /**
  * Open questions of the current stage as the backend presents them: every question persists,
- * but only the first three by topic priority are asked. Questions already answered but not yet
- * processed leave their place to the next ones.
+ * but only three are asked. Explicit help comes first, then fresh questions, then unknowns.
+ * Questions already answered but not yet processed leave their place to the next ones.
  */
 export function currentQuestions(
   session: SessionOverview,
@@ -198,13 +198,15 @@ export function currentQuestions(
     );
     return index < 0 ? help.length : index;
   };
-  const rank = (question: OpenQuestionItem) =>
-    helpRank(question) * QUESTION_PRIORITIES.length +
-    QUESTION_PRIORITIES.indexOf(question.priority);
   return (state?.open_questions ?? [])
     .filter((question) => question.status !== "resolved")
     .filter((question) => !question.id || !answeredIds.includes(question.id))
-    .sort((left, right) => rank(left) - rank(right))
+    .sort(
+      (left, right) =>
+        helpRank(left) - helpRank(right) ||
+        Number(left.unknown) - Number(right.unknown) ||
+        QUESTION_PRIORITIES.indexOf(left.priority) - QUESTION_PRIORITIES.indexOf(right.priority),
+    )
     .slice(0, QUESTION_BUDGET);
 }
 
@@ -242,46 +244,63 @@ function sameField(first?: string | null, second?: string | null): boolean {
   return !first || !second || first === second;
 }
 
-/**
- * The open question an answer is for, found as the backend does: by id, or else by its wording
- * when the answer names its stage, for the same field, shown whole and held by one question only.
- */
+/** Stable check key before the random suffix, as in core/gate_questions.py. */
+function gateCheck(id?: string): string | undefined {
+  return id?.match(/^gate:([^-]{16})-.{14}$/u)?.[1];
+}
+
+/** Match by ID, then by a unique renewed question on the stage the answer names. */
 function answeredQuestion(
   open: OpenQuestionItem[],
   answer: QuestionAnswer,
 ): OpenQuestionItem | undefined {
   const byId = open.find((question) => question.id === answer.question_id);
-  if (byId || !answer.stage || answer.unknown || !answer.question) {
+  if (byId || !answer.stage) {
     return byId;
   }
-  const wording = answer.question.trim();
-  const same = open.filter(
-    (question) =>
+  const check = gateCheck(answer.question_id);
+  const wording = answer.question?.trim();
+  const same = open.filter((question) => {
+    if (check && gateCheck(question.id) !== check) return false;
+    if (answer.unknown) {
+      // Wording alone cannot identify an unknown after its ID changes.
+      return (
+        check !== undefined &&
+        (wording === undefined || question.question.trim() === wording) &&
+        (answer.field == null || question.field === answer.field)
+      );
+    }
+    return (
       question.question.trim() === wording &&
       (question.field ?? null) === (answer.field ?? null) &&
       // Counted in characters, as the backend does, not in UTF-16 units.
-      [...question.question].length < QUESTION_TEXT_LIMIT,
-  );
+      [...question.question].length < QUESTION_TEXT_LIMIT
+    );
+  });
   return same.length === 1 ? same[0] : undefined;
 }
 
-/**
- * Answers whose question is still open on the stage they were chosen on and still offers the
- * option chosen. A help option the question no longer offers was answered.
- */
-export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
+/** Match queued or in-flight answers to current questions, including after a session reload. */
+export function pendingQuestions(session: SessionOverview, answers: QuestionAnswer[]) {
   const open = (stageState(session, session.current_stage)?.open_questions ?? []).filter(
     (question) => question.status !== "resolved",
   );
-  return answers.filter((answer) => {
-    if (answer.stage && answer.stage !== session.current_stage) {
-      return false;
-    }
+  return answers.flatMap((answer) => {
+    if (answer.stage && answer.stage !== session.current_stage) return [];
     const question = answeredQuestion(open, answer);
-    if (!question) return false;
-    if (answer.unknown) return !question.unknown;
-    return (question.options ?? []).some((option) => option.trim() === answer.option?.trim());
+    return question ? [{ answer, question }] : [];
   });
+}
+
+/** Recover only unstored unknowns and options still offered on the same stage. */
+export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
+  return pendingQuestions(session, answers)
+    .filter(({ answer, question }) =>
+      answer.unknown
+        ? !question.unknown
+        : question.options?.some((option) => option.trim() === answer.option?.trim()),
+    )
+    .map(({ answer }) => answer);
 }
 
 /** Slices of stage 7 as last analysed (draft until the plan passes its checks). */

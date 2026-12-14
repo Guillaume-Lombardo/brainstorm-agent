@@ -149,6 +149,8 @@ class LLMResponseError(PackageError):
     stage: str
     message: str = "The LLM response could not be parsed."
     raw_output_excerpt: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
 
     def __str__(self) -> str:
         """Return error message payload."""

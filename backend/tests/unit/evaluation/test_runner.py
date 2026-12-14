@@ -184,7 +184,7 @@ def test_target_errors_share_the_follow_up_budget(limit: int) -> None:
         FakeBrainstormLLM,
         "analyze",
         side_effect=[
-            LLMResponseError(stage=pitch.stage.value),
+            LLMResponseError(stage=pitch.stage.value, prompt_tokens=20, completion_tokens=10),
             TimeoutError(),
             AssistantAnalysis.model_validate(pitch.recorded_analysis),
         ],
@@ -194,6 +194,7 @@ def test_target_errors_share_the_follow_up_budget(limit: int) -> None:
         )
 
     assert actors.answer.await_count == limit
+    assert result["metrics"]["total_tokens"] == 30
     assert result["metrics"]["schema_failures"] == 1
     assert result["metrics"]["false_negative"] == 1
     assert [item["expected"] for item in result["observations"]] == [True, *([None] * limit)]

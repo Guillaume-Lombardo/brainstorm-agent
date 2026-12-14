@@ -223,6 +223,30 @@ describe("currentQuestions", () => {
     expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
   });
 
+  it("lets new questions precede unknowns while keeping explicit help first", () => {
+    const stage = "stage_0_pitch";
+    const state = stageStateFixture(stage, {
+      open_questions: [
+        ...["a", "b", "c"].map((id) => questionFixture({ id, question: id, unknown: true })),
+        questionFixture({ id: "tech", priority: "technical" }),
+        questionFixture({ id: "scope" }),
+      ],
+    });
+    const session = sessionFixture({ stage_states: { [stage]: state } });
+    expect(currentQuestions(session).map((q) => q.id)).toEqual(["scope", "tech", "a"]);
+    state.question_help = [
+      {
+        question_id: "c",
+        asked: "c",
+        question: "c",
+        options: [],
+        field: null,
+        recommended_option: null,
+      },
+    ];
+    expect(currentQuestions(session).map((q) => q.id)).toEqual(["c", "scope", "tech"]);
+  });
+
   it("shows the backend selection: at most three, by scope, security, UX, technical", () => {
     const technical = questionFixture({ id: "technical", priority: "technical" });
     const ux = questionFixture({ id: "ux", priority: "ux" });
@@ -300,7 +324,42 @@ describe("turn recovery", () => {
     expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
   });
 
-  it("recovers an unknown only for the same question id, until stored", () => {
+  it("recovers a queued unknown only for the same renewed gate check and stage", () => {
+    const stage = "stage_0_pitch";
+    const question = questionFixture({
+      id: "gate:1234567890abcdef-11111111111111",
+      field: "pitch_summary",
+    });
+    const state = stageStateFixture(stage, { open_questions: [question] });
+    const session = sessionFixture({ stage_states: { [stage]: state } });
+    const minimal = {
+      question_id: "gate:1234567890abcdef-22222222222222",
+      stage,
+      unknown: true,
+    } as const;
+    const answer = { ...minimal, question: question.question, field: question.field };
+    expect(stillOpen(session, [minimal, answer])).toEqual([minimal, answer]);
+    const changed = { ...answer, question_id: "gate:1234567890abcdee-22222222222222" };
+    expect(
+      stillOpen(session, [
+        changed,
+        { ...changed, unknown: false, option: "Yes" },
+        { ...answer, stage: null },
+        { ...answer, stage: "stage_1_problem_framing" },
+        { ...answer, field: "clear_points" },
+        { ...answer, question: "What changed?" },
+        { ...answer, question_id: "gate:1234567890abcdef-old" },
+        { ...answer, question_id: "copy" },
+      ]),
+    ).toEqual([]);
+    question.unknown = true;
+    expect(stillOpen(session, [answer])).toEqual([]);
+    question.unknown = false;
+    state.open_questions?.push({ ...question, id: "gate:1234567890abcdef-33333333333333" });
+    expect(stillOpen(session, [answer])).toEqual([]);
+  });
+
+  it("recovers an unknown on a non-gate question only for the same id, until stored", () => {
     const stage = "stage_0_pitch";
     const question = questionFixture({ id: "q1", options: [] });
     const session = sessionFixture({

@@ -109,3 +109,15 @@ def test_simulator_gets_current_private_brief_without_future_answers_or_oracle()
     assert "secret" not in str(payload)
     assert "should_advance" not in str(payload)
     assert "expected_risks" not in str(payload)
+
+
+def test_simulator_remembers_prior_briefs_without_later_commitments():
+    scenario = load_scenarios(default_scenarios())[0]
+    client = MagicMock()
+    complete = AsyncMock(return_value=_completion("The same accountants."))
+    client.chat.completions.create = complete
+    actors = EvaluationActors(client, "reference")
+    run_async(actors.answer(scenario, "Who?", stage=Stage.STAGE_2_USER_STORY_MAPPING))
+    notes = json.loads(complete.call_args.kwargs["messages"][1]["content"])
+    assert "40 clients" in str(notes)
+    assert "slice-0" not in str(notes)

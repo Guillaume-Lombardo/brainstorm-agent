@@ -144,3 +144,56 @@ def test_unknown_does_not_confirm_a_proposal_in_a_mixed_turn():
     )
     assert result.extracted_fields == ProblemFields(users_actors=["Sales", "Ops"], constraints=["Local only"])
     assert [entry.field for entry in result.partial_fields] == ["users_actors"]
+
+
+def test_unknown_register_keeps_invented_risks_out_of_both_sections():
+    question = OpenQuestionItem(id="q", question="Risks?", field="risks_by_category")
+    previous = StageState(stage=Stage.STAGE_5_RISK_STORMING, open_questions=[question])
+    answers = match_answers([QuestionAnswer(question_id="q", unknown=True)], [question], [], previous.stage)
+    result = run_extract(
+        AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            risks=[RiskItem.model_validate(RISK)],
+            extracted_fields=RiskFields(risks_by_category=[RiskField.model_validate(RISK)]),
+        ),
+        previous=previous,
+        user_text="The pilot is in March.",
+        answers=answers,
+    )
+    assert result.risks == []
+    assert result.extracted_fields == RiskFields()
+
+
+def test_unrelated_text_does_not_settle_unknown_vague_objective():
+    question = OpenQuestionItem(id="goal", question="How much?", field="measurable_objectives", unknown=True)
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        open_questions=[question],
+        extracted_fields=ProblemFields(measurable_objectives=["Faster"]),
+    )
+    result = run_extract(
+        _user_patch(extracted_fields=ProblemFields(constraints=["SSO"]), resolved_question_ids=["goal"]),
+        previous=previous,
+        user_text="constraints: SSO",
+    )
+    assert result.clarifications == []
+    assert [q.id for q in result.open_questions] == ["goal"]
+
+
+def test_excerpt_cannot_drop_a_negation():
+    questions = [
+        OpenQuestionItem(id="a", question="Who?", field="users_actors"),
+        OpenQuestionItem(id="b", question="Constraints?", field="constraints"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=questions)
+    result = run_extract(
+        _user_patch(
+            extracted_fields=ProblemFields(users_actors=["Staff"], constraints=["offline"]),
+            resolved_question_ids=["a", "b"],
+        ),
+        previous=previous,
+        user_text="Staff. We cannot run offline.",
+    )
+    assert "cannot" in result.clarifications[-1].answer

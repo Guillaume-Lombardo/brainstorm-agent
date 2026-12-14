@@ -29,3 +29,12 @@ and selected questions. Only extraction and validation need the complete structu
 The wire changes are additive. No new database table or service is required. An explicit unknown
 cannot silently count as approval. A free-text description can still be ambiguous, so live
 evaluation checks the persisted values independently of the judge's narrative score.
+
+For a clear stage, the extraction summary doubles as the user-facing reply. The workspace
+presents the separate review action. This saves one generation without implying approval.
+Old snapshots without check codes use the current wording for recognized checks, including
+the stricter risk and backlog descriptions. Their stored outcomes are never recomputed.
+
+Risk preservation relies on distinct identifiers and explicit English or French labels.
+It handles common prose edits when the extracted replacement occurs in the relevant passage.
+It cannot disambiguate arbitrary paraphrases or match a renamed risk reliably.

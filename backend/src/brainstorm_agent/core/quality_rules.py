@@ -37,8 +37,10 @@ _TARGET = re.compile(
     rf"|[€$£]\s*{_NUMBER}(?:k|m|bn)?\b"
     # Explicit thresholds, changes, counts and score targets.
     rf"|(?:[<>=≤≥]|\b(?:under|over|above|below|at least|at most|less than|more than|within|"
-    r"moins de|plus de|au moins|au plus|sous|to|à|by|reach|achieve|process|onboard|gain|serve|gagner|servir|"
+    r"moins de|plus de|au moins|au plus|sous|to|reach|achieve|process|onboard|gain|serve(?: the)?|gagner|servir|"
+    r"hire|recruit|launch in|open|sign|win|embaucher|recruter|signer|ouvrir|"
     rf"atteindre|traiter|nps(?: of)?|target|cible))\s*{_NUMBER}(?:k|m|bn)?\b"
+    rf"|\b(?:by|à)\s+{_NUMBER}(?=\s*(?:$|[.!;,]|per\b|par\b))"
     # A standalone count with its unit, or a rate.
     rf"|^\s*{_NUMBER}(?:k|m|bn)?\s+(?:[\w-]+\s+)?[\w-]+(?:\s+(?:by|in|avant|en)\b.*)?\s*[.!]?$"
     rf"|{_NUMBER}\s+\w+\s*(?:/|\b(?:per|par)\b)",
@@ -55,6 +57,9 @@ def _has_target(objective: str) -> bool:
     Returns:
         bool: Whether the number has a target context.
     """
+    # A fraction after an explicit score comparison is a ratio, even if it resembles a date.
+    if re.search(r"[<>=≤≥]\s*\d+(?:[.,]\d+)?/\d+\b(?![/\d])", objective):
+        return True
     return _TARGET.search(_NON_TARGET.sub(" ", objective)) is not None
 
 

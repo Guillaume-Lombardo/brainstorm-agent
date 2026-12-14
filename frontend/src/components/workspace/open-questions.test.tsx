@@ -72,7 +72,7 @@ describe("OpenQuestions", () => {
     render(
       <OpenQuestions
         questions={questions}
-        reply="First: **Which goal?**"
+        reply="First: **Who uses it?** Then: **Which goal?**"
         disabled={false}
         onAnswer={onAnswer}
       />,
@@ -85,8 +85,7 @@ describe("OpenQuestions", () => {
     expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
     expect(screen.queryByText("★")).not.toBeInTheDocument();
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
-    // A question is named by its field, worded in the reply or not; one with no field, by its
-    // wording. The full wording stays at hand.
+    // Both questions were asked above. Their short references can expand to the full wording.
     const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
     // The full wording opens from the short label, by touch or keyboard too.
@@ -171,7 +170,7 @@ describe("OpenQuestions", () => {
     const shared = { options: ["Now", "Later"], recommended_option: null };
     const questions = [
       questionFixture({ id: "q-1", question: "Who uses it?", ...shared }),
-      questionFixture({ id: "q-2", question: "Which  goal?", ...shared }),
+      questionFixture({ id: "q-2", question: "Which  goal?", field: "objectives", ...shared }),
     ];
     const reply = "Two points remain:\n\n1. **Who uses it?**\n2. Which goal?";
     const { rerender } = render(
@@ -190,6 +189,23 @@ describe("OpenQuestions", () => {
     );
     expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
     expect(screen.getByText("Which goal?")).toBeInTheDocument();
+  });
+
+  it("shows a newly visible question in full even if its field has a short label", () => {
+    const question = questionFixture({
+      field: "constraints",
+      options: [],
+      question: "Which limits apply?",
+    });
+    render(
+      <OpenQuestions
+        questions={[question]}
+        reply="Who pays?"
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(question.question)).toBeVisible();
   });
 
   it("speaks the language of the interface without exposing internal priority codes", () => {

@@ -44,3 +44,5 @@ Only ask about gaps that matter to the active stage. When none remain, return no
 Distinguish unknown required information from optional refinements. Do not invent additional
 requirements for the next stage. Quote contradictory statements verbatim in contradictions.
 Use a concise patch. Do not repeat unchanged items or include explanations outside the JSON.
+Fix prior check failures caused by your formatting or inconsistent references directly
+when the user already supplied the information. Do not ask the user to repair serialization.

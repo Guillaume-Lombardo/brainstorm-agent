@@ -22,13 +22,13 @@ _LEVEL = (
 )
 _ATTRIBUTE = r"(?:impact|probability|probabilité|likelihood)"
 _RATING = re.compile(
-    rf"\b({_ATTRIBUTE})\s*(?:(?:is|est)\s+|[:=]\s*)?({_LEVEL})(?!\w)"
+    rf"\b({_ATTRIBUTE})\s*(?:(?:is|est|to|à)\s+|[:=]\s*)?({_LEVEL})(?!\w)"
     rf"|(?<!\w)({_LEVEL})\s+({_ATTRIBUTE})\b",
     re.IGNORECASE,
 )
 _MEASURE = re.compile(
-    r"\b(mitigation|atténuation|action)\s*[:=]\s*([^;\n|]+?)"
-    rf"(?=[;\n|]|$|,?\s+(?:action|mitigation|atténuation|{_ATTRIBUTE})\s*[:=])",
+    r"\b(mitigation|atténuation|parade|action)\s*[:=]\s*([^;\n|]+?)"
+    rf"(?=[;\n|]|$|,?\s+(?:action|mitigation|atténuation|parade|{_ATTRIBUTE})\s*[:=])",
     re.IGNORECASE,
 )
 
@@ -42,6 +42,12 @@ def _answers(text: str) -> dict[str, str]:
     Returns:
         dict[str, str]: Unambiguous values with the user's spelling and punctuation.
     """
+    text = re.sub(
+        rf"\*{{1,2}}((?:mitigation|atténuation|parade|action|{_ATTRIBUTE})\s*[:=]?)\*{{1,2}}",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
     values: dict[str, set[str]] = {}
     for name, after, before, label in _RATING.findall(_MEASURE.sub(" ", text)):
         key = "impact" if (name or label).casefold() == "impact" else "probability"
@@ -54,7 +60,7 @@ def _answers(text: str) -> dict[str, str]:
     return {key: next(iter(items)) for key, items in values.items() if len(items) == 1}
 
 
-def _by_risk(text: str, ids: set[str]) -> dict[str, dict[str, str]]:
+def _by_risk(text: str, ids: set[str]) -> dict[str, str]:
     """Bound each answer by the next risk ID, including any omitted by the provider.
 
     Args:
@@ -62,19 +68,66 @@ def _by_risk(text: str, ids: set[str]) -> dict[str, dict[str, str]]:
         ids (set[str]): IDs of the known risks.
 
     Returns:
-        dict[str, dict[str, str]]: Explicit revisions keyed by the exact risk ID.
+        dict[str, str]: User passages keyed by unambiguous risk ID.
     """
-    mentions = [
-        match for match in _TOKEN.finditer(text) if match[0] in ids or _NUMBERED_RISK.fullmatch(match[0])
-    ]
+    names = {key.casefold(): key for key in ids}
+    counts = Counter(key.casefold() for key in ids)
+    mentions = []
+    for match in _TOKEN.finditer(text):
+        key = match[0].casefold()
+        if key not in names and not _NUMBERED_RISK.fullmatch(key):
+            continue
+        # A reference in "Use the backup from R2" does not start a new risk.
+        prefix = text[: match.start()].rstrip(" *#-\t")
+        if (
+            not prefix
+            or prefix.endswith((".", "!", "?", ";", "\n", "|"))
+            or re.search(
+                r"(?:^|[.!?;\n|])\s*(?:for|pour|lower|raise|change|update|modifier|réduire)$",
+                prefix,
+                re.IGNORECASE,
+            )
+        ):
+            mentions.append(match)
     if not mentions and len(ids) == 1:
-        return {next(iter(ids)): _answers(text)}
-    results = {}
+        return {next(iter(ids)): text}
+    results: dict[str, str] = {}
     for index, match in enumerate(mentions):
         end = mentions[index + 1].start() if index + 1 < len(mentions) else len(text)
-        if match[0] in ids:
-            results.setdefault(match[0], {}).update(_answers(text[match.end() : end]))
+        key = match[0].casefold()
+        if counts[key] == 1:
+            name = names[key]
+            results[name] = results.get(name, "") + "\n" + text[match.end() : end]
     return results
+
+
+def _revision(saved: dict[str, str], text: str, risk: RiskItem | RiskField) -> dict[str, str]:
+    """Accept an extracted edit only when this risk's text names and supplies its new value.
+
+    Args:
+        saved (dict[str, str]): Previously recorded attributes.
+        text (str): Passage about this risk alone.
+        risk (RiskItem | RiskField): Candidate revision.
+
+    Returns:
+        dict[str, str]: Preserved values and explicit replacements.
+    """
+    values = saved.copy()
+    labels = {
+        "mitigation": r"mitigation|parade|atténuation",
+        "action": "action",
+        "impact": "impact",
+        "probability": r"probability|probabilité|likelihood",
+    }
+    for key, label in labels.items():
+        candidate = getattr(risk, key).strip().rstrip(".")
+        if concrete(candidate) and re.search(
+            rf"\b(?:{label})\s+(?:should be|to|par|devrait être|à)\s+{re.escape(candidate)}(?=\W|$)",
+            text,
+            re.IGNORECASE,
+        ):
+            values[key] = getattr(risk, key)
+    return values | _answers(text)
 
 
 def _register(state: StageState | AssistantAnalysis) -> list[RiskField]:
@@ -87,12 +140,12 @@ def _register(state: StageState | AssistantAnalysis) -> list[RiskField]:
 def _revised[T: (RiskItem, RiskField)](
     risks: list[T],
     saved: dict[str, dict[str, str]],
-    answers: dict[str, dict[str, str]],
+    answers: dict[str, str],
 ) -> list[T]:
     # Leave ambiguous IDs to validation. A saved item can be shared with the old stage.
     counts = Counter(item.id for item in risks)
     return [
-        risk.model_copy(update=saved.get(risk.id, {}) | answers.get(risk.id, {}))
+        risk.model_copy(update=_revision(saved.get(risk.id, {}), answers.get(risk.id, ""), risk))
         if counts[risk.id] == 1
         else risk
         for risk in risks
@@ -112,8 +165,13 @@ def preserve_risk_answers(analysis: AssistantAnalysis, previous: StageState | No
         return
     saved: dict[str, dict[str, str]] = {}
     if previous and "risks_by_category" not in proposed_fields(previous.partial_fields):
-        for item in [*previous.risks, *_register(previous)]:
-            saved[item.id] = {key: value for key in _KEYS if concrete(value := getattr(item, key))}
+        for source in (previous.risks, _register(previous)):
+            counts = Counter(item.id for item in source)
+            for item in source:
+                if counts[item.id] == 1:
+                    saved.setdefault(item.id, {}).update({
+                        key: value for key in _KEYS if concrete(value := getattr(item, key))
+                    })
     answers = _by_risk(text, {risk.id for risk in [*analysis.risks, *register]})
     analysis.risks = _revised(analysis.risks, saved, answers)
     if register:

@@ -380,3 +380,39 @@ def test_unknown_matches_only_the_current_question_and_the_last_choice_wins():
     assert match_answers([unknown], [], [], PITCH) == []
     assert match_answers([choice, unknown], [question], [], PITCH)[0].kind is AnswerKind.UNKNOWN
     assert match_answers([unknown, choice], [question], [], PITCH)[0].kind is AnswerKind.VALUE
+
+
+def test_queued_unknown_follows_only_the_same_gate_check_on_its_stage():
+    check = "field:pitch_summary"
+    question = OpenQuestionItem(id=gate_id(check), question="What is it?", field="pitch_summary")
+    answer = QuestionAnswer(
+        question_id=gate_id(check),
+        stage=PITCH,
+        unknown=True,
+        question="What is it?",
+        field="pitch_summary",
+    )
+    minimal = QuestionAnswer(question_id=answer.question_id, stage=PITCH, unknown=True)
+    for queued in (answer, minimal):
+        [chosen] = match_answers([queued], [question], [], PITCH)
+        assert chosen.question_id == question.id
+        assert chosen.kind is AnswerKind.UNKNOWN
+
+    for change in (
+        {"stage": None},
+        {"stage": Stage.STAGE_1_PROBLEM_FRAMING},
+        {"question": "What changed?"},
+        {"field": "clear_points"},
+        {"question_id": gate_id(check, "changed")},
+        {"question_id": "gate:" + "a" * 31},
+        {"question_id": "copy"},
+    ):
+        assert match_answers([answer.model_copy(update=change)], [question], [], PITCH) == []
+    twin = question.model_copy(update={"id": gate_id(check)})
+    assert match_answers([answer], [question, twin], [], PITCH) == []
+
+
+def test_a_queued_option_cannot_answer_a_changed_gate_with_unchanged_wording():
+    question = OpenQuestionItem(id=gate_id("rule", "new"), question="Which goal?", options=["Sales"])
+    answer = _answer(gate_id("rule", "old"), question.question, "Sales", PITCH)
+    assert match_answers([answer], [question], [], PITCH) == []

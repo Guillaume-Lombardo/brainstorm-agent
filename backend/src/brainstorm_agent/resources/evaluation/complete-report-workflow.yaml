@@ -15,7 +15,8 @@ hidden_facts:
   We handle 40 clients per monthly close, ten per accountant. Our last close took a median
   of 30 minutes across those same 40 clients. Starting next close each accountant will time
   every report in a shared log, including checks and retries. I will compare medians after
-  three monthly closes. The last close needed four corrected PDFs. We count each client
+  three monthly closes. The same start and end points, checks and retries were used for
+  the baseline. All 4 corrected PDFs at the last close were reissued for wrong totals. We count each client
   report reissued for a wrong total once per close and aim for at most 1 by close three.
   Delivery to clients stays outside this tool. We keep using our existing secure portal after
   downloading. To prevent a client mix-up (high impact, low probability), check assignments
@@ -25,14 +26,27 @@ hidden_facts:
   and expenses, checks the totals and downloads the PDF. We need both a totals preview and a
   PDF export. The ledger API provides assignments and closing status. It lacks batch downloads,
   which can wait until iteration two. Add a client search in iteration one.
+  The MVP includes checking assignments and month status on both operations. The ledger
+  service returns monthly totals in euros, assignments, closure status and a revision.
+  If totals look wrong we stop, log it outside the tool and request a correction in the
+  ledger before retrying. No in-app flags. If a month reopens, discard downloaded copies,
+  rerun the report after close and use the same wrong-total rule for counting reissues.
+  Functional gaps today are the lack of a preview and the manual work of making each PDF.
+  Later, search will filter the assigned list by name. Batch download will reuse the same
+  checks per client. Both are explicitly outside the MVP.
   For now a list of assigned clients suffices. Show income, expenses and net in euros to two
   decimals, with client name and month on a single A4 page. No line items. An open month blocks export and a reopened month invalidates the preview.
+  Any revision change invalidates both preview and download. We check the ledger again
+  before sending manually and handle reissues outside the tool. No alerts or tracking.
+  The API exposes the assigned client list and monthly totals directly. Block on API
+  errors and show retry. Our desktop browser saves the PDF to the secure downloads folder.
 - &events >-
   Event storming matters because a report changes state. The MonthlyReport aggregate belongs
   to one client and month. An assigned accountant runs Preview totals and then Export PDF,
   producing Report previewed and Report exported. When the ledger reopens a month, the report
   becomes invalid. We must check the ledger revision again at download to catch that race.
-  The ledger service emits Month reopened and changes the revision on any edit. Reject
+  The ledger service emits only Month reopened and changes the revision on any edit.
+  No separate revision event exists. We do not subscribe to events. Accountants check status manually. Compare the revision synchronously before export. Reject
   changed revisions and ask for a fresh preview. If assignments or the API are unavailable,
   deny access and offer retry. We never cache a PDF.
 - &impact >-
@@ -42,6 +56,10 @@ hidden_facts:
   We will review the timing and correction log together after each close. I will verify the
   median hits 10 minutes and at most one of the 40 reports needs reissuing by the third close.
 - &risks |-
+  These are the three material risks we agreed to address for the pilot. The local team
+  owns the pilot and already controls the ledger service. We reviewed staffing and schedule
+  and found no other material risk for this scope. Existing fallback procedures cover
+  API outages and manual reissues. Our team accepts those residual risks for this pilot.
   R1 is a privacy risk with high impact and low probability. An accountant could download
   another client's data. Mitigation: Verify assignments at download. Action: Test with two accounts.
   R2 is a technical risk with high impact and medium probability. A reopened ledger could
@@ -57,10 +75,10 @@ hidden_facts:
   an unassigned account in the two-account test.
 - &slices >-
   Start with slice-0, the walking skeleton for B4 and B3. It exposes a ledger-snapshot contract
-  returning assigned client totals and revision for a closed month. An unassigned request must
+  returning assigned client totals and revision for a closed month. An open month blocks preview and export. An unassigned request must
   be denied. Then slice-1 owns MonthlyReport and uses ledger-snapshot for B1 and B2. When an
   accountant exports an unchanged preview the PDF must match it exactly.
-  Slice-1 depends only on slice-0. Use a stub ledger returning two accounts and a mutable
+  Slice-1 depends only on slice-0. Slice-1 must reject a stale revision and block an open month. Use a stub ledger returning two accounts and a mutable
   revision for slice-0, and a fixed ledger-snapshot response to build slice-1 in isolation.
 stage_facts:
   stage_0_pitch: *pitch

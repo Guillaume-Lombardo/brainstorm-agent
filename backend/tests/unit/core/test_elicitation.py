@@ -104,6 +104,16 @@ def test_questions_the_user_asked_help_for_are_shown_first():
     assert [q.id for q in selected_questions(questions, ["q-3"])] == ["q-3", "q-0", "q-1"]
 
 
+def test_unknown_questions_make_room_for_new_questions_unless_help_was_requested():
+    questions = [OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", unknown=True) for n in range(3)]
+    questions.extend([
+        OpenQuestionItem(id="tech", question="How?", priority=QuestionPriority.TECHNICAL),
+        OpenQuestionItem(id="scope", question="What?"),
+    ])
+    assert [q.id for q in selected_questions(questions)] == ["scope", "tech", "q-0"]
+    assert [q.id for q in selected_questions(questions, ["q-2"])] == ["q-2", "scope", "tech"]
+
+
 def test_the_question_helped_last_is_shown_first():
     questions = [
         OpenQuestionItem(id=f"q-{n}", question=f"Q{n}?", priority=QuestionPriority.SCOPE) for n in range(4)

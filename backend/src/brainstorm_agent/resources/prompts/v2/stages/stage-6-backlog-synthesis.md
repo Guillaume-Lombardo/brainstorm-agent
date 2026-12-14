@@ -27,3 +27,6 @@ Use null for unchanged or unanswered fields; do not manufacture values to satisf
 
 Use a catalog ID for link and copy capability exactly from stage 2 mvp_scope for MVP stories.
 Optional ears_criteria must use WHEN ... THE SYSTEM SHALL ... .
+
+Keep the user's item IDs unchanged. Never expand, renumber or prefix them. When the user
+supplies stories, spikes and cross-cutting work, avoid splitting or adding items on your own.

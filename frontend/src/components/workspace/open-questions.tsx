@@ -52,12 +52,15 @@ type OnAnswer = (questions: OpenQuestionItem[], option: string | null) => void;
 
 export function OpenQuestions({
   questions,
+  chatQuestions = questions,
   reply = null,
   disabled,
   queueing = false,
   onAnswer,
 }: {
   questions: OpenQuestionItem[];
+  /** Includes pending questions so the numbers in the reply stay valid while answers queue. */
+  chatQuestions?: OpenQuestionItem[];
   /** The assistant reply the questions sit under. */
   reply?: string | null;
   disabled: boolean;
@@ -72,18 +75,21 @@ export function OpenQuestions({
   const separate = questions.filter((question) => !grouped.has(question));
   if (!questions.length) return null;
   const text = plain(reply ?? "");
-  const asked = (question: OpenQuestionItem) => text.includes(plain(question.question));
+  const position = (question: OpenQuestionItem) => text.indexOf(plain(question.question));
+  const asked = chatQuestions
+    .filter((question) => position(question) >= 0)
+    .sort((left, right) => position(left) - position(right));
   const label = (question: OpenQuestionItem) =>
     question.field &&
     questions.every((other) => other === question || other.field !== question.field)
       ? sessionFieldLabel(question.field, language)
       : question.question;
   function reference(question: OpenQuestionItem) {
+    const index = asked.indexOf(question);
+    if (index < 0) return question.question;
     const name = label(question);
     // When the field is shared, use the order in the reply rather than repeating the wording.
-    return asked(question) && name === question.question
-      ? t.number(questions.indexOf(question) + 1)
-      : name;
+    return name === question.question ? t.number(index + 1) : name;
   }
   function individualActions(items: OpenQuestionItem[]) {
     return (
@@ -120,11 +126,9 @@ export function OpenQuestions({
               className="flex flex-col gap-1.5"
             >
               {group.questions.length === 1 ? (
-                !asked(group.questions[0]) || questions.length > 1 ? (
+                !asked.includes(group.questions[0]) || questions.length > 1 ? (
                   <p className="text-[13px] text-pretty text-muted-foreground">
-                    {asked(group.questions[0])
-                      ? reference(group.questions[0])
-                      : group.questions[0].question}
+                    {reference(group.questions[0])}
                   </p>
                 ) : null
               ) : (

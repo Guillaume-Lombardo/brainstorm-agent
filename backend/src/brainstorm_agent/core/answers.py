@@ -225,6 +225,42 @@ def _offered(question: OpenQuestionItem, option: str, kind: AnswerKind) -> bool:
     return kind is not AnswerKind.VALUE or option in {item.strip() for item in question.options}
 
 
+def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
+    """Find a unique match for an answer queued before question IDs changed.
+
+    Args:
+        answer (QuestionAnswer): Choice from the same stage, under its previous ID.
+        questions (list[OpenQuestionItem]): Open questions of the current stage.
+
+    Returns:
+        OpenQuestionItem | None: Matching question, if its identity is still clear.
+    """
+    check = gate_check(answer.question_id)
+    if answer.unknown:
+        # An unknown has no offered option to verify. Wording alone never identifies it.
+        if check is None:
+            return None
+        same = [
+            q
+            for q in questions
+            if gate_check(q.id) == check
+            and (answer.question is None or q.question.strip() == answer.question)
+            and (answer.field is None or q.field == answer.field)
+        ]
+    else:
+        # A wording cut to its display limit may hide a change.
+        same = [
+            q
+            for q in questions
+            if q.question.strip() == answer.question
+            and q.field == answer.field
+            and len(q.question) < QUESTION_TEXT_LIMIT
+            and (check is None or gate_check(q.id) == check)
+            and not _stale_proposal(answer, q)
+        ]
+    return same[0] if len(same) == 1 else None
+
+
 def match_answers(
     answers: list[QuestionAnswer],
     questions: list[OpenQuestionItem],
@@ -232,14 +268,11 @@ def match_answers(
     stage: Stage,
     language: Language = Language.EN,
 ) -> list[ChosenAnswer]:
-    """Match each answer with an open question, by id then by the wording that was shown.
+    """Match each answer with an open question by ID or a unique match on its named stage.
 
-    Gate questions get new ids on every turn, so an answer chosen while a turn ran can only be
-    found again by its wording, and only when it names the stage it was chosen on, the same
-    field, and the wording was shown whole and is the only one of its kind. An answer
-    counts only for an open question of the current stage, with an option that question offers:
-    anything else is dropped, so it can neither resolve a question nor reach the model. When
-    several answers reach the same question, the last one chosen wins.
+    Renewed gate IDs must name the same check. An unknown can follow that check when
+    any supplied wording and field still match. An option needs the same field and full
+    wording. When several answers reach the same question, the last one chosen wins.
 
     Args:
         answers (list[QuestionAnswer]): Answers sent by the client.
@@ -260,18 +293,8 @@ def match_answers(
         option = answer.option or UNKNOWN_REPLY[language]
         kind = AnswerKind.UNKNOWN if answer.unknown else AnswerKind.of(option)
         question = next((q for q in questions if q.id == answer.question_id), None)
-        if question is None and answer.stage is not None and not answer.unknown:
-            # Questions may get new ids every turn: the wording finds one again, if only one has it
-            # for the same field. A wording cut to its display limit may hide a change: never.
-            same = [
-                q
-                for q in questions
-                if q.question.strip() == answer.question
-                and q.field == answer.field
-                and len(q.question) < QUESTION_TEXT_LIMIT
-                and not _stale_proposal(answer, q)
-            ]
-            question = same[0] if len(same) == 1 else None
+        if question is None and answer.stage is not None:
+            question = _renewed_question(answer, questions)
         # A copy cannot confirm a proposal or act on a conflict.
         if (
             question is None

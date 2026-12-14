@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import TYPE_CHECKING
 
@@ -189,8 +190,10 @@ def _clarifications(
             # cannot be distinguished by the extracted field, even when it quotes one answer.
             if len(written) > 1 and written[field] == 1 and field not in clicked_fields:
                 excerpt = field_answer(analysed, stored, field)
-                if excerpt and excerpt in said:
-                    answer = excerpt
+                if excerpt:
+                    sentences = [part for part in re.split(r"(?<=[.!?])\s+|\n+", said) if excerpt in part]
+                    if len(sentences) == 1:
+                        answer = sentences[0].strip()
         else:
             continue
         result.append(
@@ -231,12 +234,17 @@ def _leave_unknown(
         if q.unknown
         and q.id not in chosen
         and q.field in contract
-        and not concrete(getattr(previous.extracted_fields, q.field))
-        and not concrete(getattr(analysis.extracted_fields, q.field))
+        and q.field not in analysis.confirmed_fields
+        and (
+            not concrete(getattr(analysis.extracted_fields, q.field))
+            or getattr(analysis.extracted_fields, q.field) == getattr(previous.extracted_fields, q.field)
+        )
     }
     fields.update(pending.values())
     if not fields:
         return set()
+    if "risks_by_category" in fields:
+        analysis.risks = []
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(fields))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(contract).field not in fields]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in fields]
@@ -244,6 +252,8 @@ def _leave_unknown(
     analysis.open_questions = [item for item in analysis.open_questions if item.field not in fields]
     # A model may also try to retract the old value by id instead of replacing it.
     protected = {fact.id for fact in previous.facts if fact.field in fields}
+    if "risks_by_category" in fields:
+        protected.update(risk.id for risk in previous.risks)
     for name in fields:
         items = getattr(previous.extracted_fields, name)
         if isinstance(items, list):
