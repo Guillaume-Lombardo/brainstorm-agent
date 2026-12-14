@@ -120,7 +120,9 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
 
 
 def guard_risk_choices(
-    patch: AssistantAnalysis, previous: StageState | None, language: Language = Language.EN,
+    patch: AssistantAnalysis,
+    previous: StageState | None,
+    language: Language = Language.EN,
 ) -> None:
     """Prevent provider content from creating, replacing or resolving a server choice.
 
