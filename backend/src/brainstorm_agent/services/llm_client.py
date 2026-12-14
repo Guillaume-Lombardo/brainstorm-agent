@@ -24,7 +24,7 @@ from brainstorm_agent.core.models import (
     RiskItem,
     StageState,
 )
-from brainstorm_agent.core.partial_coverage import PartialCoverage
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
 from brainstorm_agent.core.quality_rules import reference_catalog
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
 from brainstorm_agent.core.validation import validate_stage
@@ -279,6 +279,28 @@ class ProviderPartialField(BaseModel):
     reason: str = Field(min_length=1)
 
 
+def decode_provider_partial_fields(items: list[object]) -> list[PartialField]:
+    """Decode textual provider gaps alongside typed entries from replay fixtures.
+
+    Args:
+        items (list[object]): Legacy provider entries or typed coverage.
+
+    Returns:
+        list[PartialField]: Typed coverage with echoed proposal markers removed.
+    """
+    fields = []
+    for item in items:
+        if isinstance(item, dict) and item.keys() == {"field", "reason"}:
+            legacy = ProviderPartialField.model_validate(item)
+            # The provider may echo the server's proposal marker from the current state.
+            detail = PartialCoverage.model_validate(legacy.reason).detail
+            if detail is not None:
+                fields.append(PartialField(field=legacy.field, detail=detail))
+        else:
+            fields.append(PartialField.model_validate(item))
+    return fields
+
+
 @runtime_checkable
 class StreamingReply(Protocol):
     """Optional incremental conversational provider capability."""
@@ -350,6 +372,18 @@ class FakeBrainstormLLM:
 
     prompt_loader: PromptLoader
     scripted_responses: list[AssistantAnalysis] = field(default_factory=list)
+    scripted_response_loader: Callable[[], AssistantAnalysis] | None = None
+
+    def _next_scripted_response(self) -> AssistantAnalysis | None:
+        """Consume the next configured response, loading it on demand.
+
+        Returns:
+            AssistantAnalysis | None: Scripted analysis, if one is configured.
+        """
+        if load_response := self.scripted_response_loader:
+            self.scripted_response_loader = None
+            return load_response()
+        return self.scripted_responses.pop(0) if self.scripted_responses else None
 
     async def analyze(
         self,
@@ -372,8 +406,8 @@ class FakeBrainstormLLM:
         Returns:
             AssistantAnalysis: Deterministic analysis payload.
         """
-        if self.scripted_responses:
-            return self.scripted_responses.pop(0)
+        if response := self._next_scripted_response():
+            return response
         previous = (
             current_stage_state.extracted_fields.model_dump(exclude_none=True) if current_stage_state else {}
         )
@@ -857,12 +891,7 @@ class OpenAICompatibleBrainstormLLM:
         for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):
             if "field" not in item.model_fields_set:
                 dumped.pop("field", None)
-        # The provider may echo the server's proposal marker from the current state.
-        data["partial_fields"] = [
-            {"field": item["field"], "detail": reason.detail}
-            for item in data["partial_fields"]
-            if (reason := PartialCoverage.model_validate(item["reason"])).detail is not None
-        ]
+        data["partial_fields"] = decode_provider_partial_fields(data["partial_fields"])
         analysis = AssistantAnalysis.model_validate({**data, "stage": stage})
         analysis.prompt_tokens = usage.prompt_tokens
         analysis.completion_tokens = usage.completion_tokens
