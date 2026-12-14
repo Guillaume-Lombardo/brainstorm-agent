@@ -58,7 +58,7 @@ _PITCH_HELP = re.compile(
 
 
 def _turn_pitch(state: TurnGraphState) -> str:
-    """Collect what the user typed or explicitly selected for the pitch.
+    """Collect what the user typed, commented or selected for the pitch.
 
     Args:
         state (TurnGraphState): Current graph state.
@@ -73,11 +73,14 @@ def _turn_pitch(state: TurnGraphState) -> str:
     if _said_nothing(state):
         return basis
     parts = [basis] if basis else []
-    if not state.get("quiet_text"):
-        for field, value in pitch_lines(_typed(state)):
+    typed = "" if state.get("quiet_text") else _typed(state)
+    for text in (typed, state.get("comment_text", "")):
+        for field, value in pitch_lines(text):
+            if value in HELP_KINDS or _PITCH_HELP.fullmatch(value):
+                continue
             if field == "pitch_summary":
                 parts = [value]
-            elif field is None and value not in HELP_KINDS and not _PITCH_HELP.fullmatch(value):
+            elif field is None:
                 parts.append(value)
     helps = [QuestionHelp.model_validate(item) for item in stored.get("question_help", [])]
     for item in state.get("answers", []):

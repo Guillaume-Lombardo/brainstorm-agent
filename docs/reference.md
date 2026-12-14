@@ -20,15 +20,20 @@ Each substantive turn updates the stage summary, facts, assumptions, decisions, 
 uncertainties, and questions. Stage checks determine readiness from the stored answers.
 Unconfirmed proposals, unresolved contradictions, and blocking questions can keep a gate open.
 At the pitch stage the assistant derives what is clear, ambiguous, and missing from the pitch and
-records these fields for the user to correct. A pitch needs at least five words. Stage 0 keeps
-the user's wording in `user_pitch` across turns and reopenings. Free text and selected pitch
-answers add to it. A direct edit of `pitch_summary` or a line labelled `pitch:` or `summary:`
-replaces it. A label can also take its value from the next line. Analysis fields, requests for
-question help and copied confirmation questions add no words. Older sessions without this field
-use the saved pitch summary. A reported gap in the audience, problem, or outcome keeps the pitch open.
+records these fields for the user to correct. The five-word minimum counts the user's own
+words typed, added in comments, or selected as pitch answers. Stage 0 keeps this wording in
+`user_pitch` across turns and reopenings. Free text and selected pitch answers add to it.
+A direct edit of `pitch_summary` or a line labelled `pitch:` or `summary:` replaces it.
+A label on its own takes the following lines up to the next recognized label or the first
+blank line after its content starts. Analysis fields, recognized help requests and copied
+confirmation questions add no words. Older sessions without `user_pitch` use the saved pitch
+summary. Assistant text pasted into a longer message and differently phrased help requests
+can still count, but a gap the assistant reports in the audience, problem, or outcome keeps
+the stage open.
 
 Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
-errors per month, or a wait below 5 minutes. Dates, fiscal years, quarters, half-years, marked
+errors per month, or a wait below 5 minutes. Units of up to three letters can follow a number
+without a space, as in `200ms` or `24h`. Dates, fiscal years, quarters, half-years, marked
 versions such as `v2`, and digits in names like `B2B` or `OAuth2` do not qualify. Plain numbers
 in product names or standards can still count. Counts that look like years can be missed.
 

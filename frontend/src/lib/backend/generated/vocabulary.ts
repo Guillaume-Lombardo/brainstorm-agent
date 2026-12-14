@@ -211,6 +211,8 @@ export const VOCABULARY = {
       "Tous les travaux transverses sont affectés une seule fois, à slice-0.",
     "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
       "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
+    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria. Fix duplicate risk IDs in stage 5":
+      "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a. Corrigez les identifiants de risque en double à l'étape 5",
   },
   proposal_reason: {
     en: "proposed from the earlier stages, to confirm",

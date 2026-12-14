@@ -456,6 +456,49 @@ def test_pitch_counts_only_user_words_from_this_stage_across_turns() -> None:
     assert StageValidationResult.model_validate(apply_stage_rules(state)["validation"]).stage_is_clear_enough
 
 
+@pytest.mark.parametrize(
+    ("typed", "comment", "expected", "passed"),
+    [
+        (
+            "",
+            "Export payroll reports for independent accountants",
+            "Export payroll reports for independent accountants",
+            True,
+        ),
+        ("An app", "for independent accountants", "An app for independent accountants", True),
+        ("An app", "Pitch: Meal planner\nMissing:\n- users\n- number of meals", "Meal planner", False),
+        ("An app", "pitch: Can you give me an example?", "An app", False),
+        ("An app\npitch: Can you give me an example?", "", "An app", False),
+        (f"An app\nsummary: {SUGGEST_OPTION[Language.EN]}", "", "An app", False),
+    ],
+)
+def test_pitch_counts_typed_text_and_comments_with_the_same_rules(
+    typed: str,
+    comment: str,
+    expected: str,
+    *,
+    passed: bool,
+) -> None:
+    pitch = Stage.STAGE_0_PITCH
+    update = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": pitch.value,
+        "session_state": {},
+        "user_message": "Server context",
+        "typed_text": typed,
+        "comment_text": comment,
+        "analysis": AssistantAnalysis(
+            stage=pitch,
+            summary="",
+            assistant_message="",
+            extracted_fields=PitchFields(pitch_summary="An application that exports monthly reports"),
+        ).model_dump(mode="json"),
+    })
+    assert update["user_pitch"] == expected
+    validation = StageValidationResult.model_validate(update["validation"])
+    assert next(item.passed for item in validation.readiness if item.id == "specific_pitch") is passed
+
+
 def test_selected_suggestion_uses_the_pitch_field_kept_on_its_help() -> None:
     pitch = Stage.STAGE_0_PITCH
     question = OpenQuestionItem(question="Who uses it?")

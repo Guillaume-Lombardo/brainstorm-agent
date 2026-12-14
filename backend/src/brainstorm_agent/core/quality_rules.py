@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 MINIMUM_RISKS = 3
 MINIMUM_CATEGORIES = 2
 MINIMUM_PITCH_WORDS = 5
+BACKLOG_TRACEABILITY_MESSAGE = (
+    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link "
+    "and valid optional EARS criteria."
+)
+DUPLICATE_RISK_NOTE = "Fix duplicate risk IDs in stage 5"
 
 _NON_TARGET = re.compile(
     r"\b(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|(?:\d{1,2}[-/])?\d{1,2}[-/]\d{4}"
@@ -29,7 +34,7 @@ _NON_TARGET = re.compile(
 def _has_target(objective: str) -> bool:
     """Look for a number outside calendar and version markers.
 
-    Require a numeric token, optionally with a k, m or x suffix. This excludes fiscal
+    Require a numeric token, optionally with up to three unit letters. This excludes fiscal
     years, quarters and names such as B2B or OAuth2. Plain numbers in standards and
     versions ("ISO 27001", "Python 3.12", "release 2.0") still count. Counts that
     look like a year, such as "2027 subscribers", are excluded.
@@ -40,7 +45,10 @@ def _has_target(objective: str) -> bool:
     Returns:
         bool: Whether at least one numeric target remains.
     """
-    return re.search(r"\b\d+[kmx]?\b", _NON_TARGET.sub(" ", objective), re.IGNORECASE) is not None
+    return (
+        re.search(r"\b\d+(?:[.,]\d+)?[a-z\u00b5]{0,3}\b", _NON_TARGET.sub(" ", objective), re.IGNORECASE)
+        is not None
+    )
 
 
 PLACEHOLDERS = frozenset({"tbd", "todo", "unknown", "n/a", "?", "something", "à définir", "to confirm"})
@@ -94,7 +102,7 @@ class Rule:
             counts = Counter(risk["id"] for risk in risks)
             links = {item.get("link") for name in BACKLOG_LISTS for item in fields.get(name) or []}
             if duplicates := [key for key, count in counts.items() if count > 1 and key in links]:
-                return "Fix duplicate risk IDs in stage 5: " + ", ".join(duplicates)
+                return f"{self.message} {DUPLICATE_RISK_NOTE}: " + ", ".join(duplicates)
         if self.id == "backlog_references":
             counts = backlog_id_counts(previous.get(Stage.STAGE_6_BACKLOG_SYNTHESIS, {}))
             if duplicates := [key for key, count in counts.items() if count > 1]:
@@ -293,7 +301,7 @@ STAGE_RULES: dict[Stage, tuple[Rule, ...]] = {
         Rule(
             "backlog_traceability",
             lambda f, p: any(f.get(name) for name in BACKLOG_LISTS) and not _untraceable(f, p),
-            "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
+            BACKLOG_TRACEABILITY_MESSAGE,
             "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
             BACKLOG_LISTS,
             affected=_untraceable,

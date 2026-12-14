@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.quality_rules import STAGE_RULES, reference_catalog
 from brainstorm_agent.core.validation import validate_stage
-from brainstorm_agent.core.vocabulary import CHECK_TEXTS_FR
+from brainstorm_agent.core.vocabulary import CHECK_TEXTS_FR, check_text
 from tests.unit.core.test_delivery import DELIVERY_CASES
 
 S = Stage
@@ -201,6 +201,9 @@ def test_reference_ids_are_exposed():
         ("Réduire le délai de traitement de 30 %", True),
         ("99.9% uptime", True),
         ("under 200 ms", True),
+        ("Keep latency under 200ms", True),
+        ("Resolve tickets within 24h", True),
+        ("Load pages in 2s", True),
         ("Process 200 claims per day", True),
         ("Traiter 20 dossiers par heure", True),
         ("Cut costs by $50", True),
@@ -255,4 +258,11 @@ def test_repeated_risk_id_would_hide_a_backlog_link() -> None:
         previous_fields=previous,
         open_questions=[],
     )
-    assert "Fix duplicate risk IDs in stage 5: 0" in backlog.blocking_reasons
+    rule = next(
+        rule for rule in STAGE_RULES[S.STAGE_6_BACKLOG_SYNTHESIS] if rule.id == "backlog_traceability"
+    )
+    message = f"{rule.message} Fix duplicate risk IDs in stage 5: 0"
+    assert message in backlog.blocking_reasons
+    assert check_text(message, Language.FR) == (
+        f"{CHECK_TEXTS_FR[rule.message]} {CHECK_TEXTS_FR['Fix duplicate risk IDs in stage 5']}\u00a0: 0"
+    )

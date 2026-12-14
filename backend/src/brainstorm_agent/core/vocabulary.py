@@ -11,6 +11,7 @@ import re
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import HELP_KINDS
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
+from brainstorm_agent.core.quality_rules import BACKLOG_TRACEABILITY_MESSAGE, DUPLICATE_RISK_NOTE
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -201,7 +202,7 @@ CHECK_TEXTS_FR: dict[str, str] = {
     "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.": (
         "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions."
     ),
-    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.": (
+    BACKLOG_TRACEABILITY_MESSAGE: (
         "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, "
         "un risque ou une hypothèse, et des critères EARS valides s'il en a."
     ),
@@ -212,7 +213,7 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés."
     ),
     "Assign every MVP backlog item to exactly one slice.": "Affectez chaque élément du backlog MVP à un seul lot.",
-    "Fix duplicate risk IDs in stage 5": "Corrigez les identifiants de risque en double à l'étape 5",
+    DUPLICATE_RISK_NOTE: "Corrigez les identifiants de risque en double à l'étape 5",
     "Fix duplicate backlog IDs in stage 6": "Corrigez les identifiants en double du backlog à l'étape 6",
     "Slice backlog references must exist in stage 6.": "Les éléments cités par les lots doivent exister à l'étape 6.",
     "Dependencies must reference existing slices and form an acyclic graph.": (
@@ -282,6 +283,9 @@ CHECK_TEXTS_FR: dict[str, str] = {
         "si elle n'est pas pertinente."
     ),
 }
+CHECK_TEXTS_FR[f"{BACKLOG_TRACEABILITY_MESSAGE} {DUPLICATE_RISK_NOTE}"] = (
+    f"{CHECK_TEXTS_FR[BACKLOG_TRACEABILITY_MESSAGE]} {CHECK_TEXTS_FR[DUPLICATE_RISK_NOTE]}"
+)
 
 # How complete a required field is, in each language.
 COVERAGE_WORDS: dict[Language, dict[str, str]] = {
