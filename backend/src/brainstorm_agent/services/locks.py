@@ -9,12 +9,15 @@ from typing import TYPE_CHECKING, Protocol
 from redis.exceptions import LockError, RedisError
 
 from brainstorm_agent.exceptions import LockAcquisitionError
+from brainstorm_agent.logging import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from redis import Redis
     from redis.lock import Lock
+
+_logger = get_logger(__name__)
 
 # A killed process (a redeployment) never releases its lock: the session stays blocked for at
 # most one lease, while a running turn keeps renewing its own.
@@ -112,8 +115,11 @@ class RedisSessionLockManager:
         finally:
             released.set()
             renewal.join()
-            if lock.owned():
-                lock.release()
+            try:
+                if lock.owned():
+                    lock.release()
+            except RedisError:
+                _logger.warning("Could not release the Redis session lock. Its lease will expire.")
 
     def _renew(self, lock: Lock, released: threading.Event) -> None:
         """Extend the lease until the holder is done or loses the lock.
