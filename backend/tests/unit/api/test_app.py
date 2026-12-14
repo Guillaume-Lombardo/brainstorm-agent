@@ -225,3 +225,21 @@ def test_readiness_stops_waiting_for_a_redis_that_stops_mid_reply(tmp_path: Path
     assert ready.status_code == 503
     assert ready.json()["redis"] == "degraded"
     assert elapsed < 1
+
+
+def test_a_stuck_readiness_ping_does_not_delay_the_next_probe(tmp_path: Path, mocker) -> None:
+    redis = mocker.Mock()
+    mocker.patch("brainstorm_agent.api.dependencies.Redis.from_url", return_value=redis)
+    settings = _build_settings(tmp_path).model_copy(
+        update={"redis_required": True, "redis_socket_timeout_seconds": 0.5},
+    )
+    client = TestClient(create_app(settings=settings))
+    release = threading.Event()
+    redis.ping.side_effect = lambda: release.wait(5)
+    assert client.get("/readyz").status_code == 503
+
+    redis.ping.side_effect = None
+    ready = client.get("/readyz")
+    release.set()
+
+    assert ready.status_code == 200

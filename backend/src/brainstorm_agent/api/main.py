@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeoutError
+import threading
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -32,11 +31,6 @@ if TYPE_CHECKING:
     from brainstorm_agent.settings import Settings
 
 
-# The readiness ping runs here so the probe can stop waiting: a Redis that stops answering
-# mid-reply can hold redis-py past its socket timeout (handshake replies, then each reply chunk).
-_REDIS_READINESS_PING = ThreadPoolExecutor(max_workers=1, thread_name_prefix="redis-readiness")
-
-
 def _redis_status(app: FastAPI, *, ping: bool) -> str:
     """Tell whether the application runs with Redis, and with `ping`, whether it answers now.
 
@@ -52,16 +46,20 @@ def _redis_status(app: FastAPI, *, ping: bool) -> str:
         return "degraded"
     if not ping:
         return "ok"
-    answer = _REDIS_READINESS_PING.submit(app.state.redis.ping)
-    try:
-        answer.result(timeout=app.state.settings.redis_socket_timeout_seconds)
-    except FutureTimeoutError:
-        # A ping still queued behind a stuck one never runs.
-        answer.cancel()
-        return "degraded"
-    except Exception:
-        return "degraded"
-    return "ok"
+    # A Redis that stops answering mid-reply can hold redis-py past its socket timeout (handshake
+    # replies, then each reply chunk). Each probe pings on its own daemon thread and stops waiting
+    # at the deadline: a stuck ping neither delays the next probe nor holds the process at exit.
+    answered = threading.Event()
+
+    def ping_redis() -> None:
+        try:
+            app.state.redis.ping()
+        except Exception:
+            return
+        answered.set()
+
+    threading.Thread(target=ping_redis, name="redis-readiness", daemon=True).start()
+    return "ok" if answered.wait(app.state.settings.redis_socket_timeout_seconds) else "degraded"
 
 
 def _build_health_payload(app: FastAPI, *, ping_redis: bool = False) -> dict[str, object]:
