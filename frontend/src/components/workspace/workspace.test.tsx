@@ -9,6 +9,7 @@ import type {
   SessionOverview,
   SessionSnapshot,
   Stage,
+  StepDocument,
   TurnEvent,
 } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
@@ -49,6 +50,8 @@ const documentBehind = vi.hoisted(() => ({
   value: false,
   ahead: false,
   stored: undefined as number | undefined,
+  reviewing: false,
+  pushed: [] as StepDocument[],
   /** Reports, as the panel would, a version on screen newer than the session knows. */
   aheadNow: undefined as (() => void) | undefined,
   comment: undefined as ((section: string, body: string) => Promise<boolean>) | undefined,
@@ -62,6 +65,8 @@ vi.mock("./document-panel", async () => {
       onBehind,
       onAhead,
       stored,
+      reviewing = false,
+      pushed = [],
       onComment,
       comments,
       aheadDropped,
@@ -69,6 +74,8 @@ vi.mock("./document-panel", async () => {
       onBehind?: (behind: boolean) => void;
       onAhead?: () => void;
       stored?: number;
+      reviewing?: boolean;
+      pushed?: StepDocument[];
       onComment?: (section: string, body: string) => Promise<boolean>;
       comments?: unknown[];
       aheadDropped?: number;
@@ -77,6 +84,8 @@ vi.mock("./document-panel", async () => {
       documentBehind.comment = onComment;
       documentBehind.comments = comments ?? [];
       documentBehind.stored = stored;
+      documentBehind.reviewing = reviewing;
+      documentBehind.pushed = pushed;
       documentBehind.aheadNow = onAhead;
       useEffect(() => onBehind?.(documentBehind.value), [onBehind]);
       useEffect(() => {
@@ -1284,7 +1293,7 @@ describe("Workspace layout", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
   });
 
-  it("can decide on a completed turn while its session reload is still pending", async () => {
+  it("expands fields and enables decisions only once the review version is published", async () => {
     const review = {
       from_stage: PITCH,
       to_stage: PROBLEM,
@@ -1292,16 +1301,29 @@ describe("Workspace layout", () => {
       transition_decision_reason: "All gates passed.",
       requested_at: "2026-12-11T20:05:42.123456Z",
     } as const;
-    stored({ session: pitching, messages: [] });
+    const document = {
+      session_id: pitching.session_id,
+      stage: PITCH,
+      version: 2,
+      summary: "Pitch clear.",
+      markdown: "# Reviewed pitch",
+    } satisfies StepDocument;
+    stored({ session: { ...pitching, document_versions: { [PITCH]: 1 } }, messages: [] });
     const load = vi.mocked(api.getSession);
     let resolveReviewSnapshot!: (snapshot: SessionSnapshot) => void;
     load.mockReturnValueOnce(new Promise((resolve) => (resolveReviewSnapshot = resolve)));
     load.mockResolvedValueOnce({ session: opened, messages: [...pitchTurns, openingTurn] });
+    const completion = Promise.withResolvers<void>();
     vi.spyOn(api, "sendMessage").mockImplementation(async function* () {
       for await (const event of turn(PITCH, PITCH, "Pitch understood")) {
-        yield event.type === "turn.completed"
-          ? { ...event, output: { ...event.output, pending_review: review } }
-          : event;
+        if (event.type === "turn.completed") {
+          yield { type: "document.updated", document };
+          yield { type: "review.required", review };
+          await completion.promise;
+          yield { ...event, output: { ...event.output, pending_review: review } };
+        } else {
+          yield event;
+        }
       }
     });
     const submitReview = vi.spyOn(api, "submitReview").mockResolvedValue(framing);
@@ -1312,7 +1334,17 @@ describe("Workspace layout", () => {
 
     await send("My pitch");
 
-    const approve = await screen.findByRole("button", { name: "Approve" });
+    const pendingApprove = await screen.findByRole("button", { name: "Approve" });
+    expect(pendingApprove).toBeDisabled();
+    expect(documentBehind.pushed).toEqual([]);
+    expect(documentBehind.reviewing).toBe(false);
+
+    await act(async () => completion.resolve());
+
+    expect(documentBehind.pushed).toEqual([document]);
+    expect(documentBehind.stored).toBe(document.version);
+    expect(documentBehind.reviewing).toBe(true);
+    const approve = screen.getByRole("button", { name: "Approve" });
     expect(approve).toBeEnabled();
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();

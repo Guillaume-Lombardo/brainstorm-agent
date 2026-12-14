@@ -677,7 +677,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                     ? undefined
                     : (session.document_versions[stage] ?? 0)
                 }
-                reviewing={reviewingStage}
+                reviewing={reviewingStage && !running}
                 comments={session.comments ?? []}
                 readOnly={busy || archived}
                 onComment={(section, body) =>

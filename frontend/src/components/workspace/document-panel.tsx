@@ -308,7 +308,7 @@ export function DocumentPanel({
             <Markdown>{selectedVersion.markdown}</Markdown>
           )}
           {foldedRecord.length ? (
-            <details className="mt-4 border-t pt-3">
+            <details key={reviewing ? "review" : "record"} className="mt-4 border-t pt-3">
               <summary className="cursor-pointer text-[13px] text-muted-foreground">
                 {reviewFields ? t.checks : t.record}
               </summary>

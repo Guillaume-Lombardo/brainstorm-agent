@@ -24,6 +24,35 @@ function version(number: number, summary: string): StepDocument {
   };
 }
 
+function versionWithRecord(number: number, field: string): StepDocument {
+  return {
+    ...version(number, field),
+    sections: [
+      {
+        kind: "fields",
+        level: 3,
+        heading: "Stage Fields",
+        anchor: null,
+        items: [{ kind: "bullet", markdown: `* ${field}`, question: null, answer_options: null }],
+      },
+      {
+        kind: "checks",
+        level: 3,
+        heading: "Readiness",
+        anchor: null,
+        items: [
+          {
+            kind: "check",
+            markdown: "- [x] No blocking question remains open.",
+            question: null,
+            answer_options: null,
+          },
+        ],
+      },
+    ],
+  };
+}
+
 function panel(
   revision: number,
   onBehind?: (updating: boolean) => void,
@@ -396,42 +425,10 @@ describe("DocumentPanel", () => {
     expect(screen.getByRole("checkbox")).toBeChecked();
   });
 
-  it("expands versioned fields during review and keeps checks folded", async () => {
-    vi.spyOn(api, "listDocuments").mockResolvedValue([
-      {
-        ...version(1, "First take."),
-        sections: [
-          {
-            kind: "fields",
-            level: 3,
-            heading: "Stage Fields",
-            anchor: null,
-            items: [
-              {
-                kind: "bullet",
-                markdown: "* Pitch summary: A weekly meal planner.",
-                question: null,
-                answer_options: null,
-              },
-            ],
-          },
-          {
-            kind: "checks",
-            level: 3,
-            heading: "Readiness",
-            anchor: null,
-            items: [
-              {
-                kind: "check",
-                markdown: "- [x] No blocking question remains open.",
-                question: null,
-                answer_options: null,
-              },
-            ],
-          },
-        ],
-      },
-    ]);
+  it("folds the previously open checks when review starts", async () => {
+    const field = "Pitch summary: A weekly meal planner.";
+    const check = "No blocking question remains open.";
+    vi.spyOn(api, "listDocuments").mockResolvedValue([versionWithRecord(1, field)]);
     function display(reviewing: boolean) {
       return (
         <DocumentPanel
@@ -446,16 +443,52 @@ describe("DocumentPanel", () => {
       );
     }
     const { rerender } = render(display(false));
-    const field = await screen.findByText("Pitch summary: A weekly meal planner.");
-    expect(field).not.toBeVisible();
+    await userEvent.click(await screen.findByText("Fields and checks"));
+    expect(screen.getByText(check)).toBeVisible();
 
     rerender(display(true));
-    expect(screen.getByRole("heading", { name: "Stage Fields" })).toBeVisible();
-    expect(screen.getByText("Pitch summary: A weekly meal planner.")).toBeVisible();
-    expect(screen.getByText("No blocking question remains open.")).not.toBeVisible();
+    expect(screen.getByText(field)).toBeVisible();
+    expect(screen.getByText(check)).not.toBeVisible();
+  });
 
-    rerender(display(false));
-    expect(screen.getByText("Pitch summary: A weekly meal planner.")).not.toBeVisible();
+  it("expands the selected version's fields only on the stage under review", async () => {
+    const pitch = "stage_0_pitch";
+    const problem = "stage_1_problem_framing";
+    const olderField = "Pitch summary: A weekly meal planner.";
+    const latestField = "Pitch summary: A meal planner for families.";
+    const otherField = "Problem: Families run out of dinner ideas.";
+    vi.spyOn(api, "listDocuments").mockImplementation(async (_session, stage) =>
+      stage === pitch
+        ? [versionWithRecord(1, olderField), versionWithRecord(2, latestField)]
+        : [{ ...versionWithRecord(1, otherField), stage: problem }],
+    );
+    function display(stage: StepDocument["stage"], reviewing: boolean) {
+      return (
+        <DocumentPanel
+          sessionId={SESSION}
+          stage={stage}
+          revision={0}
+          reviewing={reviewing}
+          comments={[]}
+          readOnly={false}
+          onComment={vi.fn(async () => true)}
+        />
+      );
+    }
+    const { rerender } = render(display(pitch, false));
+    expect(await screen.findByText(latestField)).not.toBeVisible();
+
+    rerender(display(pitch, true));
+    expect(screen.getByRole("heading", { name: "Stage Fields" })).toBeVisible();
+    expect(screen.getByText(latestField)).toBeVisible();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Version" }), "1");
+    expect(screen.getByText(olderField)).toBeVisible();
+    expect(screen.queryByText(latestField)).not.toBeInTheDocument();
+
+    rerender(display(problem, false));
+    expect(await screen.findByText(otherField)).not.toBeVisible();
+    expect(screen.getByText("Fields and checks")).toBeVisible();
   });
 
   it("stays behind when the stored session names a version the panel could not read", async () => {
