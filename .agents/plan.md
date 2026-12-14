@@ -2,7 +2,7 @@
 
 ## Roadmap v2: working agent, delivery slicing, Next.js application (remaining work)
 
-- Status: `in progress` (lots 0 to 26 delivered)
+- Status: `in progress` (lots 0 to 27 delivered)
 - Context: the 2026-11-12 audit found a solid infrastructure layer (auth, rate limiting, metrics,
   migrations, deployment assets) but a product loop that does not work end to end:
   - in `openai` mode the prompt never states the required field names checked by the validator,
@@ -616,3 +616,26 @@ C, then D, then E.
       and stage 0 deduces what is clear, unclear and missing instead of asking the user.
 - [x] E. Docs: [reference](../docs/reference.md) trimmed to the current behaviour, recent ADRs
       rewritten in plain sentences.
+
+### Lot 28: Second project health review follow-up
+
+Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health review (main
+`24e6d38`). One PR per part: A, B, C and D in parallel, then E, then F.
+
+- [ ] A. Gates that refuse vague or broken work: backlog item ids are unique across the stage 6
+      lists, relevant event storming requires aggregates (stage 7 slices must own them), an empty
+      objective list fails instead of passing, the pitch and objective rules reject realistic vague
+      answers (a year is not a target), and a field's mark agrees with the checks on that field.
+- [x] B. Small fixes and docs: the phone layout can switch between the document and the other
+      tabs, a Redis error while releasing a session lock no longer fails a committed turn, and
+      ADR 0011, ADR 0016 and this plan's status describe today's behaviour.
+- [ ] C. Typed conflicts end to end: a conflict question carries its statements as data; older
+      questions are upgraded once when read, so nothing else parses the question text.
+- [ ] D. MCP server: an agent can start a session, answer, read the document, approve a stage and
+      export the backlog and slices, so the deliverable reaches an issue tracker through the
+      agent's own tools.
+- [ ] E. Smaller modules: the file-size guard drops to 600 lines and the files above it are split
+      by responsibility, without behaviour change.
+- [ ] F. Live baseline: the four packaged scenarios run against both LiteLLM aliases from D6,
+      and the report (turns per stage, gates passed or blocked wrongly,
+      completion, judge scores) is kept in `docs/evaluation/`.

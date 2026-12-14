@@ -48,40 +48,16 @@ counts as a click for these checks.
 
 ### Document rendering
 
-[ADR 0018](0018-structured-stage-documents.md) supersedes this section's decisions on parsing and localization.
+[ADR 0018](0018-structured-stage-documents.md) replaces the Markdown parsing and translation
+rules with typed snapshots and server-rendered sections.
 
-Store stage versions as canonical English Markdown. The workspace parses the headings and displays
-the document in `SessionOverview.language`. The server uses the same language for the facade,
-Markdown export, archive stage files, and slice specifications. These use readable labels for stage
-fields and structured item parts. Use `core/vocabulary.py` as the shared vocabulary and generate
-`vocabulary.ts` with `pnpm generate:api`. CI checks the generated copy.
+The server uses the session language for the facade, Markdown export, archive stage files and
+slice specifications. The workspace shares the stage and field labels from `core/vocabulary.py`.
+Run `pnpm generate:api` to update `vocabulary.ts`. CI checks the generated copy.
 
-Translate template labels, yes/no values for boolean fields, and the benchmark labels and first
-recommendation on each line. Keep sourced text and code as written. Display checks with what passed
-or why the rule did not apply. If an old version has a passed check with a failure message, use the
-known passing message or “Check passed.” Leave the stored version as it was. List field coverage
-separately only for optional fields left partial.
-
-Write structured item parts as `name: value`. Omit empty parts from new versions and keep their
-IDs, including generated IDs used by slices. Limit each label to keys valid for that field or its
-nested parts. Escape a label-like colon in prose and double existing backslashes at that position
-before escaping. Indent continuation lines under their bullets. Put fences on separate lines under
-their list labels, including slice stubs and contract specifications. Compare stored Markdown in
-version diffs, including escapes. Earlier versions retain their original text and can show the new
-escape on the first version that uses it.
-
-Use the same code rules in both readers. Match inline backtick runs of the same length across a
-block, ignoring escaped openers. A backtick fence opener cannot have another backtick after its
-opening run. Recognize fences inside quotes and list items, including an indented quote marker
-within a quote. A fence in a list or quote ends with its container or a matching closing fence.
-After a blank line, code indented four spaces past the list's text starts an indented block. A
-tab advances to the next four-column stop. A pipe starts a table row only under a header and
-matching delimiter row. An ordered list interrupts a paragraph only at item `1`.
-
-A bare field identifier inside inline code can still act as a template label. Mask other code and
-separators inside it with private-use characters during localization, escaping any such
-characters in the input first. Use the same English and French document fixtures to test both
-readers.
+The renderer localizes labels, yes/no values and benchmark recommendations. It preserves
+sourced text, code and item IDs, and omits empty parts of structured items. The readiness
+section lists partial field coverage separately only when no check covers that field.
 
 ### Workspace reads and exports
 
@@ -102,8 +78,6 @@ archive files. Keep those documents so the owner can review them during revalida
 
 ## Alternatives considered
 
-- Store Markdown in the session language. This would make the existing parsing and diff rules depend
-  on that language.
 - Keep provider-written click replies with a fixed fallback. Clicks would survive a failure, but
   their replies would still wait on an avoidable call.
 - Keep a vocabulary in each application. New fields would require edits in both places.
@@ -113,8 +87,3 @@ archive files. Keep those documents so the owner can review them during revalida
 Server-applied clicks survive a provider failure and get a shorter, fixed reply. The list gate uses
 analysis to decide what stays open when typed text changes a list. If a click fills an empty field,
 its old reasons are dropped and the gate checks for any remaining or new gap.
-
-The Markdown approach gave the workspace and exports the same labels, headings, and check totals.
-Unknown labels could remain English. Adding a label required regenerating the frontend vocabulary.
-The two readers handled one Markdown container per line, so deeply nested quote and list code could
-be treated as prose.

@@ -82,7 +82,7 @@ If sub-agents are added later, they must remain optional and subordinate to the 
 ## Repository Layout
 
 - `backend/`: source, tests, migrations, Python config, Dockerfile and env template
-- `frontend/`: future Next.js application (lot 7)
+- `frontend/`: Next.js workspace, backend proxy, and browser tests
 - `.agents/`: AI tooling (execution contract, skill index, skills, active plan)
 - Root: `AGENTS.md`, docs, deployment, examples, Compose and CI
 
