@@ -305,9 +305,9 @@ def _settle_filled(
     """Treat a field a chosen suggested answer filled as answered, as the user gave it.
 
     A suggestion applied after extraction can settle a question or a gap about the empty field.
-    A pitch suggestion is sent to extraction as the pitch, so its questions and gaps still apply.
-    Another stored question on the same field stays open until it is answered. The fact states the
-    value the user chose.
+    For a pitch suggestion, keep the questions and partial coverage from extraction. Drop the
+    generic missing-field message for every field filled by a suggestion. Another stored question
+    on the same field stays open until it is answered. The fact states the value the user chose.
 
     Args:
         analysis (AssistantAnalysis): Turn analysis, its fields with the chosen answers; updated
@@ -336,7 +336,7 @@ def _settle_filled(
     analysis.uncertainties = [
         note
         for note in analysis.uncertainties
-        if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in settled
+        if (missing := MISSING_FIELD.match(note)) is None or missing.group(1) not in filled
     ]
     values = analysis.extracted_fields.model_dump(mode="json")
     analysis.facts = [

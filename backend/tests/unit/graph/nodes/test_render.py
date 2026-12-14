@@ -315,7 +315,7 @@ def test_a_suggested_pitch_with_a_blocking_follow_up_does_not_advance(
     assert not output.stage_clear_enough
     assert output.next_stage is None
     assert any(q.question == follow_up.question and q.blocking for q in output.open_questions)
-    assert uncertainty in output.uncertainties
+    assert uncertainty not in output.uncertainties
     analysis = AssistantAnalysis.model_validate(result["analysis"])
     assert analysis.partial_fields == partial_fields
 
