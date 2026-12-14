@@ -562,3 +562,44 @@ def test_colliding_question_is_independent_of_batch_order(reverse, echo):
     assert first == original
     assert second.id != original.id
     assert second == incoming.model_copy(update={"id": second.id})
+
+    # A provider can repeat both the collision and a new copy in the next turn.
+    previous.open_questions = result.open_questions
+    fresh = incoming.model_copy(update={"id": "fresh"})
+    patch = _patch(previous)
+    patch.open_questions = [fresh, incoming] if reverse else [incoming, fresh]
+    repeated = run_extract(patch, previous=previous, user_text="Checking again")
+    assert repeated.open_questions == [first, second]
+
+
+@pytest.mark.parametrize("wording", ["Which impact?", "  WHICH  impact? "])
+def test_repeated_copy_preserves_the_displayed_answer_and_other_target(wording):
+    previous = _state("R1", "R2")
+    first = OpenQuestionItem(
+        field=FIELD,
+        question="Which impact?",
+        options=["Low"],
+        risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+    )
+    previous.open_questions = [first]
+    patch = _patch(previous)
+    patch.open_questions = [
+        first.model_copy(update={"id": "copy", "question": wording}),
+        first.model_copy(
+            update={"id": "other", "risk_ref": RiskRef(risk_id="R2", attribute=RiskAttribute.IMPACT)},
+        ),
+    ]
+    result = run_extract(patch, previous=previous, user_text="Checking")
+    old, other = result.open_questions
+    assert old == first
+    assert other.risk_ref is not None
+    assert other.risk_ref.risk_id == "R2"
+    answer = QuestionAnswer(
+        question_id=first.id,
+        question=first.question,
+        stage=previous.stage,
+        field=FIELD,
+        option="Low",
+    )
+    [matched] = match_answers([answer], result.open_questions, [], previous.stage)
+    assert matched.question_id == first.id

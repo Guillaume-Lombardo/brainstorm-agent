@@ -7,7 +7,7 @@ import pytest
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import AssistantAnalysis, AssumptionItem, DecisionItem, FactItem, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
-from brainstorm_agent.core.questions import OpenQuestionItem
+from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskRef
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,
@@ -291,3 +291,23 @@ def test_an_edit_by_ambiguous_id_preserves_stories_and_extra_occurrences(extra: 
         open_questions=[],
     )
     assert not next(item.passed for item in result.readiness if item.id == "unique_backlog_ids")
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_same_words_do_not_hide_a_required_risk_question(reverse):
+    optional = OpenQuestionItem(
+        field="risks_by_category",
+        question="Which impact?",
+        risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+        blocking=False,
+    )
+    required = optional.model_copy(update={"id": "second", "blocking": True})
+    patch = AssistantAnalysis(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        summary="",
+        assistant_message="",
+        extracted_fields=RiskFields(),
+        open_questions=[required, optional] if reverse else [optional, required],
+    )
+    result = merge_analysis(previous=None, patch=patch)
+    assert any(q.blocking for q in result.open_questions)

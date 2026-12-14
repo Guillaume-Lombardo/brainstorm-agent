@@ -11,7 +11,7 @@ from brainstorm_agent.core.gate_questions import gate_check, rule_check
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.questions import QUESTION_TEXT_LIMIT, RiskAttribute, clipped
-from brainstorm_agent.core.risk_answers import RISK_ATTRIBUTE_FR, _register, _snapshot
+from brainstorm_agent.core.risk_answers import RISK_ATTRIBUTE_FR, _register, risk_snapshot
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.answers import ChosenAnswer
@@ -109,7 +109,7 @@ def settled_attributes(
     Returns:
         set[tuple[str, RiskAttribute]]: References an edit can settle.
     """
-    old, new = _snapshot(before), _snapshot(after)
+    old, new = risk_snapshot(before), risk_snapshot(after)
     settled = {(key, attr) for key in _withdrawn(before, after) for attr in RiskAttribute}
     settled.update(key for key in old.keys() & new.keys() if concrete(new[key]) and new[key] != old[key])
     return settled
@@ -125,7 +125,7 @@ def scoped_facts(state: StageState | AssistantAnalysis, candidates: list[FactIte
     Returns:
         list[FactItem]: One copy per statement and reference, with stable IDs.
     """
-    values = _snapshot(state)
+    values = risk_snapshot(state)
     facts = {}
     for item in candidates:
         ref = item.risk_ref
@@ -229,7 +229,7 @@ class RiskProvenance:
         stored = scoped_facts(merged, stored)
         reserved = {f.id for f in stored} | {f.id for f in kept} | set(merged.resolved_item_ids)
         seen = {(f.risk_ref, statement_key(f.statement)) for f in stored}
-        values = _snapshot(merged)
+        values = risk_snapshot(merged)
         for fact in self.facts:
             ref = fact.risk_ref
             prior = prior_refs.get(fact.id)

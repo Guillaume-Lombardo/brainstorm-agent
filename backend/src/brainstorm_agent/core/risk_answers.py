@@ -55,7 +55,7 @@ def _values(state: StageState | AssistantAnalysis) -> dict[Key, set[str]]:
     return dict(result)
 
 
-def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
+def risk_snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
     """Collect all attributes, including blanks, for unambiguous risk IDs.
 
     Args:
@@ -83,7 +83,7 @@ def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
 
 
 def _saved(state: StageState | AssistantAnalysis) -> dict[Key, str]:
-    return {key: v for key, v in _snapshot(state).items() if concrete(v)}
+    return {key: v for key, v in risk_snapshot(state).items() if concrete(v)}
 
 
 def _quoted(text: str, value: str) -> bool:
@@ -153,7 +153,7 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
         after.extracted_fields = RiskFields(risks_by_category=_apply(register, changes))
     removed = {item.id for item in _register(before)} - {item.id for item in register}
     after.risks = [risk for risk in after.risks if risk.id not in removed]
-    values = _snapshot(after)
+    values = risk_snapshot(after)
     after.open_questions = [
         q
         for q in after.open_questions
@@ -190,7 +190,7 @@ def guard_risk_choices(
             # Reject conflicting instructions to remove and restate the same row.
             # A consistent retraction still applies to both representations.
             protected.update(incoming)
-        existing = {key for key, _ in _snapshot(previous)}
+        existing = {key for key, _ in risk_snapshot(previous)}
         repeated = {
             key
             for source in (patch.risks, _register(patch))
@@ -348,7 +348,7 @@ def preserve_risk_answers(
         if register := _register(analysis):
             analysis.extracted_fields = RiskFields(risks_by_category=_apply(register, initial))
         return
-    saved = _snapshot(previous)
+    saved = risk_snapshot(previous)
     proposed = _proposals(analysis, saved, text, language)
     pending = _resolve(previous, choices or {}, saved, proposed)
     for key, options in proposed.items():

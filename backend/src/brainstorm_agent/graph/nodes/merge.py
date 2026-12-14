@@ -26,7 +26,7 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.risk_answers import _snapshot
+from brainstorm_agent.core.risk_answers import risk_snapshot
 from brainstorm_agent.core.risk_provenance import REGISTER, register_detail
 from brainstorm_agent.services.markdown import format_field_value
 
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         FactItem,
         StageState,
     )
+    from brainstorm_agent.core.questions import OpenQuestionItem, RiskRef
     from brainstorm_agent.core.stage_contracts import StageFields
 
 
@@ -188,6 +189,18 @@ def _merge_collections(
             )
 
 
+def _copy_key(question: OpenQuestionItem) -> tuple[RiskRef | None, str, bool, tuple[str, ...]]:
+    """Compare wording only within the same target, requirement and offered answers.
+
+    Args:
+        question (OpenQuestionItem): Stored or incoming question.
+
+    Returns:
+        tuple[RiskRef | None, str, bool, tuple[str, ...]]: Identity of an equivalent copy.
+    """
+    return question.risk_ref, statement_key(question.question), question.blocking, tuple(question.options)
+
+
 def _bind_question_ids(previous: StageState | None, patch: AssistantAnalysis) -> None:
     """Assign new IDs and reject attempts to retarget stored risk questions.
 
@@ -207,23 +220,30 @@ def _bind_question_ids(previous: StageState | None, patch: AssistantAnalysis) ->
             and REGISTER in {prior.field, item.field}
             and (prior.field != item.field or prior.risk_ref != item.risk_ref)
         ):
-            if item.risk_ref and item.question != prior.question:
+            if item.risk_ref and statement_key(item.question) != statement_key(prior.question):
                 collisions.append(item)
         else:
             incoming[item.id] = item
-    patch.open_questions = [
-        item if item.id in known else item.model_copy(update={"id": str(uuid4())})
-        for item in incoming.values()
-    ]
-    if not collisions:
-        return
-    seen = {(q.risk_ref, q.question) for q in [*known.values(), *patch.open_questions]}
-    targets = _snapshot(patch)
-    for item in collisions:
+    # Reserve both displayed and revised wording before accepting new copies.
+    seen = {_copy_key(q) for q in known.values() if q.risk_ref}
+    seen.update(_copy_key(q) for q in incoming.values() if q.id in known and q.risk_ref)
+    targets = risk_snapshot(patch) if collisions else {}
+    candidates = [(q, q.id in known) for q in incoming.values()]
+    candidates.extend(
+        (q, False) for q in collisions if q.risk_ref and (q.risk_ref.risk_id, q.risk_ref.attribute) in targets
+    )
+    bound = []
+    for item, existing in candidates:
+        if existing:
+            bound.append(item)
+            continue
         ref = item.risk_ref
-        if ref and (ref.risk_id, ref.attribute) in targets and (ref, item.question) not in seen:
-            patch.open_questions.append(item.model_copy(update={"id": str(uuid4())}))
-            seen.add((ref, item.question))
+        key = _copy_key(item)
+        if ref and key in seen:
+            continue
+        bound.append(item.model_copy(update={"id": str(uuid4())}))
+        seen.add(key)
+    patch.open_questions = bound
 
 
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:

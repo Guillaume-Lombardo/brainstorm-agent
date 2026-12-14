@@ -80,3 +80,8 @@ stored question keeps its identity. A differently worded question with an
 explicit, unambiguous active target can be kept separately under a new ID.
 Repeating that collision does not create another copy. A changed reference
 alone or an omitted reference cannot move the original question.
+
+For a repeated targeted question under a fresh ID, the stored ID takes
+priority. Copy detection ignores case and spacing within the same risk and
+attribute. A different set of offered answers or a different blocking
+requirement remains distinct so an optional question cannot hide a required one.
