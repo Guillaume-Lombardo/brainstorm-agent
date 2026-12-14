@@ -32,7 +32,6 @@ from brainstorm_agent.core.partial_coverage import (
 )
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.risk_answers import (
-    fills_missing_risk_value,
     guard_risk_choices,
     preserve_risk_answers,
 )
@@ -238,14 +237,13 @@ def _leave_unknown(
     proposed = proposed_fields(previous.partial_fields)
     if "risks_by_category" in fields and isinstance(analysis, RiskAnalysis):
         analysis.risk_edits = []
-    fills_risk = fills_missing_risk_value(analysis, previous)
     pending = {
         q.id: q.field
         for q in previous.open_questions
         if q.unknown
         and q.id not in chosen
         and q.field in contract
-        and not (q.field == "risks_by_category" and fills_risk)
+        and q.field != "risks_by_category"
         and (
             q.field not in analysis.confirmed_fields
             or q.field not in proposed
@@ -257,8 +255,15 @@ def _leave_unknown(
         )
     }
     fields.update(pending.values())
+    # A register-wide unknown carries no attribute identity. A provider answer,
+    # even a complete register, cannot resolve it on the user's behalf.
+    pending.update({
+        q.id: q.field
+        for q in previous.open_questions
+        if q.unknown and q.field == "risks_by_category" and q.id not in chosen
+    })
     if not fields:
-        return set()
+        return set(pending)
     if "risks_by_category" in fields:
         analysis.risks = []
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(fields))
@@ -278,15 +283,24 @@ def _leave_unknown(
     return set(pending)
 
 
-def _refresh_risk_facts(merged: AssistantAnalysis) -> None:
+def _refresh_risk_facts(merged: AssistantAnalysis, previous: StageState | None) -> None:
     """Replace superseded claims about individual risk attributes with the updated register.
 
     Args:
         merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
+        previous (StageState | None): The last committed register and its facts.
     """
     name = "risks_by_category"
     fields = type(merged.extracted_fields).model_fields
     register = merged.extracted_fields.model_dump(mode="json").get(name) or []
+    if previous and previous.extracted_fields == merged.extracted_fields:
+        # Keep IDs, justifications and provenance intact on proposals and refusals.
+        stored = [fact for fact in previous.facts if fact.bound_to(fields).field == name]
+        ids = {fact.id for fact in stored}
+        merged.facts = [
+            fact for fact in merged.facts if fact.id not in ids and fact.bound_to(fields).field != name
+        ] + stored
+        return
     # Keep a statement that another risk still makes verbatim. Bound prose
     # cannot otherwise be assigned reliably to an individual attribute.
     stated = {
@@ -369,7 +383,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             wrote = _turn_clicks(state) is None
             _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
         if not state.get("opening") and not _said_nothing(state):
-            before = merged.extracted_fields
+            before = merged.extracted_fields, merged.risks, bool(getattr(merged, "risk_edits", None))
             preserve_risk_answers(
                 merged,
                 current_stage_state,
@@ -378,11 +392,11 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 language=turn_language(state),
             )
             if (
-                before != merged.extracted_fields
+                before != (merged.extracted_fields, merged.risks, False)
                 or any(q.risk_choice for q in merged.open_questions)
                 or (current_stage_state and any(q.risk_choice for q in current_stage_state.open_questions))
             ):
-                _refresh_risk_facts(merged)
+                _refresh_risk_facts(merged, current_stage_state)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),

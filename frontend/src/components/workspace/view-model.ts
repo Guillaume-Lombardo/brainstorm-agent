@@ -261,7 +261,11 @@ function answeredQuestion(
   const check = gateCheck(answer.question_id);
   const wording = answer.question?.trim();
   const same = open.filter((question) => {
-    if (question.risk_choice) return false;
+    if (
+      question.risk_choice ||
+      (!answer.unknown && question.unknown && question.field === "risks_by_category")
+    )
+      return false;
     if (check && gateCheck(question.id) !== check) return false;
     if (answer.unknown) {
       // Wording alone cannot identify an unknown after its ID changes.

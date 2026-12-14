@@ -521,6 +521,10 @@ def test_followup_completes_an_existing_risk_by_id_without_rewriting_it(tmp_path
             session_id=session_id,
             content="risk-0 mitigation: Encrypt backups daily.",
         )
+        assert not done.stage_clear_enough
+        q = next(q for q in done.open_questions if q.risk_choice)
+        answer = QuestionAnswer(question_id=q.id, question=q.question, option=q.options[1])
+        done = service.process_user_message(session_id=session_id, content="", answers=[answer])
         assert done.stage_clear_enough
         stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
         assert stored.risks[0].mitigation == "Encrypt backups daily."

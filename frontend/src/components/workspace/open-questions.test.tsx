@@ -10,6 +10,25 @@ import { OpenQuestions } from "./open-questions";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 describe("OpenQuestions", () => {
+  it("keeps acknowledgements of separate risk questions independent", async () => {
+    const questions = ["R1", "R2"].map((id) =>
+      questionFixture({
+        id,
+        question: id + " impact?",
+        field: "risks_by_category",
+        unknown: true,
+        options: ["Resolved"],
+        recommended_option: null,
+      }),
+    );
+    const onAnswer = vi.fn();
+    render(<OpenQuestions questions={questions} disabled={false} onAnswer={onAnswer} />);
+    const buttons = screen.getAllByRole("button", { name: "Resolved" });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]);
+    expect(onAnswer).toHaveBeenCalledWith([questions[1]], "Resolved");
+  });
+
   it("highlights the recommended option and answers with the chosen one", async () => {
     const question = questionFixture();
     const onAnswer = vi.fn();

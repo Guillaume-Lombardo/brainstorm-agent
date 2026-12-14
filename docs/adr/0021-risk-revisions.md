@@ -14,13 +14,13 @@ When the current stage contains risks, extraction can return `risk_edits`. Each 
 names one risk ID, one of impact, probability, mitigation and action, and a proposed
 value. The provider cannot supply the server's choice metadata. Edits are transient.
 A full record with a changed value copied from the user's text can also propose that
-value. Neither path authorizes a change to an already recorded concrete attribute.
+value. Neither path authorizes a change.
 
-The server groups candidates by ID and attribute. A single explicit answer can
-fill a missing attribute. An unquoted full-record echo cannot restore a cleared
-value. Competing candidates require clarification. A later unambiguous answer
-can fill the blank. Replacing an existing concrete value requires a choice even
-when the register as a whole is still a suggestion. The server stores a blocking question with
+The server groups candidates by ID and attribute. Every conversational revision
+of an existing risk requires a choice, including filling a blank or changing a
+suggestion. An edit cannot introduce its own target via a full record. A duplicate
+ID in the register cannot be disambiguated by the summary. When the target is
+unique, the server stores a blocking question with
 the old value and the alternatives. The user can keep the old value, accept one option
 or leave the decision open. Replacing the alternatives creates a new question ID.
 A click must match an open question on this stage and its stored options. The server
@@ -30,9 +30,15 @@ stage edit remains an explicit write and invalidates superseded choices, includi
 when the user clears a value. An additional change written alongside a click is
 offered against the newly selected value. Manual changes propagate only
 the attributes actually edited. An untouched placeholder in one view cannot
-erase an answer in the other. When a change is proposed or settled, keep bound
-statements that the register still states verbatim. Replace other bound prose
-with the authoritative register, unless the register itself is still proposed.
+erase an answer in the other. If the register stays unchanged during review, preserve its
+existing facts, IDs and justifications and discard new claims about the proposal.
+After an actual change, retain statements still present verbatim and replace
+other bound prose with the register unless it is still proposed.
+
+An unknown register question with no attribute identity cannot be settled by
+inference from another answer. The user can acknowledge that specific question
+after checking the register. Acknowledgement supplies no value and bypasses no
+required checks. Automatic checks still follow the underlying data.
 
 ## Consequences
 
@@ -42,7 +48,7 @@ Clients that only send prose must use the workspace or answer endpoint to confir
 Each independent change requires a decision. A missed extraction can still omit a
 proposal. Users should inspect the complete wording, especially multi-sentence measures.
 
-The first extraction, unconfirmed suggestions, risk descriptions, categories and
+The first extraction, risk descriptions, categories and
 retractions are outside this per-attribute confirmation protocol. The typed stage
 register takes precedence when a summary disagrees. A new risk still needs review
 before its initial values can be trusted.

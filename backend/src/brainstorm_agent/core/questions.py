@@ -28,6 +28,10 @@ class HelpKind(StrEnum):
 
 
 # Options that ask for help instead of answering: the server handles them, never as an answer.
+RISK_ACKNOWLEDGEMENT = {
+    Language.EN: "I have checked this point in the risk register",
+    Language.FR: "J'ai vérifié ce point dans le registre des risques",
+}
 SUGGEST_OPTION = {
     Language.EN: "Suggest a few answers I can choose from",
     Language.FR: "Propose-moi quelques réponses à choisir",

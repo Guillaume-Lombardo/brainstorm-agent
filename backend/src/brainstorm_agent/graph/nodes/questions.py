@@ -10,7 +10,12 @@ from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import gate_check, gate_rule
 from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState
 from brainstorm_agent.core.question_help import apply_help, assign_help, helped_question
-from brainstorm_agent.core.questions import SIMPLER_OPTION, OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.questions import (
+    RISK_ACKNOWLEDGEMENT,
+    SIMPLER_OPTION,
+    OpenQuestionItem,
+    QuestionHelp,
+)
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _only_help,
@@ -244,6 +249,20 @@ def _mark_unknown(state: TurnGraphState, analysis: AssistantAnalysis, answers: l
     mark_unknown(analysis.open_questions, unknown)
 
 
+def _offer_risk_acknowledgement(questions: list[OpenQuestionItem], language: Language) -> None:
+    """Let users explicitly close unbound unknowns without supplying a risk value.
+
+    Args:
+        questions (list[OpenQuestionItem]): Questions remaining after the rules and help.
+        language (Language): Session language.
+    """
+    for q in questions:
+        if q.unknown and q.field == "risks_by_category" and not gate_check(q.id) and not q.risk_choice:
+            option = RISK_ACKNOWLEDGEMENT[language]
+            if option not in q.options:
+                q.options.append(option)
+
+
 def make_help_node(llm: BrainstormLLM) -> TurnNode:
     """Create the node giving the open questions the help the user asked for.
 
@@ -290,6 +309,7 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             *(g for g in given if all(g is not carried.get(new.question_id or "") for new in fresh)),
         ]
         kept = apply_help(analysis.open_questions, given)
+        _offer_risk_acknowledgement(analysis.open_questions, language)
         return {
             "analysis": analysis.model_dump(mode="json"),
             "question_help": [item.model_dump(mode="json") for item in kept],

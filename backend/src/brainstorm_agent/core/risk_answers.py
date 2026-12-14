@@ -65,10 +65,14 @@ def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
         dict[Key,str]: Register values take precedence over a narrative summary.
     """
     result: dict[Key, str] = {}
-    for source in (state.risks, _register(state)):
+    register = _register(state)
+    # A unique summary can supplement an absent row, never disambiguate two
+    # authoritative rows. The reverse order still permits a unique register.
+    ambiguous = {key for key, count in Counter(item.id for item in register).items() if count > 1}
+    for source in (state.risks, register):
         counts = Counter(risk.id for risk in source)
         for risk in source:
-            if counts[risk.id] != 1 or not risk.id.strip():
+            if counts[risk.id] != 1 or not risk.id.strip() or risk.id in ambiguous:
                 continue
             for attr in RiskAttribute:
                 key = (risk.id, attr)
@@ -76,27 +80,6 @@ def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
                 if key not in result or concrete(value):
                     result[key] = value
     return result
-
-
-def fills_missing_risk_value(patch: AssistantAnalysis, previous: StageState) -> bool:
-    """Check whether a typed answer fills a known blank instead of revising a commitment.
-
-    Args:
-        patch (AssistantAnalysis): Incoming extraction.
-        previous (StageState): Snapshot containing the unanswered question.
-
-    Returns:
-        bool: At least one missing attribute has a single concrete candidate.
-    """
-    if not isinstance(patch, RiskAnalysis) or not patch.risk_edits:
-        return False
-    snapshot = _snapshot(previous)
-    answers: dict[Key, set[str]] = defaultdict(set)
-    for edit in patch.risk_edits:
-        key = (edit.risk_id, edit.attribute)
-        if key in snapshot and not concrete(snapshot[key]) and concrete(edit.value):
-            answers[key].add(edit.value)
-    return any(len(values) == 1 for values in answers.values())
 
 
 def _saved(state: StageState | AssistantAnalysis) -> dict[Key, str]:
@@ -169,14 +152,14 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
     if register:
         after.extracted_fields = RiskFields(risks_by_category=_apply(register, changes))
     values = _snapshot(after)
-    remaining = (
-        {item.id for item in register} if register or _register(before) else {item.id for item in after.risks}
-    )
+    removed = {item.id for item in _register(before)} - {item.id for item in register}
     after.open_questions = [
         q
         for q in after.open_questions
         if not (choice := q.risk_choice)
-        or (choice.risk_id in remaining and values.get((choice.risk_id, choice.attribute)) == choice.current)
+        or (
+            choice.risk_id not in removed and values.get((choice.risk_id, choice.attribute)) == choice.current
+        )
     ]
 
 
@@ -204,13 +187,23 @@ def guard_risk_choices(
             for key, count in Counter(item.id for item in source).items()
             if count > 1 and key in existing
         }
-        if repeated:
+        # A proposed edit cannot invent its target via a simultaneous full record.
+        # Nor may a summary silently replace a row whose register ID is ambiguous.
+        invalid = (
+            {edit.risk_id for edit in patch.risk_edits} - existing
+            if isinstance(patch, RiskAnalysis)
+            else set()
+        )
+        ambiguous = {r.id for r in _register(previous)} - existing
+        blocked = repeated | invalid | ambiguous
+        if blocked:
             protected.update(repeated)
-            patch.risks = [r for r in patch.risks if r.id not in repeated]
+            patch.risks = [r for r in patch.risks if r.id not in blocked]
             if register := _register(patch):
                 patch.extracted_fields = RiskFields(
-                    risks_by_category=[r for r in register if r.id not in repeated],
+                    risks_by_category=[r for r in register if r.id not in blocked],
                 )
+        if repeated:
             ids = ", ".join(sorted(repeated))
             prompt = (
                 f"Quelle modification faut-il retenir pour {ids} ?"
@@ -264,6 +257,25 @@ def _proposals(
     return dict(changes)
 
 
+def _valid_options(choice: RiskChoice, options: list[str]) -> bool:
+    """Check all stored labels, including the former trailing separator on blanks.
+
+    Args:
+        choice (RiskChoice): Server-owned snapshot.
+        options (list[str]): Trimmed labels from the stored question.
+
+    Returns:
+        bool: The option ordering and values exactly match a supported format.
+    """
+    for language in (Language.FR, Language.EN):
+        expected = [label.strip() for label in _question(choice, language).options]
+        if options == expected:
+            return True
+        if not choice.current.strip() and options == [expected[0] + " ·", *expected[1:]]:
+            return True
+    return False
+
+
 def _resolve(
     previous: StageState,
     choices: dict[str, ChosenAnswer],
@@ -292,14 +304,7 @@ def _resolve(
         alternatives = proposed.get(key, set()) - {saved[key]}
         click = choices.get(question.id)
         options = [option.strip() for option in question.options]
-        if (
-            click
-            and click.option in options
-            and any(
-                options == [o.strip() for o in _question(choice, lang).options]
-                for lang in (Language.FR, Language.EN)
-            )
-        ):
+        if click and click.option in options and _valid_options(choice, options):
             index = options.index(click.option)
             if index:
                 saved[key] = choice.candidates[index - 1]
@@ -338,9 +343,6 @@ def preserve_risk_answers(
     for key, options in proposed.items():
         options.discard(saved[key])
         if not options:
-            continue
-        if not concrete(saved[key]) and len(options) == 1:
-            saved[key] = next(iter(options))
             continue
         risk_id, attr = key
         choice = RiskChoice(risk_id=risk_id, attribute=attr, current=saved[key], candidates=sorted(options))

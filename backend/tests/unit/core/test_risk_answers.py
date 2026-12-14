@@ -230,6 +230,10 @@ def test_typed_edit_fills_a_missing_measure_even_without_any_saved_attributes(bl
     if echo:
         patch.risks[0].mitigation = "Encrypt backups daily."
     preserve_risk_answers(patch, previous, "R1 mitigation: Encrypt backups daily.")
+    [q] = patch.open_questions
+    assert not patch.risks[0].mitigation
+    previous.open_questions = [q]
+    preserve_risk_answers(patch, previous, "", choices={q.id: chosen_answer(q, q.options[1])})
     assert not patch.open_questions
     assert isinstance(patch.extracted_fields, RiskFields)
     assert patch.extracted_fields.risks_by_category
@@ -439,8 +443,10 @@ def test_typed_answer_can_fill_a_previously_unknown_impact():
     patch = _patch(previous, ("R1", "impact", "high"))
     patch.resolved_question_ids = ["q"]
     result = run_extract(patch, previous=previous, user_text="R1 impact high")
-    assert result.risks[0].impact == "high"
-    assert not result.open_questions
+    assert result.risks[0].impact == "TBD"
+    assert any(q.risk_choice for q in result.open_questions)
+    assert any(q.id == "q" and q.unknown for q in result.open_questions)
+    assert not result.clarifications
 
 
 @pytest.mark.parametrize("edit_register", [True, False])
@@ -478,6 +484,10 @@ def test_one_answer_fills_an_unknown_after_competing_edits():
     assert len(previous.open_questions) == 1
     answer = _patch(previous, ("R1", "impact", "high"))
     preserve_risk_answers(answer, previous, "high")
+    [q] = answer.open_questions
+    assert answer.risks[0].impact == "TBD"
+    previous.open_questions = [q]
+    preserve_risk_answers(answer, previous, "", choices={q.id: chosen_answer(q, q.options[1])})
     assert answer.risks[0].impact == "high"
     assert not answer.open_questions
 

@@ -20,6 +20,7 @@ from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.questions import RISK_ACKNOWLEDGEMENT
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Language
@@ -164,7 +165,18 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             return False
         if (
             item.kind is AnswerKind.UNKNOWN
-            or any(q.risk_choice and q.id == item.question_id for q in previous.open_questions)
+            or any(
+                q.id == item.question_id
+                and (
+                    q.risk_choice
+                    or (
+                        q.unknown
+                        and q.field == "risks_by_category"
+                        and item.option in RISK_ACKNOWLEDGEMENT.values()
+                    )
+                )
+                for q in previous.open_questions
+            )
             or item.proposal_action is not None
             or item.conflict_action is ConflictAction.DEFER
         ):

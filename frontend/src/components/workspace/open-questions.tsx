@@ -27,7 +27,9 @@ export function groupByOptions(questions: OpenQuestionItem[]): OptionGroup[] {
     const options = answerOptions(question);
     if (options.length === 0) continue;
     const recommended = question.recommended_option ?? null;
-    const key = JSON.stringify([options, recommended]);
+    const individual =
+      question.risk_choice || (question.unknown && question.field === "risks_by_category");
+    const key = JSON.stringify([options, recommended, individual ? question.id : null]);
     const group = groups.get(key);
     if (group) {
       group.questions.push(question);

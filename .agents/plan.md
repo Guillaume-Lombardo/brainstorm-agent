@@ -664,3 +664,11 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 4. Repeat both live evaluations, publish all outcomes and request an independent council
    on the redesign with each score strictly above 9.5.
 5. After approval, open the PR, verify checks, squash merge and recheck the journey.
+
+### Lot 29 follow-up — explicit choices only (approved)
+
+- Keep existing data structures. Any conversational change to a recorded risk attribute,
+  including a blank, requires the exact stored choice. Block ambiguous targets.
+- Leave unrelated unknowns and established facts intact on proposals and refusals.
+  Keep older options usable without broad matching. Verify all round 6 reproductions.
+- Repeat checks and the independent review before shipment under the existing threshold.
