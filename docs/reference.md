@@ -264,8 +264,8 @@ Use the question ID, wording, and chosen option from an open question. Send its 
 present, its `field`. If the ID has changed, the server can match a unique full wording for the same
 stage and field. A business answer must still be offered. A matched open question accepts
 recognized help labels. Any choice on the proposal question, including a help request, carries
-over to a new question ID only if both IDs encode the same proposals. Older IDs that do not
-encode their proposals are matched without this check. The last valid choice for a question
+over to a new question ID only if both IDs carry the same proposals key. Two older IDs that
+both lack the key can still match on the other rules; an old ID never matches a new one. The last valid choice for a question
 wins. If every answer is stale and there is no typed text, reread the questions before submitting
 again. For clients without structured answers, the proposal question followed by its confirmation
 on the next line also confirms the proposals.
