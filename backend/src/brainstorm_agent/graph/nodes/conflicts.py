@@ -4,19 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import (
-    AnswerKind,
-    ChosenAnswer,
-)
+from brainstorm_agent.core.answers import ChosenAnswer, ConflictAction
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.gate_questions import (
-    conflict_statements,
-    defers_contradictions,
-    listed_statements,
-    on_conflict_question,
-    settles_conflict,
-)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     BrainstormSessionState,
@@ -29,131 +19,6 @@ if TYPE_CHECKING:
 
     from brainstorm_agent.graph.state import TurnGraphState
     from brainstorm_agent.services.llm_client import BrainstormLLM
-
-
-def _conflict_choices(state: TurnGraphState) -> tuple[list[ChosenAnswer], list[ChosenAnswer]]:
-    """Split the turn's answers into chosen values and every answer.
-
-    Args:
-        state (TurnGraphState): Current graph state.
-
-    Returns:
-        tuple[list[ChosenAnswer], list[ChosenAnswer]]: Values chosen, then every answer.
-    """
-    answers = [ChosenAnswer.model_validate(item) for item in state.get("answers", [])]
-    return [item for item in answers if item.kind is AnswerKind.VALUE], answers
-
-
-def _conflict_stands(state: TurnGraphState, answers: list[ChosenAnswer]) -> bool:
-    """Tell whether the turn leaves a stored conflict standing, whatever the analysis says.
-
-    Help asked on the conflict question, or a turn of clicks alone, explains nothing: the
-    analysis omitting the conflict or resolving its question then is no settlement.
-
-    Args:
-        state (TurnGraphState): Current graph state.
-        answers (list[ChosenAnswer]): Every answer of the turn.
-
-    Returns:
-        bool: True when no analysis of the turn may settle the conflict.
-    """
-    return any(item.kind is not AnswerKind.VALUE and on_conflict_question(item) for item in answers) or bool(
-        _turn_clicks(state),
-    )
-
-
-def _deferred_conflicts(
-    state: TurnGraphState,
-    previous: StageState | None,
-    resolved: Collection[str],
-    listed: Collection[str],
-) -> list[str]:
-    """Give the conflicting statements put off with "I will explain" that still wait for it.
-
-    A deferral puts off the statements stored when it is chosen, and only those: a conflict found
-    later is the analysis's to keep or drop. They wait until an option names a statement or the
-    analysis of a turn that may explain them resolves the conflict question (`_conflict_stands`)
-    and no longer lists them.
-
-    Args:
-        state (TurnGraphState): Current graph state.
-        previous (StageState | None): Stored stage, if analysed before.
-        resolved (Collection[str]): Questions the turn resolves.
-        listed (Collection[str]): Conflicts the analysis of the turn still lists.
-
-    Returns:
-        list[str]: Statements put off, among those stored, or as the analysis lists them again.
-    """
-    if previous is None:
-        return []
-    chosen, answers = _conflict_choices(state)
-    if any(settles_conflict(item) for item in chosen):
-        return []
-    if any(defers_contradictions(item) for item in chosen):
-        return list(previous.contradictions)
-    # The question as it was first asked: a simpler wording given on request no longer tells an
-    # older version's conflict question.
-    wordings = {item.question_id: item.asked for item in previous.question_help}
-    asked = {
-        q.id
-        for q in previous.open_questions
-        if on_conflict_question(
-            ChosenAnswer(
-                question_id=q.id,
-                question=q.question,
-                asked=wordings.get(q.id, q.question),
-                option="",
-                kind=AnswerKind.VALUE,
-            ),
-        )
-    }
-    put_off = [item for item in previous.contradictions if item in _put_off(previous, asked)]
-    if asked & set(resolved) and not _conflict_stands(state, answers):
-        # Resolving the question explains only what the analysis no longer lists; what it still
-        # lists, maybe worded a little differently (`statement_key`), stays put off as it is listed.
-        keys = {statement_key(item) for item in put_off}
-        return [item for item in listed if statement_key(item) in keys]
-    return put_off
-
-
-def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
-    """Give the statements a stored stage put off with "I will explain".
-
-    A stage stored before it kept them tells by its clarifications: when the last answer to a
-    conflict question put the choice off and a conflict question is still open, the statements
-    that question listed wait; a conflict found after it is the analysis's to keep or drop. When
-    the question no longer tells what it listed, every stored statement waits.
-
-    Args:
-        previous (StageState): Stored stage.
-        asked (Collection[str]): Conflict questions still open on it.
-
-    Returns:
-        list[str]: Statements put off.
-    """
-    if previous.deferred_contradictions is not None:
-        return previous.deferred_contradictions
-    # The question as it was first asked: a simpler wording given on request no longer tells an
-    # older version's conflict question, nor what it listed.
-    wordings = {item.question_id: item.asked for item in previous.question_help}
-    answers = [
-        ChosenAnswer(
-            question_id=item.question_id,
-            question=item.question,
-            asked=wordings.get(item.question_id, item.question),
-            option=item.answer,
-            kind=AnswerKind.VALUE,
-        )
-        for item in previous.clarifications
-    ]
-    on_conflict = [item for item in answers if on_conflict_question(item)]
-    if not asked or not on_conflict or not defers_contradictions(on_conflict[-1]):
-        return []
-    listed = conflict_statements(on_conflict[-1].asked)
-    statements = None if listed is None else listed_statements(listed, previous.contradictions)
-    # A question that no longer tells what it listed puts off every stored statement: what was
-    # put off may be among them, and only an answer settles it.
-    return [item for item in previous.contradictions if statements is None or item in statements]
 
 
 def _distinct_statements(statements: list[str]) -> list[str]:
@@ -176,34 +41,42 @@ def _kept_conflicts(
     previous: StageState | None,
     resolved: Collection[str],
     listed: Collection[str] = (),
+    *,
+    deferred_only: bool = False,
 ) -> list[str]:
-    """Give the stored conflicting statements that stay, whatever the analysis says.
+    """Keep conflicts a turn cannot settle, or just those still awaiting an explanation.
 
-    Only an option of the conflict question naming a statement settles the conflict
-    (`settles_conflict`). "I will explain" leaves it standing, also beside typed text, and so does
-    a turn of clicks alone on other questions, even when the analysis reads the turn and omits it.
-    What was put off also outlives later typed turns (`_deferred_conflicts`).
+    A deferral covers the statements on the matched question. A later turn can explain them
+    by resolving the question and omitting them from both extraction and challenge.
 
     Args:
         state (TurnGraphState): Current graph state.
         previous (StageState | None): Stored stage, if analysed before.
         resolved (Collection[str]): Questions the turn resolves.
-        listed (Collection[str]): Conflicts the analysis of the turn lists; what was put off among
-            them stays, as listed, whatever a later step of the turn says.
+        listed (Collection[str]): Statements still listed by extraction or challenge.
+        deferred_only (bool): Return only the deferrals to persist for the next turn.
 
     Returns:
-        list[str]: Stored statements that must stay.
+        list[str]: Statements to retain.
     """
     if previous is None or not previous.contradictions:
         return []
-    chosen, answers = _conflict_choices(state)
-    if any(settles_conflict(item) for item in chosen):
+    conflicts = {q.id: q.conflict for q in previous.open_questions if q.conflict is not None}
+    answers = (ChosenAnswer.model_validate(data) for data in state.get("answers", []))
+    choice = next((item for item in answers if item.question_id in conflicts), None)
+    if choice and choice.conflict_action is ConflictAction.SETTLE:
         return []
-    # Putting the choice off, or asking for help on the conflict question, says the conflict
-    # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
-    if any(defers_contradictions(item) for item in chosen) or _conflict_stands(state, answers):
-        return list(previous.contradictions)
-    return _deferred_conflicts(state, previous, resolved, listed)
+    if choice and choice.conflict_action is ConflictAction.DEFER:
+        return list(conflicts[choice.question_id].statements)
+    deferred = previous.deferred_contradictions or []
+    put_off = [item for item in previous.contradictions if item in deferred]
+    # Asking for help on the conflict or clicking alone gives no explanation.
+    if (choice and choice.conflict_action is ConflictAction.HELP) or _turn_clicks(state):
+        return put_off if deferred_only else list(previous.contradictions)
+    if conflicts.keys() & resolved:
+        keys = {statement_key(item) for item in put_off}
+        return [item for item in listed if statement_key(item) in keys]
+    return put_off
 
 
 def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
@@ -235,11 +108,12 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         return {
             "analysis": challenged.model_dump(mode="json"),
             # What the challenge still lists was not explained either.
-            "deferred_contradictions": _deferred_conflicts(
+            "deferred_contradictions": _kept_conflicts(
                 state,
                 previous,
                 analysis.resolved_question_ids,
                 challenged.contradictions,
+                deferred_only=True,
             ),
         }
 

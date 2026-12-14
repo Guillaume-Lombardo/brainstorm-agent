@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from brainstorm_agent.core.answers import (
     AnswerKind,
     ChosenAnswer,
+    ConflictAction,
     ProposalAction,
     answer_field,
     asks_only_help,
@@ -16,7 +17,6 @@ from brainstorm_agent.core.answers import (
     offered_field,
 )
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.gate_questions import defers_contradictions
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.partial_coverage import proposed_fields
@@ -162,7 +162,7 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             and "pitch_summary" in proposed_fields(previous.partial_fields)
         ):
             return False
-        if item.proposal_action is not None or defers_contradictions(item):
+        if item.proposal_action is not None or item.conflict_action is ConflictAction.DEFER:
             continue
         if is_suggested(item, previous.question_help):
             name, kinds = answer_field(item, previous.question_help), {str | None, list[str] | None}

@@ -7,10 +7,7 @@ import asyncio
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 
-from brainstorm_agent.core.answers import (
-    AnswerKind,
-    ChosenAnswer,
-)
+from brainstorm_agent.core.answers import ChosenAnswer  # noqa: TC001
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
@@ -333,6 +330,9 @@ def test_a_conflict_question_saved_by_an_older_version_and_reworded_on_request_s
         QuestionHelp(asked=asked, question=conflict.question, options=[], question_id=conflict.id),
     ]
     previous.deferred_contradictions = ["Ops pay vs Sales pay"]
+    stored = previous.model_dump(mode="json")
+    del stored["open_questions"][0]["conflict"]
+    previous = StageState.model_validate(stored)
     patch = AssistantAnalysis(
         stage=previous.stage,
         summary="",
@@ -408,6 +408,7 @@ def test_a_stage_stored_before_it_kept_what_was_put_off_reads_a_reworded_older_c
         ),
     )
     stored = built.model_dump(mode="json")
+    del stored["open_questions"][0]["conflict"]
     del stored["deferred_contradictions"]
     previous = StageState.model_validate(stored)
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
@@ -508,9 +509,10 @@ def test_a_stage_stored_before_it_kept_what_was_put_off_still_keeps_the_conflict
     built.contradictions.append("Q1 vs Q3 launch")
     # As read back from a session saved before `deferred_contradictions` existed.
     stored = built.model_dump(mode="json")
+    del stored["open_questions"][0]["conflict"]
     del stored["deferred_contradictions"]
     previous = StageState.model_validate(stored)
-    assert previous.deferred_contradictions is None
+    assert previous.deferred_contradictions == kept
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
@@ -562,6 +564,7 @@ def test_an_old_deferral_puts_off_what_its_question_listed_or_everything_when_it
     )
     built.contradictions = stored
     raw = built.model_dump(mode="json")
+    del raw["open_questions"][0]["conflict"]
     del raw["deferred_contradictions"]
     previous = StageState.model_validate(raw)
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
@@ -594,13 +597,7 @@ def test_the_answer_to_a_conflict_question_records_what_is_put_off(
 ) -> None:
     conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
     previous.deferred_contradictions = ["Ops pay vs Sales pay"] if not deferred else []
-    answer = ChosenAnswer(
-        question_id=conflict.id,
-        question=conflict.question,
-        asked=conflict.question,
-        option=option,
-        kind=AnswerKind.VALUE,
-    )
+    answer = click_on(conflict, option)
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(
         return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),

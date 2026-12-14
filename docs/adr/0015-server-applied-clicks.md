@@ -34,10 +34,10 @@ all checks pass.
 
 Keep a deferred conflict open, including on later turns of unrelated clicks. It closes when a
 choice names a statement or analysis resolves the question. Store the deferred statements in
-`StageState.deferred_contradictions`. Analysis decides what to do with new conflicts. A `null`
-value marks a stage saved before that field existed. Infer the deferred statements from its last
-answered conflict question. If the wording is clipped or cannot identify one set of statements,
-keep all of them.
+`StageState.deferred_contradictions`. Analysis decides what to do with new conflicts. When a
+stored stage omits this field or has a `null` value, [the upgrade on read](0017-typed-coverage-and-turn-boundaries.md)
+infers deferrals from the last answered conflict question. If the wording is clipped or cannot
+identify one set of statements, keep all of them.
 
 Two different suggestions for one text field go through analysis. Analysis decides which value and
 questions the turn resolves. Conflict choices, rule actions, and other options that need

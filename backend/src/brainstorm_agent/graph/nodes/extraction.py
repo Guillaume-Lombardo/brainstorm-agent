@@ -33,7 +33,7 @@ from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_proposals,
     _settle_clicked,
 )
-from brainstorm_agent.graph.nodes.conflicts import _deferred_conflicts, _distinct_statements, _kept_conflicts
+from brainstorm_agent.graph.nodes.conflicts import _distinct_statements, _kept_conflicts
 from brainstorm_agent.graph.nodes.merge import merge_analysis
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
@@ -257,11 +257,12 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ])
         return {
             "analysis": merged.model_dump(mode="json"),
-            "deferred_contradictions": _deferred_conflicts(
+            "deferred_contradictions": _kept_conflicts(
                 state,
                 current_stage_state,
                 resolved,
                 merged.contradictions,
+                deferred_only=True,
             ),
         }
 

@@ -506,6 +506,28 @@
         "title": "CommentInput",
         "type": "object"
       },
+      "ConflictQuestion": {
+        "description": "Statements the gate asked about and the option that postpones the choice.",
+        "properties": {
+          "defer_option": {
+            "title": "Defer Option",
+            "type": "string"
+          },
+          "statements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "statements",
+          "defer_option"
+        ],
+        "title": "ConflictQuestion",
+        "type": "object"
+      },
       "ConflictReason": {
         "description": "Why a request conflicts with the stored session: what the client must read again.",
         "enum": [
@@ -2193,6 +2215,16 @@
             "default": true,
             "title": "Blocking",
             "type": "boolean"
+          },
+          "conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConflictQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "field": {
             "anyOf": [

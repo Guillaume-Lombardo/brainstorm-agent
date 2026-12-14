@@ -21,12 +21,13 @@ from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import (
     DEFAULT_OPTIONS,
     PROPOSAL_QUESTION,
+    RULE_QUESTIONS,
     SIMPLER_OPTION,
     SUGGEST_OPTION,
     gate_check,
     gate_id,
 )
-from brainstorm_agent.core.models import HelpKind, OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.models import ConflictQuestion, HelpKind, OpenQuestionItem, QuestionHelp
 
 
 @pytest.mark.parametrize(
@@ -340,6 +341,43 @@ def test_the_wording_finds_a_question_again_only_when_one_has_it():
     twins = [OpenQuestionItem(id=f"gate:{n}", question="Which goal?", options=["Sales"]) for n in (3, 4)]
     # Two questions with the same wording: the click cannot tell which one it answered.
     assert match_answers([_answer("gate:1", "Which goal?", "Sales", PITCH)], twins, [], PITCH) == []
+
+
+@pytest.fixture(params=list(Language))
+def conflict(request: pytest.FixtureRequest) -> OpenQuestionItem:
+    wording = RULE_QUESTIONS["contradictions"]
+    options = list(wording.options[request.param])
+    return OpenQuestionItem(
+        id=gate_id("contradictions", "Q1 vs Q3"),
+        question=wording.question[request.param].format(items="Q1 vs Q3"),
+        options=options,
+        conflict=ConflictQuestion(statements=["Q1 vs Q3"], defer_option=options[2]),
+    )
+
+
+def test_a_stale_click_on_a_copy_cannot_defer_the_conflict(conflict: OpenQuestionItem) -> None:
+    click = _answer("q-copy", conflict.question, conflict.options[2], PITCH)
+    assert match_answers([click], [conflict], [], PITCH) == []
+
+    older = click.model_copy(update={"question_id": "gate:" + "a" * 31})
+    [chosen] = match_answers([older], [conflict], [], PITCH)
+    assert chosen.conflict_action == "defer"
+
+
+def test_help_on_a_removed_copy_cannot_replace_the_conflict_choices(conflict: OpenQuestionItem) -> None:
+    given = QuestionHelp(
+        question_id="q-copy",
+        asked=conflict.question,
+        question="Which quarter?",
+        options=["A", "B", "C"],
+    )
+    original = conflict.model_copy(deep=True)
+    assert apply_help([conflict], [given]) == []
+    assert conflict == original
+
+    older = given.model_copy(update={"question_id": "gate:" + "a" * 31, "options": original.options})
+    apply_help([conflict], [older])
+    assert conflict.question == older.question
 
 
 def test_a_shown_question_is_short_enough_to_be_answered():

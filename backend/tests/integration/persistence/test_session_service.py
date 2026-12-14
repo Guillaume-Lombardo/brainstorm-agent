@@ -21,7 +21,7 @@ from brainstorm_agent.core.application import (
     TurnStarted,
 )
 from brainstorm_agent.core.enums import ConflictReason, Language, LLMMode, MessageRole, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION, gate_id
+from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     INVALIDATED,
@@ -981,21 +981,39 @@ def test_a_conflict_put_off_is_stored_until_the_analysis_resolves_its_question(t
         record = service.sessions.get(session_id)
         assert record is not None
         state = service.sessions.to_state(record)
-        conflict = OpenQuestionItem(
-            id=gate_id("contradictions", "Ops pay vs Sales pay"),
-            question="These statements conflict: Ops pay vs Sales pay. Which one is correct?",
-            options=["The most recent statement", "Both, depending on the context: I will explain"],
-        )
+        stage = Stage.STAGE_1_PROBLEM_FRAMING
+        state.current_stage = stage
         state.stage_states = {
             Stage.STAGE_0_PITCH.value: StageState(stage=Stage.STAGE_0_PITCH, stage_is_clear_enough=True),
-            Stage.STAGE_1_PROBLEM_FRAMING.value: StageState(
-                stage=Stage.STAGE_1_PROBLEM_FRAMING,
-                open_questions=[conflict],
+            stage.value: StageState(
+                stage=stage,
                 contradictions=["Ops pay vs Sales pay"],
+                deferred_contradictions=[],
             ),
         }
-        state.current_stage = Stage.STAGE_1_PROBLEM_FRAMING
-        service.sessions.save_state(session_id, state)
+        # The question emitted by the gate before it stored conflict data.
+        payload = state.model_dump(mode="json")
+        payload["stage_states"][stage.value]["open_questions"] = [
+            {
+                "id": "gate:81f95d2c5b6592a6-fd5773badcf844",
+                "question": "These statements conflict: Ops pay vs Sales pay. Which one is correct?",
+                "why_it_matters": "The stage cannot be validated while the facts disagree.",
+                "priority": "scope",
+                "options": [
+                    "The most recent statement",
+                    "The earlier statement",
+                    "Both, depending on the context: I will explain",
+                ],
+                "recommended_option": "The most recent statement",
+                "field": None,
+                "options_are_items": False,
+                "blocking": True,
+                "status": "open",
+                "help_options": [],
+            },
+        ]
+        record.current_stage = stage.value
+        record.state_payload = payload
         db_session.commit()
 
         def stored() -> StageState:
@@ -1003,6 +1021,9 @@ def test_a_conflict_put_off_is_stored_until_the_analysis_resolves_its_question(t
             assert record is not None
             return service.sessions.to_state(record).stage_states[Stage.STAGE_1_PROBLEM_FRAMING.value]
 
+        conflict = stored().open_questions[0]
+        assert conflict.conflict is not None
+        assert conflict.conflict.statements == ["Ops pay vs Sales pay"]
         service.process_user_message(
             session_id=session_id,
             content="",
