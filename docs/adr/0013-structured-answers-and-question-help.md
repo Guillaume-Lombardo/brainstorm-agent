@@ -2,136 +2,115 @@
 
 ## Context
 
-Answer options used to reach the backend as plain text: the client wrote each question followed by
-the chosen option, and the extract node cut the answer back out of the message with a heuristic
-(`answer_to`). The conversation then showed every question twice, once in the reply and once in
-the user bubble, and a grouped click repeated the same option under each question.
+The workspace sent choices by copying each question and option into the message. The backend had
+to extract those answers from the same text. This repeated every question in the conversation and
+made grouped clicks verbose.
 
-The default options on gate questions were "Suggest a few answers", "Ask a simpler question" and
-"Not decided yet". The first two were only recorded as clarifications: nothing suggested anything
-and nothing was simplified. "Not decided yet" read like an answer although a default never
-satisfies a gate (D5), so choosing it closed nothing and misled the user.
+Two default options offered suggestions or simpler wording but recorded only a clarification.
+“Not decided yet” looked like an answer even though a default could never satisfy a stage gate.
 
 ## Decision
 
-- A turn accepts `answers: [{question_id, question, option, stage?, field?}]` next to the typed
-  `content` (either may be empty, not both). The service matches each answer with an open question
-  of the current stage by id, then by the wording shown, because gate questions get new ids every
-  turn; the wording is only trusted for an answer that names the stage it was chosen on, for an
-  open question of the same stage field, shown whole (not cut to the display limit, where a change
-  could hide), and only when exactly one open question has it. It never parses
-  the message text again. An answer counts only on that stage, with an option the question
-  offers: any other answer is dropped before the model sees it, so a click kept in the queue
-  across a stage change confirms nothing on the next stage. One answer per question is kept, the
-  last chosen, so "confirm all" then "change some" cannot both apply. Clients that send no answers
-  can still confirm proposals with the question and the option as two lines of text.
-- An option is either a business answer (`AnswerKind.VALUE`) or a help request (`SUGGEST`,
-  `SIMPLER`), recognized from the fixed help wordings in any supported language. A business answer
-  resolves its question and becomes its clarification. A help request never resolves anything,
-  and a turn made only of help requests skips the model's analysis, so nothing in the stage can
-  change on it: contradictions and uncertainties are carried over, the contradiction challenge
-  does not run, the stage keeps the readiness verdict of its last analysed turn, the turn never
-  moves the session to the next stage nor asks for a review, and pending section comments wait
-  for the next analysed turn. A stage left stale by a reopening stays stale on such a turn. The kept verdict is set before the document is rendered, so the
-  document and the transition agree. Such a turn writes no document version and no transition
-  record, and the stream sends no `document.updated`: the stage document stays the one of the last
-  analysed turn. Its reply is worded by the server from the help given (the simpler wordings, a
-  pointer to the candidates, each kind told once, in the order it was first asked for: one block
-  per kind reads better than a block per question), without a model call, and says so when no help could be given
-  (the question changed since it was shown); a turn that also brings an answer or typed
-  text gets a model reply as before. Questions given help are shown first in the reply and the
-  panel (within the three shown), the help of the last turn first, in the order it was asked, so
-  the help just asked for is always in sight.
-- Help options are typed: each question carries `help_options` (`[{kind, option}]`, `kind` being
-  `suggest` or `simpler`), derived by the server from its options and left out of the schema the
-  model answers. Help is never recommended: a question recommending a help option, as older
-  versions stored them, loads without a recommendation. The interface offers help one question at
-  a time, apart from the answers and quieter than them; one click answers several questions only
-  with a business option. The document lists the answers only; the OpenAI-compatible facade,
-  whose clients show only the text, names the help each question offers after the document.
-  In the gaps section, a question is a `* ` bullet and an uncertainty a `- ` one: the document
-  panel hides and translates the options of question lines only, and only for the questions the
-  conversation shows (matched on the whole question, not a longer one that starts alike), so
-  an uncertainty quoting ` | Options: ` is shown whole. A question is written on one line, with its
-  options; the next lines of an uncertainty are indented, so they stay in its bullet. The panel also leaves
-  out the help options that older versions listed, or recommended, as answers. A help-only turn keeps the stage as stored, down to two decisions an
-  edit saved with one wording.
-- A new graph node, `help_questions`, runs after the stage rules. For help requests on questions
-  still open, it asks the model (prompt `evaluation/question-help.md`, typed `QuestionHelpBatch`)
-  for 2 to 4 candidate answers or for a plainer wording. Candidates replace the help options, with
-  no recommended one; a rewrite keeps the options. Help the model leaves missing or unusable (fewer
-  than two distinct candidates, an empty wording or one that repeats the question shown) gets the one bounded repair of any structured
-  output, then fails the turn, to be retried: a help click never succeeds without help. It is
-  stored in `StageState.question_help`, the help of the last turn first in the order it was
-  asked, with the id of the open question it was given to. Gate question ids start with a key of the check that raised them (`gate:<key>-…`),
-  so a question is found again under the next turn's id. Help is matched with the open questions
-  all at once, in three steps: the question it was given to or the same check raised again, then a
-  question worded alike for the same field, then a question about the same field. Help on a rule
-  question (a dependency cycle, contract ownership, contradictions…) never moves to another
-  question: it is dropped once its rule passes. The key of a rule question has two parts, the
-  rule and what it was checked on (the fields of the stage and of the earlier stages, the
-  contradictions), so its help is dropped once those change (objectives reworded, an aggregate
-  replaced, other statements in conflict), while a click made in a turn that changes them still
-  finds its rule and gets help prepared for its new wording. The rule part is 4 hex characters,
-  distinct for every known check, the data part 12, and 14 random ones keep ids unique. The help of a question answered in the turn is
-  dropped with it. Help kept by an older version, without a check in its id, finds its rule
-  question again by exact wording and field when only one has them. Candidates count as shown
-  (one line, cut to the display limit, retired options removed, duplicates merged), and the
-  model gets the pitch and earlier stages to ground them, never a later stage: after a reopening
-  those rest on answers that may change.
-- A turn makes up to seven model calls with the challenge pass on (analysis, challenge and help,
-  each repaired once, then the reply), five otherwise: `REDIS_LOCK_TIMEOUT_SECONDS` must exceed
-  that many call timeouts plus 10 seconds to save the turn, and defaults to 240 seconds. The graph
-  is cut 10 seconds before it, and the lock is renewed until the turn is saved, however long the
-  save takes: a killed process still frees its session after one 30-second lease.
-- The stored and shown user message is the typed text plus one line per distinct option
-  (`option (N questions)`); the model receives each question with its answer instead. A help
-  request has its own line naming its question (`<help option>: <field>`, or its wording without a
-  field or when another help request of the turn or another open question shares the field): two help clicks on two
-  questions are told apart, and the interface shows the short help label with the
-  field's label. The questions panel names a question by its field label wherever it shows it,
-  and the short label opens the full wording (a disclosure, reachable by touch and keyboard).
-- Default options are now only the two help options: "Not decided yet" is removed, and the copies
-  stored in older sessions are dropped when a question loads, so they no longer answer anything.
-- The user message of a streamed turn is stored under the `turn_id` that `turn.started` announces.
-  When a turn fails or its stream breaks, the interface reloads the session; unless that id is
-  stored, it puts back in the queue the clicks whose question is still open and still offers the
-  option, held for the user, and gives back only the typed text to the composer; a failure after
-  the turn was announced waits for that check before giving the text back. A turn refused
-  before it started keeps everything without a reload. A turn whose answers all went stale ends
-  with an `error` of code `conflict`, which asks the user to read the questions, not to retry.
-- Server texts a session shows (the human-validation notice, the benchmark rationale) follow the
-  session language, which is read from what the user typed, never from the options chosen.
-- The candidates of a "Suggest a few answers" help are kept apart from its other options
-  (`QuestionHelp.suggested`; a simpler wording keeps them). A click on one is a value of the
-  question's field: when the turn leaves that field empty, the extract node puts it in a text field
-  or adds it to a list of texts. The other options of a question are not values (a gate question
-  may offer actions such as "Add them to the capabilities") and fill nothing; nested collections
-  are never filled this way.
-- A typed message that resolves several questions records, for each, what the turn set in the
-  question's field (the items it added to a list, the new text of a text field), and the whole
-  message only for a question without a field or whose field the turn left as it was. The document
-  lists each distinct answer once, after the questions it answered, which also merges the copies
-  older versions stored.
+### Accepting an answer
+
+A turn accepts `answers: [{question_id, question, option, stage?, field?}]` alongside `content`.
+The user can send either or both. Match an answer to a current open question by ID. If the ID has
+changed, accept the full wording only when the answer names the current stage and exactly one
+open question for that field has the same untruncated wording. Require an option the question
+still offers. Drop stale answers before analysis. Keep the last answer submitted for each question.
+Clients that send only `content` can still confirm a proposal with the question and choice on two
+successive lines.
+
+A business answer resolves the question and records a clarification. Classify requests for
+suggestions (`SUGGEST`) and simpler wording (`SIMPLER`) from their fixed phrases in each language.
+These are the two default options.
+Expose these choices as `help_options: [{kind, option}]`, derived by the server and omitted from the
+analysis response schema. Remove “Not decided yet” and any recommended help option when loading
+older questions. Present help separately for each question. Grouped clicks apply to business
+answers only.
+
+### Providing and retaining help
+
+Run `help_questions` after the stage checks. For an open question, request two to four distinct
+candidate answers or a simpler wording using `QuestionHelpBatch`. Candidates replace help choices
+and have no recommendation. A rewrite keeps the options. Missing suggestions, fewer than two
+usable candidates, and empty or unchanged rewrites get one repair attempt. Fail the turn if that
+repair still produces unusable help. Judge candidates as displayed, after truncation, removal of
+retired options, and deduplication. Use the pitch and earlier stages as context, up to the current
+stage.
+
+Store `StageState.question_help` with the question ID. Match stored help to open questions as a
+batch. First try the ID or the check that raised the question. Then try the same field and wording,
+then the same field. Rule-specific help is reused only for that rule and its inputs. Drop it when
+the rule passes, relevant inputs change, or the question is answered. A new help click on a changed
+rule can still look up the rule and get help for its new wording.
+
+Gate IDs use `gate:<key>-…`. The key has four hexadecimal characters for the rule and twelve for
+the data checked. Fourteen random characters distinguish IDs. For older IDs, match a rule's help
+only when exactly one question has the same field and wording.
+
+A help-only turn uses the saved stage, including its readiness, contradictions, uncertainties,
+and stale flag. Section comments stay pending. The turn skips analysis and challenge and writes no
+document version, transition decision, or `document.updated` event. The server writes the reply from the help given
+or tells the user to reread a question that changed. Group the reply by kind of help, in the order
+first requested. Show helped questions first among the three displayed. Most recent help comes
+first, with requests from the same turn in their original order. A turn with an answer or typed
+text can still use the regular reply path.
+
+### Storing and showing answers
+
+Keep candidates from “Suggest a few answers” in `QuestionHelp.suggested`. A rewrite preserves them.
+If the turn leaves the candidate's field empty, the choice can fill a text field or add to a list
+of texts. Other choices may describe actions. Those and choices for nested collections do not
+supply values through this rule.
+
+Record the typed text and one line per distinct business option in the user message. Include the
+number of questions for a grouped choice. Give each help request its own line with its field key,
+or the full question if the field is absent or ambiguous. The workspace shows the field label.
+The questions panel uses field labels with a touch- and keyboard-accessible disclosure for the
+full wording. Analysis receives the
+question paired with each answer. Server notices and benchmark wording use the language of typed
+messages, excluding the language of clicked options.
+
+When typed text resolves several questions, record the value it sets or the items it adds for each
+question's field. Use the whole message when there is no field or its value stays the same. In the
+document, group questions with identical answers, including duplicates stored by older versions.
+
+The document shows business options. The facade appends available help options to its text reply.
+The original Markdown uses a `* ` bullet for a question and a `- ` bullet for an uncertainty.
+Questions occupy one line. Indented lines continue an uncertainty. The workspace matches the whole
+question to the conversation and hides its options. It leaves uncertainties intact and filters
+legacy help options and recommendations.
+[ADR 0018](0018-structured-stage-documents.md) supersedes the parsing for new documents.
+
+### Turn failures and locking
+
+Save the user message under the `turn_id` announced in `turn.started`. If the stream fails after
+that event, the workspace reloads the session and checks for the ID before restoring input. If the
+ID is absent, requeue only clicks whose question and option still exist and return only typed text
+to the composer. If the request fails before it starts, keep the input without reloading. When all
+submitted answers go stale, emit a `conflict` and ask the user to reread the questions.
+
+Allow up to seven provider calls with the challenge enabled, or five without it. Analysis,
+challenge, and help each get one repair, and the reply needs at most one call. Default
+`REDIS_LOCK_TIMEOUT_SECONDS` to 240 and require it to exceed the maximum call time plus ten seconds
+to save. End graph work ten seconds before that deadline. Renew the lock through persistence, with
+one 30-second lease remaining if the worker dies.
 
 ## Alternatives considered
 
-- Keep text answers and improve the heuristic: still ambiguous with multi-line questions and
-  answers, and it keeps the duplicated bubble.
-- Let the client compute suggestions with a separate endpoint: a second round-trip outside the
-  turn, the stage lock and the versioned document.
-- Keep "Not decided yet" and treat it as a default: contradicts D5, where defaults stay proposals
-  to confirm and never pass a gate.
+- Improve text parsing. Multi-line choices would still be ambiguous and the conversation would
+  still repeat the question.
+- Compute help through a separate endpoint. That needs a second request outside the turn and lock.
+- Keep “Not decided yet” as a default answer. Defaults remain proposals awaiting confirmation and
+  cannot pass a gate.
 
 ## Consequences
 
-- Positives: answers are exact; help options do what they say; the conversation shows one line
-  per click.
-- Negatives: one more model call (two with its repair) on turns that ask for help, hence a longer
-  session lock; the help node and the state carry a small extra list. A turn that only asks for
-  help makes that call alone: no analysis, no reply.
-- Risks: a question reworded for another field, two questions on one field, or a rule question
-  worded alike to another one when its help was kept by an older version may lose their help; it
-  is rebuilt on the next request. A Redis outage longer than one lease still lets a second turn
-  into the session, as before this change: saves carry no version check. Old clients that only
-  send `content` keep working.
+Structured choices preserve the selected value and keep the conversation shorter. Content-only
+clients still work. A request for help adds a provider call and may need a second call for repair.
+A help-only turn makes only those help calls and uses a server-written reply.
+
+Help can be lost when a question changes fields or when older help matches more than one rule
+question. The next request rebuilds it. A Redis outage longer than the lease can still let a
+second turn enter the session because saves have no version check.

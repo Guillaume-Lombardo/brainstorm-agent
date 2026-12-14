@@ -70,4 +70,5 @@ contracts with unique owners, acyclic dependencies and integration scenarios for
 Cross-cutting work belongs to slice-0. Domain ownership references stage 3 aggregates, or stage 2
 capabilities only when event storming was declared not relevant. The server derives waves from
 explicit dependencies and consumed-contract owners, with slice-0 preceding other slices.
-See ADR 0008. Export functions live in `services/delivery.py`; HTTP exposure belongs to lot 6.
+See [ADR 0008](../../../docs/adr/0008-delivery-slicing-stage.md) and the
+[document and export routes](../../../docs/reference.md#structured-documents-and-exports).

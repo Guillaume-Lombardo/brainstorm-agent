@@ -614,5 +614,5 @@ C, then D, then E.
 - [ ] D. UX: open questions shown in one place, help in the session language, the language known
       at the end of a turn, a bounded composer on phones, filled fields visible during a review,
       and stage 0 deduces what is clear, unclear and missing instead of asking the user.
-- [ ] E. Docs: `docs/reference.md` trimmed to the current behaviour, recent ADRs rewritten in plain
-      sentences.
+- [ ] E. Docs: [reference](../docs/reference.md) trimmed to the current behaviour, recent ADRs
+      rewritten in plain sentences.
