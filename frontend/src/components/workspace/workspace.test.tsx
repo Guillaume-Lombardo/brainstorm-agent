@@ -1651,7 +1651,7 @@ describe("Workspace layout", () => {
     expect(conversation).not.toHaveClass("max-lg:hidden");
 
     await userEvent.click(within(panels).getByRole("button", { name: "Document" }));
-    expect(screen.getByRole("tab", { name: "Document" })).toHaveClass("max-lg:hidden");
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
     expect(chat).toHaveAttribute("aria-pressed", "false");
     expect(conversation).toHaveClass("max-lg:hidden");
     expect(document.getElementById("document-panel")!.closest("aside")).not.toHaveClass(
