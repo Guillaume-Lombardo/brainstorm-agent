@@ -54,12 +54,15 @@ def _distinct[T: (FactItem, AssumptionItem, DecisionItem)](
     updated: set[str],
     settled: set[str],
 ) -> list[T]:
-    kept: dict[str, list[T]] = {}
+    kept: dict[tuple[str, object], list[T]] = {}
     dropped: set[str] = set()
     # One item per id first: an item listed twice is not a repeat of another one.
     items = list({item.id: item for item in items}.values())
     for item in items:
-        same = kept.setdefault(statement_key(item.statement), [])
+        same = kept.setdefault(
+            (statement_key(item.statement), item.risk_ref if isinstance(item, FactItem) else None),
+            [],
+        )
         # The same words stating two different fields are two facts.
         first = next(
             (other for other in same if _field_of(other) in {None, _field_of(item)} or not _field_of(item)),
@@ -252,9 +255,19 @@ def changed_fields(previous: StageFields, merged: StageFields) -> set[str]:
     superseded: set[str] = set()
     for name in before.keys() | after.keys():
         if name in MERGED_COLLECTIONS:
-            kept = {item["id"]: item for item in after.get(name, [])}
-            if any(kept.get(item["id"]) != item for item in before.get(name, [])):
-                superseded.add(name)
+            if before.get(name) == after.get(name):
+                continue
+            # Equal IDs need not mean equal rows. Count each occurrence when
+            # comparing an ambiguous saved register to a later superset.
+            remaining: dict[str, list[dict[str, object]]] = {}
+            for item in after.get(name, []):
+                remaining.setdefault(item["id"], []).append(item)
+            for item in before.get(name, []):
+                bucket = remaining.get(item["id"], [])
+                if item not in bucket:
+                    superseded.add(name)
+                    break
+                bucket.remove(item)
         elif before.get(name) != after.get(name):
             superseded.add(name)
     return superseded

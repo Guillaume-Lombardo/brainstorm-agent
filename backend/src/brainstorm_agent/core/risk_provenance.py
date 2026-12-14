@@ -1,0 +1,229 @@
+"""Reconcile evidence and coverage by risk identity after a turn or manual edit."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.facts import statement_key
+from brainstorm_agent.core.gate_questions import gate_check, rule_check
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
+from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.questions import QUESTION_TEXT_LIMIT, clipped
+from brainstorm_agent.core.risk_answers import RISK_ATTRIBUTE_FR, _register, _snapshot
+
+if TYPE_CHECKING:
+    from brainstorm_agent.core.answers import ChosenAnswer
+    from brainstorm_agent.core.models import AssistantAnalysis, FactItem, StageState
+    from brainstorm_agent.core.questions import OpenQuestionItem, RiskGap
+
+REGISTER = "risks_by_category"
+
+
+def confirmations(coverage: PartialCoverage, language: Language) -> dict[str, RiskGap | None]:
+    """Build choices for the exact unresolved reasons, without authorizing clipped labels.
+
+    Args:
+        coverage (PartialCoverage): Outstanding gaps.
+        language (Language): Session language.
+
+    Returns:
+        dict[str, RiskGap | None]: Options mapped to the gap, or None for legacy detail.
+    """
+    prefix = "Résolu" if language is Language.FR else "Resolved"
+    options: dict[str, RiskGap | None] = {}
+    if coverage.detail and coverage.status is PartialStatus.PARTIAL:
+        label = "Registre" if language is Language.FR else "Register"
+        options[f"{prefix} · {label} · {coverage.detail.strip()}"] = None
+    for gap in coverage.risk_gaps:
+        attribute = RISK_ATTRIBUTE_FR[gap.attribute] if language is Language.FR else gap.attribute.value
+        options[f"{prefix} · {gap.risk_id} · {attribute} · {gap.reason}"] = gap
+    # Long details remain visible in the document. Number their controls within
+    # this exact gate instead of silently omitting the only way to settle them.
+    return {
+        label
+        if len(label) <= QUESTION_TEXT_LIMIT
+        else f"{prefix} · #{index} · {clipped(label, QUESTION_TEXT_LIMIT - 40)}": gap
+        for index, (label, gap) in enumerate(options.items(), 1)
+    }
+
+
+def retained_gaps(before: StageState, after: StageState | AssistantAnalysis) -> list[RiskGap]:
+    """Keep gaps until their attribute changes to a concrete value or the risk is withdrawn.
+
+    Args:
+        before (StageState): Stored state.
+        after (StageState | AssistantAnalysis): Authoritative result after choices.
+
+    Returns:
+        list[RiskGap]: Outstanding scoped gaps, including ambiguous targets.
+    """
+    coverage = before.partial_fields.get(REGISTER)
+    if not coverage or not coverage.risk_gaps:
+        return []
+    old, new = _snapshot(before), _snapshot(after)
+    removed = {r.id for r in _register(before)} - {r.id for r in _register(after)}
+    result = []
+    for gap in coverage.risk_gaps:
+        key = (gap.risk_id, gap.attribute)
+        if gap.risk_id in removed:
+            continue
+        if key in old and key in new and concrete(new[key]) and new[key] != old[key]:
+            continue
+        result.append(gap)
+    return result
+
+
+def scoped_facts(state: StageState | AssistantAnalysis, candidates: list[FactItem]) -> list[FactItem]:
+    """Retain facts only if their stated value matches the unique final attribute.
+
+    Args:
+        state (StageState | AssistantAnalysis): Final risk values.
+        candidates (list[FactItem]): Stored facts followed by new evidence.
+
+    Returns:
+        list[FactItem]: One copy per statement and reference, with stable IDs.
+    """
+    values = _snapshot(state)
+    facts = {}
+    for item in candidates:
+        ref = item.risk_ref
+        if (
+            ref
+            and item.field == REGISTER
+            and concrete(ref.value)
+            and values.get((ref.risk_id, ref.attribute)) == ref.value
+        ):
+            facts.setdefault((ref, statement_key(item.statement)), item)
+    return list(facts.values())
+
+
+@dataclass
+class RiskProvenance:
+    """Evidence captured before the generic, field-level merge."""
+
+    facts: list[FactItem]
+    gaps: list[RiskGap]
+
+    @classmethod
+    def capture(cls, patch: AssistantAnalysis) -> RiskProvenance:
+        """Separate typed evidence before deduplication by statement or field.
+
+        Args:
+            patch (AssistantAnalysis): Incoming analysis, modified in place.
+
+        Returns:
+            RiskProvenance: Evidence to validate after the choice protocol.
+        """
+        facts = [f for f in patch.facts if f.risk_ref]
+        patch.facts = [f for f in patch.facts if not f.risk_ref]
+        gaps = [g for p in patch.partial_fields if p.field == REGISTER for g in p.risk_gaps]
+        patch.partial_fields = [p for p in patch.partial_fields if not p.risk_gaps or p.detail]
+        return cls(facts, gaps)
+
+    def apply(
+        self,
+        previous: StageState | None,
+        merged: AssistantAnalysis,
+        confirmed: set[RiskGap | None],
+    ) -> None:
+        """Apply validated references and carry unrelated decisions across turns.
+
+        Args:
+            previous (StageState | None): Last persisted snapshot.
+            merged (AssistantAnalysis): Final result, modified in place.
+            confirmed (set[RiskGap | None]): Explicitly settled coverage options.
+        """
+        if REGISTER not in type(merged.extracted_fields).model_fields:
+            return
+        stored = (
+            [f for f in previous.facts if f.risk_ref and f.id not in merged.resolved_item_ids]
+            if previous
+            else []
+        )
+        ids = {f.id for f in stored}
+        kept = [f for f in merged.facts if not f.risk_ref and f.id not in ids]
+        reserved = ids | {f.id for f in kept} | set(merged.resolved_item_ids)
+        additions = []
+        for fact in self.facts:
+            if fact.id not in reserved:
+                additions.append(fact)
+                reserved.add(fact.id)
+        merged.facts = kept + scoped_facts(merged, stored + additions)
+
+        gaps = retained_gaps(previous, merged) if previous else []
+        old = previous.partial_fields.get(REGISTER) if previous else None
+        # A provider echo of the old question cannot reopen a settled decision.
+        incoming = [g for g in self.gaps if not old or g not in old.risk_gaps]
+        gaps = list(dict.fromkeys(g for g in [*gaps, *incoming] if g not in confirmed))
+        field = next((p for p in merged.partial_fields if p.field == REGISTER), PartialField(field=REGISTER))
+        detail = field.detail
+        if old and old.status is PartialStatus.PARTIAL and old.detail:
+            if None in confirmed:
+                if detail == old.detail:
+                    detail = None
+            else:
+                detail = "\n".join(dict.fromkeys(old.detail.splitlines() + (detail or "").splitlines()))
+        merged.partial_fields = [p for p in merged.partial_fields if p.field != REGISTER]
+        if gaps or detail or field.status is PartialStatus.PROPOSED:
+            merged.partial_fields.append(field.model_copy(update={"risk_gaps": gaps, "detail": detail}))
+
+
+def coverage_choices(
+    questions: list[OpenQuestionItem],
+    coverage: PartialCoverage | None,
+    language: Language,
+) -> None:
+    """Offer one explicit action per visible coverage gap after applying help.
+
+    Args:
+        questions (list[OpenQuestionItem]): Stage questions, modified in place.
+        coverage (PartialCoverage | None): Current coverage of the register.
+        language (Language): Session language.
+    """
+    if not coverage:
+        return
+    for q in questions:
+        if q.field == REGISTER and gate_check(q.id) and not rule_check(q.id, q.field):
+            options = confirmations(coverage, language)
+            q.options = [o for o in q.options if not o.startswith(("Resolved · ", "Résolu · "))]
+            q.options.extend(options)
+
+
+def coverage_clicks(
+    previous: StageState | None,
+    clicks: dict[str, ChosenAnswer],
+    merged: AssistantAnalysis | None = None,
+) -> set[RiskGap | None]:
+    """Match only previously displayed options for the exact field gate.
+
+    Args:
+        previous (StageState | None): Saved stage.
+        clicks (dict[str, ChosenAnswer]): Matched button values.
+        merged (AssistantAnalysis | None): Result of the ordinary gate answer, if already evaluated.
+
+    Returns:
+        set[RiskGap | None]: Confirmed gaps.
+    """
+    if not previous or not (coverage := previous.partial_fields.get(REGISTER)):
+        return set()
+    options = confirmations(coverage, Language.FR) | confirmations(coverage, Language.EN)
+    settled: set[RiskGap | None] = set()
+    for q in previous.open_questions:
+        if q.field != REGISTER or not gate_check(q.id) or rule_check(q.id, q.field):
+            continue
+        click = clicks.get(q.id)
+        if not click or click.option not in q.options:
+            continue
+        if click.option in options:
+            settled.add(options[click.option])
+        elif merged and (
+            REGISTER in merged.confirmed_fields
+            or (
+                previous.extracted_fields != merged.extracted_fields
+                and not any(p.field == REGISTER for p in merged.partial_fields)
+            )
+        ):
+            settled.add(None)
+    return settled

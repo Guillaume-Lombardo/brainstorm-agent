@@ -27,6 +27,7 @@ from brainstorm_agent.core.models import (
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.question_help import apply_help
 from brainstorm_agent.core.risk_answers import reconcile_manual_risks
+from brainstorm_agent.core.risk_provenance import REGISTER, coverage_choices, retained_gaps, scoped_facts
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections
@@ -130,9 +131,13 @@ class StageEditService:
         names = type(before.extracted_fields).model_fields
         changed = changed_fields(before.extracted_fields, after.extracted_fields)
         if not sent:
-            return current_facts(before.facts, names, changed)
+            return [f for f in current_facts(before.facts, names, changed) if not f.risk_ref] + scoped_facts(
+                after,
+                before.facts,
+            )
         retouched = retouched_fields(before.extracted_fields, after.extracted_fields)
-        return distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
+        kept = distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
+        return [f for f in kept if not f.risk_ref] + scoped_facts(after, after.facts)
 
     @staticmethod
     def settle_edited_fields(before: StageState, after: StageState) -> None:
@@ -162,6 +167,7 @@ class StageEditService:
             for name in before.partial_fields
             if name in names and old.get(name) != new.get(name) and concrete(new.get(name))
         }
+        rewritten.discard(REGISTER)
         after.open_questions = [
             q
             for q in after.open_questions
@@ -171,6 +177,10 @@ class StageEditService:
         after.partial_fields = {
             key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }
+        if gap := before.partial_fields.get(REGISTER):
+            gaps = retained_gaps(before, after)
+            if gaps or gap.detail:
+                after.partial_fields[REGISTER] = gap.model_copy(update={"risk_gaps": gaps})
         # A question reworded on request may know its field only through its help.
         helped = {item.question_id: item.field for item in after.question_help}
         after.open_questions = [
@@ -237,15 +247,14 @@ class StageEditService:
             if stage != state.current_stage:
                 message = "Reopen the stage before editing it."
                 raise ConflictError.stage_changed(message)
-            current = state.stage_states.get(stage.value, StageState(stage=stage))
-            data = current.model_dump()
+            before = state.stage_states.get(stage.value, StageState(stage=stage))
+            data = before.model_dump()
             data["extracted_fields"].update(patch.fields)
             if patch.items.keys() - {"facts", "assumptions", "decisions", "risks"}:
                 message = "Unknown item collection."
                 raise ConflictError(message)
-            self.check_sent_facts(current, patch)
+            self.check_sent_facts(before, patch)
             data.update(patch.items)
-            before = current
             try:
                 current = StageState.model_validate(data)
             except ValidationError as exc:
@@ -284,6 +293,7 @@ class StageEditService:
                 current.question_help,
                 language=language,
             )
+            coverage_choices(analysis.open_questions, current.partial_fields.get(REGISTER), language)
             current.open_questions = analysis.open_questions
             current.coverage = validation.coverage
             current.readiness = validation.readiness

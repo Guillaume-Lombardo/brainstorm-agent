@@ -5,16 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.gate_questions import gate_check, rule_check
 from brainstorm_agent.core.models import FactItem
-from brainstorm_agent.core.partial_coverage import PartialField, PartialStatus
+from brainstorm_agent.core.partial_coverage import PartialStatus
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.graph.nodes.merge import _with_detail
-from brainstorm_agent.graph.nodes.turn import _clicked_fields
 from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
-    from brainstorm_agent.core.answers import ChosenAnswer
     from brainstorm_agent.core.models import AssistantAnalysis, StageState
 
 
@@ -36,41 +32,6 @@ def risk_review_open(merged: AssistantAnalysis, previous: StageState | None) -> 
     )
 
 
-def _confirmed_risk_gap(
-    previous: StageState | None,
-    merged: AssistantAnalysis,
-    clicks: dict[str, ChosenAnswer],
-    *,
-    reviewing: bool,
-) -> bool:
-    """Recognize confirmation of the specific field check, never a separate rule or acknowledgement.
-
-    Args:
-        previous (StageState | None): Questions shown to the user.
-        merged (AssistantAnalysis): Current analysis after applying the choices.
-        clicks (dict[str, ChosenAnswer]): Matched value choices.
-        reviewing (bool): Whether the turn includes a risk review.
-
-    Returns:
-        bool: Whether the user answered the register coverage check.
-    """
-    if not previous:
-        return False
-    if not reviewing:
-        # Ordinary answers already went through the structured click coverage rules.
-        return "risks_by_category" in _clicked_fields(list(clicks.values()), previous)
-    return bool(
-        "risks_by_category" in merged.confirmed_fields
-        and any(
-            q.id in clicks
-            and q.field == "risks_by_category"
-            and gate_check(q.id)
-            and not rule_check(q.id, q.field)
-            for q in previous.open_questions
-        ),
-    )
-
-
 def _restore_risk_facts(merged: AssistantAnalysis, previous: StageState) -> None:
     """Restore stored claims and any unbound originals displaced by a rejected duplicate.
 
@@ -80,6 +41,7 @@ def _restore_risk_facts(merged: AssistantAnalysis, previous: StageState) -> None
     """
     fields = type(merged.extracted_fields).model_fields
     name = "risks_by_category"
+    rejected_ids = {f.id for f in merged.facts if f.bound_to(fields).field == name}
     rejected = {statement_key(f.statement) for f in merged.facts if f.bound_to(fields).field == name}
     kept = [f for f in merged.facts if f.bound_to(fields).field != name]
     surviving = {f.id for f in kept}
@@ -92,7 +54,7 @@ def _restore_risk_facts(merged: AssistantAnalysis, previous: StageState) -> None
             or (
                 f.id not in surviving
                 and not f.bound_to(fields).field
-                and statement_key(f.statement) in rejected
+                and (f.id in rejected_ids or statement_key(f.statement) in rejected)
             )
         )
     ]
@@ -103,38 +65,16 @@ def _restore_risk_facts(merged: AssistantAnalysis, previous: StageState) -> None
 def refresh_risk_facts(
     merged: AssistantAnalysis,
     previous: StageState | None,
-    clicks: dict[str, ChosenAnswer],
-    *,
-    reviewing: bool,
 ) -> None:
     """Replace superseded claims about individual risk attributes with the updated register.
 
     Args:
         merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
         previous (StageState | None): The last committed register and its facts.
-        clicks (dict[str, ChosenAnswer]): Matched choices on the stored questions.
-        reviewing (bool): Whether the turn includes a risk review.
     """
     name = "risks_by_category"
     fields = type(merged.extracted_fields).model_fields
     register = merged.extracted_fields.model_dump(mode="json").get(name) or []
-    if (
-        previous
-        and previous.extracted_fields == merged.extracted_fields
-        and not _confirmed_risk_gap(previous, merged, clicks, reviewing=reviewing)
-    ):
-        # A register echo or acknowledgement does not answer a separate gap.
-        gap = previous.partial_fields.get(name)
-        if gap and gap.status is PartialStatus.PARTIAL:
-            found = next((p for p in merged.partial_fields if p.field == name), None)
-            if found:
-                combined = _with_detail(gap.detail or "", found.detail)
-                merged.partial_fields = [
-                    p.model_copy(update={"detail": combined}) if p is found else p
-                    for p in merged.partial_fields
-                ]
-            else:
-                merged.partial_fields.append(PartialField.on(name, gap))
     if previous and previous.extracted_fields == merged.extracted_fields and previous.risks == merged.risks:
         _restore_risk_facts(merged, previous)
         return

@@ -10,7 +10,8 @@ from brainstorm_agent.core.application import StagePatch
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis, FactItem, RiskAnalysis, RiskItem
-from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEdit
+from brainstorm_agent.core.partial_coverage import PartialField
+from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEdit, RiskEvidence, RiskGap
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
 from brainstorm_agent.persistence.session import (
     create_all,
@@ -533,3 +534,63 @@ def test_followup_completes_an_existing_risk_by_id_without_rewriting_it(tmp_path
             == "Encrypt backups daily."
         )
         assert any("Encrypt backups daily." in f.statement for f in stored.facts)
+
+
+def test_scoped_gaps_survive_reload_and_only_the_selected_gap_closes(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'gaps.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    stage = Stage.STAGE_5_RISK_STORMING
+    key = "risks_by_category"
+    gaps = [RiskGap(risk_id=f"risk-{i}", attribute=RiskAttribute.IMPACT, reason="Owner?") for i in range(2)]
+    fact = FactItem(
+        statement="The high impact reflects total downtime.",
+        field=key,
+        risk_ref=RiskEvidence(risk_id="risk-0", attribute=RiskAttribute.IMPACT, value="high"),
+    )
+    fake = FakeBrainstormLLM(
+        prompt_loader=PromptLoader(),
+        scripted_responses=[
+            AssistantAnalysis(
+                stage=stage,
+                summary="",
+                assistant_message="",
+                facts=[fact],
+                extracted_fields=STAGE_MODELS[stage].model_validate(_complete_fields(stage)),
+                partial_fields=[PartialField(field=key, detail="Confirm suppliers", risk_gaps=gaps)],
+            ),
+        ],
+    )
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        state = service.sessions.to_state(service.sessions.require(session_id))
+        state.current_stage = stage
+        service.sessions.save_state(session_id, state)
+        db.commit()
+        turn = service.process_user_message(session_id=session_id, content="Review all three risks")
+        assert not turn.stage_clear_enough
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        for suffix, remaining in [
+            ("risk-1 · impact · Owner?", [gaps[0]]),
+            ("Confirm suppliers", [gaps[0]]),
+            ("risk-0 · impact · Owner?", []),
+        ]:
+            q = next(
+                q
+                for q in turn.open_questions
+                if q.field == key and any(o.endswith(suffix) for o in q.options)
+            )
+            option = next(o for o in q.options if o.endswith(suffix))
+            turn = service.process_user_message(
+                session_id=session_id,
+                content="",
+                answers=[QuestionAnswer(question_id=q.id, question=q.question, option=option)],
+            )
+            stored = service.sessions.to_state(service.sessions.require(session_id)).stage_states[stage]
+            assert fact in stored.facts
+            if remaining:
+                assert stored.partial_fields[key].risk_gaps == remaining
+                assert not turn.stage_clear_enough
+        assert turn.stage_clear_enough

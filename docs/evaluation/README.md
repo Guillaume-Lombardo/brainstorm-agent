@@ -85,3 +85,14 @@ LLM_MODE=openai LLM_OUTPUT_MODE=json_object OPENAI_TIMEOUT_SECONDS=300 \
 REDIS_LOCK_TIMEOUT_SECONDS=1800 LLM_MAX_TOKENS=32768 \
 uv run python -m brainstorm_agent.evaluation.revision > /tmp/brainstorm-risk-revision.json
 ```
+
+## Attribute-level risk evidence
+
+After adding the scope contract in ADR 0022, both live targets passed the
+two-choice revision probe again. A second [synthetic turn](../../backend/tests/unit/evaluation/risk-provenance.json)
+asked each target for two explanations and two outstanding details. Both
+returned evidence for R1 impact and R2 probability, with separate gaps for
+R1 mitigation and R2 action. The replay verifies all four references and
+unchanged register values through the extraction node. The same offline
+test command above runs both fixtures. These focused probes do not replace
+the earlier full journeys or change their strict verdict.

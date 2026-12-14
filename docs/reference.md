@@ -64,6 +64,17 @@ an option leaves the question open. A replacement question needs a fresh choice.
 Direct stage edits remain available. Check initial records and new risks before
 approval, as their first values still depend on extraction.
 
+Risk facts can include `risk_ref` with `risk_id`, `attribute` and the recorded
+`value`. A fact about R1's impact survives a change to its probability or
+the removal of R4. In `partial_fields.risks_by_category`, each `risk_gaps`
+entry identifies its risk, attribute and reason. Older, unassigned reasons
+remain in `detail`. Both kinds of gap block approval. Choose the matching
+**Resolved** option on the current coverage question to close one gap.
+Send its exact question ID and option. An unrelated answer, a repeated
+register or an additional risk cannot confirm an older gap on your behalf.
+A change to the specific attribute or withdrawing that risk retires its
+associated gaps. The server still checks required values independently.
+
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 

@@ -95,6 +95,26 @@ class RiskAttribute(StrEnum):
     ACTION = "action"
 
 
+class RiskRef(BaseModel):
+    """Stable identity of a single attribute, never inferred from prose."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+    risk_id: str = Field(min_length=1)
+    attribute: RiskAttribute
+
+
+class RiskEvidence(RiskRef):
+    """The register value that a fact explains."""
+
+    value: str = Field(min_length=1)
+
+
+class RiskGap(RiskRef):
+    """One outstanding question about a risk attribute."""
+
+    reason: str = Field(min_length=1)
+
+
 class RiskEdit(BaseModel):
     """A proposed change, never authority to overwrite a stored value."""
 

@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Any, cast
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.enums import Language
-from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis, RiskAnalysis
+from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
+from brainstorm_agent.core.questions import RiskGap, RiskRef
 from brainstorm_agent.services.llm_help import HelpItem  # noqa: TC001 - Evaluated by Pydantic
 
 if TYPE_CHECKING:
@@ -147,8 +148,6 @@ def provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str,
     """
     limited = _drop_server_fields(schema, model)
     _strip_gate_metadata(limited)
-    if issubclass(model, AssistantAnalysis) and not issubclass(model, RiskAnalysis):
-        limited["$defs"].pop("RiskAttribute", None)
     return limited
 
 
@@ -208,6 +207,7 @@ class ProviderPartialField(BaseModel):
     model_config = ConfigDict(extra="forbid")
     field: str
     reason: str = Field(min_length=1)
+    risk_ref: RiskRef | None = None
 
 
 def decode_provider_partial_fields(items: list[object]) -> list[PartialField]:
@@ -221,11 +221,14 @@ def decode_provider_partial_fields(items: list[object]) -> list[PartialField]:
     """
     fields = []
     for item in items:
-        if isinstance(item, dict) and item.keys() == {"field", "reason"}:
+        if isinstance(item, dict) and "reason" in item:
             legacy = ProviderPartialField.model_validate(item)
             # The provider may echo the server's proposal marker from the current state.
             detail = PartialCoverage.model_validate(legacy.reason).detail
-            if detail is not None:
+            if detail is not None and legacy.risk_ref and legacy.field == "risks_by_category":
+                gap = RiskGap(**legacy.risk_ref.model_dump(), reason=detail)
+                fields.append(PartialField(field=legacy.field, risk_gaps=[gap]))
+            elif detail is not None:
                 fields.append(PartialField(field=legacy.field, detail=detail))
         else:
             fields.append(PartialField.model_validate(item))

@@ -52,8 +52,7 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
         if not concrete(extracted_fields.get(name))
         else (
             CoverageStatus.PARTIAL
-            if (gap := partial.get(name))
-            and (gap.status is PartialStatus.PROPOSED or (gap.detail or "").strip())
+            if (gap := partial.get(name)) and (gap.status is PartialStatus.PROPOSED or gap.reason.strip())
             else CoverageStatus.CLEAR
         )
         for name in STAGE_MODELS[stage].model_fields

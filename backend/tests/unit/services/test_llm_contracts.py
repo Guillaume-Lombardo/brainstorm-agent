@@ -288,8 +288,10 @@ def test_stage_references_require_exact_labels(stage, source):
     assert f"exactly from {source}" in prompt
 
 
-def test_only_the_edit_schema_needs_the_risk_attribute_enum():
+def test_fact_references_need_the_risk_attribute_enum_even_on_initial_extraction():
     for model in (AssistantAnalysis, RiskAnalysis):
         definitions = provider_schema(model.model_json_schema(), model)["$defs"]
         assert "RiskChoice" not in definitions
-        assert ("RiskAttribute" in definitions) == (model is RiskAnalysis)
+        assert "RiskAttribute" in definitions
+        assert "RiskEvidence" in definitions
+        assert ("RiskEdit" in definitions) == (model is RiskAnalysis)

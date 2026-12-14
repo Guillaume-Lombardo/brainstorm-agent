@@ -15,6 +15,7 @@ from brainstorm_agent.core.questions import (
     OpenQuestionItem,
     QuestionHelp,
 )
+from brainstorm_agent.core.risk_provenance import REGISTER, coverage_choices
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _only_help,
@@ -294,6 +295,11 @@ def make_help_node(llm: BrainstormLLM) -> TurnNode:
             *(g for g in given if all(g is not carried.get(new.question_id or "") for new in fresh)),
         ]
         kept = apply_help(analysis.open_questions, given, language=language)
+        coverage_choices(
+            analysis.open_questions,
+            next((p for p in analysis.partial_fields if p.field == REGISTER), None),
+            language,
+        )
         return {
             "analysis": analysis.model_dump(mode="json"),
             "question_help": [item.model_dump(mode="json") for item in kept],

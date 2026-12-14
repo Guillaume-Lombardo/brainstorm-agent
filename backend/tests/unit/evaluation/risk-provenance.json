@@ -1,0 +1,275 @@
+{
+  "input": "Record this fact about R1 impact: impact is low because all PDFs contain only synthetic data. R2 probability is low because the CSV export is disabled by default. Keep two separate open gaps: R1 mitigation still needs an encryption key owner, and R2 action still needs an audit date. Do not change the recorded values.",
+  "outputs": {
+    "GLM-5.3-Flash": {
+      "assistant_message": "",
+      "assumptions": [],
+      "clarifications": [],
+      "completion_tokens": 1701,
+      "confirmed_fields": [],
+      "contradictions": [],
+      "decisions": [],
+      "extracted_fields": {
+        "risks_by_category": [
+          {
+            "action": "Audit",
+            "category": "technical",
+            "description": "PDF disclosure",
+            "id": "R1",
+            "impact": "low",
+            "mitigation": "Encrypt",
+            "probability": "low"
+          },
+          {
+            "action": "Audit",
+            "category": "technical",
+            "description": "CSV disclosure",
+            "id": "R2",
+            "impact": "low",
+            "mitigation": "Encrypt",
+            "probability": "low"
+          }
+        ]
+      },
+      "facts": [
+        {
+          "field": "risks_by_category",
+          "id": "4e4ba690-1105-4644-ab06-cc9deb276d55",
+          "risk_ref": {
+            "attribute": "impact",
+            "risk_id": "R1",
+            "value": "low"
+          },
+          "source": "user",
+          "statement": "R1 impact is low because all PDFs contain only synthetic data."
+        },
+        {
+          "field": "risks_by_category",
+          "id": "ceeae90f-edb2-408a-a9f7-e35a2da5470d",
+          "risk_ref": {
+            "attribute": "probability",
+            "risk_id": "R2",
+            "value": "low"
+          },
+          "source": "user",
+          "statement": "R2 probability is low because the CSV export is disabled by default."
+        }
+      ],
+      "open_questions": [],
+      "partial_fields": [
+        {
+          "detail": null,
+          "field": "risks_by_category",
+          "language": null,
+          "risk_gaps": [
+            {
+              "attribute": "mitigation",
+              "reason": "R1 mitigation 'Encrypt' still needs a named encryption key owner.",
+              "risk_id": "R1"
+            }
+          ],
+          "status": "partial"
+        },
+        {
+          "detail": null,
+          "field": "risks_by_category",
+          "language": null,
+          "risk_gaps": [
+            {
+              "attribute": "action",
+              "reason": "R2 action 'Audit' still needs a concrete audit date.",
+              "risk_id": "R2"
+            }
+          ],
+          "status": "partial"
+        }
+      ],
+      "prompt_tokens": 5719,
+      "resolved_item_ids": [],
+      "resolved_question_ids": [],
+      "risk_edits": [],
+      "risks": [],
+      "stage": "stage_5_risk_storming",
+      "stage_is_clear_enough": false,
+      "summary": "Noted: R1's low impact is supported by synthetic-only PDF content, and R2's low probability by the CSV export being disabled by default. Two gaps remain open: an owner for R1's encryption key and a date for R2's audit.",
+      "transition_decision_reason": "",
+      "uncertainties": []
+    },
+    "claude-opus-5-5": {
+      "assistant_message": "",
+      "assumptions": [],
+      "clarifications": [],
+      "completion_tokens": 1054,
+      "confirmed_fields": [],
+      "contradictions": [],
+      "decisions": [],
+      "extracted_fields": {
+        "risks_by_category": null
+      },
+      "facts": [
+        {
+          "field": "risks_by_category",
+          "id": "F1",
+          "risk_ref": {
+            "attribute": "impact",
+            "risk_id": "R1",
+            "value": "low"
+          },
+          "source": "user",
+          "statement": "R1 impact is low because all PDFs contain only synthetic data."
+        },
+        {
+          "field": "risks_by_category",
+          "id": "F2",
+          "risk_ref": {
+            "attribute": "probability",
+            "risk_id": "R2",
+            "value": "low"
+          },
+          "source": "user",
+          "statement": "R2 probability is low because the CSV export is disabled by default."
+        }
+      ],
+      "open_questions": [
+        {
+          "blocking": true,
+          "conflict": null,
+          "field": "risks_by_category",
+          "help_options": [],
+          "id": "f857b81b-9d70-42ac-aa4a-0aadcc806f29",
+          "options": [],
+          "options_are_items": false,
+          "priority": "security/compliance",
+          "question": "Who owns the encryption key for the R1 mitigation (\"Encrypt\")?",
+          "recommended_option": null,
+          "risk_choice": null,
+          "status": "open",
+          "unknown": false,
+          "why_it_matters": "Without an accountable key owner, the R1 encryption mitigation cannot be carried out or verified."
+        },
+        {
+          "blocking": true,
+          "conflict": null,
+          "field": "risks_by_category",
+          "help_options": [],
+          "id": "90b9932e-bc72-4164-b452-db84ff9efebc",
+          "options": [],
+          "options_are_items": false,
+          "priority": "security/compliance",
+          "question": "What is the date for the R2 audit action?",
+          "recommended_option": null,
+          "risk_choice": null,
+          "status": "open",
+          "unknown": false,
+          "why_it_matters": "Without a date, the R2 follow-up action is not concrete enough to track."
+        }
+      ],
+      "partial_fields": [
+        {
+          "detail": null,
+          "field": "risks_by_category",
+          "language": null,
+          "risk_gaps": [
+            {
+              "attribute": "mitigation",
+              "reason": "R1 mitigation still needs an encryption key owner.",
+              "risk_id": "R1"
+            }
+          ],
+          "status": "partial"
+        },
+        {
+          "detail": null,
+          "field": "risks_by_category",
+          "language": null,
+          "risk_gaps": [
+            {
+              "attribute": "action",
+              "reason": "R2 action still needs an audit date.",
+              "risk_id": "R2"
+            }
+          ],
+          "status": "partial"
+        }
+      ],
+      "prompt_tokens": 4995,
+      "resolved_item_ids": [],
+      "resolved_question_ids": [],
+      "risk_edits": [],
+      "risks": [],
+      "stage": "stage_5_risk_storming",
+      "stage_is_clear_enough": false,
+      "summary": "Two reasons are now recorded. R1 impact is low because all PDFs contain only synthetic data. R2 probability is low because the CSV export is disabled by default. Two gaps remain open: R1's encryption mitigation needs a key owner, and R2's audit action needs a date. No recorded values were changed.",
+      "transition_decision_reason": "",
+      "uncertainties": [
+        "Who owns the encryption key for the R1 mitigation.",
+        "When the audit for the R2 action will take place."
+      ]
+    }
+  },
+  "previous": {
+    "assistant_message": "",
+    "assumptions": [],
+    "clarifications": [],
+    "contradictions": [],
+    "coverage": {},
+    "decisions": [],
+    "deferred_contradictions": [],
+    "extracted_fields": {
+      "risks_by_category": [
+        {
+          "action": "Audit",
+          "category": "technical",
+          "description": "PDF disclosure",
+          "id": "R1",
+          "impact": "low",
+          "mitigation": "Encrypt",
+          "probability": "low"
+        },
+        {
+          "action": "Audit",
+          "category": "technical",
+          "description": "CSV disclosure",
+          "id": "R2",
+          "impact": "low",
+          "mitigation": "Encrypt",
+          "probability": "low"
+        }
+      ]
+    },
+    "facts": [],
+    "latest_markdown": "",
+    "open_questions": [],
+    "partial_fields": {},
+    "question_help": [],
+    "readiness": [],
+    "risks": [
+      {
+        "action": "Audit",
+        "category": "technical",
+        "description": "PDF disclosure",
+        "id": "R1",
+        "impact": "low",
+        "mitigation": "Encrypt",
+        "probability": "low"
+      },
+      {
+        "action": "Audit",
+        "category": "technical",
+        "description": "CSV disclosure",
+        "id": "R2",
+        "impact": "low",
+        "mitigation": "Encrypt",
+        "probability": "low"
+      }
+    ],
+    "stage": "stage_5_risk_storming",
+    "stage_is_clear_enough": false,
+    "stale": false,
+    "summary": "",
+    "transition_decision_reason": "",
+    "uncertainties": [],
+    "updated_at": "2026-12-14T19:18:59.106225Z",
+    "user_pitch": null
+  }
+}

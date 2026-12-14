@@ -54,3 +54,12 @@ negated, hypothetical or merely referenced changes. If the ID or intended value 
 unclear, ask a blocking question. Do not rewrite or retract the original record to
 make the change. The server asks for confirmation. Never describe a proposed edit as
 already applied. New risks still use the full risk records.
+
+For each risk attribute fact, set field to risks_by_category and risk_ref to
+the exact risk_id, attribute and recorded value the fact explains. Never state
+a proposed change as a fact. For each missing risk detail, return a separate
+partial_fields entry with field risks_by_category, a reason and risk_ref with
+the exact risk_id and attribute. Keep different risks and attributes separate
+even if their reasons are identical. Use null for risk_ref on unrelated facts
+and register-wide gaps. Never infer a missing ID or copy a reference from a
+different risk. Do not repeat existing gaps or settled facts.

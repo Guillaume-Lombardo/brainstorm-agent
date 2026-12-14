@@ -5,9 +5,10 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.questions import RiskGap  # noqa: TC001 - Evaluated by Pydantic
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,6 +34,7 @@ class PartialCoverage(BaseModel):
 
     status: PartialStatus = PartialStatus.PARTIAL
     detail: str | None = None
+    risk_gaps: list[RiskGap] = Field(default_factory=list, exclude_if=lambda gaps: not gaps)
     language: Language | None = None
 
     @model_validator(mode="before")
@@ -61,10 +63,16 @@ class PartialCoverage(BaseModel):
         Returns:
             str: Human-readable coverage reason.
         """
+        detail = " ".join(
+            filter(
+                None,
+                [self.detail, *(f"{g.risk_id} · {g.attribute} · {g.reason}" for g in self.risk_gaps)],
+            ),
+        )
         if self.status is PartialStatus.PARTIAL:
-            return self.detail or ""
+            return detail
         prefix = PROPOSAL_REASON_TEXT[self.language or Language.EN]
-        return f"{prefix}: {self.detail}" if self.detail else prefix
+        return f"{prefix}: {detail}" if detail else prefix
 
 
 class PartialField(PartialCoverage):
@@ -83,7 +91,13 @@ class PartialField(PartialCoverage):
         Returns:
             PartialField: Coverage of the named field.
         """
-        return cls(field=field, status=coverage.status, detail=coverage.detail, language=coverage.language)
+        return cls(
+            field=field,
+            status=coverage.status,
+            detail=coverage.detail,
+            language=coverage.language,
+            risk_gaps=coverage.risk_gaps,
+        )
 
 
 def proposed_fields(partial_fields: Mapping[str, PartialCoverage]) -> set[str]:

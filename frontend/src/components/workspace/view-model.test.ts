@@ -101,6 +101,27 @@ describe("canOpen", () => {
 });
 
 describe("stageFields", () => {
+  it("keeps identical reasons distinct by risk and attribute", () => {
+    const stage = "stage_5_risk_storming";
+    const state = stageStateFixture(stage, {
+      partial_fields: {
+        risks_by_category: {
+          status: "partial",
+          detail: "Check suppliers.",
+          language: "en",
+          risk_gaps: [
+            { risk_id: "R1", attribute: "impact", reason: "Owner?" },
+            { risk_id: "R10", attribute: "probability", reason: "Owner?" },
+          ],
+        },
+      },
+    });
+    const session = sessionFixture({ current_stage: stage, stage_states: { [stage]: state } });
+    expect(stageFields(session, stage, MESSAGES.en)[0]?.reason).toBe(
+      "Check suppliers. R1 · impact · Owner? R10 · probability · Owner?",
+    );
+  });
+
   it("lists the contract fields in order with coverage and reasons", () => {
     const fields = stageFields(stage2Session(), "stage_2_user_story_mapping", MESSAGES.en);
     expect(fields.map((field) => field.name)).toEqual([

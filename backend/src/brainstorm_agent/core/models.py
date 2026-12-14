@@ -27,6 +27,7 @@ from brainstorm_agent.core.questions import (  # noqa: TC001 - Evaluated by Pyda
     OpenQuestionItem,
     QuestionHelp,
     RiskEdit,
+    RiskEvidence,
 )
 from brainstorm_agent.core.research import BenchmarkSnapshot  # noqa: TC001
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
@@ -90,6 +91,8 @@ class ReadinessItem(BaseModel):
 
 class FactItem(BaseModel):
     """Structured fact captured during a turn."""
+
+    risk_ref: RiskEvidence | None = Field(default_factory=lambda: None, exclude_if=lambda ref: ref is None)
 
     model_config = ConfigDict(extra="forbid")
 

@@ -21,3 +21,22 @@ def test_captured_edits_preserve_negative_instructions_and_wait_for_confirmation
             ("R1", "impact"): ["high"],
             ("R1", "action"): ["Verify the checks. Do not retain client data."],
         }, model
+
+
+def test_captured_risk_evidence_and_gaps_are_independent():
+    case = json.loads(Path(__file__).with_name("risk-provenance.json").read_text())
+    assert set(case["outputs"]) == {"GLM-5.3-Flash", "claude-opus-5-5"}
+    for model, raw in case["outputs"].items():
+        previous = StageState.model_validate(case["previous"])
+        result = run_extract(RiskAnalysis.model_validate(raw), previous=previous, user_text=case["input"])
+        assert result.extracted_fields == previous.extracted_fields, model
+        assert {
+            (ref.risk_id, ref.attribute, ref.value) for fact in result.facts if (ref := fact.risk_ref)
+        } == {
+            ("R1", "impact", "low"),
+            ("R2", "probability", "low"),
+        }, model
+        assert {(g.risk_id, g.attribute) for p in result.partial_fields for g in p.risk_gaps} == {
+            ("R1", "mitigation"),
+            ("R2", "action"),
+        }, model

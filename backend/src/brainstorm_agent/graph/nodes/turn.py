@@ -21,6 +21,7 @@ from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.questions import RISK_ACKNOWLEDGEMENT
+from brainstorm_agent.core.risk_provenance import coverage_clicks
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Language
@@ -165,6 +166,7 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             return False
         if (
             item.kind is AnswerKind.UNKNOWN
+            or coverage_clicks(previous, {item.question_id: item})
             or any(
                 q.id == item.question_id
                 and (

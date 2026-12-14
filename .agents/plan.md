@@ -672,3 +672,12 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - Leave unrelated unknowns and established facts intact on proposals and refusals.
   Keep older options usable without broad matching. Verify all round 6 reproductions.
 - Repeat checks and the independent review before shipment under the existing threshold.
+
+### Lot 29 follow-up — attribute-level provenance (approved)
+
+- Give newly extracted risk facts and coverage gaps a typed risk ID and attribute.
+  Keep separate gaps even when the wording matches, including R1 and R10.
+- Resolve only the affected scope on explicit edits, confirmation or withdrawal.
+  Keep unassigned gaps until explicit confirmation. Never infer identity from prose.
+- Cover R9 reproductions, duplicate IDs, stored sessions, manual edits and provider
+  contracts. Regenerate clients, update the ADR and repeat checks and council.

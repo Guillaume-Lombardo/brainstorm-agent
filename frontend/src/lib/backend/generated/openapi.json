@@ -1293,6 +1293,16 @@
             "title": "Id",
             "type": "string"
           },
+          "risk_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "default": "user",
             "title": "Source",
@@ -2355,6 +2365,13 @@
             ],
             "default": null
           },
+          "risk_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/RiskGap"
+            },
+            "title": "Risk Gaps",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/PartialStatus",
             "default": "partial"
@@ -3342,6 +3359,32 @@
         "title": "RiskChoice",
         "type": "object"
       },
+      "RiskEvidence": {
+        "additionalProperties": false,
+        "description": "The register value that a fact explains.",
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/RiskAttribute"
+          },
+          "risk_id": {
+            "minLength": 1,
+            "title": "Risk Id",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_id",
+          "attribute",
+          "value"
+        ],
+        "title": "RiskEvidence",
+        "type": "object"
+      },
       "RiskField": {
         "additionalProperties": false,
         "description": "Typed risk field with stable identity.",
@@ -3409,6 +3452,32 @@
           }
         },
         "title": "RiskFields",
+        "type": "object"
+      },
+      "RiskGap": {
+        "additionalProperties": false,
+        "description": "One outstanding question about a risk attribute.",
+        "properties": {
+          "attribute": {
+            "$ref": "#/components/schemas/RiskAttribute"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "risk_id": {
+            "minLength": 1,
+            "title": "Risk Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_id",
+          "attribute",
+          "reason"
+        ],
+        "title": "RiskGap",
         "type": "object"
       },
       "RiskItem": {

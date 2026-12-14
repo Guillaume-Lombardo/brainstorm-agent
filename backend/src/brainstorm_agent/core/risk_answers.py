@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.stage_contracts import RiskField
 
 type Key = tuple[str, RiskAttribute]
-_FR = {
+RISK_ATTRIBUTE_FR = {
     RiskAttribute.IMPACT: "impact",
     RiskAttribute.PROBABILITY: "probabilité",
     RiskAttribute.MITIGATION: "parade",
@@ -100,7 +100,7 @@ def _quoted(text: str, value: str) -> bool:
 
 def _question(choice: RiskChoice, language: Language) -> OpenQuestionItem:
     fr = language is Language.FR
-    label = _FR[choice.attribute] if fr else choice.attribute.value
+    label = RISK_ATTRIBUTE_FR[choice.attribute] if fr else choice.attribute.value
     name = f"{choice.risk_id} · {label}"
     prompt = f"{name} — Quelle valeur retenir ?" if fr else f"{name} — Which value should we use?"
     keep = "Conserver" if fr else "Keep"

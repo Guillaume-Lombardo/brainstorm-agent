@@ -117,12 +117,20 @@ export function stageFields(
     const value = values[spec.name] ?? null;
     const partial = state?.partial_fields?.[spec.name];
     const proposal = VOCABULARY.proposal_reason[partial?.language ?? "en"];
+    const detail = [
+      partial?.detail,
+      ...(partial?.risk_gaps ?? []).map(
+        (gap) => `${gap.risk_id} · ${gap.attribute} · ${gap.reason}`,
+      ),
+    ]
+      .filter(Boolean)
+      .join(" ");
     const reason =
       partial?.status === "proposed"
-        ? partial.detail
-          ? `${proposal}: ${partial.detail}`
+        ? detail
+          ? `${proposal}: ${detail}`
           : proposal
-        : (partial?.detail ?? undefined);
+        : detail || undefined;
     return {
       ...spec,
       label: messages.fields[spec.name] ?? spec.label,
@@ -255,7 +263,7 @@ function answeredQuestion(
   answer: QuestionAnswer,
 ): OpenQuestionItem | undefined {
   const byId = open.find((question) => question.id === answer.question_id);
-  if (byId || !answer.stage) {
+  if (byId || !answer.stage || /^(Resolved|Résolu) · /u.test(answer.option ?? "")) {
     return byId;
   }
   const check = gateCheck(answer.question_id);

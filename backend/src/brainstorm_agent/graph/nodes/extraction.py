@@ -37,6 +37,7 @@ from brainstorm_agent.core.risk_answers import (
     guard_risk_choices,
     preserve_risk_answers,
 )
+from brainstorm_agent.core.risk_provenance import RiskProvenance, coverage_clicks
 from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_gaps,
@@ -320,6 +321,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         ]
         analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in unanswered]
         analysis.open_questions = [item for item in analysis.open_questions if item.id not in unanswered]
+        provenance = RiskProvenance.capture(analysis)
         _guard_proposal_question(analysis, current_stage_state)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
@@ -344,8 +346,13 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
             # Typing only the confirmation of the proposals says what its click says: nothing more.
-            wrote = _turn_clicks(state) is None
-            _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
+            _keep_clicked_gaps(
+                merged,
+                current_stage_state,
+                analysed,
+                values,
+                said=_turn_clicks(state) is None,
+            )
         if not state.get("opening") and not _said_nothing(state):
             before = merged.extracted_fields, merged.risks
             preserve_risk_answers(
@@ -357,7 +364,12 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             )
             reviewing = review_risks or risk_review_open(merged, current_stage_state)
             if reviewing or before != (merged.extracted_fields, merged.risks):
-                refresh_risk_facts(merged, current_stage_state, values, reviewing=reviewing)
+                refresh_risk_facts(merged, current_stage_state)
+        provenance.apply(
+            current_stage_state,
+            merged,
+            coverage_clicks(current_stage_state, values, merged),
+        )
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),

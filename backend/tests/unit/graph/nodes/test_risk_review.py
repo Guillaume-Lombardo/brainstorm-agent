@@ -115,3 +115,90 @@ def test_rejected_unquoted_drift_preserves_unrelated_gap():
     assert result.extracted_fields == previous.extracted_fields
     assert result.facts == previous.facts
     assert [p.detail for p in result.partial_fields] == ["R1 needs an owner"]
+
+
+def test_retiring_one_risk_cannot_settle_another_risks_legacy_gap():
+    previous = _state("R1", "R2", "R3", "R4")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="Who owns the R1 mitigation?")
+    previous.open_questions = [
+        OpenQuestionItem(
+            id=gate_id("field:risks_by_category"),
+            field="risks_by_category",
+            question="Coverage?",
+            unknown=True,
+        ),
+    ]
+    patch = _patch(_state("R1", "R2", "R3"))
+    patch.resolved_item_ids = ["R4"]
+    result = run_extract(patch, previous=previous, user_text="Remove R4")
+    assert [gap.detail for gap in result.partial_fields] == ["Who owns the R1 mitigation?"]
+
+
+def test_duplicate_registry_does_not_invalidate_unchanged_facts():
+    previous = _state("R1", "R3")
+    _register(previous).append(_register(previous)[1].model_copy(update={"impact": "high"}))
+    previous.facts = [FactItem(field="risks_by_category", statement="R1 impact is low due to anonymisation")]
+    patch = _patch(_state())
+    patch.extracted_fields = RiskFields()
+    result = run_extract(patch, previous=previous, user_text="Still thinking.")
+    assert result.facts == previous.facts
+
+
+def test_rejected_claim_with_same_id_preserves_original():
+    previous = _state("R1")
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="Impact?", field="risks_by_category", unknown=True),
+    ]
+    previous.facts = [FactItem(id="f1", statement="Alice owns R1")]
+    patch = _patch(previous)
+    patch.facts = [FactItem(id="f1", field="risks_by_category", statement="Bob owns R1")]
+    result = run_extract(patch, previous=previous, user_text="Still thinking")
+    assert result.facts == previous.facts
+
+
+def test_overlapping_ids_keep_both_reasons():
+    previous = _state("R1", "R10")
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="Owner?", field="risks_by_category", unknown=True),
+    ]
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="Owner missing for R10.")
+    patch = _patch(previous)
+    patch.partial_fields = [PartialField(field="risks_by_category", detail="Owner missing for R1.")]
+    result = run_extract(patch, previous=previous, user_text="Owner missing for R1.")
+    assert all(f"Owner missing for {key}." in result.partial_fields[0].reason for key in ["R1", "R10"])
+
+
+def test_click_alone_on_confirmed_field_check_settles_legacy_detail():
+    previous = _state("R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="Confirm supplier coverage")
+    option = "All suppliers are covered"
+    q = OpenQuestionItem(
+        id=gate_id("field:risks_by_category"),
+        question="Covered?",
+        field="risks_by_category",
+        unknown=True,
+        options=[option],
+    )
+    previous.open_questions = [q]
+    patch = _patch(previous)
+    patch.confirmed_fields = ["risks_by_category"]
+    result = run_extract(patch, previous=previous, answers=[chosen_answer(q, option)])
+    assert not result.partial_fields
+
+
+def test_unrelated_click_cannot_clear_legacy_detail():
+    previous = _state("R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="Confirm supplier coverage")
+    q = OpenQuestionItem(id="q", question="Impact?", field="risks_by_category", options=["high"])
+    previous.open_questions = [q]
+    patch = _patch(previous).model_copy(deep=True)
+    assert isinstance(patch.extracted_fields, RiskFields)
+    assert patch.extracted_fields.risks_by_category
+    patch.extracted_fields.risks_by_category[0].action = "Replace"
+    result = run_extract(
+        patch,
+        previous=previous,
+        user_text="Something else.",
+        answers=[chosen_answer(q, "high")],
+    )
+    assert [p.detail for p in result.partial_fields] == ["Confirm supplier coverage"]

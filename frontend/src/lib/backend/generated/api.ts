@@ -1510,6 +1510,7 @@ export interface components {
       field: string | null;
       /** Id */
       id?: string;
+      risk_ref?: components["schemas"]["RiskEvidence"] | null;
       /**
        * Source
        * @default user
@@ -2023,6 +2024,8 @@ export interface components {
       detail: string | null;
       /** @default null */
       language: components["schemas"]["Language"] | null;
+      /** Risk Gaps */
+      risk_gaps?: components["schemas"]["RiskGap"][];
       /** @default partial */
       status: components["schemas"]["PartialStatus"];
     };
@@ -2444,6 +2447,17 @@ export interface components {
       risk_id: string;
     };
     /**
+     * RiskEvidence
+     * @description The register value that a fact explains.
+     */
+    RiskEvidence: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Risk Id */
+      risk_id: string;
+      /** Value */
+      value: string;
+    };
+    /**
      * RiskField
      * @description Typed risk field with stable identity.
      */
@@ -2474,6 +2488,17 @@ export interface components {
        * @default null
        */
       risks_by_category: components["schemas"]["RiskField"][] | null;
+    };
+    /**
+     * RiskGap
+     * @description One outstanding question about a risk attribute.
+     */
+    RiskGap: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Reason */
+      reason: string;
+      /** Risk Id */
+      risk_id: string;
     };
     /**
      * RiskItem

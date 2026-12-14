@@ -235,6 +235,8 @@ def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem])
     Returns:
         OpenQuestionItem | None: Matching question, if its identity is still clear.
     """
+    if answer.option and answer.option.startswith(("Resolved · ", "Résolu · ")):
+        return None
     check = gate_check(answer.question_id)
     if answer.unknown:
         # An unknown has no offered option to verify. Wording alone never identifies it.

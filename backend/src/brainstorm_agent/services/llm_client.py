@@ -331,7 +331,8 @@ class OpenAICompatibleBrainstormLLM:
                 if not check.passed and not check.id.startswith("field:")
             ]
             current["partial_fields"] = {
-                name: entry.reason for name, entry in current_stage_state.partial_fields.items()
+                name: entry.model_dump(mode="json") if entry.risk_gaps else entry.reason
+                for name, entry in current_stage_state.partial_fields.items()
             }
         earlier = session_state.earlier_stage_states(stage)
         previous = {
