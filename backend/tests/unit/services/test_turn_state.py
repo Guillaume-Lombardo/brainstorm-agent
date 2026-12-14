@@ -17,6 +17,7 @@ def test_quiet_turn_keeps_the_document_and_updates_help_and_deferred_conflicts()
         "question_help": [help_item.model_dump(mode="json")],
         "deferred_contradictions": ["reports  are PUBLIC", "Reports are encrypted."],
         "summary": "Unrelated graph summary",
+        "user_pitch": "A tool that exports monthly client reports",
     }
     output = AssistantTurnOutput(
         session_id="session",
@@ -36,3 +37,4 @@ def test_quiet_turn_keeps_the_document_and_updates_help_and_deferred_conflicts()
     assert stored.summary == output.summary
     assert stored.question_help == [help_item]
     assert stored.deferred_contradictions == ["Reports are public."]
+    assert stored.user_pitch == graph_output["user_pitch"]
