@@ -233,6 +233,9 @@ def _worded(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuest
     Returns:
         OpenQuestionItem | None: Question worded alike.
     """
+    # Older gate ids still have the prefix, even when they name no check.
+    if not (item.question_id or "").startswith(GATE_ID_PREFIX):
+        candidates = [q for q in candidates if q.conflict is None]
     words = {item.asked, item.question}
     free = sorted(
         (
@@ -374,9 +377,10 @@ def match_answers(
                 and not _stale_proposal(answer, q)
             ]
             question = same[0] if len(same) == 1 else None
-        # A copy of the proposal question the analysis once asked answers nothing.
+        # A copy cannot confirm a proposal or act on a conflict.
         if (
             question is None
+            or (question.conflict is not None and not answer.question_id.startswith(GATE_ID_PREFIX))
             or duplicate_proposal_question(question, help_items)
             or not _offered(question, answer.option, kind)
         ):

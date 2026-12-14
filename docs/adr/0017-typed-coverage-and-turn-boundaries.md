@@ -27,6 +27,8 @@ asked for help. Rewording or shortening the question leaves those decisions inta
 When a stage is loaded, `upgrade_conflicts` reads older English and French questions once.
 It restores the statements from the stage and recovers missing deferrals as described in
 [ADR 0015](0015-server-applied-clicks.md). The next save keeps the typed data.
+This change is forward-only because older versions of `OpenQuestionItem` reject the extra
+`conflict` key, so a rollback requires restoring data from before the upgrade.
 
 The graph package separates turn input, extraction, merging, conflicts, question help, rendering
 and transitions. The session service delegates turn processing and reviews and shares an
