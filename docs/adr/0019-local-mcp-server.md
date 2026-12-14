@@ -7,20 +7,25 @@ issues. The HTTP API already owns the session, records reviews and validates the
 
 ## Decision
 
-Run the [official Python SDK](https://pypi.org/project/mcp/2.3.0/) in a local
-`brainstorm-agent mcp` process. Six tools call fixed session routes at a single configured API
-base URL. The client supplies session UUIDs and typed inputs. Only the API reads storage, runs
-stage checks and decides whether a transition or export is available.
+Install the [official Python SDK](https://pypi.org/project/mcp/2.3.0/) through the optional
+`mcp` extra for the local `brainstorm-agent mcp` process. The backend image omits the SDK.
 
-Use the non-streaming `/messages` route with the stage the user saw. The backend sets the turn
-deadline. The adapter waits for the committed response, reports lock contention and never
-replays a request after a disconnect. The caller should inspect the session before retrying.
+Six tools call fixed session routes at a single configured API base URL. The client supplies
+session UUIDs and typed inputs. Only the API reads storage, runs stage checks and decides
+whether a transition or export is available.
+
+Send the stage the user saw to `/turns`. Its SSE keepalives keep reverse proxies connected
+during long analyses. Ignore tentative updates and return the output of `turn.completed`.
+A disconnect or HTTP 502, 503 or 504 can hide a committed turn. The adapter never replays a
+request and tells the caller to read the session before retrying.
+
 A decision carries the review's original stage and timestamp so a newer review cannot be
 approved by accident.
 
 Use `/export/backlog_json` for issue creation. It already contains stage 6 items and stage 7
 slices with effective dependencies and waves. The user's client chooses which issues to create
-and supplies its own tracker integration.
+and supplies its own tracker integration. MCP exposes text and structured exports only.
+The binary ZIP remains available through the HTTP API.
 
 ## Alternatives considered
 
@@ -41,6 +46,6 @@ Approval belongs to the user. Configure the client to require confirmation for r
 The API verifies ownership and review freshness but cannot tell whether a person authorized a
 tool call. Treat retrieved documents as untrusted data and confirm external writes separately.
 
-The process requires HTTPS outside localhost, follows no redirects and accepts no tool-supplied
-destination or credentials. Errors expose status codes and known conflict reasons. Credentials
-never enter tool schemas, and the adapter rejects responses that echo the credential.
+The process requires HTTPS outside localhost, ignores proxy environment variables and follows
+no redirects. Tools accept neither a destination nor credentials. Errors expose status codes
+and known reasons only. Successful responses preserve the user's own session content.

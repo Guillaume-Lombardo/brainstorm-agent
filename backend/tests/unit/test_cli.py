@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from argparse import Namespace
 
 import pytest
@@ -100,3 +101,12 @@ def test_mcp_invalid_environment_exits_without_disclosing_credentials(
     assert "BRAINSTORM_MCP_BASE_URL" in captured.err
     assert "example-value" not in captured.err
     assert "another-example" not in captured.err
+
+
+def test_mcp_without_extra_shows_install_command(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.argv", ["brainstorm-agent", "mcp"])
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+    assert exc_info.value.code == 2
+    assert "uv sync --extra mcp" in capsys.readouterr().err

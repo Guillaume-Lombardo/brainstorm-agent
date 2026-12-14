@@ -25,7 +25,7 @@ versioned document for every stage.
   checked deterministically before any transition.
 - 📄 **Living documents**: facts, assumptions, decisions, risks and open questions, versioned with
   diffs, exported as Markdown, JSON or a ZIP of every document.
-- 🛠️ [Local MCP tools](docs/reference.md#local-mcp-server) let your client run a session and take the backlog and slices to your issue tracker.
+- 🛠️ Optional [local MCP tools](docs/reference.md#local-mcp-server) let your client run a session and take the backlog and slices to your issue tracker.
 - 🔎 **Similar products research** during problem framing, with sources.
 - 🔌 **Model-agnostic**: any OpenAI-compatible endpoint (through LiteLLM), and usable itself as an
   OpenAI-compatible model from OpenWebUI.

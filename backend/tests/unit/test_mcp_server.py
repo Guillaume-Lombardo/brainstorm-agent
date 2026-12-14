@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from base64 import b64decode
+from collections.abc import AsyncIterator  # noqa: TC003
 from uuid import uuid4
 
 import httpx
@@ -10,6 +10,7 @@ import pytest
 from mcp import Client
 from mcp.types import CallToolResult  # noqa: TC002
 
+from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE
 from brainstorm_agent.mcp_server import create_server
 
 SID = str(uuid4())
@@ -36,8 +37,6 @@ def call(monkeypatch):
 
         def send(request) -> httpx.Response:
             requests.append(request)
-            if isinstance(response, Exception):
-                raise response
             return response
 
         server = create_server(transport=httpx.MockTransport(send))
@@ -63,9 +62,14 @@ def test_list_sessions_with_pagination(call):
     assert result.structured_content == page
 
 
-def test_start_session_with_bearer(call, monkeypatch):
-    monkeypatch.delenv("BRAINSTORM_MCP_API_KEY")
-    monkeypatch.setenv("BRAINSTORM_MCP_BEARER_TOKEN", "local-test-key")
+@pytest.mark.parametrize("arguments", [{"offset": -1}, {"limit": 0}, {"limit": 101}])
+def test_invalid_pagination_never_reaches_api(call, arguments):
+    requests, result = call("list_sessions", arguments, httpx.Response(422))
+    assert not requests
+    assert result.is_error
+
+
+def test_start_session(call):
     metadata = {"title": "Reports", "language": "fr"}
     (request,), result = call(
         "start_session",
@@ -74,13 +78,15 @@ def test_start_session_with_bearer(call, monkeypatch):
     )
     assert request.method == "POST"
     assert request.url == BASE
-    assert request.headers["Authorization"] == "Bearer local-test-key"
-    assert "X-API-Key" not in request.headers
     assert json.loads(request.content) == metadata
     assert result.structured_content["message"] == "Bonjour"
 
 
-def test_send_turn_preserves_guard_and_questions(call):
+@pytest.mark.parametrize(
+    "prefix",
+    ["", 'event: message.delta\ndata: {"type":"message.delta","text":"draft"}\n\n: keepalive\n\n'],
+)
+def test_send_turn_preserves_guard_and_questions(call, prefix):
     answer = {"question_id": "q", "question": "Who?", "option": "Staff", "stage": PITCH}
     turn = {"stage": PITCH, "answers": [answer], "content": "Staff need reports"}
     reply = {
@@ -99,8 +105,11 @@ def test_send_turn_preserves_guard_and_questions(call):
         "transition_decision_reason": "Missing schedule",
         "next_stage": None,
     }
-    (request,), result = call("send_turn", {"session_id": SID, **turn}, httpx.Response(200, json=reply))
-    assert request.url == f"{BASE}/{SID}/messages"
+    event = {"type": "turn.completed", "turn_id": "t1", "language": "en", "output": reply}
+    stream = f"{prefix}event: turn.completed\ndata: {json.dumps(event)}\n\n"
+    (request,), result = call("send_turn", {"session_id": SID, **turn}, httpx.Response(200, text=stream))
+    assert request.url == f"{BASE}/{SID}/turns"
+    assert request.headers["accept"] == "text/event-stream"
     assert request.method == "POST"
     assert request.extensions["timeout"]["read"] is None
     assert json.loads(request.content) == turn
@@ -184,43 +193,59 @@ def test_export_validated_delivery_plan(call):
     assert exported["slices"][0]["dependencies"] == ["slice-0"]
 
 
-def test_export_archive(call):
-    (request,), result = call(
+def test_archive_is_not_an_mcp_export(call):
+    requests, result = call(
         "export_deliverable",
         {"session_id": SID, "format": "archive"},
-        httpx.Response(200, content=b"PK\xff"),
+        httpx.Response(200, content=b"PK"),
     )
-    assert request.url == f"{BASE}/{SID}/export/archive"
-    assert b64decode(result.structured_content["result"]["zip_base64"]) == b"PK\xff"
+    assert not requests
+    assert result.is_error
 
 
 @pytest.mark.parametrize(
-    ("response", "message"),
+    ("payload", "expected"),
     [
-        (httpx.Response(409, json={"detail": "local-test-key", "reason": "stage_changed"}), "stage_changed"),
-        (httpx.Response(401, text="local-test-key"), "401"),
-        (httpx.ReadError("local-test-key"), "connection"),
-        (httpx.Response(200, json={**SESSION, "message": "local-test-key"}), "response"),
-        (httpx.Response(307, headers={"Location": "https://other.invalid"}), "307"),
+        ({"code": "conflict", "reason": "stage_changed", "message": "local-test-key"}, "stage_changed"),
+        ({"code": "turn_failed", "message": "local-test-key"}, "turn_failed"),
+        ({"code": "turn_failed", "message": TURN_LOCKED_MESSAGE}, "busy"),
     ],
 )
-def test_safe_failures_without_retries(call, response, message, caplog):
-    (request,), result = call("start_session", {"title": "Reports"}, response)
-    assert request.url == BASE
+def test_turn_error_discards_untrusted_detail(call, caplog, payload, expected):
+    error = {"type": "error", **payload}
+    (_,), result = call(
+        "send_turn",
+        {"session_id": SID, "stage": PITCH, "content": "Staff need reports"},
+        httpx.Response(200, text=f"event: error\ndata: {json.dumps(error)}\n\n"),
+    )
     assert result.is_error
-    assert message in result.content[0].text
+    assert expected in result.content[0].text
     assert "local-test-key" not in caplog.text
 
 
-def test_locked_turn_reports_contention_without_replaying(call):
+async def _dropped_stream() -> AsyncIterator[bytes]:  # noqa: RUF029 - HTTPX requires an async byte stream
+    yield b'event: turn.started\ndata: {"type":"turn.started","turn_id":"t1"}\n\n'
+    raise httpx.ReadError("local-test-key")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, content=_dropped_stream()),
+        httpx.Response(200, text=": keepalive\n\n"),
+        *[httpx.Response(status, text="local-test-key") for status in (502, 503, 504)],
+    ],
+)
+def test_unknown_turn_outcome_requires_read_before_retry(call, response):
     (request,), result = call(
         "send_turn",
         {"session_id": SID, "stage": PITCH, "content": "Staff need reports"},
-        httpx.Response(503, text="local-test-key"),
+        response,
     )
-    assert request.url == f"{BASE}/{SID}/messages"
     assert result.is_error
-    assert "busy" in result.content[0].text
+    assert "unknown" in result.content[0].text
+    assert "Read the session before retrying" in result.content[0].text
+    assert request.url == f"{BASE}/{SID}/turns"
 
 
 def test_invalid_session_cannot_change_route(call):

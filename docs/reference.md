@@ -57,13 +57,15 @@ See [Contributing](../CONTRIBUTING.md) for the repository's validation workflow.
 
 ### Local MCP server
 
-Run `uv sync --locked` in `backend/` and let a trusted MCP client launch
+Run `uv sync --locked --extra mcp` in `backend/` and let a trusted MCP client launch
 `brainstorm-agent mcp` over stdio. Replace the executable path below with the absolute path in
 that checkout. The command reads the process environment only. Set `BRAINSTORM_MCP_BASE_URL`
 to the application API, including its prefix (e.g. `http://127.0.0.1:8000/api/v1`). Use HTTPS
 outside localhost. Forward either `BRAINSTORM_MCP_API_KEY` for a key mapped to your active user
 or `BRAINSTORM_MCP_BEARER_TOKEN` for an existing backend JWT without the Bearer prefix.
 Omit both for local development with authentication off. Keep secrets out of configuration files.
+The MCP process connects directly to the configured URL and ignores proxy environment variables.
+The development dependency group includes the MCP extra. The backend image omits it.
 
 Example [project configuration in `.mcp.json`](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcpjson)
 with an API key supplied by the environment.
@@ -91,18 +93,24 @@ Equivalent [`config.toml` configuration](https://developers.openai.com/codex/mcp
 command = "/path/to/backend/.venv/bin/brainstorm-agent"
 args = ["mcp"]
 env_vars = ["BRAINSTORM_MCP_BASE_URL", "BRAINSTORM_MCP_API_KEY"]
-tool_timeout_sec = 300
+tool_timeout_sec = 2700
 ```
 
-Set the client's tool timeout above the backend's turn budget. Use `list_sessions` or
-`start_session`, then `send_turn` with the stage shown to the user. Show `read_document` before
-`review_stage`. Only the user decides whether to approve. The client can act on all sessions of
-the configured owner (see [ADR 0019](adr/0019-local-mcp-server.md)).
+Keep the client's tool timeout above the backend's turn budget. The example allows 2,700 seconds
+to cover both Compose (960 seconds) and [docker-box](../deploy/docker-box/README.md) (2,400 seconds).
+
+Use `list_sessions` or `start_session`, then `send_turn` with the stage shown to the user.
+The tool consumes the [live stream](#server-sent-events) and returns the committed output.
+If the stream drops or a proxy returns 502, 503 or 504, the turn may have been saved.
+Check the session with `export_deliverable` in `json` format before retrying.
+
+Show the result of `read_document` before calling `review_stage`. Only the user decides whether
+to approve. The client can act on all sessions of the configured owner
+(see [ADR 0019](adr/0019-local-mcp-server.md)).
 
 `export_deliverable` returns the [selected export](#structured-documents-and-exports) in
 `result`. Choose `backlog_json` for stage 6 items, stage 7 slices and dependency waves, then
-use your own GitHub Issues or Linear tools. The other formats are `markdown`, `json`,
-`slice_specs` and `archive` (ZIP in `result.zip_base64`).
+use your own GitHub Issues or Linear tools. The other formats are `markdown`, `json` and `slice_specs`.
 
 ### Development Compose
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from getpass import getpass
+from importlib.util import find_spec
 from pathlib import Path
 
 import uvicorn
@@ -67,6 +68,8 @@ def main() -> int:
     args = parser.parse_args()
     command = getattr(args, "command", None)
     if command == "mcp":
+        if find_spec("mcp") is None:
+            parser.error("Install MCP support with 'uv sync --extra mcp' in backend/.")
         from brainstorm_agent.mcp_server import create_server  # noqa: PLC0415 - load the SDK only for stdio
 
         try:

@@ -1,11 +1,12 @@
 """Local MCP tools for the session HTTP API."""
 
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 from uuid import UUID  # noqa: TC003 - SDK inspects tool signatures
 
 from mcp.server import MCPServer
-from pydantic import BaseModel
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 
 from brainstorm_agent.api.schemas import (
     CreateSessionResponse,
@@ -18,7 +19,7 @@ from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - SDK in
 from brainstorm_agent.core.application import BacklogExport, CreateSessionInput, ReviewInput, SliceSpecsExport
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import PendingHumanReview, StepDocument
-from brainstorm_agent.mcp_client import Archive, MCPSettings, SessionAPI
+from brainstorm_agent.mcp_client import MCPSettings, SessionAPI
 
 if TYPE_CHECKING:
     import httpx
@@ -50,16 +51,14 @@ class ExportFormat(StrEnum):
     JSON = "json"
     BACKLOG_JSON = "backlog_json"
     SLICE_SPECS = "slice_specs"
-    ARCHIVE = "archive"
 
 
-type Deliverable = ExportMarkdownResponse | ExportJsonResponse | BacklogExport | SliceSpecsExport | Archive
+type Deliverable = ExportMarkdownResponse | ExportJsonResponse | BacklogExport | SliceSpecsExport
 EXPORTS: dict[ExportFormat, type[Deliverable]] = {
     ExportFormat.MARKDOWN: ExportMarkdownResponse,
     ExportFormat.JSON: ExportJsonResponse,
     ExportFormat.BACKLOG_JSON: BacklogExport,
     ExportFormat.SLICE_SPECS: SliceSpecsExport,
-    ExportFormat.ARCHIVE: Archive,
 }
 
 
@@ -80,8 +79,13 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
         log_level="WARNING",
     )
 
-    @server.tool()
-    async def list_sessions(offset: int = 0, limit: int = 20, *, include_archived: bool = False) -> Sessions:
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    async def list_sessions(
+        offset: Annotated[int, Field(ge=0)] = 0,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        *,
+        include_archived: bool = False,
+    ) -> Sessions:
         """List the owner's sessions and pending reviews.
 
         Args:
@@ -134,9 +138,9 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
             PostMessageResponse: Committed reply, questions, stage status and any pending review.
         """
         payload = PostMessageRequest(stage=stage, content=content, answers=answers or [])
-        return await api.request(f"/{session_id}/messages", PostMessageResponse, payload=payload)
+        return await api.send_turn(session_id, payload)
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def read_document(session_id: UUID) -> StepDocument:
         """Read the latest current stage document. Show it to the user before requesting approval.
 
@@ -148,7 +152,7 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
         """
         return await api.request(f"/{session_id}/document", StepDocument)
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def review_stage(session_id: UUID, decision: ReviewInput) -> SessionSummary:
         """Approval is the user's decision. Only submit their explicit decision on the review they saw.
 
@@ -161,16 +165,16 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
         """
         return await api.request(f"/{session_id}/review", SessionSummary, payload=decision)
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def export_deliverable(session_id: UUID, format: ExportFormat) -> Deliverable:
         """Export framing or delivery data. Use backlog_json for issue creation with your own tools.
 
         Args:
             session_id (UUID): Session to export.
-            format (ExportFormat): markdown, json, backlog_json, slice_specs or archive.
+            format (ExportFormat): markdown, json, backlog_json or slice_specs.
 
         Returns:
-            Deliverable: Selected export including backlog, slices and waves for backlog_json, or base64 ZIP for archive.
+            Deliverable: Selected export including backlog, slices and waves for backlog_json.
         """
         return await api.request(f"/{session_id}/export/{format}", EXPORTS[format])
 

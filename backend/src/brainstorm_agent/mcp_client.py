@@ -1,16 +1,21 @@
 """HTTP boundary for the local stdio server."""
 
-from base64 import b64encode
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import AnyHttpUrl, BaseModel, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from brainstorm_agent.api.schemas import PostMessageRequest
-from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE
+from brainstorm_agent.api.schemas import PostMessageRequest, PostMessageResponse
+from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE, TurnCompleted, TurnError
 from brainstorm_agent.core.enums import ConflictReason
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+UNKNOWN_TURN = "Turn outcome unknown. Read the session before retrying."
 
 
 class MCPSettings(BaseSettings):
@@ -44,12 +49,6 @@ class MCPSettings(BaseSettings):
         return self
 
 
-class Archive(BaseModel):
-    """ZIP bytes encoded for JSON transport."""
-
-    zip_base64: str
-
-
 def _failure(response: httpx.Response) -> str:
     """Expose stable status codes and known conflict reasons only.
 
@@ -73,6 +72,40 @@ def _failure(response: httpx.Response) -> str:
     return f"Session API request failed (HTTP {status})."
 
 
+async def _read_turn(response: httpx.Response) -> PostMessageResponse:
+    """Read the terminal SSE frame, ignoring comments and tentative updates.
+
+    Args:
+        response (httpx.Response): Open turn stream.
+
+    Returns:
+        PostMessageResponse: Committed output in the tool's existing schema.
+
+    Raises:
+        ToolError: The turn failed or the stream ended before completion.
+    """
+    event = ""
+    data: list[str] = []
+    async for line in response.aiter_lines():
+        if line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif not line:
+            if event == "turn.completed":
+                completed = TurnCompleted.model_validate_json("\n".join(data))
+                return PostMessageResponse.model_validate(completed.output, from_attributes=True)
+            if event == "error":
+                error = TurnError.model_validate_json("\n".join(data))
+                if error.message == TURN_LOCKED_MESSAGE:
+                    raise ToolError(TURN_LOCKED_MESSAGE)
+                message = f"Turn failed ({error.reason or error.code}). Read the session before retrying."
+                raise ToolError(message)
+            event = ""
+            data.clear()
+    raise ToolError(UNKNOWN_TURN)
+
+
 class SessionAPI:
     """Send only fixed session requests to the configured backend."""
 
@@ -94,7 +127,7 @@ class SessionAPI:
         params: dict[str, int | bool] | None = None,
         payload: BaseModel | None = None,
     ) -> T:
-        """Read a resource or post a command once, leaving the turn deadline to the API.
+        """Read a resource or post a JSON command once.
 
         Args:
             path (str): Relative session route.
@@ -108,22 +141,11 @@ class SessionAPI:
         Raises:
             ToolError: HTTP failure, unexpected response or lost connection.
         """
-        headers = {}
-        credential = self.settings.api_key or self.settings.bearer_token
-        if credential:
-            value = credential.get_secret_value()
-            headers = {"X-API-Key": value} if self.settings.api_key else {"Authorization": f"Bearer {value}"}
-        timeout = httpx.Timeout(10, read=None if isinstance(payload, PostMessageRequest) else 30)
         try:
-            async with httpx.AsyncClient(
-                base_url=str(self.settings.base_url),
-                transport=self.transport,
-                timeout=timeout,
-            ) as client:
+            async with self._client() as client:
                 response = await client.request(
                     "POST" if payload is not None else "GET",
                     f"sessions{path}",
-                    headers=headers,
                     params=params,
                     json=payload.model_dump(mode="json", exclude_none=True, exclude_unset=True)
                     if payload
@@ -135,17 +157,64 @@ class SessionAPI:
         if not response.is_success:
             raise ToolError(_failure(response))
         try:
-            if schema is Archive:
-                result = schema.model_validate({"zip_base64": b64encode(response.content).decode("ascii")})
-            else:
-                result = schema.model_validate_json(response.content)
+            return schema.model_validate_json(response.content)
         except ValueError:
             message = "Unexpected session API response."
             raise ToolError(message) from None
-        if credential and (
-            credential.get_secret_value().encode() in response.content
-            or credential.get_secret_value() in result.model_dump_json()
-        ):
-            message = "Unsafe session API response."
-            raise ToolError(message)
-        return result
+
+    async def send_turn(self, session_id: UUID, payload: PostMessageRequest) -> PostMessageResponse:
+        """Submit one turn over the backend's live stream without replaying it.
+
+        Args:
+            session_id (UUID): Session to continue.
+            payload (PostMessageRequest): Stage and user input.
+
+        Returns:
+            PostMessageResponse: Committed turn.
+
+        Raises:
+            ToolError: The request failed or its outcome is unknown.
+        """
+        try:
+            async with (
+                self._client() as client,
+                client.stream(
+                    "POST",
+                    f"sessions/{session_id}/turns",
+                    headers={"Accept": "text/event-stream"},
+                    json=payload.model_dump(mode="json", exclude_none=True, exclude_unset=True),
+                    timeout=httpx.Timeout(10, read=None),
+                ) as response,
+            ):
+                if response.status_code in {
+                    HTTPStatus.BAD_GATEWAY,
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    HTTPStatus.GATEWAY_TIMEOUT,
+                }:
+                    message = f"HTTP {response.status_code}. {UNKNOWN_TURN}"
+                    raise ToolError(message)
+                if not response.is_success:
+                    await response.aread()
+                    raise ToolError(_failure(response))
+                return await _read_turn(response)
+        except httpx.HTTPError, ValueError, OSError:
+            raise ToolError(UNKNOWN_TURN) from None
+
+    def _client(self) -> httpx.AsyncClient:
+        """Create a direct connection to the configured destination.
+
+        Returns:
+            httpx.AsyncClient: Client with the owner's authentication headers.
+        """
+        headers = {}
+        credential = self.settings.api_key or self.settings.bearer_token
+        if credential:
+            value = credential.get_secret_value()
+            headers = {"X-API-Key": value} if self.settings.api_key else {"Authorization": f"Bearer {value}"}
+        return httpx.AsyncClient(
+            base_url=str(self.settings.base_url),
+            transport=self.transport,
+            headers=headers,
+            timeout=httpx.Timeout(10, read=30),
+            trust_env=False,
+        )
