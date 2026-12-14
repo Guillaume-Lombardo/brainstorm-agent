@@ -26,6 +26,8 @@ hidden_facts:
   and expenses, checks the totals and downloads the PDF. We need both a totals preview and a
   PDF export. The ledger API provides assignments and closing status. It lacks batch downloads,
   which can wait until iteration two. Add a client search in iteration one.
+  Any closed month is eligible. Compare all three amounts against the ledger's on-screen
+  monthly balance for that same client and month. Use that comparison for pilot acceptance too.
   The MVP includes checking assignments and month status on both operations. The ledger
   service returns monthly totals in euros, assignments, closure status and a revision.
   If totals look wrong we stop, log it outside the tool and request a correction in the
@@ -46,6 +48,9 @@ hidden_facts:
   to one client and month. An assigned accountant runs Preview totals and then Export PDF,
   producing Report previewed and Report exported. When the ledger reopens a month, the report
   becomes invalid as a business rule only, without an extra event. We must check the ledger revision again at download to catch that race.
+  The report is a transient preview, not a stored file. The accountant is the only
+  person issuing commands. No background job runs. A stale report cannot be exported,
+  and a fresh preview replaces it. The API is the only external dependency.
   The ledger service emits only Month reopened and changes the revision on any edit.
   No separate revision event exists. We do not subscribe to events. Accountants check status manually. Compare the revision synchronously before export. Reject
   changed revisions and ask for a fresh preview. If assignments or the API are unavailable,
