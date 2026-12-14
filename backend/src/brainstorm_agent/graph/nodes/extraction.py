@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.answers import (
@@ -13,12 +15,16 @@ from brainstorm_agent.core.answers import (
 )
 from brainstorm_agent.core.elicitation import filter_defaults
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import proposal_question_wordings
+from brainstorm_agent.core.gate_questions import (
+    is_proposal_question,
+    proposal_question_wordings,
+)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     BrainstormSessionState,
     Clarification,
     FactItem,
+    RiskAnalysis,
     StageState,
 )
 from brainstorm_agent.core.partial_coverage import (
@@ -27,6 +33,11 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.risk_answers import (
+    guard_risk_choices,
+    preserve_risk_answers,
+)
+from brainstorm_agent.core.risk_provenance import RiskProvenance, coverage_clicks
 from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_gaps,
@@ -35,6 +46,7 @@ from brainstorm_agent.graph.nodes.clicked_coverage import (
 )
 from brainstorm_agent.graph.nodes.conflicts import _distinct_statements, _kept_conflicts
 from brainstorm_agent.graph.nodes.merge import merge_analysis
+from brainstorm_agent.graph.nodes.risk_review import refresh_risk_facts, risk_review_open
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _answered_by_click,
@@ -155,11 +167,7 @@ def _clarifications(
     values: dict[str, ChosenAnswer],
     said: str,
 ) -> list[Clarification]:
-    """Record the answer each resolved question got: its click, else what the text set in its field.
-
-    A typed message answers each question with what it set in the question's field: the whole
-    message once per question would repeat it. The field as the model read the text, before the
-    clicks filled it: a click answers its own question only.
+    """Keep the original wording, using field excerpts only for unambiguous multi-answer turns.
 
     Args:
         analysis (AssistantAnalysis): Turn patch, with the questions it resolves.
@@ -175,21 +183,108 @@ def _clarifications(
     helps = previous.question_help
     # The question as it was first asked: a simpler wording given on request is help.
     asked = {item.question_id: item.asked for item in helps}
+    resolved = [q for q in previous.open_questions if q.id in analysis.resolved_question_ids]
+    written = Counter(q.field for q in resolved if q.id not in values)
     clicked_fields = _clicked_fields(list(values.values()), previous)
-    return [
-        Clarification(
-            question_id=q.id,
-            # A clicked suggestion fills the field its help names when the question lost it.
-            field=(answer_field(values[q.id], helps) if q.id in values else None) or q.field,
-            question=values[q.id].asked if q.id in values else asked.get(q.id, q.question),
-            answer=values[q.id].option
-            if q.id in values
-            # A click on the same field may be what the model extracted: the text answers.
-            else (None if q.field in clicked_fields else field_answer(analysed, stored, q.field)) or said,
+    result = []
+    for question in resolved:
+        click = values.get(question.id)
+        field = question.field
+        if click:
+            answer = click.option
+            field = answer_field(click, helps) or field
+        elif said:
+            answer = said
+            # A generated summary is never a quote. Repeated questions on the same field
+            # cannot be distinguished by the extracted field, even when it quotes one answer.
+            if len(written) > 1 and written[field] == 1 and field not in clicked_fields:
+                excerpt = field_answer(analysed, stored, field)
+                if excerpt and "?" not in said and "\n" not in said:
+                    parts = re.split(r"(?<=[.!?])\s+", said)
+                    sentences = [part for part in parts if excerpt in part]
+                    if len(parts) == len(written) and len(sentences) == 1:
+                        answer = sentences[0].strip()
+        else:
+            continue
+        result.append(
+            Clarification(
+                question_id=question.id,
+                field=field,
+                question=click.asked if click else asked.get(question.id, question.question),
+                answer=answer,
+            ),
         )
+    return result
+
+
+def _leave_unknown(
+    analysis: AssistantAnalysis,
+    previous: StageState,
+    answers: list[ChosenAnswer],
+) -> set[str]:
+    """Prevent unrelated typed text from filling a gap explicitly left unknown.
+
+    Args:
+        analysis (AssistantAnalysis): Provider patch, updated before merging the saved state.
+        previous (StageState): Questions and fields before the turn.
+        answers (list[ChosenAnswer]): Choices matched against that state.
+
+    Returns:
+        set[str]: Stored questions on still empty fields, even if the provider closed them.
+    """
+    contract = type(previous.extracted_fields).model_fields
+    unknown = [item for item in answers if item.kind is AnswerKind.UNKNOWN]
+    fields = _clicked_fields(unknown, previous) & contract.keys()
+    if any(is_proposal_question(item.question_id, item.asked) for item in unknown):
+        fields.update(proposed_fields(previous.partial_fields) & contract.keys())
+    chosen = {item.question_id for item in answers if item.kind is AnswerKind.VALUE}
+    proposed = proposed_fields(previous.partial_fields)
+    if "risks_by_category" in fields and isinstance(analysis, RiskAnalysis):
+        analysis.risk_edits = []
+    pending = {
+        q.id: q.field
         for q in previous.open_questions
-        if q.id in analysis.resolved_question_ids and (q.id in values or said)
-    ]
+        if q.unknown
+        and q.id not in chosen
+        and q.field in contract
+        and q.field != "risks_by_category"
+        and (
+            q.field not in analysis.confirmed_fields
+            or q.field not in proposed
+            or not concrete(getattr(previous.extracted_fields, q.field))
+        )
+        and (
+            not concrete(getattr(analysis.extracted_fields, q.field))
+            or getattr(analysis.extracted_fields, q.field) == getattr(previous.extracted_fields, q.field)
+        )
+    }
+    fields.update(pending.values())
+    # A register-wide unknown carries no attribute identity. A provider answer,
+    # even a complete register, cannot resolve it on the user's behalf.
+    pending.update({
+        q.id: q.field
+        for q in previous.open_questions
+        if q.unknown and q.field == "risks_by_category" and q.id not in chosen
+    })
+    if not fields:
+        return set(pending)
+    if "risks_by_category" in fields:
+        analysis.risks = []
+    analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(fields))
+    analysis.facts = [fact for fact in analysis.facts if fact.bound_to(contract).field not in fields]
+    analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in fields]
+    analysis.confirmed_fields = [name for name in analysis.confirmed_fields if name not in fields]
+    analysis.open_questions = [item for item in analysis.open_questions if item.field not in fields]
+    # A model may also try to retract the old value by id instead of replacing it.
+    protected = {fact.id for fact in previous.facts if fact.field in fields}
+    if "risks_by_category" in fields:
+        protected.update(risk.id for risk in previous.risks)
+    for name in fields:
+        items = getattr(previous.extracted_fields, name)
+        if isinstance(items, list):
+            protected.update(item.id for item in items if hasattr(item, "id"))
+    analysis.resolved_item_ids = [key for key in analysis.resolved_item_ids if key not in protected]
+    return set(pending)
 
 
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
@@ -211,19 +306,22 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
         analysis = await _turn_patch(llm, state, session_state, current_stage_state, list(values.values()))
-        helped = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
-        # A chosen option answers its question; asking for help on one never does, whatever
-        # the model says: the stored question stays as it was.
+        review_risks = guard_risk_choices(analysis, current_stage_state, turn_language(state))
+        unanswered = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
+        if current_stage_state:
+            unanswered.update(_leave_unknown(analysis, current_stage_state, answers))
+        # Help and explicit unknowns keep the original question open.
         analysis.resolved_question_ids = [
             question_id
             for question_id in dict.fromkeys([
                 *analysis.resolved_question_ids,
                 *_answered_by_click(values, current_stage_state),
             ])
-            if question_id not in helped
+            if question_id not in unanswered
         ]
-        analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in helped]
-        analysis.open_questions = [item for item in analysis.open_questions if item.id not in helped]
+        analysis.resolved_item_ids = [item for item in analysis.resolved_item_ids if item not in unanswered]
+        analysis.open_questions = [item for item in analysis.open_questions if item.id not in unanswered]
+        provenance = RiskProvenance.capture(analysis)
         _guard_proposal_question(analysis, current_stage_state)
         # Defaults leave the fields first: a suggested answer the user chose is not a default.
         filter_defaults(analysis)
@@ -240,6 +338,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             analysis.clarifications = _clarifications(analysis, analysed, current_stage_state, values, said)
         if state.get("opening"):
             _as_proposal(analysis, turn_language(state))
+            provenance.facts.clear()
         elif current_stage_state and _confirms_proposals(state, answers):
             _confirm_proposals(analysis, current_stage_state)
         merged = merge_analysis(previous=current_stage_state, patch=analysis)
@@ -248,15 +347,37 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         elif current_stage_state and values:
             _keep_clicked_proposals(merged, current_stage_state, analysed, values)
             # Typing only the confirmation of the proposals says what its click says: nothing more.
-            wrote = _turn_clicks(state) is None
-            _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
+            _keep_clicked_gaps(
+                merged,
+                current_stage_state,
+                analysed,
+                values,
+                said=_turn_clicks(state) is None,
+            )
+        if not state.get("opening") and not _said_nothing(state):
+            before = merged.extracted_fields, merged.risks
+            preserve_risk_answers(
+                merged,
+                current_stage_state,
+                said,
+                choices=values,
+                language=turn_language(state),
+            )
+            reviewing = review_risks or risk_review_open(merged, current_stage_state)
+            if reviewing or before != (merged.extracted_fields, merged.risks):
+                refresh_risk_facts(merged, current_stage_state)
+        provenance.apply(
+            current_stage_state,
+            merged,
+            coverage_clicks(current_stage_state, values, merged),
+        )
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),
             *merged.contradictions,
         ])
         return {
-            "analysis": merged.model_dump(mode="json"),
+            "analysis": merged.model_dump(mode="json", exclude={"risk_edits"}),
             "deferred_contradictions": _kept_conflicts(
                 state,
                 current_stage_state,

@@ -40,9 +40,30 @@ Default assumptions must carry default_field and to_confirm=true. Only functiona
 edge_cases (stage 2) and complexity_hotspots (stage 3) may default; never invent critical values.
 Defaults do not populate stage fields or bypass completeness.
 Use the supplied previous_fields and reference_catalog for consistency and backlog links.
-A year alone does not make an objective measurable. Ask for a numeric target with a unit,
-a percentage, a change from one value to another, or a threshold.
-Stage 5 risk ids must be unique. At stage 6 use distinct item ids across all three lists.
-Every stage 6 item needs objective, definition_of_done, link to a catalog id; MVP stories also
-need capability equal to an existing stage 2 mvp_scope entry. Optional ears_criteria must use
-WHEN ... THE SYSTEM SHALL ... . Preserve ids when revising items.
+Only ask about gaps that matter to the active stage. When none remain, return no questions.
+Distinguish unknown required information from optional refinements. Do not invent additional
+requirements for the next stage. Quote contradictory statements verbatim in contradictions.
+Use a concise patch. Do not repeat unchanged items or include explanations outside the JSON.
+Fix prior check failures caused by your formatting or inconsistent references directly
+when the user already supplied the information. Do not ask the user to repair serialization.
+
+When the schema includes risk_edits, use one entry per requested change to an existing
+risk. Copy its exact risk_id, the attribute and the complete new value, including any
+restrictions in subsequent sentences of the same action or mitigation. Never propose
+negated, hypothetical or merely referenced changes. If the ID or intended value is
+unclear, ask a blocking question. Do not rewrite or retract the original record to
+make the change. The server asks for confirmation. Never describe a proposed edit as
+already applied. New risks still use the full risk records.
+
+For each risk attribute fact, set field to risks_by_category and risk_ref to
+the exact risk_id, attribute and recorded value the fact explains. Never state
+a proposed change as a fact. For each missing risk detail, return a separate
+partial_fields entry with field risks_by_category, a reason and risk_ref with
+the exact risk_id and attribute. Keep different risks and attributes separate
+even if their reasons are identical. For an open question answered directly
+by setting one risk attribute, include that same risk_ref (risk_id and
+attribute) and field risks_by_category. Leave the reference null for questions
+about owners, explanations or anything else that changing the attribute
+alone cannot answer. Use null for risk_ref on unrelated facts
+and register-wide gaps. Never infer a missing ID or copy a reference from a
+different risk. Do not repeat existing gaps or settled facts.

@@ -57,12 +57,15 @@ export const fr: Messages = {
     createSubmit: "Créer",
   },
   stages: VOCABULARY.stages.fr,
+  checkLabels: VOCABULARY.checks.fr as Record<string, string>,
+  detailSeparator: "\u00a0: ",
   fields: VOCABULARY.fields.fr as Record<string, string>,
   stageStatus: {
     locked: "Verrouillée",
     active: "En cours",
     awaiting_review: "À valider",
     validated: "Validée",
+    complete: "Terminée",
     stale: "Périmée",
   },
   workspace: {
@@ -72,11 +75,11 @@ export const fr: Messages = {
     stagesPanel: "Étapes",
     conversation: "Conversation",
     panels: "Panneaux",
-    views: { conversation: "Conversation", stages: "Étapes", document: "Document" },
+    views: { conversation: "Conversation", stages: "Étapes", document: "Livrables" },
     tabs: { document: "Document", benchmark: "Benchmark", delivery: "Livraison" },
     blocked: {
       archived: "Session archivée, en lecture seule.",
-      review: "Validez l'étape pour continuer.",
+      review: "Donnez votre avis sur l’étape pour continuer.",
     },
   },
   columns: {
@@ -92,7 +95,7 @@ export const fr: Messages = {
       "Une étape précédente a changé depuis sa rédaction. Validez celle-ci de nouveau avant de vous y fier.",
     optional: "facultatif",
     checks: (passed, total) => `${passed} contrôles réussis sur ${total}`,
-    checksShort: (passed, total) => `${passed}/${total} contrôles`,
+    checksShort: (passed, total) => `${passed}/${total} contrôles réussis`,
     coverage: { clear: "clair", partial: "partiel", missing: "manquant" },
     edit: (field) => `Modifier ${field}`,
     value: (field) => `Valeur de ${field}`,
@@ -104,7 +107,9 @@ export const fr: Messages = {
   },
   review: {
     region: "Validation",
-    ready: (stage) => `Prêt à valider\u00a0: ${stage}`,
+    ready: (stage) => `L’étape « ${stage} » attend votre décision.`,
+    preparing: (stage) => `Préparation de la validation de l’étape « ${stage} »…`,
+    latest: (stage) => `Ouvrez la dernière version du document pour valider l’étape « ${stage} ».`,
     approve: "Valider",
     requestChanges: "Faire corriger",
     reject: "Refuser",
@@ -116,6 +121,8 @@ export const fr: Messages = {
     read: "Lire le document",
   },
   chat: {
+    welcome:
+      "Présentez votre projet en quelques phrases : ce que c'est, pour qui et pourquoi maintenant. Des notes en vrac conviennent.",
     empty: "Présentez votre projet.",
     start: "Démarrer cette étape",
     message: "Message",
@@ -141,7 +148,9 @@ export const fr: Messages = {
   document: {
     loading: "Chargement du document",
     updating: "Mise à jour du document…",
-    empty: "Pas encore de document pour cette étape.",
+    empty: "La première réponse de cette étape créera son document.",
+    unavailable:
+      "La dernière version du document est indisponible. Rechargez la session pour réessayer.",
     historyFailed:
       "L'historique des versions n'a pas pu être lu : les versions déjà reçues sont affichées.",
     version: "Version",
@@ -149,8 +158,8 @@ export const fr: Messages = {
     compare: (version) => `Comparer à la v${version}`,
     loadingDiff: "Chargement des différences",
     noChange: "Aucune différence entre ces versions.",
-    reviewNotes: "Notes de validation",
-    addReviewNote: "Ajouter une note de validation",
+    reviewNotes: "Commentaires du document",
+    addReviewNote: "Commenter le document",
     record: "Champs et contrôles",
     checks: "Contrôles",
     commentStage: "Commenter cette étape",
@@ -161,6 +170,10 @@ export const fr: Messages = {
   },
   questions: {
     region: "Questions à traiter",
+    number: (index) => `Question ${index}`,
+    unknown: "Je ne sais pas encore",
+    stillUnknown: "Réponse encore inconnue",
+    requiredUnknown: "Réponse encore inconnue · nécessaire pour continuer",
     queueing: "Analyse en cours. Les réponses choisies maintenant partiront ensemble à la fin.",
     recommended: "recommandé",
     together: (count) => `Une réponse pour ces ${count}\u00a0questions\u00a0:`,
@@ -294,7 +307,5 @@ export const fr: Messages = {
     "The backend is unavailable. Try again.": "Le service est indisponible. Réessayez.",
     "The request does not match the backend contract.": "La requête est invalide.",
     "Rate limit exceeded.": "Trop de requêtes.",
-    // Readiness rules, worded by the backend.
-    ...VOCABULARY.checks_fr,
   },
 };

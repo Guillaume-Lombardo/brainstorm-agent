@@ -38,3 +38,6 @@
 - [0017: Typed coverage and turn boundaries](0017-typed-coverage-and-turn-boundaries.md)
 - [0018: Structured stage documents](0018-structured-stage-documents.md)
 - [0019: Local MCP server](0019-local-mcp-server.md)
+- [0020: Answer provenance and localized stage checks](0020-answer-provenance-and-checks.md)
+- [0021: Confirm changes to recorded risk attributes](0021-risk-revisions.md)
+- [0022: Track evidence and coverage by risk attribute](0022-risk-provenance.md)

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
+from brainstorm_agent.core.answers import mark_unknown
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.facts import (
     changed_fields,
@@ -23,8 +24,17 @@ from brainstorm_agent.core.models import (
     StageState,
     StageValidationResult,
 )
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.question_help import apply_help
+from brainstorm_agent.core.risk_answers import reconcile_manual_risks
+from brainstorm_agent.core.risk_provenance import (
+    REGISTER,
+    coverage_choices,
+    retained_gaps,
+    scoped_facts,
+    settled_attributes,
+)
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections
@@ -128,23 +138,27 @@ class StageEditService:
         names = type(before.extracted_fields).model_fields
         changed = changed_fields(before.extracted_fields, after.extracted_fields)
         if not sent:
-            return current_facts(before.facts, names, changed)
+            return [f for f in current_facts(before.facts, names, changed) if not f.risk_ref] + scoped_facts(
+                after,
+                before.facts,
+            )
         retouched = retouched_fields(before.extracted_fields, after.extracted_fields)
-        return distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
+        kept = distinct_facts(without_outdated(after.facts, before.facts, names, changed, retouched))
+        return [f for f in kept if not f.risk_ref] + scoped_facts(after, after.facts)
 
     @staticmethod
     def settle_edited_fields(before: StageState, after: StageState) -> None:
         """Treat the fields an edit set as stated by the user, as a turn would.
 
-        A field the edit fills with a usable value, where it held none or a placeholder such as
-        `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
-        user has now written, and the facts the stage held on it give way. A partly covered field
-        the edit rewrites with a usable value no longer needs its questions either. A field the edit
-        changes loses its partial-coverage reason and, when its value is usable, gets a fact
-        stating it: a fact in the `<field>: <value>` form with another value, or on a field left
-        without a usable value, gives way, and one stating it otherwise is kept instead. A
-        collection the edit only adds to keeps the facts on its items; the fact stating its whole
-        former value follows the new one.
+        Filling or rewriting a partly covered field normally retires its outstanding
+        questions. For the risk register, only an explicit reference to a settled
+        attribute or a withdrawn risk can retire an ordinary question. Unassigned
+        gaps and explicit unknowns still need an answer. Editing only a summary
+        row cannot confirm an unchanged register proposal.
+
+        Replace stale field statements with the edited values. When an edit only
+        adds to a collection, retain facts about existing items and update the
+        statement describing the collection as a whole.
 
         Args:
             before (StageState): Stage before the edit.
@@ -160,19 +174,36 @@ class StageEditService:
             for name in before.partial_fields
             if name in names and old.get(name) != new.get(name) and concrete(new.get(name))
         }
-        after.open_questions = [
-            q
-            for q in after.open_questions
-            if q.field not in rewritten
-            and {item.field for item in after.question_help if item.question_id == q.id}.isdisjoint(rewritten)
-        ]
         after.partial_fields = {
             key: value for key, value in after.partial_fields.items() if old.get(key) == new.get(key)
         }
-        # A question reworded on request may know its field only through its help.
+        if gap := before.partial_fields.get(REGISTER):
+            gaps = retained_gaps(before, after)
+            detail = (gap.detail or "").strip() or None
+            unchanged = old.get(REGISTER) == new.get(REGISTER)
+            if unchanged and gap.status is PartialStatus.PROPOSED:
+                after.partial_fields[REGISTER] = gap.model_copy(update={"risk_gaps": gaps, "detail": detail})
+            elif gaps or detail:
+                after.partial_fields[REGISTER] = PartialCoverage(detail=detail, risk_gaps=gaps)
+            else:
+                after.partial_fields.pop(REGISTER, None)
+
+        # The register is a collection. Only an explicit attribute reference
+        # can associate an ordinary question with the edit that answered it.
+        settled = settled_attributes(before, after)
+        answered = (filled | rewritten) - {REGISTER}
         helped = {item.question_id: item.field for item in after.question_help}
         after.open_questions = [
-            q for q in after.open_questions if q.field not in filled and helped.get(q.id) not in filled
+            q
+            for q in after.open_questions
+            if q.field not in answered
+            and helped.get(q.id) not in answered
+            and not (
+                q.field == REGISTER
+                and q.risk_ref
+                and not q.unknown
+                and (q.risk_ref.risk_id, q.risk_ref.attribute) in settled
+            )
         ]
         after.uncertainties = [
             note
@@ -235,17 +266,14 @@ class StageEditService:
             if stage != state.current_stage:
                 message = "Reopen the stage before editing it."
                 raise ConflictError.stage_changed(message)
-            current = state.stage_states.get(stage.value, StageState(stage=stage))
-            previous_fields = current.extracted_fields.model_dump()
-            data = current.model_dump()
-            data["extracted_fields"] = previous_fields | patch.fields
-            allowed = {"facts", "assumptions", "decisions", "risks"}
-            if patch.items.keys() - allowed:
+            before = state.stage_states.get(stage.value, StageState(stage=stage))
+            data = before.model_dump()
+            data["extracted_fields"].update(patch.fields)
+            if patch.items.keys() - {"facts", "assumptions", "decisions", "risks"}:
                 message = "Unknown item collection."
                 raise ConflictError(message)
-            self.check_sent_facts(current, patch)
+            self.check_sent_facts(before, patch)
             data.update(patch.items)
-            before = current
             try:
                 current = StageState.model_validate(data)
             except ValidationError as exc:
@@ -253,6 +281,7 @@ class StageEditService:
                 raise ConflictError(message) from exc
             if "pitch_summary" in patch.fields:
                 current.user_pitch = patch.fields["pitch_summary"] or ""
+            reconcile_manual_risks(before, current)
             current.facts = self.edited_facts(before, current, sent="facts" in patch.items)
             self.settle_edited_fields(before, current)
             analysis_data = {
@@ -275,15 +304,21 @@ class StageEditService:
             )
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])
+            mark_unknown(analysis.open_questions, {q.id for q in current.open_questions if q.unknown})
             # Rebuilt gate questions get the help the user already asked for.
-            current.question_help = apply_help(analysis.open_questions, current.question_help)
+            language = session_language("", state.transcript)
+            current.question_help = apply_help(
+                analysis.open_questions,
+                current.question_help,
+                language=language,
+            )
+            coverage_choices(analysis.open_questions, current.partial_fields.get(REGISTER), language)
             current.open_questions = analysis.open_questions
             current.coverage = validation.coverage
             current.readiness = validation.readiness
             current.stage_is_clear_enough = validation.stage_is_clear_enough
             current.transition_decision_reason = validation.transition_decision_reason
             current.stale = False
-            language = session_language("", state.transcript)
             latest = self.session.research.reconcile_framing(session_id, current, language)
             document = self.session.render_new_document(state, current, language, latest)
             state.stage_states[stage.value] = current

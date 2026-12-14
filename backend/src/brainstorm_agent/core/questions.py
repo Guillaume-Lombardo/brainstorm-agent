@@ -27,6 +27,11 @@ class HelpKind(StrEnum):
     SIMPLER = "simpler"
 
 
+RISK_ACKNOWLEDGEMENT = {
+    Language.EN: "I have checked this point in the risk register",
+    Language.FR: "J'ai vérifié ce point dans le registre des risques",
+}
+
 # Options that ask for help instead of answering: the server handles them, never as an answer.
 SUGGEST_OPTION = {
     Language.EN: "Suggest a few answers I can choose from",
@@ -81,6 +86,54 @@ class ConflictQuestion(BaseModel):
     defer_option: str
 
 
+class RiskAttribute(StrEnum):
+    """Independent commitments on one risk."""
+
+    IMPACT = "impact"
+    PROBABILITY = "probability"
+    MITIGATION = "mitigation"
+    ACTION = "action"
+
+
+class RiskRef(BaseModel):
+    """Stable identity of a single attribute, never inferred from prose."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+    risk_id: str = Field(min_length=1)
+    attribute: RiskAttribute
+
+
+class RiskEvidence(RiskRef):
+    """The register value that a fact explains."""
+
+    value: str = Field(min_length=1)
+
+
+class RiskGap(RiskRef):
+    """One outstanding question about a risk attribute."""
+
+    reason: str = Field(min_length=1)
+
+
+class RiskEdit(BaseModel):
+    """A proposed change, never authority to overwrite a stored value."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    risk_id: str = Field(min_length=1)
+    attribute: RiskAttribute
+    value: str = Field(min_length=1)
+
+
+class RiskChoice(BaseModel):
+    """Server-owned snapshot that binds a choice to the displayed values."""
+
+    model_config = ConfigDict(extra="forbid")
+    risk_id: str
+    attribute: RiskAttribute
+    current: str
+    candidates: list[str]
+
+
 class OpenQuestionItem(BaseModel):
     """Structured open question captured during a turn."""
 
@@ -98,7 +151,11 @@ class OpenQuestionItem(BaseModel):
     # (ADR 0015). False for actions, and for questions saved before the flag existed.
     options_are_items: bool = False
     blocking: bool = True
+    # Only a matched user choice can set this flag. The question stays open.
+    unknown: bool = False
     status: OpenQuestionStatus = OpenQuestionStatus.OPEN
+    risk_ref: RiskRef | None = Field(default_factory=lambda: None, exclude_if=lambda ref: ref is None)
+    risk_choice: RiskChoice | None = Field(default_factory=lambda: None)
     conflict: ConflictQuestion | None = Field(default_factory=lambda: None)
     # Server-owned, derived from `options` on every validation: the options asking for help.
     help_options: list[HelpOption] = Field(default_factory=list)

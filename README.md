@@ -23,6 +23,8 @@ versioned document for every stage.
 - 🪜 **Eight fixed stages**, from the pitch to delivery slices. No skipping.
 - 🚦 **Quality gates in code**: required fields, measurable objectives and blocking questions are
   checked deterministically before any transition.
+- **Risk corrections** show the saved and proposed values for confirmation.
+  Facts and open points can follow one risk attribute across edits and reloads.
 - 📄 **Living documents**: facts, assumptions, decisions, risks and open questions, versioned with
   diffs, exported as Markdown, JSON or a ZIP of every document.
 - 🛠️ Optional [local MCP tools](docs/reference.md#local-mcp-server) let your client run a session and take the backlog and slices to your issue tracker.
@@ -88,6 +90,9 @@ flowchart LR
   R --> B[6 · Backlog]
   B --> D[7 · Delivery slices]
 ```
+
+You can mark a question “I don’t know yet” and return to it later. Required gaps still block
+advancement. The workspace follows the conversation language.
 
 Each turn returns a summary, the open questions, the next targeted questions and a new version of the
 stage document (a turn that only asks for help on a question keeps the current one). The assistant opens each new stage with proposals drawn from the earlier ones; they

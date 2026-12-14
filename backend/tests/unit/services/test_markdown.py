@@ -747,3 +747,19 @@ def test_french_renderer_localizes_boolean_but_keeps_text_with_the_same_value() 
 
     assert "- L'event storming est-il utile ici\u00a0?\u00a0: non\n" in markdown
     assert "- Pourquoi il n'est pas utile\u00a0: no\n" in markdown
+
+
+def test_check_and_verdict_use_the_same_code_even_after_the_english_message_changes() -> None:
+    stage = Stage.STAGE_0_PITCH
+    fields = PitchFields(pitch_summary="Plan les repas")
+    validation = validate_stage(stage=stage, extracted_fields=fields.model_dump(), open_questions=[])
+    for check in validation.readiness:
+        check.message = "Reworded"
+    markdown = MarkdownRenderer.render(
+        stage=stage,
+        analysis=AssistantAnalysis(stage=stage, summary="", assistant_message="", extracted_fields=fields),
+        validation=validation,
+        language=Language.FR,
+    )
+    assert "Reworded" not in markdown
+    assert markdown.count("Le pitch doit décrire l'idée en au moins cinq mots.") == 2

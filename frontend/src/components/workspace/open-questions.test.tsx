@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { PreferencesProvider } from "@/components/preferences/provider";
+import { PreferencesProvider, SessionPreferences } from "@/components/preferences/provider";
 import { questionFixture } from "@/test/fixtures";
 
 import { OpenQuestions } from "./open-questions";
@@ -10,6 +10,26 @@ import { OpenQuestions } from "./open-questions";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 describe("OpenQuestions", () => {
+  it.each([true, false])("keeps risk questions independent when unknown is %s", async (unknown) => {
+    const questions = ["R1", "R2"].map((id) =>
+      questionFixture({
+        id,
+        question: id + " impact?",
+        field: "risks_by_category",
+        unknown,
+        risk_ref: unknown ? null : { risk_id: id, attribute: "impact" },
+        options: ["Resolved"],
+        recommended_option: null,
+      }),
+    );
+    const onAnswer = vi.fn();
+    render(<OpenQuestions questions={questions} disabled={false} onAnswer={onAnswer} />);
+    const buttons = screen.getAllByRole("button", { name: "Resolved" });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]);
+    expect(onAnswer).toHaveBeenCalledWith([questions[1]], "Resolved");
+  });
+
   it("highlights the recommended option and answers with the chosen one", async () => {
     const question = questionFixture();
     const onAnswer = vi.fn();
@@ -35,9 +55,12 @@ describe("OpenQuestions", () => {
     ];
     const onAnswer = vi.fn();
     render(<OpenQuestions questions={questions} disabled={false} onAnswer={onAnswer} />);
+    expect(screen.getAllByText("Who uses it?")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "I don't know yet — Who uses it?" }));
+    expect(onAnswer).toHaveBeenCalledWith([questions[0]], null);
     // One row of shared buttons instead of the same buttons under each question.
     expect(screen.getAllByRole("button", { name: /^Now/ })).toHaveLength(1);
-    expect(screen.getByText("One answer for these 2 questions:")).toBeInTheDocument();
+    expect(screen.getByText(/^One answer for these 2 questions:/)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "No" })).toHaveLength(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Later" }));
@@ -69,7 +92,7 @@ describe("OpenQuestions", () => {
     render(
       <OpenQuestions
         questions={questions}
-        reply="First: **Which goal?**"
+        reply="First: **Who uses it?** Then: **Which goal?**"
         disabled={false}
         onAnswer={onAnswer}
       />,
@@ -82,8 +105,7 @@ describe("OpenQuestions", () => {
     expect(screen.queryByText(/One answer for these/)).not.toBeInTheDocument();
     expect(screen.queryByText("★")).not.toBeInTheDocument();
     expect(screen.getByText("Need help with a question?")).toBeInTheDocument();
-    // A question is named by its field, worded in the reply or not; one with no field, by its
-    // wording. The full wording stays at hand.
+    // Both questions were asked above. Their short references can expand to the full wording.
     const rows = screen.getAllByRole("group");
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Problem", "Which goal?"]);
     // The full wording opens from the short label, by touch or keyboard too.
@@ -102,7 +124,7 @@ describe("OpenQuestions", () => {
     expect(onAnswer).toHaveBeenCalledWith([questions[1]], simpler);
   });
 
-  it("shows session-language actions at every width in an English interface", async () => {
+  it("uses the session language for the whole questions panel", async () => {
     const suggest = "Propose-moi quelques réponses à choisir";
     const simpler = "Pose-moi une question plus simple à ce sujet";
     const question = questionFixture({
@@ -117,9 +139,11 @@ describe("OpenQuestions", () => {
     });
     const onAnswer = vi.fn();
     render(
-      <OpenQuestions questions={[question]} language="fr" disabled={false} onAnswer={onAnswer} />,
+      <SessionPreferences locale="fr">
+        <OpenQuestions questions={[question]} disabled={false} onAnswer={onAnswer} />
+      </SessionPreferences>,
     );
-    expect(screen.getByRole("region", { name: "Questions to answer" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Questions à traiter" })).toBeVisible();
     expect(screen.getByText(/Besoin d'aide sur une question/)).toBeVisible();
     const action = screen.getByRole("button", {
       name: /^Proposer des réponses.*Utilisateurs et acteurs/,
@@ -166,7 +190,7 @@ describe("OpenQuestions", () => {
     const shared = { options: ["Now", "Later"], recommended_option: null };
     const questions = [
       questionFixture({ id: "q-1", question: "Who uses it?", ...shared }),
-      questionFixture({ id: "q-2", question: "Which  goal?", ...shared }),
+      questionFixture({ id: "q-2", question: "Which  goal?", field: "objectives", ...shared }),
     ];
     const reply = "Two points remain:\n\n1. **Who uses it?**\n2. Which goal?";
     const { rerender } = render(
@@ -174,7 +198,7 @@ describe("OpenQuestions", () => {
     );
     expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
     expect(screen.getByText("One answer for these 2 questions:")).toBeInTheDocument();
-    // A question the reply leaves out keeps every wording.
+    // Only repeat the question the reply leaves out.
     rerender(
       <OpenQuestions
         questions={questions}
@@ -183,8 +207,25 @@ describe("OpenQuestions", () => {
         onAnswer={vi.fn()}
       />,
     );
-    expect(screen.getByText("Who uses it?")).toBeInTheDocument();
+    expect(screen.queryByText("Who uses it?")).not.toBeInTheDocument();
     expect(screen.getByText("Which goal?")).toBeInTheDocument();
+  });
+
+  it("shows a newly visible question in full even if its field has a short label", () => {
+    const question = questionFixture({
+      field: "constraints",
+      options: [],
+      question: "Which limits apply?",
+    });
+    render(
+      <OpenQuestions
+        questions={[question]}
+        reply="Who pays?"
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(question.question)).toBeVisible();
   });
 
   it("speaks the language of the interface without exposing internal priority codes", () => {
@@ -242,7 +283,42 @@ describe("OpenQuestions", () => {
     expect(button).not.toHaveClass("whitespace-nowrap");
   });
 
-  it("shows nothing without a question to answer by choice", () => {
+  it("keeps a blocking unknown visible without offering to defer it again", () => {
+    render(
+      <OpenQuestions
+        questions={[questionFixture({ unknown: true })]}
+        disabled={false}
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Still unknown · required to continue")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /I don't know yet/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "No" })).toBeEnabled();
+  });
+
+  it("does not repeat questions across different answer groups", () => {
+    render(
+      <OpenQuestions
+        questions={[
+          questionFixture({ id: "a", question: "Who pays?", field: "users_actors" }),
+          questionFixture({
+            id: "b",
+            question: "How much?",
+            field: "constraints",
+            options: ["Free", "Paid"],
+          }),
+        ]}
+        disabled={false}
+        reply="1. **Who pays?** 2. **How much?**"
+        onAnswer={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Who pays?")).toBeNull();
+    expect(screen.queryByText("How much?")).toBeNull();
+    expect(screen.getByText("Constraints")).toBeVisible();
+  });
+
+  it("allows an unknown answer even without choices", () => {
     render(
       <OpenQuestions
         questions={[questionFixture({ options: [], recommended_option: null })]}
@@ -250,6 +326,21 @@ describe("OpenQuestions", () => {
         onAnswer={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /I don't know yet/ })).toBeEnabled();
   });
+});
+
+it("retains the number of a shared field after queuing the first question", () => {
+  const first = questionFixture({ id: "q1", field: "problem_statement", question: "Why?" });
+  const second = questionFixture({ id: "q2", field: "problem_statement", question: "When?" });
+  render(
+    <OpenQuestions
+      questions={[second]}
+      chatQuestions={[first, second]}
+      reply="Why? When?"
+      disabled={false}
+      onAnswer={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Question 2")).toBeInTheDocument();
 });

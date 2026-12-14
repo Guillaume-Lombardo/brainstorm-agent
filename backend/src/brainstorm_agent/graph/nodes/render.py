@@ -54,7 +54,7 @@ def _composed_reply(
         # The confirmation typed alone is told as the click it stands for.
         _turn_clicks(state) or [],
         help_text=HELP_FAILED_REPLY[language] if state.get("help_failed") else help_text,
-        next_question=shown.open_questions[0].question if shown.open_questions else None,
+        questions=shown.open_questions,
         clear=analysis.stage_is_clear_enough,
     )
 
@@ -108,6 +108,9 @@ def make_render_node(renderer: MarkdownRenderer, llm: BrainstormLLM) -> TurnNode
                 for part in analysis.assistant_message.splitlines(keepends=True):
                     await callback(part)
 
+        # The provider saw only selected questions. Return its cumulative usage with the full analysis.
+        analysis.prompt_tokens = reply_analysis.prompt_tokens
+        analysis.completion_tokens = reply_analysis.completion_tokens
         markdown = renderer.render(
             stage=stage,
             analysis=analysis,

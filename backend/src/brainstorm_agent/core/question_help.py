@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.enums import OpenQuestionStatus
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.gate_questions import CONFLICT_DEFER_INDEX, GATE_ID_PREFIX, gate_check, rule_check
+from brainstorm_agent.core.questions import RISK_ACKNOWLEDGEMENT
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.questions import OpenQuestionItem, QuestionHelp
@@ -48,9 +49,9 @@ def _moves(item: QuestionHelp) -> bool:
         item (QuestionHelp): Help kept for the stage.
 
     Returns:
-        bool: False for help given to a rule question.
+        bool: Risk questions and rule checks require an exact anchor.
     """
-    return rule_check(item.question_id, item.field) is None
+    return item.field != "risks_by_category" and rule_check(item.question_id, item.field) is None
 
 
 def _worded(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
@@ -111,7 +112,7 @@ def helped_question(item: QuestionHelp, questions: list[OpenQuestionItem]) -> Op
     Returns:
         OpenQuestionItem | None: Open question it is about.
     """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
+    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN and not q.risk_choice]
     found = _anchored(item, candidates)
     if found is None and _moves(item):
         found = _worded(item, candidates) or _by_field(item, candidates)
@@ -136,7 +137,7 @@ def assign_help(
     Returns:
         list[tuple[QuestionHelp, OpenQuestionItem]]: Each help with its question, in the order given.
     """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
+    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN and not q.risk_choice]
     found: dict[int, OpenQuestionItem] = {}
     for step in (_anchored, _worded, _by_field):
         for index, item in enumerate(help_items):
@@ -149,7 +150,25 @@ def assign_help(
     return [(item, found[index]) for index, item in enumerate(help_items) if index in found]
 
 
-def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
+def _offer_risk_acknowledgement(questions: list[OpenQuestionItem], language: Language) -> None:
+    """Let users explicitly close unbound unknowns without supplying a risk value.
+
+    Args:
+        questions (list[OpenQuestionItem]): Questions remaining after the rules and help.
+        language (Language): Session language.
+    """
+    for q in questions:
+        if q.unknown and q.field == "risks_by_category" and not gate_check(q.id) and not q.risk_choice:
+            q.options = [o for o in q.options if o not in RISK_ACKNOWLEDGEMENT.values()]
+            q.options.append(RISK_ACKNOWLEDGEMENT[language])
+
+
+def apply_help(
+    questions: list[OpenQuestionItem],
+    help_items: list[QuestionHelp],
+    *,
+    language: Language = Language.EN,
+) -> list[QuestionHelp]:
     """Give the open questions the help kept for them, and keep only the help still in use.
 
     Each help goes to one open question (see `assign_help`) and remembers its id.
@@ -157,6 +176,7 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
     Args:
         questions (list[OpenQuestionItem]): Open questions, updated in place.
         help_items (list[QuestionHelp]): Help kept for the stage, most recent first.
+        language (Language): Session language for the register acknowledgement.
 
     Returns:
         list[QuestionHelp]: Help given to an open question, in the order given.
@@ -181,4 +201,5 @@ def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]
         question.question, question.options = helped.question, helped.options
         question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
         kept.append(item.model_copy(update={"question_id": question.id}))
+    _offer_risk_acknowledgement(questions, language)
     return kept

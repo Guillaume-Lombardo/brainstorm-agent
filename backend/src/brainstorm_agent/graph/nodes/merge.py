@@ -26,6 +26,8 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.risk_answers import risk_snapshot
+from brainstorm_agent.core.risk_provenance import REGISTER, register_detail
 from brainstorm_agent.services.markdown import format_field_value
 
 if TYPE_CHECKING:
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
         FactItem,
         StageState,
     )
+    from brainstorm_agent.core.questions import OpenQuestionItem, RiskRef
     from brainstorm_agent.core.stage_contracts import StageFields
 
 
@@ -99,17 +102,23 @@ def _item_texts(item: object) -> list[str]:
     return [item] if isinstance(item, str) else []
 
 
-def _join_proposal(stored: PartialCoverage, found: str) -> PartialCoverage:
+def _join_proposal(name: str, stored: PartialCoverage, found: str) -> PartialCoverage:
     """Add a newly found gap to a proposal's remaining detail.
 
     Args:
+        name (str): Field under review.
         stored (PartialCoverage): Proposal waiting for confirmation.
         found (str): Gap found this turn.
 
     Returns:
         PartialCoverage: Proposal with the combined detail.
     """
-    return stored.model_copy(update={"detail": _with_detail(stored.detail or "", found).strip()})
+    detail = (
+        register_detail(stored.detail, found)
+        if name == REGISTER
+        else _with_detail(stored.detail or "", found).strip()
+    )
+    return stored.model_copy(update={"detail": detail})
 
 
 def _by_id(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -180,6 +189,63 @@ def _merge_collections(
             )
 
 
+def _copy_key(question: OpenQuestionItem) -> tuple[RiskRef | None, str, bool, tuple[str, ...]]:
+    """Compare wording only within the same target, requirement and offered answers.
+
+    Args:
+        question (OpenQuestionItem): Stored or incoming question.
+
+    Returns:
+        tuple[RiskRef | None, str, bool, tuple[str, ...]]: Identity of an equivalent copy.
+    """
+    return question.risk_ref, statement_key(question.question), question.blocking, tuple(question.options)
+
+
+def _bind_question_ids(previous: StageState | None, patch: AssistantAnalysis) -> None:
+    """Assign new IDs and reject attempts to retarget stored risk questions.
+
+    Args:
+        previous (StageState | None): Stored questions and original references.
+        patch (AssistantAnalysis): Incoming questions to reconcile in place.
+    """
+    known = {q.id: q for q in previous.open_questions} if previous else {}
+    # Separate collisions before merging by ID, even when the same batch
+    # includes an echo of the stored question or a clean copy of the new one.
+    incoming = {}
+    collisions = []
+    for item in patch.open_questions:
+        prior = known.get(item.id)
+        if (
+            prior
+            and REGISTER in {prior.field, item.field}
+            and (prior.field != item.field or prior.risk_ref != item.risk_ref)
+        ):
+            if item.risk_ref and statement_key(item.question) != statement_key(prior.question):
+                collisions.append(item)
+        else:
+            incoming[item.id] = item
+    # Reserve both displayed and revised wording before accepting new copies.
+    seen = {_copy_key(q) for q in known.values() if q.risk_ref}
+    seen.update(_copy_key(q) for q in incoming.values() if q.id in known and q.risk_ref)
+    targets = risk_snapshot(patch) if collisions else {}
+    candidates = [(q, q.id in known) for q in incoming.values()]
+    candidates.extend(
+        (q, False) for q in collisions if q.risk_ref and (q.risk_ref.risk_id, q.risk_ref.attribute) in targets
+    )
+    bound = []
+    for item, existing in candidates:
+        if existing:
+            bound.append(item)
+            continue
+        ref = item.risk_ref
+        key = _copy_key(item)
+        if ref and key in seen:
+            continue
+        bound.append(item.model_copy(update={"id": str(uuid4())}))
+        seen.add(key)
+    patch.open_questions = bound
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -190,12 +256,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     Returns:
         AssistantAnalysis: Merged state; question resolutions are explicit.
     """
-    known_ids = {item.id for item in previous.open_questions} if previous else set()
-    patch.open_questions = [
-        item if item.id in known_ids else item.model_copy(update={"id": str(uuid4())})
-        for item in {item.id: item for item in patch.open_questions}.values()
-    ]
     if previous is None:
+        _bind_question_ids(previous, patch)
         patch.facts = current_facts(patch.facts, type(patch.extracted_fields).model_fields, set())
         return drop_repeated_statements(patch, {}, {})
     # Items the turn changed under their known id; a known text under a new id, or an item
@@ -245,7 +307,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
         },
         # A gap found on a proposal still to confirm is added to what is left open on it.
         **{
-            item.field: _join_proposal(previous.partial_fields[item.field], found)
+            item.field: _join_proposal(item.field, previous.partial_fields[item.field], found)
             for item in patch.partial_fields
             if (item.field in unconfirmed or (item.field in proposed and item.field not in updates))
             and item.field not in patch.confirmed_fields
@@ -266,6 +328,9 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated, retouched)
     previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
+        if collection == "open_questions":
+            # Use both final risk lists to validate a new question's target.
+            _bind_question_ids(previous, patch)
         items = {item.id: item for item in getattr(previous, collection)}
         for item in getattr(patch, collection):
             items[item.id] = item

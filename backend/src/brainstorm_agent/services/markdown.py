@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, cast
 
+from brainstorm_agent.core.answers import UNKNOWN_REPLY
+from brainstorm_agent.core.check_messages import CHECK_TEXTS
 from brainstorm_agent.core.document_sections import DocumentItem, ItemKind, SectionKind
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language
@@ -17,7 +19,6 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
     StoredDocument,
 )
-from brainstorm_agent.core.quality_rules import legacy_passed_checks
 from brainstorm_agent.core.research import BENCHMARK_DECISION_PREFIX, BenchmarkSnapshot, escape_markdown
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.core.vocabulary import (
@@ -48,7 +49,6 @@ if TYPE_CHECKING:
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
-_PASSED_CHECKS = legacy_passed_checks()
 
 
 def format_field_value(value: object) -> str:
@@ -225,6 +225,8 @@ def _one_line(text: str) -> str:
 
 def _question(item: OpenQuestionItem, language: Language) -> DocumentItem:
     mark = f" ({document_word('blocking', language)})" if item.blocking else ""
+    if item.unknown:
+        mark += f" ({UNKNOWN_REPLY[language]})"
     colon = COLON[language]
     why = item.why_it_matters
     reason = f"{colon} {why}" if why and why not in MISSING_WHY.values() else ""
@@ -265,11 +267,7 @@ def _checks(validation: StageValidationResult, language: Language) -> list[Docum
         bullet(total),
         *[
             bullet(
-                f"[{'x' if item.passed else ' '}] "
-                + check_text(
-                    _PASSED_CHECKS.get(item.message, item.message) if item.passed else item.message,
-                    language,
-                ),
+                f"[{'x' if item.passed else ' '}] " + check_text(item, language),
                 ItemKind.CHECK,
             )
             for item in checks
@@ -279,14 +277,12 @@ def _checks(validation: StageValidationResult, language: Language) -> list[Docum
 
 def _transition(validation: StageValidationResult, language: Language) -> list[DocumentItem]:
     clear = document_word("yes" if validation.stage_is_clear_enough else "no", language)
-    failed = [item.message for item in validation.readiness if not item.passed]
-    reason = validation.transition_decision_reason
-    # The default verdict joins failed checks. Each check already holds its own details.
-    localized = (
-        "; ".join(check_text(message, language) for message in failed)
-        if failed and reason == "; ".join(failed)
-        else check_text(reason, language)
-    )
+    failed = [item for item in validation.readiness if not item.passed]
+    localized = validation.transition_decision_reason
+    if failed:
+        localized = "; ".join(check_text(item, language) for item in failed)
+    elif validation.readiness and validation.stage_is_clear_enough:
+        localized = CHECK_TEXTS[language]["stage.passed"]
     return [
         bullet(_labelled(document_word("Stage clear enough", language), clear, language)),
         bullet(_labelled(document_word("Reason", language), localized, language), ItemKind.TRANSITION_REASON),

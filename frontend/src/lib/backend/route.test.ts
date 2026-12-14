@@ -164,6 +164,18 @@ describe("request validation", () => {
     expect(() => optionalAnswers({ answers: "Sales" }, "answers")).toThrow(BackendError);
     const staged = { ...answer, stage: "stage_0_pitch" };
     expect(optionalAnswers({ answers: [staged] }, "answers")).toEqual([staged]);
+    const unknown = { question_id: "q-1", unknown: true };
+    expect(optionalAnswers({ answers: [unknown] }, "answers")).toEqual([unknown]);
+    expect(
+      optionalAnswers({ answers: [{ ...unknown, question: null, option: null }] }, "answers"),
+    ).toEqual([unknown]);
+    for (const invalid of [
+      { ...unknown, unknown: "yes" },
+      { ...answer, unknown: true },
+      { unknown: true },
+    ]) {
+      expect(() => optionalAnswers({ answers: [invalid] }, "answers")).toThrow(BackendError);
+    }
     const fielded = { ...staged, field: "target_users" };
     expect(optionalAnswers({ answers: [fielded] }, "answers")).toEqual([fielded]);
     expect(() => optionalAnswers({ answers: [{ ...answer, field: 3 }] }, "answers")).toThrow(

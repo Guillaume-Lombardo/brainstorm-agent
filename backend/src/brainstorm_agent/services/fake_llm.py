@@ -82,8 +82,8 @@ FAKE_SHORT_PITCH = {
     Language.FR: "L'idée doit être précisée dans le pitch (au moins cinq mots).",
 }
 FAKE_CLEAR_REPLY = {
-    Language.EN: "{stage} is clear enough. We can move to the next stage.",
-    Language.FR: "{stage} est assez clair. Nous pouvons passer à l'étape suivante.",
+    Language.EN: "{stage} meets the stage requirements.",
+    Language.FR: "Les critères de l'étape « {stage} » sont remplis.",
 }
 
 

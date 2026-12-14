@@ -26,7 +26,17 @@ def calculate_metrics(observations: list[Observation]) -> dict[str, object]:
     tp = sum(item.expected is True and item.actual for item in observations)
     fp = sum(item.expected is False and item.actual for item in observations)
     fn = sum(item.expected is True and not item.actual for item in observations)
+    stage_tokens: Counter[str] = Counter()
+    for item in observations:
+        stage_tokens[item.stage.value] += item.prompt_tokens + item.completion_tokens
+    checked = [item for item in observations if item.risk_mismatches is not None]
     return {
+        "risk_fidelity_checks": len(checked),
+        "risk_fidelity_failures": sum(bool(item.risk_mismatches) for item in checked),
+        "target_latency_seconds": sum(item.target_latency_seconds for item in observations),
+        "total_tokens": stage_tokens.total(),
+        "tokens_per_stage": dict(stage_tokens),
+        "tokens_per_turn": stage_tokens.total() / len(observations) if observations else None,
         "actor_failures": actor_failures,
         "true_positive": tp,
         "false_positive": fp,

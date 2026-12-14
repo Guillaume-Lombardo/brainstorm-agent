@@ -6,12 +6,15 @@ The backend is their only source: the exports use them, and the interface reads 
 
 from __future__ import annotations
 
-import re
+from typing import TYPE_CHECKING
 
+from brainstorm_agent.core.check_messages import CHECK_TEXTS
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
-from brainstorm_agent.core.quality_rules import BACKLOG_TRACEABILITY_MESSAGE, DUPLICATE_RISK_NOTE
 from brainstorm_agent.core.questions import HELP_KINDS
+
+if TYPE_CHECKING:
+    from brainstorm_agent.core.models import ReadinessItem
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {
@@ -169,123 +172,6 @@ DOCUMENT_LINES_FR: dict[str, str] = {
     "Slice | Goal | Backlog |": "Lot | Objectif | Backlog |",
     "Contract | Owner | Consumers | Specification |": "Contrat | Porteur | Consommateurs | Spécification |",
 }
-
-# Checks of the stage rules, in French; a check with details after a colon keeps them.
-CHECK_TEXTS_FR: dict[str, str] = {
-    "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
-    "Unresolved contradictions": "Contradictions non résolues",
-    "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
-    "Check passed.": "Contrôle validé.",
-    "No unresolved contradictions.": "Aucune contradiction non résolue.",
-    "All coded stage requirements are satisfied and no blocking questions remain.": (
-        "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste."
-    ),
-    "Pitch must describe the idea in at least five words.": "Le pitch doit décrire l'idée en au moins cinq mots.",
-    "Every objective needs an explicit numeric target or metric value.": (
-        "Chaque objectif doit avoir une cible chiffrée."
-    ),
-    "MVP scope items must exist in capabilities.": "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
-    "Event storming irrelevance must be justified explicitly.": (
-        "Justifiez pourquoi l'event storming n'est pas pertinent."
-    ),
-    "Relevant event storming requires aggregates for delivery slices.": (
-        "Un event storming pertinent exige des agrégats pour les lots de livraison."
-    ),
-    "Each risk needs a unique identifier for backlog links.": (
-        "Chaque risque doit avoir un identifiant unique pour les liens du backlog."
-    ),
-    "Use a different identifier for every MVP story, risk spike and cross-cutting item.": (
-        "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse."
-    ),
-    "Relevant event storming requires domain events.": "Un event storming pertinent demande des événements métier.",
-    "Impact actors must exist in stage 1 users/actors.": "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
-    "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.": (
-        "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions."
-    ),
-    BACKLOG_TRACEABILITY_MESSAGE: (
-        "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, "
-        "un risque ou une hypothèse, et des critères EARS valides s'il en a."
-    ),
-    "Every MVP backlog capability must exist in stage 2 MVP scope.": (
-        "Chaque fonctionnalité du backlog MVP doit figurer dans le périmètre de l'étape 2."
-    ),
-    "Include exactly one slice-0 walking skeleton with shared contracts.": (
-        "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés."
-    ),
-    "Assign every MVP backlog item to exactly one slice.": "Affectez chaque élément du backlog MVP à un seul lot.",
-    DUPLICATE_RISK_NOTE: "Corrigez les identifiants de risque en double à l'étape 5",
-    "Fix duplicate backlog IDs in stage 6": "Corrigez les identifiants en double du backlog à l'étape 6",
-    "Slice backlog references must exist in stage 6.": "Les éléments cités par les lots doivent exister à l'étape 6.",
-    "Dependencies must reference existing slices and form an acyclic graph.": (
-        "Les dépendances doivent viser des lots existants, sans cycle."
-    ),
-    "Every contract needs one owner; every consumed contract must exist.": (
-        "Chaque contrat a un seul porteur et tout contrat consommé doit exister."
-    ),
-    "Every slice needs at least one complete GWT or EARS integration scenario.": (
-        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS)."
-    ),
-    "Assign all cross-cutting backlog work exactly once to slice-0.": (
-        "Affectez tous les travaux transverses une seule fois, à slice-0."
-    ),
-    "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.": (
-        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 "
-        "si elle n'est pas pertinente."
-    ),
-    # What a passed check says.
-    "The pitch describes the idea in at least five words.": "Le pitch décrit l'idée en au moins cinq mots.",
-    "Every objective has an explicit numeric target or metric value.": "Chaque objectif a une cible chiffrée.",
-    "MVP scope items exist in capabilities.": "Le périmètre du MVP reprend des fonctionnalités listées.",
-    "Event storming irrelevance is justified explicitly.": "L'absence de pertinence de l'event storming est justifiée.",
-    "Event storming is not declared irrelevant, so no justification is needed.": (
-        "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée."
-    ),
-    "Relevant event storming lists aggregates for delivery slices.": (
-        "L'event storming précise les agrégats des lots de livraison."
-    ),
-    "Event storming is not relevant, so no aggregates are needed.": (
-        "L'event storming n'est pas pertinent, aucun agrégat n'est demandé."
-    ),
-    "Each risk has a unique identifier.": "Chaque risque a un identifiant unique.",
-    "All backlog items have distinct identifiers.": "Les identifiants des éléments du backlog sont tous distincts.",
-    "Relevant event storming lists domain events.": "L'event storming pertinent liste des événements métier.",
-    "Event storming is not declared relevant, so no domain events are needed.": (
-        "L'event storming n'est pas déclaré pertinent, aucun événement métier n'est demandé."
-    ),
-    "Impact actors exist in stage 1 users/actors.": "Les acteurs d'impact figurent parmi ceux de l'étape 1.",
-    "Risk storming has at least three concrete risk items across two categories with concrete mitigations and actions.": (
-        "Il y a au moins trois risques concrets dans deux catégories, avec parades et actions."
-    ),
-    "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.": (
-        "Chaque élément du backlog a un objectif, une définition de fini, un lien vers un objectif, "
-        "un risque ou une hypothèse, et des critères EARS valides s'il en a."
-    ),
-    "Every MVP backlog capability exists in stage 2 MVP scope.": (
-        "Chaque fonctionnalité du backlog MVP figure dans le périmètre de l'étape 2."
-    ),
-    "Exactly one slice-0 walking skeleton is planned.": "Un seul lot slice-0, squelette complet, est prévu.",
-    "Every MVP backlog item is assigned to exactly one slice.": "Chaque élément du backlog MVP est affecté à un seul lot.",
-    "Slice backlog references exist in stage 6.": "Les éléments cités par les lots existent à l'étape 6.",
-    "Dependencies reference existing slices and form an acyclic graph.": (
-        "Les dépendances visent des lots existants, sans cycle."
-    ),
-    "Every contract has one owner; every consumed contract exists.": (
-        "Chaque contrat a un seul porteur et tout contrat consommé existe."
-    ),
-    "Every slice has at least one complete GWT or EARS integration scenario.": (
-        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS)."
-    ),
-    "All cross-cutting backlog work is assigned exactly once to slice-0.": (
-        "Tous les travaux transverses sont affectés une seule fois, à slice-0."
-    ),
-    "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.": (
-        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 "
-        "si elle n'est pas pertinente."
-    ),
-}
-CHECK_TEXTS_FR[f"{BACKLOG_TRACEABILITY_MESSAGE} {DUPLICATE_RISK_NOTE}"] = (
-    f"{CHECK_TEXTS_FR[BACKLOG_TRACEABILITY_MESSAGE]} {CHECK_TEXTS_FR[DUPLICATE_RISK_NOTE]}"
-)
 
 # How complete a required field is, in each language.
 COVERAGE_WORDS: dict[Language, dict[str, str]] = {
@@ -477,7 +363,6 @@ def covered_summary(  # noqa: PLR0913 - Each part the summary states is its own 
 
 COLON = {Language.EN: ":", Language.FR: "\u00a0:"}
 STAGE_WORD = {Language.EN: "Stage", Language.FR: "Étape"}
-_FIELD_CHECK = re.compile(r"^Required field (\w+): (clear|partial|missing)([\s\S]*)$")
 
 
 def document_word(text: str, language: Language) -> str:
@@ -506,25 +391,24 @@ def stage_heading(stage: Stage, language: Language) -> str:
     return f"{STAGE_WORD[language]} {Stage.ordered().index(stage)} - {STAGE_NAMES[language][stage]}"
 
 
-def check_text(message: str, language: Language) -> str:
-    """Localize the server's readiness message, preserving any attached detail.
+def check_text(item: ReadinessItem, language: Language) -> str:
+    """Localize a check by outcome, preserving details and unknown checks.
 
     Args:
-        message (str): Deterministic check message.
+        item (ReadinessItem): Deterministic check with a fallback message.
         language (Language): Requested language.
 
     Returns:
         str: The localized check with its original detail.
     """
-    if (field := _FIELD_CHECK.match(message)) is not None:
-        name, status, detail = field.groups()
-        return f"{field_label(name, language)} ({COVERAGE_WORDS[language][status]}){detail}"
-    if language is Language.FR:
-        label, colon, detail = message.partition(": ")
-        if colon and label in CHECK_TEXTS_FR:
-            return f"{CHECK_TEXTS_FR[label]}{COLON[language]} {detail}"
-        return CHECK_TEXTS_FR.get(message, message)
-    return message
+    code = item.code or ""
+    if code.startswith("field.") and (status := COVERAGE_WORDS[language].get(code.removeprefix("field."))):
+        name = item.id.removeprefix("field:")
+        suffix = f" ({item.detail})" if item.detail else ""
+        return f"{field_label(name, language)} ({status}){suffix}"
+    if label := CHECK_TEXTS[language].get(code):
+        return f"{label}{COLON[language]} {item.detail}" if item.detail else label
+    return item.message
 
 
 def vocabulary_export() -> dict[str, object]:
@@ -542,7 +426,7 @@ def vocabulary_export() -> dict[str, object]:
             language.value: {stage.value: name for stage, name in names.items()}
             for language, names in STAGE_NAMES.items()
         },
-        "checks_fr": CHECK_TEXTS_FR,
+        "checks": CHECK_TEXTS,
         "proposal_reason": PROPOSAL_REASON_TEXT,
         "coverage": {language.value: words for language, words in COVERAGE_WORDS.items()},
         "recommendations": {language.value: words for language, words in RECOMMENDATIONS.items()},

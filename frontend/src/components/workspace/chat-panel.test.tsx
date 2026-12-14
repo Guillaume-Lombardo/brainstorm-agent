@@ -83,6 +83,14 @@ function timeline(): (string | null)[] {
 }
 
 describe("ChatPanel", () => {
+  it("never asks for a pitch on a later or blocked stage", () => {
+    const { rerender } = render(<Harness stage="stage_1_problem_framing" onStart={vi.fn()} />);
+    expect(screen.queryByText("Pitch your project.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Start this stage" })).toBeEnabled();
+    rerender(<Harness blockedReason="Archived session" />);
+    expect(screen.queryByText("Pitch your project.")).toBeNull();
+  });
+
   it("caps only the composer lower on phones", () => {
     render(
       <>

@@ -23,3 +23,6 @@ Report as partial, with the reason, and ask about it when (the server decides th
 The injected stage JSON schema defines the exact field names, types and descriptions.
 Use the current accumulated values and coverage to return only grounded updates.
 Use null for unchanged or unanswered fields; do not manufacture values to satisfy completeness.
+
+Copy each mvp_scope entry exactly from capabilities. Use short, stable names in both lists.
+Put acceptance details and narrative in user_journeys and edge_cases, outside the names.

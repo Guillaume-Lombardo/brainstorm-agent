@@ -7,7 +7,7 @@ import { useMessages } from "@/components/preferences/provider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { CoverageStatus, SessionOverview, Stage } from "@/lib/backend/types";
-import { serverText } from "@/lib/i18n";
+import { checkText } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import {
@@ -63,7 +63,7 @@ export function StageDetails({
                 <XIcon aria-hidden className="mt-px size-3.5 shrink-0 text-destructive" />
                 {editable && !session.archived && check.id === "blocking_questions"
                   ? t.stageDetails.blockingQuestions
-                  : serverText(check.message, t)}
+                  : checkText(check, t)}
               </li>
             ))}
           </ul>
@@ -120,7 +120,8 @@ function FieldRow({
   return (
     <li className="group flex flex-col gap-1 px-3 py-2 text-[13px]" data-field={field.name}>
       <div className="flex min-h-6 items-center gap-2">
-        {field.coverage ? (
+        {/* Optional lists can describe gaps. A filled list does not mean a check passed. */}
+        {!optional && field.coverage ? (
           <>
             <CoverageIcon aria-hidden className={cn("size-3.5 shrink-0", coverageColor)} />
             <span className="sr-only">{t.stageDetails.coverage[field.coverage]}</span>

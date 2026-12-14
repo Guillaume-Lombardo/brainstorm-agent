@@ -210,7 +210,7 @@ def _keep_clicked_proposals(
     reasons: dict[str, PartialCoverage] = {item.field: item for item in merged.partial_fields}
     # A gap the analysis found on the list this turn joins what is left open on the proposal.
     reasons.update({
-        name: _join_proposal(previous.partial_fields[name], found.detail)
+        name: _join_proposal(name, previous.partial_fields[name], found.detail)
         if (found := reasons.get(name)) and found.status is PartialStatus.PARTIAL and found.detail
         else previous.partial_fields[name]
         for name in kept

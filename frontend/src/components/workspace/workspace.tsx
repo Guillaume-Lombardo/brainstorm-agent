@@ -1,12 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+  type Dispatch,
+} from "react";
 
 import { AppHeader } from "@/components/app-header";
 import { BrandMark } from "@/components/brand";
 import { ErrorState } from "@/components/error-state";
-import { useMessages } from "@/components/preferences/provider";
+import { SessionPreferences, useMessages } from "@/components/preferences/provider";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,11 +42,16 @@ import { ResearchPanel } from "./research-panel";
 import { ReviewBar } from "./review-bar";
 import { StageDetails } from "./stage-details";
 import { StageStepper } from "./stage-stepper";
-import { initialWorkspaceState, workspaceReducer } from "./state";
+import {
+  initialWorkspaceState,
+  workspaceReducer,
+  type WorkspaceState,
+  type WorkspaceAction,
+} from "./state";
 import { useSessionRequests } from "./session-requests";
-import { mergeQueue, queuedQuestionIds, useTurnQueue } from "./turn-queue";
+import { mergeQueue, queuedAnswers, queuedAnswerText, useTurnQueue } from "./turn-queue";
 import { useTurnRunner } from "./turn-runner";
-import { canOpen, currentQuestions } from "./view-model";
+import { canOpen, currentQuestions, pendingQuestions } from "./view-model";
 
 /** Tabs of the document column. */
 const TABS = ["document", "benchmark", "delivery"] as const;
@@ -132,8 +145,22 @@ const DOCUMENT_COLUMN: ColumnSpec = {
 };
 
 function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }) {
-  const t = useMessages();
   const [state, dispatch] = useReducer(workspaceReducer, initialSnapshot, initialWorkspaceState);
+  return (
+    <SessionPreferences locale={state.session.language}>
+      <WorkspacePanels state={state} dispatch={dispatch} />
+    </SessionPreferences>
+  );
+}
+
+function WorkspacePanels({
+  state,
+  dispatch,
+}: {
+  state: WorkspaceState;
+  dispatch: Dispatch<WorkspaceAction>;
+}) {
+  const t = useMessages();
   const [tab, setTab] = useState<(typeof TABS)[number]>("document");
   const [documentBehind, setDocumentBehind] = useState(false);
   const [view, setView] = useState<View>("conversation");
@@ -187,14 +214,14 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         },
         failed: (error) => setFailure({ source: "read", error }),
       }),
-    [requests, sessionId],
+    [dispatch, requests, sessionId],
   );
   const reloadSession = useCallback(() => {
     void reload(true, undefined, () => setAheadDropped((count) => count + 1));
   }, [reload]);
   const refreshed = () => requests.refresh(() => reload());
 
-  const { running, answeringIds, runTurns, stopTurn } = useTurnRunner({
+  const { running, answering, runTurns, stopTurn } = useTurnRunner({
     session,
     dispatch,
     requests,
@@ -279,10 +306,16 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     : pendingReview
       ? t.workspace.blocked.review
       : null;
-  const questions = currentQuestions(session, [...answeringIds, ...queuedQuestionIds(queue)]);
+  const pending = pendingQuestions(session, [...answering, ...queuedAnswers(queue)]);
+  const questions = currentQuestions(
+    session,
+    pending.flatMap(({ question }) => question.id ?? []),
+  );
+  const reply = state.messages.findLast((message) => message.role === "assistant");
+  const chatQuestions = [...pending.map(({ question }) => question), ...questions];
 
-  /** One option answers each question it was offered for, in a single turn. */
-  function answer(answered: OpenQuestionItem[], option: string) {
+  /** A shared option answers its whole group. An unknown answer names just one question. */
+  function answer(answered: OpenQuestionItem[], option: string | null) {
     const stage = session.current_stage;
     const answers = answered.flatMap((question) =>
       question.id
@@ -290,7 +323,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             {
               question_id: question.id,
               question: question.question,
-              option,
+              ...(option === null ? { unknown: true } : { option }),
               stage,
               ...(question.field ? { field: question.field } : {}),
             },
@@ -301,7 +334,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     if (requests.turnRunning) {
       // Queued one by one, so each answer can still be removed before it leaves.
       for (const item of answers) {
-        add({ content: `${item.question}\n${item.option}`, answer: item });
+        add({ content: queuedAnswerText(item, session.language), answer: item });
       }
       return;
     }
@@ -347,7 +380,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
 
   return (
     // The workspace fills the screen: each panel scrolls on its own and the composer stays put.
-    <div className="flex h-dvh min-h-0 flex-col">
+    <div lang={session.language} className="flex h-dvh min-h-0 flex-col">
       <WorkspaceHeader title={session.title}>
         {archived ? <Badge>{t.workspace.archived}</Badge> : null}
         <ExportMenu sessionId={sessionId} />
@@ -357,6 +390,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
         selected={stage}
         disabled={busy || archived}
         reviewBehind={reviewBehind}
+        preparing={running}
         onReview={review}
         onRead={
           // Nothing to open when the reviewed document is already the one on screen.
@@ -463,12 +497,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
             questions={
               <OpenQuestions
                 questions={questions}
-                language={session.language}
-                reply={
-                  state.messages.at(-1)?.role === "assistant"
-                    ? (state.messages.at(-1)?.content ?? null)
-                    : null
-                }
+                chatQuestions={chatQuestions}
+                reply={reply?.stage === session.current_stage ? reply.content : null}
                 disabled={acting || blockedReason !== null}
                 // Only while a turn runs: the read that follows it is no analysis.
                 queueing={state.streaming !== null}
@@ -498,6 +528,9 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 sessionId={sessionId}
                 stage={stage}
                 revision={state.documentFetch}
+                chatQuestions={
+                  stage === session.current_stage ? chatQuestions.map((item) => item.question) : []
+                }
                 pushed={state.pushedDocuments}
                 pushedBeforeFetch={state.pushedBeforeFetch}
                 stored={

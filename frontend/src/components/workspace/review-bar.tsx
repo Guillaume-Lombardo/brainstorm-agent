@@ -21,6 +21,7 @@ export function ReviewBar({
   selected,
   disabled,
   reviewBehind = false,
+  preparing = false,
   onReview,
   onReopen,
   onRead,
@@ -30,6 +31,7 @@ export function ReviewBar({
   disabled: boolean;
   /** The document under review is shown, but not its latest version: decisions wait. */
   reviewBehind?: boolean;
+  preparing?: boolean;
   /** Decides on the review shown, which the backend refuses once a newer one replaced it. */
   /** Resolves whether the decision was recorded. */
   onReview: (shown: PendingHumanReview, action: ReviewAction, note?: string) => Promise<boolean>;
@@ -69,7 +71,11 @@ export function ReviewBar({
       {pendingReview ? (
         <>
           <span className="basis-full font-semibold sm:flex-1 sm:basis-0">
-            {t.review.ready(t.stages[pendingReview.from_stage])}
+            {preparing
+              ? t.review.preparing(t.stages[pendingReview.from_stage])
+              : reviewBehind
+                ? t.review.latest(t.stages[pendingReview.from_stage])
+                : t.review.ready(t.stages[pendingReview.from_stage])}
           </span>
           {onRead ? (
             <Button

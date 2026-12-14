@@ -20,6 +20,8 @@ from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.questions import RISK_ACKNOWLEDGEMENT
+from brainstorm_agent.core.risk_provenance import coverage_clicks
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Language
@@ -162,7 +164,24 @@ def _applies_alone(clicked: list[ChosenAnswer], previous: StageState) -> bool:
             and "pitch_summary" in proposed_fields(previous.partial_fields)
         ):
             return False
-        if item.proposal_action is not None or item.conflict_action is ConflictAction.DEFER:
+        if (
+            item.kind is AnswerKind.UNKNOWN
+            or coverage_clicks(previous, {item.question_id: item})
+            or any(
+                q.id == item.question_id
+                and (
+                    q.risk_choice
+                    or (
+                        q.unknown
+                        and q.field == "risks_by_category"
+                        and item.option in RISK_ACKNOWLEDGEMENT.values()
+                    )
+                )
+                for q in previous.open_questions
+            )
+            or item.proposal_action is not None
+            or item.conflict_action is ConflictAction.DEFER
+        ):
             continue
         if is_suggested(item, previous.question_help):
             name, kinds = answer_field(item, previous.question_help), {str | None, list[str] | None}
@@ -248,7 +267,7 @@ def _turn_clicks(state: TurnGraphState) -> list[ChosenAnswer] | None:
     values = [
         item
         for data in state.get("answers", [])
-        if (item := ChosenAnswer.model_validate(data)).kind is AnswerKind.VALUE
+        if not (item := ChosenAnswer.model_validate(data)).kind.requests_help
     ]
     return values if values or state.get("quiet_text") else None
 

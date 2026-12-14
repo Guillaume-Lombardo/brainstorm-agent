@@ -46,6 +46,7 @@ export function DocumentPanel({
   onAhead,
   aheadDropped = 0,
   language,
+  chatQuestions = [],
 }: {
   sessionId: string;
   stage: Stage;
@@ -72,7 +73,8 @@ export function DocumentPanel({
   onAhead?: () => void;
   /** Counts the reads asked by `onAhead` the workspace dropped: each one may be asked again. */
   aheadDropped?: number;
-  /** Language of the session: the document is written in it, whatever the interface language. */
+  /** Questions already asked in chat. Older versions keep their historical wording. */
+  chatQuestions?: string[];
   language?: Locale;
 }) {
   const messages = useMessages();
@@ -192,13 +194,11 @@ export function DocumentPanel({
     return <ErrorState error={shown?.error} className="m-4" />;
   }
   const versions = shownVersions;
-  // A stage with no version stays empty while it is read again, as after a turn that failed:
-  // only a version on its way is an update.
-  if (versions.length === 0 && (!updating || !hasStagePush)) {
-    return <p className="p-4 text-muted-foreground">{t.empty}</p>;
-  }
   if (!latest) {
-    return <Updating />;
+    if (review === "waiting-for-document") return <Updating />;
+    return (
+      <p className="p-4 text-muted-foreground">{expected || review ? t.unavailable : t.empty}</p>
+    );
   }
   // A choice holds for the versions it was made among, including while newer ones load.
   const selectedVersion =
@@ -211,7 +211,14 @@ export function DocumentPanel({
   const anchors = new Set<string>();
   const sections = selectedVersion.sections?.flatMap(
     function documentBody(section): DocumentSection[] {
-      const hasText = section.items?.some(
+      const items = section.items?.filter(
+        (item) =>
+          readingOlder ||
+          item.kind !== "question" ||
+          !item.question ||
+          !chatQuestions.includes(item.question),
+      );
+      const hasText = items?.some(
         (item) => item.kind !== "transition_reason" && item.markdown.trim(),
       );
       if (section.kind === "fields" || section.kind === "checks" || section.kind === "transition") {
@@ -221,7 +228,7 @@ export function DocumentPanel({
       const children = section.children?.flatMap(documentBody);
       if (!children?.length && !hasText) return [];
       if (section.anchor) anchors.add(section.anchor);
-      return [{ ...section, children }];
+      return [{ ...section, items, children }];
     },
   );
   const reviewFields =

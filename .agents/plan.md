@@ -2,7 +2,7 @@
 
 ## Roadmap v2: working agent, delivery slicing, Next.js application (remaining work)
 
-- Status: `in progress` (lots 0 to 27 delivered)
+- Status: `in progress` (lots 0 to 28 delivered, lot 29 under review)
 - Context: the 2026-11-12 audit found a solid infrastructure layer (auth, rate limiting, metrics,
   migrations, deployment assets) but a product loop that does not work end to end:
   - in `openai` mode the prompt never states the required field names checked by the validator,
@@ -642,3 +642,42 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - [x] F. Live baseline: the four packaged scenarios run against `GLM-5.3-Flash` and
       `claude-opus-5-5`, and the report (turns per stage, gates passed or blocked wrongly,
       completion, judge scores) is kept in `docs/evaluation/`.
+
+## Lot 29 — Reliable framing from pitch through delivery (approved)
+
+- Fix the roadmap status, answer attribution, judge parsing and validation of quantified
+  objectives, rated risks and actionable backlog entries. Start with regression tests.
+- Keep the pitch focused on framing. Exercise realistic facts through stage 7 on both live
+  targets each lot, reporting failures and costs without relaxing gates or leaking the oracle.
+- Preserve explicit user answers, ratings and mitigations. Persist typed unknown answers
+  separately from facts, with required gaps still visible and blocking.
+- Use one UI language per workspace, one question surface and unambiguous status and mobile tabs.
+- Reduce turn cost and use stable validation codes with localized presentation. Keep legacy
+  documents readable. Verify contracts, journey, performance and screenshots before review.
+
+### Lot 29 follow-up — user-approved risk correction redesign
+
+1. Extract changes to existing risks as typed proposals keyed by ID and attribute.
+2. Validate deterministically, retain committed values and block on ambiguous edits until
+   the user explicitly chooses. Bind choices to this session, stage and stored value.
+3. Remove free-form risk parsing. Keep the two risk representations consistent.
+4. Repeat both live evaluations, publish all outcomes and request an independent council
+   on the redesign with each score strictly above 9.5.
+5. After approval, open the PR, verify checks, squash merge and recheck the journey.
+
+### Lot 29 follow-up — explicit choices only (approved)
+
+- Keep existing data structures. Any conversational change to a recorded risk attribute,
+  including a blank, requires the exact stored choice. Block ambiguous targets.
+- Leave unrelated unknowns and established facts intact on proposals and refusals.
+  Keep older options usable without broad matching. Verify all round 6 reproductions.
+- Repeat checks and the independent review before shipment under the existing threshold.
+
+### Lot 29 follow-up — attribute-level provenance (approved)
+
+- Give newly extracted risk facts and coverage gaps a typed risk ID and attribute.
+  Keep separate gaps even when the wording matches, including R1 and R10.
+- Resolve only the affected scope on explicit edits, confirmation or withdrawal.
+  Keep unassigned gaps until explicit confirmation. Never infer identity from prose.
+- Cover R9 reproductions, duplicate IDs, stored sessions, manual edits and provider
+  contracts. Regenerate clients, update the ADR and repeat checks and council.

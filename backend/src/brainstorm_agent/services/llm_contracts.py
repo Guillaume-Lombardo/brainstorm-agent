@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
+from brainstorm_agent.core.questions import RiskGap, RiskRef
 from brainstorm_agent.services.llm_help import HelpItem  # noqa: TC001 - Evaluated by Pydantic
 
 if TYPE_CHECKING:
@@ -46,8 +47,14 @@ STATE_FIELDS_OUT_OF_CONTEXT = frozenset({
 LANGUAGE_NAMES = {Language.EN: "English", Language.FR: "French"}
 
 # Question fields the server derives: a provider never writes them.
-SERVER_QUESTION_FIELDS = frozenset({"help_options", "conflict"})
-SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind", "ConflictQuestion"})
+SERVER_QUESTION_FIELDS = frozenset({"help_options", "conflict", "unknown", "risk_choice"})
+SERVER_DEFINITIONS = frozenset({"HelpOption", "HelpKind", "ConflictQuestion", "RiskChoice"})
+
+
+def _strip_title(node: dict[str, object]) -> None:
+    # A property called title has a schema object as its value, not an annotation.
+    if isinstance(node.get("title"), str):
+        node.pop("title")
 
 
 def _strip_gate_metadata(value: object) -> None:
@@ -59,6 +66,7 @@ def _strip_gate_metadata(value: object) -> None:
     if isinstance(value, dict):
         node = cast("dict[str, object]", value)
         node.pop("gate_required", None)
+        _strip_title(node)
         properties = node.get("properties")
         if isinstance(properties, dict) and SERVER_QUESTION_FIELDS & properties.keys():
             fields = cast("dict[str, object]", properties)
@@ -121,7 +129,11 @@ def held_transcript(
         list[dict[str, str]]: Exchanges that may ground the analysis, in order.
     """
     held = {stage.value, *earlier}
-    return [item for item in transcript if item.get("stage") in held and INVALIDATED not in item]
+    return [
+        {key: value for key, value in item.items() if key != "typed" or value != item.get("content")}
+        for item in transcript
+        if item.get("stage") in held and INVALIDATED not in item
+    ]
 
 
 def provider_schema(schema: dict[str, Any], model: type[BaseModel]) -> dict[str, Any]:
@@ -153,8 +165,7 @@ def language_rule(language: Language | None) -> list[str]:
     return [
         (
             f"Session language: {LANGUAGE_NAMES[language]}. Write every text, including questions, reasons "
-            "and options, in this language, whatever the language of the context, unless the user "
-            "writes in another one."
+            "and options, in this language, whatever the language of the context."
         ),
     ]
 
@@ -174,17 +185,16 @@ def unfenced(content: str) -> str:
     return text.removeprefix("```").removeprefix("json").removesuffix("```")
 
 
-def analysis_context(analysis: AssistantAnalysis, *, exclude: set[str] | None = None) -> str:
+def analysis_context(analysis: AssistantAnalysis) -> str:
     """Serialize analysis for prompts that use textual partial reasons.
 
     Args:
         analysis (AssistantAnalysis): Typed graph analysis.
-        exclude (set[str] | None): Fields omitted from this prompt.
 
     Returns:
         str: JSON in the provider's analysis format.
     """
-    data = analysis.model_dump(mode="json", exclude=exclude)
+    data = analysis.model_dump(mode="json")
     data["partial_fields"] = [
         {"field": item.field, "reason": item.reason} for item in analysis.partial_fields
     ]
@@ -194,9 +204,10 @@ def analysis_context(analysis: AssistantAnalysis, *, exclude: set[str] | None = 
 class ProviderPartialField(BaseModel):
     """Textual gap returned by the extraction prompt."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     field: str
     reason: str = Field(min_length=1)
+    risk_ref: RiskRef | None = None
 
 
 def decode_provider_partial_fields(items: list[object]) -> list[PartialField]:
@@ -210,11 +221,14 @@ def decode_provider_partial_fields(items: list[object]) -> list[PartialField]:
     """
     fields = []
     for item in items:
-        if isinstance(item, dict) and item.keys() == {"field", "reason"}:
+        if isinstance(item, dict) and "reason" in item:
             legacy = ProviderPartialField.model_validate(item)
             # The provider may echo the server's proposal marker from the current state.
             detail = PartialCoverage.model_validate(legacy.reason).detail
-            if detail is not None:
+            if detail is not None and legacy.risk_ref and legacy.field == "risks_by_category":
+                gap = RiskGap(**legacy.risk_ref.model_dump(), reason=detail)
+                fields.append(PartialField(field=legacy.field, risk_gaps=[gap]))
+            elif detail is not None:
                 fields.append(PartialField(field=legacy.field, detail=detail))
         else:
             fields.append(PartialField.model_validate(item))

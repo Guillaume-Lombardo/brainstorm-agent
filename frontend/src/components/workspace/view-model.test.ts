@@ -24,6 +24,7 @@ import {
   stageFields,
   stageStatus,
   stillOpen,
+  pendingQuestions,
   valueFromDraft,
 } from "./view-model";
 
@@ -42,6 +43,19 @@ describe("stageStatus", () => {
     expect(stageStatus(session, "stage_2_user_story_mapping")).toBe("awaiting_review");
     expect(stageStatus(session, "stage_3_event_storming")).toBe("locked");
     expect(stageStatus(stage2Session(), "stage_2_user_story_mapping")).toBe("active");
+  });
+
+  it("marks the final stage complete once its checks pass", () => {
+    const stage = "stage_7_delivery_slicing";
+    expect(
+      stageStatus(
+        sessionFixture({
+          current_stage: stage,
+          stage_states: { [stage]: stageStateFixture(stage, { stage_is_clear_enough: true }) },
+        }),
+        stage,
+      ),
+    ).toBe("complete");
   });
 
   it("puts the stale marker before any other status", () => {
@@ -87,6 +101,27 @@ describe("canOpen", () => {
 });
 
 describe("stageFields", () => {
+  it("keeps identical reasons distinct by risk and attribute", () => {
+    const stage = "stage_5_risk_storming";
+    const state = stageStateFixture(stage, {
+      partial_fields: {
+        risks_by_category: {
+          status: "partial",
+          detail: "Check suppliers.",
+          language: "en",
+          risk_gaps: [
+            { risk_id: "R1", attribute: "impact", reason: "Owner?" },
+            { risk_id: "R10", attribute: "probability", reason: "Owner?" },
+          ],
+        },
+      },
+    });
+    const session = sessionFixture({ current_stage: stage, stage_states: { [stage]: state } });
+    expect(stageFields(session, stage, MESSAGES.en)[0]?.reason).toBe(
+      "Check suppliers. R1 · impact · Owner? R10 · probability · Owner?",
+    );
+  });
+
   it("lists the contract fields in order with coverage and reasons", () => {
     const fields = stageFields(stage2Session(), "stage_2_user_story_mapping", MESSAGES.en);
     expect(fields.map((field) => field.name)).toEqual([
@@ -210,6 +245,30 @@ describe("currentQuestions", () => {
     expect(currentQuestions(session).map((question) => question.id)).toEqual(["d", "a", "b"]);
   });
 
+  it("lets new questions precede unknowns while keeping explicit help first", () => {
+    const stage = "stage_0_pitch";
+    const state = stageStateFixture(stage, {
+      open_questions: [
+        ...["a", "b", "c"].map((id) => questionFixture({ id, question: id, unknown: true })),
+        questionFixture({ id: "tech", priority: "technical" }),
+        questionFixture({ id: "scope" }),
+      ],
+    });
+    const session = sessionFixture({ stage_states: { [stage]: state } });
+    expect(currentQuestions(session).map((q) => q.id)).toEqual(["scope", "tech", "a"]);
+    state.question_help = [
+      {
+        question_id: "c",
+        asked: "c",
+        question: "c",
+        options: [],
+        field: null,
+        recommended_option: null,
+      },
+    ];
+    expect(currentQuestions(session).map((q) => q.id)).toEqual(["c", "scope", "tech"]);
+  });
+
   it("shows the backend selection: at most three, by scope, security, UX, technical", () => {
     const technical = questionFixture({ id: "technical", priority: "technical" });
     const ux = questionFixture({ id: "ux", priority: "ux" });
@@ -280,11 +339,102 @@ describe("turn recovery", () => {
       stage: "stage_0_pitch" as const,
     };
     expect(stillOpen(session, [answer, { ...answer, question: "Which goal?" }])).toEqual([answer]);
+    open.risk_choice = {
+      risk_id: "R1",
+      attribute: "action",
+      current: "Review",
+      candidates: ["Sales"],
+    };
+    expect(stillOpen(session, [answer])).toEqual([]);
+    open.risk_choice = null;
+    open.risk_ref = { risk_id: "R2", attribute: "impact" };
+    expect(stillOpen(session, [answer])).toEqual([]);
+    open.risk_ref = null;
     // Without its stage, the wording may come from another stage: only the id finds it.
     expect(stillOpen(session, [{ ...answer, stage: undefined }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
     // Options replaced meanwhile, by candidates for instance: the old choice is no answer.
+    expect(pendingQuestions(session, [{ ...answer, option: "Finance" }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
+  });
+
+  it("never redirects a queued risk answer to an identical legacy question", () => {
+    const stage = "stage_5_risk_storming";
+    const field = "risks_by_category";
+    const legacy = questionFixture({ id: "legacy", field, question: "Impact?", options: ["High"] });
+    const target = questionFixture({
+      ...legacy,
+      id: "r1",
+      risk_ref: { risk_id: "R1", attribute: "impact" },
+    });
+    const answer = {
+      question_id: "old-r3",
+      field,
+      stage,
+      question: legacy.question,
+      option: "High",
+    } as const;
+    for (const questions of [[legacy, target], [legacy]]) {
+      const session = sessionFixture({
+        current_stage: stage,
+        stage_states: { [stage]: stageStateFixture(stage, { open_questions: questions }) },
+      });
+      expect(stillOpen(session, [answer])).toEqual([]);
+      expect(stillOpen(session, [{ ...answer, question_id: "legacy" }])).toHaveLength(1);
+    }
+  });
+
+  it("recovers a queued unknown only for the same renewed gate check and stage", () => {
+    const stage = "stage_0_pitch";
+    const question = questionFixture({
+      id: "gate:1234567890abcdef-11111111111111",
+      field: "pitch_summary",
+    });
+    const state = stageStateFixture(stage, { open_questions: [question] });
+    const session = sessionFixture({ stage_states: { [stage]: state } });
+    const minimal = {
+      question_id: "gate:1234567890abcdef-22222222222222",
+      stage,
+      unknown: true,
+    } as const;
+    const answer = { ...minimal, question: question.question, field: question.field };
+    expect(stillOpen(session, [minimal, answer])).toEqual([minimal, answer]);
+    const changed = { ...answer, question_id: "gate:1234567890abcdee-22222222222222" };
+    expect(
+      stillOpen(session, [
+        changed,
+        { ...changed, unknown: false, option: "Yes" },
+        { ...answer, stage: null },
+        { ...answer, stage: "stage_1_problem_framing" },
+        { ...answer, field: "clear_points" },
+        { ...answer, question: "What changed?" },
+        { ...answer, question_id: "gate:1234567890abcdef-old" },
+        { ...answer, question_id: "copy" },
+      ]),
+    ).toEqual([]);
+    question.unknown = true;
+    expect(stillOpen(session, [answer])).toEqual([]);
+    question.unknown = false;
+    state.open_questions?.push({ ...question, id: "gate:1234567890abcdef-33333333333333" });
+    expect(stillOpen(session, [answer])).toEqual([]);
+  });
+
+  it("recovers an unknown on a non-gate question only for the same id, until stored", () => {
+    const stage = "stage_0_pitch";
+    const question = questionFixture({ id: "q1", options: [] });
+    const session = sessionFixture({
+      stage_states: { [stage]: stageStateFixture(stage, { open_questions: [question] }) },
+    });
+    const answer = {
+      question_id: "q1",
+      question: question.question,
+      stage,
+      unknown: true,
+    } as const;
+    expect(stillOpen(session, [answer])).toEqual([answer]);
+    expect(stillOpen(session, [{ ...answer, question_id: "replaced" }])).toEqual([]);
+    question.unknown = true;
+    expect(stillOpen(session, [answer])).toEqual([]);
   });
 
   it("keeps an answer found by wording only where the backend finds it too", () => {

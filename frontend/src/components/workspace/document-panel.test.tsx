@@ -273,7 +273,7 @@ describe("DocumentPanel", () => {
     expect(list).toHaveBeenCalledTimes(4);
   });
 
-  it("shows questions as concise document content and keeps existing notes", async () => {
+  it("keeps notes and uncertainties but leaves active questions in chat", async () => {
     const anchor = "Open Questions and Uncertainties";
     const heading = "Questions ouvertes et incertitudes";
     const question = "Qui achète ?";
@@ -317,15 +317,16 @@ describe("DocumentPanel", () => {
         readOnly={false}
         onComment={submit}
         language="fr"
+        chatQuestions={[question]}
       />,
     );
 
     const section = (await screen.findByRole("heading", { name: heading })).closest("section");
-    expect(section?.querySelector("li")).toHaveTextContent(/^Qui achète \?$/);
+    expect(section).not.toHaveTextContent(question);
     expect(section).toHaveTextContent("Le financement reste incertain.");
     expect(section).toHaveTextContent("Existing note");
     expect(section?.querySelector("button")).toBeNull();
-    expect(screen.queryByText("Review notes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Document comments")).not.toBeInTheDocument();
     expect(screen.queryByText(/Administration/)).not.toBeInTheDocument();
     expect(screen.queryByText("The structured display reads sections.")).not.toBeInTheDocument();
   });
@@ -349,11 +350,14 @@ describe("DocumentPanel", () => {
       />,
     );
     expect(await screen.findByRole("heading", { name: "Facts" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Review notes" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Document comments" })).toHaveTextContent(
       "Facts · Legacy note",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Add review note" }));
-    await userEvent.type(screen.getByRole("textbox", { name: "Add review note" }), "New note");
+    await userEvent.click(screen.getByRole("button", { name: "Add a document comment" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Add a document comment" }),
+      "New note",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
     expect(submit).toHaveBeenCalledWith("Review notes", "New note");
   });
@@ -411,7 +415,7 @@ describe("DocumentPanel", () => {
       </PreferencesProvider>,
     );
     const details = await screen.findByText("Champs et contrôles");
-    expect(screen.getByRole("heading", { name: "Notes de validation" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Commentaires du document" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Stage Deliverable" })).not.toBeInTheDocument();
     expect(screen.getByText("No unresolved contradiction.")).not.toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Commenter cette étape" }));
@@ -621,7 +625,7 @@ describe("DocumentPanel", () => {
     const onAhead = vi.fn();
     const onBehind = vi.fn();
     const { rerender } = render(panel(0, onBehind, [], 0, onAhead));
-    expect(await screen.findByText(/No document yet/i)).toBeVisible();
+    expect(await screen.findByText(/The first reply in this stage/i)).toBeVisible();
     await waitFor(() => expect(onBehind).toHaveBeenLastCalledWith(false));
     expect(list).toHaveBeenCalledOnce();
 
@@ -715,15 +719,22 @@ describe("DocumentPanel", () => {
     );
   });
 
+  it("distinguishes a missing stored version from a stage never started", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    render(panel(0, undefined, [], 1));
+    expect(await screen.findByText(/latest document is unavailable/)).toBeVisible();
+    expect(screen.queryByText(/The first reply in this stage/i)).toBeNull();
+  });
+
   it("keeps a stage without a document empty while it is read again", async () => {
     vi.spyOn(api, "listDocuments")
       .mockResolvedValueOnce([])
       .mockImplementationOnce(() => new Promise(() => {}));
     const { rerender } = render(panel(0));
-    expect(await screen.findByText(/No document yet/i)).toBeVisible();
+    expect(await screen.findByText(/The first reply in this stage/i)).toBeVisible();
     // A failed turn reads the session again: nothing is on its way to the document.
     rerender(panel(1));
-    expect(screen.getByText(/No document yet/i)).toBeVisible();
+    expect(screen.getByText(/The first reply in this stage/i)).toBeVisible();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 

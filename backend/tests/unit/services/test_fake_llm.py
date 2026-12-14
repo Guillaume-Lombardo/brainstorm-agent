@@ -166,3 +166,18 @@ def test_objective_list_keeps_french_decimal_targets_intact() -> None:
         "Réduire les délais de 12,5 %",
         "traiter 20 dossiers par heure",
     ]
+
+
+def test_clear_stage_reply_never_promises_a_transition_before_review() -> None:
+    stage = Stage.STAGE_0_PITCH
+    analysis = AssistantAnalysis(
+        stage=stage,
+        summary="Pitch",
+        assistant_message="",
+        stage_is_clear_enough=True,
+    )
+    for language, premature in [(Language.EN, "next stage"), (Language.FR, "étape suivante")]:
+        reply = run_async(
+            FakeBrainstormLLM.reply(stage=stage, analysis=analysis, language=language, user_message=""),
+        )
+        assert premature not in reply

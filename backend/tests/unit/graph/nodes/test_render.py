@@ -47,7 +47,9 @@ def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) ->
     delivered = []
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
 
-    async def provider_deltas(**_kwargs: object) -> AsyncIterator[str]:
+    async def provider_deltas(*, analysis: AssistantAnalysis, **_kwargs: object) -> AsyncIterator[str]:
+        analysis.prompt_tokens += 7
+        analysis.completion_tokens += 3
         await asyncio.sleep(0)
         yield "First "
         assert delivered == ["First "]
@@ -69,13 +71,21 @@ def test_render_delivers_provider_deltas_before_return(mocker: MockerFixture) ->
             "session_state": {},
             "user_message": "Hello",
             "on_delta": consume,
-            "analysis": {"stage": "stage_0_pitch", "summary": "Summary", "assistant_message": ""},
+            "analysis": {
+                "stage": "stage_0_pitch",
+                "summary": "Summary",
+                "assistant_message": "",
+                "prompt_tokens": 11,
+                "completion_tokens": 5,
+            },
             "validation": {"stage": "stage_0_pitch", "transition_decision_reason": "Incomplete"},
         })
 
     result = asyncio.run(render())
     assert delivered == ["First ", "second."]
-    assert AssistantAnalysis.model_validate(result["analysis"]).assistant_message == "First second."
+    rendered = AssistantAnalysis.model_validate(result["analysis"])
+    assert rendered.assistant_message == "First second."
+    assert (rendered.prompt_tokens, rendered.completion_tokens) == (18, 8)
     llm.reply.assert_not_called()
 
 

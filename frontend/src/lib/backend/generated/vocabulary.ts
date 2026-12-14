@@ -114,105 +114,161 @@ export const VOCABULARY = {
       stage_7_delivery_slicing: "Découpage en lots",
     },
   },
-  checks_fr: {
-    "Blocking questions remain open.": "Des questions bloquantes restent ouvertes.",
-    "Unresolved contradictions": "Contradictions non résolues",
-    "No blocking question remains open.": "Aucune question bloquante ne reste ouverte.",
-    "Check passed.": "Contrôle validé.",
-    "No unresolved contradictions.": "Aucune contradiction non résolue.",
-    "All coded stage requirements are satisfied and no blocking questions remain.":
-      "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste.",
-    "Pitch must describe the idea in at least five words.":
-      "Le pitch doit décrire l'idée en au moins cinq mots.",
-    "Every objective needs an explicit numeric target or metric value.":
-      "Chaque objectif doit avoir une cible chiffrée.",
-    "MVP scope items must exist in capabilities.":
-      "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
-    "Event storming irrelevance must be justified explicitly.":
-      "Justifiez pourquoi l'event storming n'est pas pertinent.",
-    "Relevant event storming requires aggregates for delivery slices.":
-      "Un event storming pertinent exige des agrégats pour les lots de livraison.",
-    "Each risk needs a unique identifier for backlog links.":
-      "Chaque risque doit avoir un identifiant unique pour les liens du backlog.",
-    "Use a different identifier for every MVP story, risk spike and cross-cutting item.":
-      "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse.",
-    "Relevant event storming requires domain events.":
-      "Un event storming pertinent demande des événements métier.",
-    "Impact actors must exist in stage 1 users/actors.":
-      "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
-    "Risk storming needs at least three concrete risk items across two categories with concrete mitigations and actions.":
-      "Il faut au moins trois risques concrets dans deux catégories, avec parades et actions.",
-    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.":
-      "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a.",
-    "Every MVP backlog capability must exist in stage 2 MVP scope.":
-      "Chaque fonctionnalité du backlog MVP doit figurer dans le périmètre de l'étape 2.",
-    "Include exactly one slice-0 walking skeleton with shared contracts.":
-      "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés.",
-    "Assign every MVP backlog item to exactly one slice.":
-      "Affectez chaque élément du backlog MVP à un seul lot.",
-    "Fix duplicate risk IDs in stage 5":
-      "Corrigez les identifiants de risque en double à l'étape 5",
-    "Fix duplicate backlog IDs in stage 6":
-      "Corrigez les identifiants en double du backlog à l'étape 6",
-    "Slice backlog references must exist in stage 6.":
-      "Les éléments cités par les lots doivent exister à l'étape 6.",
-    "Dependencies must reference existing slices and form an acyclic graph.":
-      "Les dépendances doivent viser des lots existants, sans cycle.",
-    "Every contract needs one owner; every consumed contract must exist.":
-      "Chaque contrat a un seul porteur et tout contrat consommé doit exister.",
-    "Every slice needs at least one complete GWT or EARS integration scenario.":
-      "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS).",
-    "Assign all cross-cutting backlog work exactly once to slice-0.":
-      "Affectez tous les travaux transverses une seule fois, à slice-0.",
-    "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
-      "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
-    "The pitch describes the idea in at least five words.":
-      "Le pitch décrit l'idée en au moins cinq mots.",
-    "Every objective has an explicit numeric target or metric value.":
-      "Chaque objectif a une cible chiffrée.",
-    "MVP scope items exist in capabilities.":
-      "Le périmètre du MVP reprend des fonctionnalités listées.",
-    "Event storming irrelevance is justified explicitly.":
-      "L'absence de pertinence de l'event storming est justifiée.",
-    "Event storming is not declared irrelevant, so no justification is needed.":
-      "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée.",
-    "Relevant event storming lists aggregates for delivery slices.":
-      "L'event storming précise les agrégats des lots de livraison.",
-    "Event storming is not relevant, so no aggregates are needed.":
-      "L'event storming n'est pas pertinent, aucun agrégat n'est demandé.",
-    "Each risk has a unique identifier.": "Chaque risque a un identifiant unique.",
-    "All backlog items have distinct identifiers.":
-      "Les identifiants des éléments du backlog sont tous distincts.",
-    "Relevant event storming lists domain events.":
-      "L'event storming pertinent liste des événements métier.",
-    "Event storming is not declared relevant, so no domain events are needed.":
-      "L'event storming n'est pas déclaré pertinent, aucun événement métier n'est demandé.",
-    "Impact actors exist in stage 1 users/actors.":
-      "Les acteurs d'impact figurent parmi ceux de l'étape 1.",
-    "Risk storming has at least three concrete risk items across two categories with concrete mitigations and actions.":
-      "Il y a au moins trois risques concrets dans deux catégories, avec parades et actions.",
-    "Every backlog item has objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.":
-      "Chaque élément du backlog a un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a.",
-    "Every MVP backlog capability exists in stage 2 MVP scope.":
-      "Chaque fonctionnalité du backlog MVP figure dans le périmètre de l'étape 2.",
-    "Exactly one slice-0 walking skeleton is planned.":
-      "Un seul lot slice-0, squelette complet, est prévu.",
-    "Every MVP backlog item is assigned to exactly one slice.":
-      "Chaque élément du backlog MVP est affecté à un seul lot.",
-    "Slice backlog references exist in stage 6.":
-      "Les éléments cités par les lots existent à l'étape 6.",
-    "Dependencies reference existing slices and form an acyclic graph.":
-      "Les dépendances visent des lots existants, sans cycle.",
-    "Every contract has one owner; every consumed contract exists.":
-      "Chaque contrat a un seul porteur et tout contrat consommé existe.",
-    "Every slice has at least one complete GWT or EARS integration scenario.":
-      "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS).",
-    "All cross-cutting backlog work is assigned exactly once to slice-0.":
-      "Tous les travaux transverses sont affectés une seule fois, à slice-0.",
-    "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.":
-      "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
-    "Every backlog item needs objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria. Fix duplicate risk IDs in stage 5":
-      "Chaque élément du backlog doit avoir un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a. Corrigez les identifiants de risque en double à l'étape 5",
+  checks: {
+    en: {
+      "blocking_questions.failed": "Blocking questions remain open.",
+      "blocking_questions.passed": "No blocking question remains open.",
+      "contradictions.failed": "Unresolved contradictions",
+      "contradictions.passed": "No unresolved contradictions.",
+      "check.passed": "Check passed.",
+      "stage.passed":
+        "All coded stage requirements are satisfied and no blocking questions remain.",
+      "backlog_references.duplicate_ids": "Fix duplicate backlog IDs in stage 6",
+      "specific_pitch.failed": "Pitch must describe the idea in at least five words.",
+      "measurable_objectives.failed":
+        "Every objective needs an explicit numeric target or metric value.",
+      "mvp_capabilities.failed": "MVP scope items must exist in capabilities.",
+      "irrelevance_justified.failed": "Event storming irrelevance must be justified explicitly.",
+      "relevant_events.failed": "Relevant event storming requires domain events.",
+      "relevant_aggregates.failed":
+        "Relevant event storming requires aggregates for delivery slices.",
+      "consistent_actors.failed": "Impact actors must exist in stage 1 users/actors.",
+      "concrete_risks.failed":
+        "Risk storming needs at least three concrete risk items across two categories with impact, probability, mitigation and action for each.",
+      "unique_risk_ids.failed": "Each risk needs a unique identifier for backlog links.",
+      "backlog_traceability.failed":
+        "Every backlog item needs a statement, objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
+      "backlog_scope.failed": "Every MVP backlog capability must exist in stage 2 MVP scope.",
+      "unique_backlog_ids.failed":
+        "Use a different identifier for every MVP story, risk spike and cross-cutting item.",
+      "walking_skeleton.failed":
+        "Include exactly one slice-0 walking skeleton with shared contracts.",
+      "mvp_assignment.failed": "Assign every MVP backlog item to exactly one slice.",
+      "backlog_references.failed": "Slice backlog references must exist in stage 6.",
+      "acyclic_dependencies.failed":
+        "Dependencies must reference existing slices and form an acyclic graph.",
+      "contract_ownership.failed":
+        "Every contract needs one owner; every consumed contract must exist.",
+      "integration_scenarios.failed":
+        "Every slice needs at least one complete GWT or EARS integration scenario.",
+      "cross_cutting_foundation.failed":
+        "Assign all cross-cutting backlog work exactly once to slice-0.",
+      "domain_ownership.failed":
+        "Own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.",
+      "specific_pitch.passed": "The pitch describes the idea in at least five words.",
+      "measurable_objectives.passed":
+        "Every objective has an explicit numeric target or metric value.",
+      "mvp_capabilities.passed": "MVP scope items exist in capabilities.",
+      "irrelevance_justified.passed": "Event storming irrelevance is justified explicitly.",
+      "relevant_events.passed": "Relevant event storming lists domain events.",
+      "relevant_aggregates.passed": "Relevant event storming lists aggregates for delivery slices.",
+      "consistent_actors.passed": "Impact actors exist in stage 1 users/actors.",
+      "concrete_risks.passed":
+        "Risk storming has at least three concrete risk items across two categories with impact, probability, mitigation and action for each.",
+      "unique_risk_ids.passed": "Each risk has a unique identifier.",
+      "backlog_traceability.passed":
+        "Every backlog item has a statement, objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria.",
+      "backlog_scope.passed": "Every MVP backlog capability exists in stage 2 MVP scope.",
+      "unique_backlog_ids.passed": "All backlog items have distinct identifiers.",
+      "walking_skeleton.passed": "Exactly one slice-0 walking skeleton is planned.",
+      "mvp_assignment.passed": "Every MVP backlog item is assigned to exactly one slice.",
+      "backlog_references.passed": "Slice backlog references exist in stage 6.",
+      "acyclic_dependencies.passed":
+        "Dependencies reference existing slices and form an acyclic graph.",
+      "contract_ownership.passed": "Every contract has one owner; every consumed contract exists.",
+      "integration_scenarios.passed":
+        "Every slice has at least one complete GWT or EARS integration scenario.",
+      "cross_cutting_foundation.passed":
+        "All cross-cutting backlog work is assigned exactly once to slice-0.",
+      "domain_ownership.passed":
+        "Slices own distinct stage 3 aggregates, or stage 2 capabilities only when stage 3 is not relevant.",
+      "irrelevance_justified.not_applicable":
+        "Event storming is not declared irrelevant, so no justification is needed.",
+      "relevant_events.not_applicable":
+        "Event storming is not declared relevant, so no domain events are needed.",
+      "relevant_aggregates.not_applicable":
+        "Event storming is not relevant, so no aggregates are needed.",
+      "backlog_traceability.duplicate_ids":
+        "Every backlog item needs a statement, objective, definition of done, an existing goal/risk/hypothesis link and valid optional EARS criteria. Fix duplicate risk IDs in stage 5",
+    },
+    fr: {
+      "blocking_questions.failed": "Des questions bloquantes restent ouvertes.",
+      "contradictions.failed": "Contradictions non résolues",
+      "blocking_questions.passed": "Aucune question bloquante ne reste ouverte.",
+      "check.passed": "Contrôle validé.",
+      "contradictions.passed": "Aucune contradiction non résolue.",
+      "stage.passed":
+        "Toutes les exigences de l'étape sont remplies et aucune question bloquante ne reste.",
+      "specific_pitch.failed": "Le pitch doit décrire l'idée en au moins cinq mots.",
+      "measurable_objectives.failed": "Chaque objectif doit avoir une cible chiffrée.",
+      "mvp_capabilities.failed": "Le périmètre du MVP doit reprendre des fonctionnalités listées.",
+      "irrelevance_justified.failed": "Justifiez pourquoi l'event storming n'est pas pertinent.",
+      "relevant_aggregates.failed":
+        "Un event storming pertinent exige des agrégats pour les lots de livraison.",
+      "unique_risk_ids.failed":
+        "Chaque risque doit avoir un identifiant unique pour les liens du backlog.",
+      "unique_backlog_ids.failed":
+        "Donnez un identifiant distinct à chaque story du MVP, exploration de risque et travail transverse.",
+      "relevant_events.failed": "Un event storming pertinent demande des événements métier.",
+      "consistent_actors.failed": "Les acteurs d'impact doivent figurer parmi ceux de l'étape 1.",
+      "concrete_risks.failed":
+        "Il faut au moins trois risques dans deux catégories, chacun avec impact, probabilité, parade et action.",
+      "backlog_traceability.failed":
+        "Chaque élément du backlog doit avoir un énoncé, un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a.",
+      "backlog_scope.failed":
+        "Chaque fonctionnalité du backlog MVP doit figurer dans le périmètre de l'étape 2.",
+      "walking_skeleton.failed":
+        "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés.",
+      "mvp_assignment.failed": "Affectez chaque élément du backlog MVP à un seul lot.",
+      "backlog_references.duplicate_ids":
+        "Corrigez les identifiants en double du backlog à l'étape 6",
+      "backlog_references.failed": "Les éléments cités par les lots doivent exister à l'étape 6.",
+      "acyclic_dependencies.failed":
+        "Les dépendances doivent viser des lots existants, sans cycle.",
+      "contract_ownership.failed":
+        "Chaque contrat a un seul porteur et tout contrat consommé doit exister.",
+      "integration_scenarios.failed":
+        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS).",
+      "cross_cutting_foundation.failed":
+        "Affectez tous les travaux transverses une seule fois, à slice-0.",
+      "domain_ownership.failed":
+        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
+      "specific_pitch.passed": "Le pitch décrit l'idée en au moins cinq mots.",
+      "measurable_objectives.passed": "Chaque objectif a une cible chiffrée.",
+      "mvp_capabilities.passed": "Le périmètre du MVP reprend des fonctionnalités listées.",
+      "irrelevance_justified.passed": "L'absence de pertinence de l'event storming est justifiée.",
+      "irrelevance_justified.not_applicable":
+        "L'event storming n'est pas déclaré non pertinent, aucune justification n'est demandée.",
+      "relevant_aggregates.passed": "L'event storming précise les agrégats des lots de livraison.",
+      "relevant_aggregates.not_applicable":
+        "L'event storming n'est pas pertinent, aucun agrégat n'est demandé.",
+      "unique_risk_ids.passed": "Chaque risque a un identifiant unique.",
+      "unique_backlog_ids.passed": "Les identifiants des éléments du backlog sont tous distincts.",
+      "relevant_events.passed": "L'event storming pertinent liste des événements métier.",
+      "relevant_events.not_applicable":
+        "L'event storming n'est pas déclaré pertinent, aucun événement métier n'est demandé.",
+      "consistent_actors.passed": "Les acteurs d'impact figurent parmi ceux de l'étape 1.",
+      "concrete_risks.passed":
+        "Au moins trois risques dans deux catégories précisent chacun leur impact, probabilité, parade et action.",
+      "backlog_traceability.passed":
+        "Chaque élément du backlog a un énoncé, un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a.",
+      "backlog_scope.passed":
+        "Chaque fonctionnalité du backlog MVP figure dans le périmètre de l'étape 2.",
+      "walking_skeleton.passed": "Un seul lot slice-0, squelette complet, est prévu.",
+      "mvp_assignment.passed": "Chaque élément du backlog MVP est affecté à un seul lot.",
+      "backlog_references.passed": "Les éléments cités par les lots existent à l'étape 6.",
+      "acyclic_dependencies.passed": "Les dépendances visent des lots existants, sans cycle.",
+      "contract_ownership.passed":
+        "Chaque contrat a un seul porteur et tout contrat consommé existe.",
+      "integration_scenarios.passed":
+        "Chaque lot a au moins un scénario d'intégration complet (GWT ou EARS).",
+      "cross_cutting_foundation.passed":
+        "Tous les travaux transverses sont affectés une seule fois, à slice-0.",
+      "domain_ownership.passed":
+        "Chaque lot porte des agrégats distincts de l'étape 3, ou des fonctionnalités de l'étape 2 si elle n'est pas pertinente.",
+      "backlog_traceability.duplicate_ids":
+        "Chaque élément du backlog doit avoir un énoncé, un objectif, une définition de fini, un lien vers un objectif, un risque ou une hypothèse, et des critères EARS valides s'il en a. Corrigez les identifiants de risque en double à l'étape 5",
+    },
   },
   proposal_reason: {
     en: "proposed from the earlier stages, to confirm",

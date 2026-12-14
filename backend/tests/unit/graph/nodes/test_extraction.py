@@ -185,7 +185,7 @@ def test_a_typed_message_answers_each_question_with_what_it_said_about_its_field
     )
     # The whole message once is enough: a question of a field reads what the turn set in it.
     assert [(item.question_id, item.answer) for item in analysis.clarifications] == [
-        ("q-1", "Sales teams"),
+        ("q-1", "Sales teams use it."),
         ("q-2", "Leads wait days for an answer."),
         ("q-3", typed),
     ]

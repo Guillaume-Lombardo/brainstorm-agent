@@ -15,3 +15,8 @@ Contract ids have exactly one owner and every consumed contract exists. Use stub
 providers are implemented; consumers still depend on providers for integration. Dependencies must
 be acyclic; all slices implicitly depend on slice-0. The server derives delivery waves; never supply
 a wave field. Include at least one complete integration scenario per slice, including slice-0.
+
+Copy each owned_domain name exactly from aggregates in stage 3, or from capabilities in
+stage 2 when event storming was ruled out. Keep the descriptive goal separate from names.
+Use the exact backlog item IDs in previous_fields, even if a conversational label differs.
+Check the full assignment against all MVP items before returning the list.

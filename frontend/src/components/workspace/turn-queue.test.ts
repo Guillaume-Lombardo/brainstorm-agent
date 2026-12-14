@@ -6,7 +6,7 @@ import { questionFixture, stage2Session } from "@/test/fixtures";
 import {
   acceptsNext,
   mergeQueue,
-  queuedQuestionIds,
+  queuedAnswers,
   sharedFields,
   shownMessage,
   useTurnQueue,
@@ -24,7 +24,16 @@ describe("turn queue", () => {
       message: "And a free note\n\nLast note",
       answers: [answer],
     });
-    expect(queuedQuestionIds(queue)).toEqual(["q1"]);
+    expect(queuedAnswers(queue)).toEqual([answer]);
+  });
+
+  it("shows unknown answers with their field in the session language", () => {
+    const answers = [
+      { question_id: "q1", unknown: true, question: "Qui paie ?", field: "users_actors" },
+    ];
+    expect(shownMessage({ message: "", answers }, new Set(), "fr")).toBe(
+      "Je ne sais pas encore: users_actors",
+    );
   });
 
   it("shows one line per chosen option, after the typed text", () => {

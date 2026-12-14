@@ -130,32 +130,35 @@ export function optionalAnswers(body: Record<string, unknown>, key: string): Que
   if (value === undefined || value === null) {
     return [];
   }
-  const fields = ["question_id", "question", "option"] as const;
-  const valid = (item: unknown): item is Record<string, string | null | undefined> => {
-    if (typeof item !== "object" || item === null) {
-      return false;
-    }
-    const answer = item as Record<string, unknown>;
-    const stage = answer.stage;
-    const field = answer.field;
+  const valid = (item: unknown): item is QuestionAnswer => {
+    if (typeof item !== "object" || item === null) return false;
+    const { question_id, question, option, stage, field, unknown } = item as Record<
+      string,
+      unknown
+    >;
     return (
-      fields.every((key) => typeof answer[key] === "string") &&
-      (stage === undefined || stage === null || (typeof stage === "string" && isStage(stage))) &&
-      (field === undefined || field === null || typeof field === "string")
+      typeof question_id === "string" &&
+      (stage == null || (typeof stage === "string" && isStage(stage))) &&
+      (field == null || typeof field === "string") &&
+      (unknown === true
+        ? option == null && (question == null || typeof question === "string")
+        : (unknown === undefined || unknown === false) &&
+          typeof question === "string" &&
+          typeof option === "string")
     );
   };
   if (!Array.isArray(value) || !value.every(valid)) {
     throw new BackendError(
       "validation_error",
-      `"${key}" must list answers with a question_id, a question, an option and a known stage.`,
+      `"${key}" must list answers with a question_id and either a chosen option or unknown set to true.`,
     );
   }
-  return value.map((item) => ({
-    question_id: String(item.question_id),
-    question: String(item.question),
-    option: String(item.option),
-    ...(item.stage ? { stage: requireStage(item.stage) } : {}),
-    ...(item.field ? { field: String(item.field) } : {}),
+  return value.map(({ question_id, question, option, stage, field, unknown }) => ({
+    question_id,
+    ...(question != null ? { question } : {}),
+    ...(unknown ? { unknown: true } : { option }),
+    ...(stage ? { stage } : {}),
+    ...(field ? { field } : {}),
   }));
 }
 

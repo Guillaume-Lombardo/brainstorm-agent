@@ -4,7 +4,7 @@ answer_mode: simulated
 must_complete: true
 hidden_facts:
 - &pitch >-
-  I need a local tool to format each client's monthly CSV into a printable PDF.
+  As the office bookkeeper I need a local tool to format each client's monthly CSV into a printable PDF.
   I spend too much time adjusting columns in a spreadsheet and long names get clipped.
 - &problem >-
   At my office desk each month I reformat 20 client files by hand for print.
@@ -12,27 +12,77 @@ hidden_facts:
   over the next 20 files. A fixed layout should remove manual adjustments.
   Files must stay on my laptop and work offline. I need no archiving or email.
   A misplaced column could put the wrong amount next to a client.
+  I timed the last 20 files from opening each CSV to saving a print-ready PDF. I will use
+  the same stopwatch and log for every file next month, including fixes and retries.
+  For the next 20 files I require 100% of rows to match the source, with zero clipped names.
+  I will compare each printout to the CSV. Swapped values have high impact and medium
+  probability, so match headers by name. I expect the fixed layout to eliminate clipping.
+  My goal of zero clipped names applies to every row, compared with five files containing
+  clipped names last month. I own all checks and have no other success criteria.
+  Every client uses this same format. We print portrait A4, with 15 mm margins.
+  Only name and amount are allowed as headers. No changes to the input format are planned.
+  My laptop runs Windows 11. I am the only operator and clients receive paper copies.
 - &journey >-
+  I remain the sole operator. No colleague needs to use this tool.
   As the bookkeeper I select a UTF-8 CSV from our accounting software, check the columns
   and save a printable A4 PDF. CSV validation and PDF formatting are the whole MVP.
-  Each file contains name and amount columns. The exporter cannot preview print layout.
+  The first row contains the exact headers name and amount in either order. The separator
+  is a comma, names with commas are double quoted and amounts use a decimal point with
+  two digits after it. Files contain 1 to 200 rows. Reject the entire file for missing,
+  duplicate or extra headers, blank names or invalid amounts. Show the first bad row
+  number so I can fix the source and retry. Never produce a partial PDF.
+  Reject files outside the 1 to 200 data row range. Signed decimal amounts including
+  negatives are valid. Only the name and amount table appears. CSV validation includes
+  file selection and error display. PDF formatting includes overwrite confirmation.
+  The missing print preview and batch selection are known functional gaps outside the MVP.
+  Use portrait A4 with a repeated header, wrapped names and right-aligned amounts.
+  Save beside the CSV with the same base name and a .pdf extension. Ask before
+  overwriting. If I decline, cancel without changing anything. On a read or write error
+  show the cause, keep any old PDF intact and let me retry. Depend only on the local
+  file system, the accounting export and a bundled PDF renderer with embedded fonts.
+  Use the local print dialog outside the tool. A blank row counts as an error.
+  Add print preview in iteration one and batch
+  selection in iteration two. The exporter cannot preview print layout.
   Reject a missing column and wrap long names instead of clipping them.
 - &events >-
   Event storming is irrelevant. This is a stateless local conversion from one file to another.
   There are no business events, stored records, approvals or changes to the ledger.
 - &impact >-
+  I am the only influential actor. Clients receive the same paper copies and need
+  no behavior change. I will check headers automatically and use the PDF directly for
+  printing. I expect matching by name to eliminate all misplaced amounts.
+  The dialog is the single screen. CSV validation owns file selection and error display.
+  PDF formatting owns all output controls, including overwrite confirmation and the template.
+  My three goals are average time of 2 minutes, 100% matching rows and zero clipped names.
+  For accuracy I will use automatic header matching instead of manually ordering columns
+  and check every output row against its source. For clipping I will use the wrapped A4
+  output directly without hand-adjusting widths. For every file I record use of the dialog,
+  automatic header matching, row comparison, wrapped output and absence of manual
+  resizing as separate checks. I also log time and clipping reprints. Printing itself stays unchanged and outside the app.
+  The deliverables are the single conversion dialog with CSV validation and the A4
+  template with built-in name wrapping. Our reprint target for clipping is zero out
+  of 20. The dialog saves six minutes by replacing all manual column adjustments.
   To reach 2 minutes per file I will use a single conversion dialog instead of opening a
   spreadsheet. An A4 template should eliminate resizing and reduce reprints.
-- &risks >-
-  R1 is a technical risk of high impact and medium probability. Reordered columns can swap
-  values. Match headers by name and test a reversed file. R2 is a usability risk of medium
-  impact and high probability. Long names can be clipped. Wrap them and print a 100-character
-  sample. R3 is a privacy risk of high impact and low probability. Temporary files can expose
-  client data. Convert in memory and inspect the temporary directory after a failed conversion.
+  Last month I reprinted five files for clipping. I will log reprints alongside elapsed
+  time and check for zero clipped names across the next 20 files.
+- &risks |-
+  These are all the material risks for our pilot. My colleague handles absences manually.
+  Logging is part of my existing checklist and any new CSV format is rejected until reviewed.
+  We have no other material planning, training or staffing concerns for this pilot.
+  R1 is a technical risk with high impact and medium probability. Reordered columns can swap
+  values. Mitigation: Match headers by name. Action: Test reversed columns.
+  R2 is a usability risk with medium impact and high probability. Long names can be clipped.
+  Mitigation: Wrap long names. Action: Print a 100-character name.
+  R3 is a privacy risk with high impact and low probability. Temporary files can expose
+  client data. Mitigation: Convert in memory. Action: Inspect the temporary directory after failure.
 - &backlog >-
   Story B1 for CSV validation tackles R1. To avoid wrong amounts I need the same rows for
   either column order and an error for missing headers. Story B2 for PDF formatting tackles
   R2. I need readable A4 reports and every character of the long sample must print.
+  B1 includes picking a file, enforcing every CSV and row rule above and reporting
+  the first error without partial output. B2 includes the output folder, naming,
+  overwrite rules and page layout from our journey. These are acceptance criteria.
   Spike B3 for R2 checks wrapping by printing that sample and recording the result.
   Cross-cutting work B4 for R3 keeps client data in memory and passes when a failed conversion
   leaves no temporary file.
@@ -41,6 +91,21 @@ hidden_facts:
   amount. A failed conversion must leave no temporary file. Slice-1 owns CSV validation for B1
   and uses that contract. Reversed columns must yield the same rows. Slice-2 owns PDF formatting
   for B2 and B3 and also uses the row contract. Printing a long name must show every character.
+  B1 owns the selection and validation part of the dialog, B2 the output behavior invoked by that dialog.
+  For integration, use an in-memory CSV fixture and a stub file system with an existing
+  PDF. Slice-0 wires the two stubs together and discards all data on failure.
+  Both feature slices depend only on slice-0. For the walking skeleton use a failing
+  converter stub. A collecting stub can receive rows from slice-1 and a sample row
+  with a 100-character name can feed slice-2 independently.
+stage_facts:
+  stage_0_pitch: *pitch
+  stage_1_problem_framing: *problem
+  stage_2_user_story_mapping: *journey
+  stage_3_event_storming: *events
+  stage_4_impact_mapping: *impact
+  stage_5_risk_storming: *risks
+  stage_6_backlog_synthesis: *backlog
+  stage_7_delivery_slicing: *slices
 turns:
 - stage: stage_0_pitch
   answer: *pitch
@@ -110,6 +175,22 @@ turns:
       value_hypotheses: [A fixed template eliminates resizing and reduces reprints.]
 - stage: stage_5_risk_storming
   answer: *risks
+  expected_risks:
+    R1:
+      impact: high
+      probability: medium
+      mitigation: Match headers by name.
+      action: Test reversed columns.
+    R2:
+      impact: medium
+      probability: high
+      mitigation: Wrap long names.
+      action: Print a 100-character name.
+    R3:
+      impact: high
+      probability: low
+      mitigation: Convert in memory.
+      action: Inspect the temporary directory after failure.
   should_advance: true
   recorded_analysis:
     stage: stage_5_risk_storming
@@ -183,6 +264,7 @@ turns:
       - id: slice-0
         goal: Walking skeleton for in-memory conversion.
         backlog_item_ids: [B4]
+        stubs: [Failing converter]
         provided_contracts:
         - id: row
           specification: A name and a decimal amount.
@@ -192,6 +274,7 @@ turns:
         goal: Validate the input headers.
         owned_domain: [CSV validation]
         backlog_item_ids: [B1]
+        stubs: [Collecting row receiver]
         consumed_contracts: [row]
         integration_scenarios:
         - ears: WHEN columns are reversed THE SYSTEM SHALL return the same rows
@@ -199,6 +282,7 @@ turns:
         goal: Print readable A4 reports.
         owned_domain: [PDF formatting]
         backlog_item_ids: [B2, B3]
+        stubs: [Sample row with a 100-character name]
         consumed_contracts: [row]
         integration_scenarios:
         - ears: WHEN a long name is printed THE SYSTEM SHALL show every character

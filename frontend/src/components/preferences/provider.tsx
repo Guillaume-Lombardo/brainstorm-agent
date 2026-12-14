@@ -11,7 +11,7 @@ import { THEME_COOKIE, type Theme } from "@/lib/theme";
 interface Preferences {
   locale: Locale;
   theme: Theme;
-  setLocale: (locale: Locale) => void;
+  setLocale?: (locale: Locale) => void;
   setTheme: (theme: Theme) => void;
 }
 
@@ -61,6 +61,12 @@ export function PreferencesProvider({
       {children}
     </PreferencesContext>
   );
+}
+
+/** Session language follows completed turns without changing the saved interface preference. */
+export function SessionPreferences({ locale, children }: { locale: Locale; children: ReactNode }) {
+  const { theme, setTheme } = usePreferences();
+  return <PreferencesContext value={{ locale, theme, setTheme }}>{children}</PreferencesContext>;
 }
 
 export function usePreferences(): Preferences {

@@ -2,7 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { stage2Session, stageStateFixture } from "@/test/fixtures";
+import { SessionPreferences } from "@/components/preferences/provider";
+import { fieldsFixture, stage2Session, stageStateFixture } from "@/test/fixtures";
 
 import { StageDetails } from "./stage-details";
 import { StageStepper } from "./stage-stepper";
@@ -30,12 +31,38 @@ describe("StageStepper", () => {
     const session = stage2Session();
     render(<StageStepper session={session} selected={session.current_stage} onSelect={vi.fn()} />);
     const items = within(screen.getByRole("navigation", { name: "Stages" })).getAllByRole("button");
-    expect(items[2]).toHaveTextContent("1/4 checks");
+    expect(items[2]).toHaveTextContent("1/4 checks passed");
+    expect(within(items[2]).getByText("In progress")).not.toHaveClass("sr-only");
     expect(within(items[2]).getByTitle("1 of 4 checks passed")).toBeInTheDocument();
   });
 });
 
 describe("StageDetails", () => {
+  it("uses the check code in the session language without translating user details", () => {
+    const stage = "stage_2_user_story_mapping";
+    const session = stage2Session({
+      stage_states: {
+        [stage]: stageStateFixture(stage, {
+          readiness: [
+            {
+              id: "contradictions",
+              code: "contradictions.failed",
+              message: "Reworded by the server",
+              detail: "Free: yes / no",
+              passed: false,
+            },
+          ],
+        }),
+      },
+    });
+    render(
+      <SessionPreferences locale="fr">
+        <StageDetails session={session} stage={stage} readOnly onEditField={vi.fn()} />
+      </SessionPreferences>,
+    );
+    expect(screen.getByText("Contradictions non résolues : Free: yes / no")).toBeVisible();
+  });
+
   it("shows readiness, coverage per field and saves an inline list edit", async () => {
     const session = stage2Session();
     const onEditField = vi.fn(async () => true);
@@ -105,6 +132,24 @@ describe("StageDetails", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+
+  it("does not present a filled list of gaps as a successful check", () => {
+    const stage = "stage_0_pitch";
+    const session = stage2Session({
+      current_stage: stage,
+      stage_states: {
+        [stage]: stageStateFixture(stage, {
+          coverage: { pitch_summary: "partial", missing_information: "clear" },
+          extracted_fields: fieldsFixture(stage, { missing_information: ["Who pays?"] }),
+        }),
+      },
+    });
+    render(<StageDetails session={session} stage={stage} readOnly onEditField={vi.fn()} />);
+    const gaps = screen.getByText("Who pays?").closest("[data-field]");
+    expect(gaps).not.toHaveTextContent("clear");
+    expect(gaps?.querySelector(".text-good")).toBeNull();
+    expect(screen.getByText("partial")).toBeInTheDocument();
   });
 
   it("marks the fields the gate does not require as optional", () => {

@@ -3,7 +3,13 @@ from __future__ import annotations
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.gate_questions import gate_check, gate_id
 from brainstorm_agent.core.question_help import apply_help, assign_help, helped_question
-from brainstorm_agent.core.questions import SIMPLER_OPTION, HelpKind, OpenQuestionItem, QuestionHelp
+from brainstorm_agent.core.questions import (
+    RISK_ACKNOWLEDGEMENT,
+    SIMPLER_OPTION,
+    HelpKind,
+    OpenQuestionItem,
+    QuestionHelp,
+)
 
 
 def test_help_follows_its_question_reworded_for_the_same_field():
@@ -169,3 +175,40 @@ def test_help_given_to_a_question_is_not_taken_by_its_twin():
         (["C", "D"], "q-2"),
         (["A", "B"], "q-1"),
     ]
+
+
+def test_reapplying_help_keeps_one_localized_risk_acknowledgement():
+    option = SIMPLER_OPTION[Language.EN]
+    q = OpenQuestionItem(
+        id="q",
+        question="Impact?",
+        field="risks_by_category",
+        unknown=True,
+        options=[option, RISK_ACKNOWLEDGEMENT[Language.EN]],
+    )
+    given = QuestionHelp(
+        asked=q.question,
+        question="How severe?",
+        field=q.field,
+        question_id=q.id,
+        options=[option],
+    )
+    apply_help([q], [given])
+    assert q.options == [option, RISK_ACKNOWLEDGEMENT[Language.EN]]
+    apply_help([q], [], language=Language.FR)
+    assert q.options == [option, RISK_ACKNOWLEDGEMENT[Language.FR]]
+
+
+def test_register_coverage_help_never_transfers_to_another_risk_question():
+    field = "risks_by_category"
+    help_item = QuestionHelp(
+        question_id=gate_id(f"field:{field}"),
+        asked="Check coverage?",
+        question="All covered?",
+        options=["Resolved · R1 · impact · Owner missing"],
+        field=field,
+    )
+    other = OpenQuestionItem(field=field, question="Who owns R2?", unknown=True)
+    assert not apply_help([other], [help_item])
+    assert other.question == "Who owns R2?"
+    assert other.options == [RISK_ACKNOWLEDGEMENT[Language.EN]]

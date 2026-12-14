@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
 
+from brainstorm_agent.core.check_messages import legacy_check
 from brainstorm_agent.core.document_sections import DocumentSection  # noqa: TC001
 from brainstorm_agent.core.enums import (
     AuthMode,
@@ -25,6 +26,8 @@ from brainstorm_agent.core.partial_coverage import (  # noqa: TC001 - Evaluated 
 from brainstorm_agent.core.questions import (  # noqa: TC001 - Evaluated by Pydantic
     OpenQuestionItem,
     QuestionHelp,
+    RiskEdit,
+    RiskEvidence,
 )
 from brainstorm_agent.core.research import BenchmarkSnapshot  # noqa: TC001
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
@@ -65,10 +68,31 @@ class ReadinessItem(BaseModel):
     id: str
     passed: bool
     message: str
+    code: str | None = Field(
+        default_factory=lambda: None,
+        description="Stable message code for this rule outcome.",
+    )
+    detail: str | None = Field(
+        default_factory=lambda: None,
+        description="Additional text to preserve verbatim.",
+    )
+
+    @model_validator(mode="after")
+    def upgrade_check(self) -> ReadinessItem:
+        """Read a check stored before outcomes carried translation codes.
+
+        Returns:
+            ReadinessItem: The check with any recoverable outcome and detail.
+        """
+        if self.code is None:
+            self.code, self.detail = legacy_check(self.id, self.message, passed=self.passed)
+        return self
 
 
 class FactItem(BaseModel):
     """Structured fact captured during a turn."""
+
+    risk_ref: RiskEvidence | None = Field(default_factory=lambda: None, exclude_if=lambda ref: ref is None)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -466,6 +490,12 @@ class AssistantAnalysis(BaseModel):
     extracted_fields: SerializeAsAny[StageFields] = Field(default_factory=StageFields)
     stage_is_clear_enough: bool = False
     transition_decision_reason: str = ""
+
+
+class RiskAnalysis(AssistantAnalysis):
+    """Extraction-only patch when a conversation already has risks."""
+
+    risk_edits: list[RiskEdit] = Field(default_factory=list)
 
 
 class AssistantTurnOutput(BaseModel):

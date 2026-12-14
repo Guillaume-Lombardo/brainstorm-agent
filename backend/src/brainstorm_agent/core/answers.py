@@ -10,9 +10,9 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
     GATE_ID_PREFIX,
@@ -38,8 +38,14 @@ class AnswerKind(StrEnum):
     """What a chosen option does."""
 
     VALUE = "value"
+    UNKNOWN = "unknown"
     SUGGEST = "suggest"
     SIMPLER = "simpler"
+
+    @property
+    def requests_help(self) -> bool:
+        """Whether the choice asks for a candidate or simpler wording."""
+        return self in {AnswerKind.SUGGEST, AnswerKind.SIMPLER}
 
     @classmethod
     def of(cls, option: str) -> AnswerKind:
@@ -59,20 +65,29 @@ class AnswerKind(StrEnum):
 ANSWER_TEXT_LIMIT = 20_000
 
 
+UNKNOWN_REPLY = {
+    Language.EN: "I don't know yet",
+    Language.FR: "Je ne sais pas encore",
+}
+
+
 class QuestionAnswer(BaseModel):
-    """Option the user chose for one open question, as sent by a client."""
+    """Send question and option for a choice, or unknown=true for a question left open."""
 
     # A blank option must not pass as an answer: bounds apply to the stripped text.
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     question_id: str = Field(min_length=1, max_length=64)
-    question: str = Field(
+    question: str | None = Field(
+        default=None,
         min_length=1,
         # Gate questions quote what they ask about, such as every contradiction found.
         max_length=ANSWER_TEXT_LIMIT,
         description="Wording shown with the option: it finds the question again once its id changed.",
     )
-    option: str = Field(min_length=1, max_length=ANSWER_TEXT_LIMIT)
+    option: str | None = Field(default=None, min_length=1, max_length=ANSWER_TEXT_LIMIT)
+    # Leave optional in generated request types even when the client requires defaulted keys.
+    unknown: StrictBool = Field(default_factory=bool)
     stage: Stage | None = Field(
         default=None,
         description="Stage the question was asked for: an answer kept from another stage answers nothing.",
@@ -82,6 +97,22 @@ class QuestionAnswer(BaseModel):
         max_length=128,
         description="Stage field of the question: the wording finds it again only for the same field.",
     )
+
+    @model_validator(mode="after")
+    def check_choice(self) -> QuestionAnswer:
+        """Check that the client chose exactly one answer form.
+
+        Returns:
+            QuestionAnswer: Validated choice.
+
+        Raises:
+            ValueError: The choice is missing, ambiguous or lacks its question.
+        """
+        valid = self.option is None if self.unknown else self.option is not None and self.question is not None
+        if not valid:
+            message = "Send question and option, or unknown=true without an option."
+            raise ValueError(message)
+        return self
 
 
 class ProposalAction(StrEnum):
@@ -114,28 +145,35 @@ class ChosenAnswer(BaseModel):
     field: str | None = None
 
 
-def chosen_answer(question: OpenQuestionItem, option: str, *, asked: str | None = None) -> ChosenAnswer:
+def chosen_answer(
+    question: OpenQuestionItem,
+    option: str,
+    *,
+    asked: str | None = None,
+    unknown: bool = False,
+) -> ChosenAnswer:
     """Attach the meaning of an offered option when accepting it from a client.
 
     Args:
         question (OpenQuestionItem): Matched current question.
         option (str): Option chosen from those offered.
         asked (str | None): The question's wording before help.
+        unknown (bool): Whether the user explicitly left the question unanswered.
 
     Returns:
         ChosenAnswer: Structured answer used by the turn.
     """
     original = asked or question.question
-    kind = AnswerKind.of(option)
+    kind = AnswerKind.UNKNOWN if unknown else AnswerKind.of(option)
     action = None
     if kind is AnswerKind.VALUE and is_proposal_question(question.id, original):
         confirming = any(option == options[0] for options in PROPOSAL_QUESTION.options.values())
         action = ProposalAction.CONFIRM if confirming else ProposalAction.REVISE
     conflict_action = None
     if question.conflict is not None:
-        if kind is not AnswerKind.VALUE:
+        if kind.requests_help:
             conflict_action = ConflictAction.HELP
-        elif statement_key(option) == statement_key(question.conflict.defer_option):
+        elif unknown or statement_key(option) == statement_key(question.conflict.defer_option):
             conflict_action = ConflictAction.DEFER
         else:
             conflict_action = ConflictAction.SETTLE
@@ -166,7 +204,7 @@ def _stale_proposal(answer: QuestionAnswer, question: OpenQuestionItem) -> bool:
         bool: True when either is the proposal question, under any id, and the other is not that
             question checked on the same proposals.
     """
-    shown = is_proposal_question(answer.question_id, answer.question)
+    shown = is_proposal_question(answer.question_id, answer.question or "")
     now = is_proposal_question(question.id, question.question)
     if not (shown or now):
         return False
@@ -187,26 +225,67 @@ def _offered(question: OpenQuestionItem, option: str, kind: AnswerKind) -> bool:
     return kind is not AnswerKind.VALUE or option in {item.strip() for item in question.options}
 
 
+def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
+    """Find a unique match for an answer queued before question IDs changed.
+
+    Args:
+        answer (QuestionAnswer): Choice from the same stage, under its previous ID.
+        questions (list[OpenQuestionItem]): Open questions of the current stage.
+
+    Returns:
+        OpenQuestionItem | None: Matching question, if its identity is still clear.
+    """
+    if answer.option and answer.option.startswith(("Resolved · ", "Résolu · ")):
+        return None
+    check = gate_check(answer.question_id)
+    if answer.unknown:
+        # An unknown has no offered option to verify. Wording alone never identifies it.
+        if check is None:
+            return None
+        same = [
+            q
+            for q in questions
+            if q.risk_ref is None
+            and gate_check(q.id) == check
+            and (answer.question is None or q.question.strip() == answer.question)
+            and (answer.field is None or q.field == answer.field)
+        ]
+    else:
+        # A wording cut to its display limit may hide a change.
+        same = [
+            q
+            for q in questions
+            if q.risk_choice is None
+            and q.risk_ref is None
+            and not (q.field == "risks_by_category" and (q.unknown or check is None))
+            and q.question.strip() == answer.question
+            and q.field == answer.field
+            and len(q.question) < QUESTION_TEXT_LIMIT
+            and (check is None or gate_check(q.id) == check)
+            and not _stale_proposal(answer, q)
+        ]
+    return same[0] if len(same) == 1 else None
+
+
 def match_answers(
     answers: list[QuestionAnswer],
     questions: list[OpenQuestionItem],
     help_items: list[QuestionHelp],
     stage: Stage,
+    language: Language = Language.EN,
 ) -> list[ChosenAnswer]:
-    """Match each answer with an open question, by id then by the wording that was shown.
+    """Match each answer with an open question by ID or a unique match on its named stage.
 
-    Gate questions get new ids on every turn, so an answer chosen while a turn ran can only be
-    found again by its wording, and only when it names the stage it was chosen on, the same
-    field, and the wording was shown whole and is the only one of its kind. An answer
-    counts only for an open question of the current stage, with an option that question offers:
-    anything else is dropped, so it can neither resolve a question nor reach the model. When
-    several answers reach the same question, the last one chosen wins.
+    Renewed gate IDs must name the same check. An unknown can follow that check when
+    any supplied wording and field still match. An option needs the same field and full
+    wording. When several answers reach the same question, the last one chosen wins.
 
     Args:
         answers (list[QuestionAnswer]): Answers sent by the client.
         questions (list[OpenQuestionItem]): Open questions of the current stage.
         help_items (list[QuestionHelp]): Help kept for the stage.
         stage (Stage): Current stage.
+        language (Language): Session language for the unknown reply.
 
     Returns:
         list[ChosenAnswer]: Answers to keep, in the order they were last chosen.
@@ -217,32 +296,44 @@ def match_answers(
     for answer in answers:
         if answer.stage not in {None, stage}:
             continue
-        kind = AnswerKind.of(answer.option)
+        option = answer.option or UNKNOWN_REPLY[language]
+        kind = AnswerKind.UNKNOWN if answer.unknown else AnswerKind.of(option)
         question = next((q for q in questions if q.id == answer.question_id), None)
         if question is None and answer.stage is not None:
-            # Questions may get new ids every turn: the wording finds one again, if only one has it
-            # for the same field. A wording cut to its display limit may hide a change: never.
-            same = [
-                q
-                for q in questions
-                if q.question.strip() == answer.question
-                and q.field == answer.field
-                and len(q.question) < QUESTION_TEXT_LIMIT
-                and not _stale_proposal(answer, q)
-            ]
-            question = same[0] if len(same) == 1 else None
+            question = _renewed_question(answer, questions)
+        if question and question.risk_choice and (answer.question_id != question.id or kind.requests_help):
+            continue
         # A copy cannot confirm a proposal or act on a conflict.
         if (
             question is None
             or (question.conflict is not None and not answer.question_id.startswith(GATE_ID_PREFIX))
             or duplicate_proposal_question(question, help_items)
-            or not _offered(question, answer.option, kind)
+            or not _offered(question, option, kind)
         ):
             continue
         given = carried.get(question.id)
         chosen.pop(question.id, None)
-        chosen[question.id] = chosen_answer(question, answer.option, asked=given.asked if given else None)
+        chosen[question.id] = chosen_answer(
+            question,
+            option,
+            asked=given.asked if given else None,
+            unknown=answer.unknown,
+        )
     return list(chosen.values())
+
+
+def mark_unknown(questions: list[OpenQuestionItem], unknown: set[str]) -> None:
+    """Carry unanswered choices across renewals of the same gate question ID.
+
+    Args:
+        questions (list[OpenQuestionItem]): Newly validated questions, updated in place.
+        unknown (set[str]): IDs of the questions explicitly left unknown.
+    """
+    checks = {key for qid in unknown if (key := gate_check(qid))}
+    for question in questions:
+        question.unknown = question.status is OpenQuestionStatus.OPEN and (
+            question.id in unknown or gate_check(question.id) in checks
+        )
 
 
 def asks_only_help(typed: str, answers: list[ChosenAnswer]) -> bool:
@@ -255,7 +346,7 @@ def asks_only_help(typed: str, answers: list[ChosenAnswer]) -> bool:
     Returns:
         bool: True when the turn has nothing for the model to analyse.
     """
-    return not typed and bool(answers) and all(item.kind is not AnswerKind.VALUE for item in answers)
+    return not typed and bool(answers) and all(item.kind.requests_help for item in answers)
 
 
 def _as_shown(text: str) -> str:

@@ -20,6 +20,7 @@ from brainstorm_agent.core.answers import (
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
 from brainstorm_agent.core.gate_questions import gate_id, is_proposal_question, proposal_question_wordings
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.question_help import assign_help
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
@@ -161,6 +162,7 @@ class TurnText:
             questions,
             stage_state.question_help if stage_state else [],
             state.current_stage,
+            session_language(content or "", state.transcript),
         )
         typed = (content or "").strip()
         # Fields several open questions ask about: a help line names its question by its wording.

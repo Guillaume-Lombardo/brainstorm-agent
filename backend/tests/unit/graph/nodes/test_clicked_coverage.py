@@ -490,15 +490,15 @@ def _supplier_risk(description: str) -> RiskField:
         ("stored risk chosen", False),
         # A risk holding the text chosen on the gate question, the old reason repeated.
         ("gate click", True),
-        # A supplier risk read in the typed text.
-        ("typed", True),
+        # New text alone cannot settle an unassigned legacy gap.
+        ("typed", False),
         # A patch giving back one stored risk alone, unchanged: the merge keeps the others.
         ("partial patch", False),
         # A click on another question read into a stored risk's mitigation, its id kept: the typed
         # text removed nothing.
         ("clicked mitigation", False),
-        # A click repeating a stored risk's mitigation beside a typed owner: the typed change counts.
-        ("typed beside a repeated click", True),
+        # A repeated value and a typed owner do not confirm the supplier gap.
+        ("typed beside a repeated click", False),
     ],
 )
 def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(

@@ -13,7 +13,11 @@ from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer
 from brainstorm_agent.core.enums import ChallengePass, Language, Stage, StructuredOutputMode
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
+    BrainstormSessionState,
     Clarification,
+    ReadinessItem,
+    RiskAnalysis,
+    RiskItem,
     StageState,
 )
 from brainstorm_agent.exceptions import LLMResponseError
@@ -94,8 +98,9 @@ def test_a_fact_whose_field_the_provider_left_out_is_still_bound_by_its_text():
 
 def test_invalid_twice_is_actionable():
     llm = make_llm(["bad", "bad"])
-    with pytest.raises(LLMResponseError, match="LLM_OUTPUT_MODE"):
+    with pytest.raises(LLMResponseError, match="LLM_OUTPUT_MODE") as error:
         analyze(llm)
+    assert (error.value.prompt_tokens, error.value.completion_tokens) == (20, 10)
     assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 2
 
 
@@ -167,7 +172,9 @@ def test_reply_keeps_the_analysis_as_internal_context():
     assert "never output json" in system["content"].lower()
     assert user["content"].startswith("User message:\nMon pitch\n\n")
     internal = user["content"].split("Internal analysis", 1)[1]
-    assert analysis.model_dump_json(exclude={"clarifications"}) in internal
+    assert analysis.summary in internal
+    assert "extracted_fields" not in internal
+    assert "prompt_tokens" not in internal
     assert "Raw old answer" not in internal
 
 
@@ -257,3 +264,74 @@ def test_help_is_grounded_in_the_pitch():
     _help(llm, {"stage_0_pitch": {"summary": "A CRM for field sales teams", "fields": {}}})
     prompt = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"][-1]["content"]
     assert "A CRM for field sales teams" in prompt
+
+
+def test_clear_stage_without_questions_reuses_summary_without_a_reply_call():
+    llm = make_llm([payload()])
+    analysis = analyze(llm)
+    analysis.stage_is_clear_enough = True
+    analysis.open_questions = []
+    analysis.contradictions = []
+    analysis.uncertainties = []
+    reply = run_async(llm.reply(stage=analysis.stage, analysis=analysis, user_message="Oui"))
+    assert reply == analysis.summary
+    assert cast("AsyncMock", llm.client.chat.completions.create).await_count == 1
+
+
+def test_extraction_context_only_adds_unresolved_non_field_checks():
+    llm = make_llm([payload()])
+    stage = Stage.STAGE_1_PROBLEM_FRAMING
+    current = StageState(
+        stage=stage,
+        readiness=[
+            ReadinessItem(id="field:users_actors", passed=False, message="Missing users"),
+            ReadinessItem(id="complete", passed=True, message="Complete"),
+            ReadinessItem(id="numeric", passed=False, message="Missing target"),
+        ],
+    )
+    run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="Update",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=current,
+        ),
+    )
+    messages = cast("AsyncMock", llm.client.chat.completions.create).call_args.kwargs["messages"]
+    context = next(
+        json.loads(line) for line in messages[-1]["content"].splitlines() if line.startswith('{"current":')
+    )
+    assert context["current"]["failed_checks"] == ["Missing target"]
+
+
+def test_typed_risk_edits_survive_provider_validation_without_granting_authority():
+    stage = Stage.STAGE_1_PROBLEM_FRAMING
+    saved = RiskItem(
+        id="R1",
+        category="privacy",
+        description="Leak",
+        impact="low",
+        probability="low",
+        action="Audit",
+        mitigation="Encrypt",
+    )
+    data = json.loads(payload())
+    data["risk_edits"] = [{"risk_id": "R1", "attribute": "impact", "value": "high"}]
+    data["open_questions"] = [
+        {
+            "question": "Approved?",
+            "risk_choice": {"risk_id": "R1", "attribute": "impact", "current": "low", "candidates": ["high"]},
+        },
+    ]
+    llm = make_llm([json.dumps(data)])
+    result = run_async(
+        llm.analyze(
+            stage=stage,
+            user_message="R1 impact high",
+            session_state=BrainstormSessionState(session_id="test"),
+            current_stage_state=StageState(stage=stage, risks=[saved]),
+        ),
+    )
+    assert isinstance(result, RiskAnalysis)
+    assert result.risk_edits[0].model_dump(mode="json") == data["risk_edits"][0]
+    assert result.open_questions[0].risk_choice is None

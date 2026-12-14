@@ -15,7 +15,9 @@ from pydantic import ValidationError
 
 from brainstorm_agent.core.enums import LLMMode, Stage
 from brainstorm_agent.core.models import AssistantAnalysis, AssistantTurnOutput, BrainstormSessionState
+from brainstorm_agent.core.stage_contracts import EventFields
 from brainstorm_agent.evaluation.actors import EvaluationActors
+from brainstorm_agent.evaluation.fidelity import risk_mismatches
 from brainstorm_agent.evaluation.metrics import calculate_metrics
 from brainstorm_agent.evaluation.models import AnswerMode, Observation, Scenario, load_scenarios
 from brainstorm_agent.exceptions import LLMResponseError
@@ -71,6 +73,8 @@ class _Conversation:
     )
     question: str = "Please share your initial project pitch."
     completed: bool = False
+    # Each live scenario owns its client. Observe usage before graph output can fail.
+    adapter: OpenAICompatibleBrainstormLLM | None = None
 
     async def _reply(self, answer: str) -> AssistantTurnOutput:
         """Run the graph and retain the same stage context as a session turn.
@@ -112,6 +116,40 @@ class _Conversation:
         )
         return output
 
+    async def _measure(self, answer: str, observation: Observation) -> AssistantTurnOutput:
+        """Keep known provider costs even when a later request or graph node fails.
+
+        Args:
+            answer (str): User message.
+            observation (Observation): Target measurement for this attempt.
+
+        Returns:
+            AssistantTurnOutput: Successful turn output.
+        """
+
+        def count_usage(prompt: int, completion: int) -> None:
+            observation.prompt_tokens += prompt
+            observation.completion_tokens += completion
+
+        if self.adapter:
+            self.adapter.on_usage = count_usage
+        target_start = perf_counter()
+        try:
+            output = await self._reply(answer)
+        except Exception as exc:
+            if not self.adapter:
+                observation.prompt_tokens = getattr(exc, "prompt_tokens", 0)
+                observation.completion_tokens = getattr(exc, "completion_tokens", 0)
+            raise
+        finally:
+            if self.adapter:
+                self.adapter.on_usage = None
+            observation.target_latency_seconds = perf_counter() - target_start
+        if not self.adapter:
+            observation.prompt_tokens = output.prompt_tokens
+            observation.completion_tokens = output.completion_tokens
+        return output
+
     async def attempt(self, turn: GoldenTurn, *, follow_up: bool) -> Observation:
         """Measure one checkpoint or an unscored simulated follow-up.
 
@@ -131,40 +169,66 @@ class _Conversation:
             answer = turn.answer
             if self.actors and (follow_up or self.scenario.answer_mode is AnswerMode.SIMULATED):
                 try:
-                    answer = await self.actors.answer(self.scenario, self.question)
+                    answer = await self.actors.answer(
+                        self.scenario,
+                        self.question,
+                        stage=self.state.current_stage,
+                        follow_up=follow_up,
+                        previous_answers=[
+                            item["content"] for item in self.state.transcript if item["role"] == "user"
+                        ],
+                    )
                 except Exception as exc:
                     observation.actor_errors["simulator"] = type(exc).__name__
                     observation.target_attempted = False
                     return observation
-            output = await self._reply(answer)
+            observation.user_answer = answer
+
+            output = await self._measure(answer, observation)
             observation.actual = output.stage_clear_enough
-            observation.prompt_tokens = output.prompt_tokens
-            observation.completion_tokens = output.completion_tokens
             observation.markdown = output.step_markdown
+            snapshot = self.state.stage_states[turn.stage.value]
+            if isinstance(snapshot.extracted_fields, EventFields):
+                observation.event_storming_relevant = snapshot.extracted_fields.event_storming_relevant
+            if turn.expected_risks:
+                observation.risk_mismatches = risk_mismatches(turn.expected_risks, snapshot)
             if not follow_up and turn.contradiction:
                 observation.contradiction_found = any(
-                    turn.contradiction.casefold() in item.casefold()
-                    for item in self.state.stage_states[turn.stage.value].contradictions
+                    turn.contradiction.casefold() in item.casefold() for item in snapshot.contradictions
                 )
             if self.actors:
                 try:
                     observation.quality = await self.actors.judge(
-                        [
-                            *self.scenario.hidden_facts,
-                            *(item["content"] for item in self.state.transcript if item["role"] == "user"),
-                        ],
+                        [item["content"] for item in self.state.transcript if item["role"] == "user"],
                         observation.markdown,
                     )
                 except Exception as exc:
                     observation.actor_errors["judge"] = type(exc).__name__
-        except (ValidationError, LLMResponseError) as exc:
-            observation.schema_failure = True
-            observation.error = type(exc).__name__
         except Exception as exc:
+            observation.schema_failure = isinstance(exc, (ValidationError, LLMResponseError))
             observation.error = type(exc).__name__
         finally:
             observation.latency_seconds = perf_counter() - start
         return observation
+
+
+def _expectation_failures(label: str, observation: Observation) -> list[str]:
+    """Report any failed expectations without changing the graph decision.
+
+    Args:
+        label (str): Checkpoint or follow-up being measured.
+        observation (Observation): Completed target attempt.
+
+    Returns:
+        list[str]: Separate gate and fidelity failures.
+    """
+    failures = []
+    missed_gate = observation.expected is not None and observation.actual != observation.expected
+    if observation.error or missed_gate or observation.contradiction_found is False:
+        failures.append(f"{label}: expectation failed ({observation.error or 'gate/contradiction'})")
+    if observation.risk_mismatches:
+        failures.append(f"{label}: supplied risk values changed")
+    return failures
 
 
 async def run_scenario(
@@ -192,7 +256,12 @@ async def run_scenario(
         else build_llm(settings=settings, prompt_loader=loader)
     )
     graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
-    conversation = _Conversation(graph, scenario, actors)
+    conversation = _Conversation(
+        graph,
+        scenario,
+        actors,
+        adapter=llm if isinstance(llm, OpenAICompatibleBrainstormLLM) else None,
+    )
     observations: list[Observation] = []
     failures: list[str] = []
     try:
@@ -221,14 +290,7 @@ async def run_scenario(
                 if not observation.target_attempted:
                     failures.append(f"{label}: simulator failed; target not evaluated")
                     break
-                if (
-                    observation.error
-                    or (observation.expected is not None and observation.actual != observation.expected)
-                    or observation.contradiction_found is False
-                ):
-                    failures.append(
-                        f"{label}: expectation failed ({observation.error or 'gate/contradiction'})",
-                    )
+                failures.extend(_expectation_failures(label, observation))
                 if observation.actual or not actors or not turn.should_advance:
                     break
             else:
@@ -240,6 +302,7 @@ async def run_scenario(
         failures.append("Workflow did not complete stage 7.")
     return {
         "scenario": scenario.id,
+        "answer_mode": scenario.answer_mode.value if actors else "recorded",
         "passed": not failures,
         "failures": failures,
         "completed": conversation.completed,
@@ -301,7 +364,14 @@ async def evaluate(  # noqa: PLR0913 - explicit CLI options
             "requested_model": model,
             "mode": target.llm_mode.value,
             "metrics": calculate_metrics(observations),
+            "max_follow_ups": max_follow_ups,
             "actor_usage": {
+                "model": judge_model if actors else None,
+                "judge_retries": actors.judge_retries if actors else 0,
+                "judge_tokens": actors.judge_tokens if actors else 0,
+                "simulator_tokens": (
+                    actors.prompt_tokens + actors.completion_tokens - actors.judge_tokens if actors else 0
+                ),
                 "prompt_tokens": actors.prompt_tokens if actors else 0,
                 "completion_tokens": actors.completion_tokens if actors else 0,
             },
@@ -331,7 +401,7 @@ def write_reports(output_dir: Path, reports: list[dict[str, Any]]) -> None:
             f"## {report['model']}",
             "",
             "```json",
-            json.dumps(report["metrics"], indent=2),
+            json.dumps({"target": report["metrics"], "actor_usage": report["actor_usage"]}, indent=2),
             "```",
             "",
         ])
@@ -340,6 +410,10 @@ def write_reports(output_dir: Path, reports: list[dict[str, Any]]) -> None:
                 f"- {result['scenario']}: {'PASS' if result['passed'] else 'FAIL'} {result['failures']}",
             )
             for index, item in enumerate(result["observations"], 1):
+                lines.extend(
+                    f"  - Turn {index} risk mismatch: {json.dumps(mismatch)}"
+                    for mismatch in item["risk_mismatches"] or []
+                )
                 if item["actor_errors"]:
                     lines.append(f"  - Turn {index} actor errors: {item['actor_errors']}")
                 if item["quality"]:

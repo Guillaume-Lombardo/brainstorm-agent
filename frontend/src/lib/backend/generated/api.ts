@@ -1510,6 +1510,7 @@ export interface components {
       field: string | null;
       /** Id */
       id?: string;
+      risk_ref?: components["schemas"]["RiskEvidence"] | null;
       /**
        * Source
        * @default user
@@ -1991,8 +1992,15 @@ export interface components {
        * @default null
        */
       recommended_option: string | null;
+      risk_choice?: components["schemas"]["RiskChoice"] | null;
+      risk_ref?: components["schemas"]["RiskRef"] | null;
       /** @default open */
       status: components["schemas"]["OpenQuestionStatus"];
+      /**
+       * Unknown
+       * @default false
+       */
+      unknown: boolean;
       /**
        * Why It Matters
        * @default Required to resolve a stage uncertainty.
@@ -2017,6 +2025,8 @@ export interface components {
       detail: string | null;
       /** @default null */
       language: components["schemas"]["Language"] | null;
+      /** Risk Gaps */
+      risk_gaps?: components["schemas"]["RiskGap"][];
       /** @default partial */
       status: components["schemas"]["PartialStatus"];
     };
@@ -2220,7 +2230,7 @@ export interface components {
     };
     /**
      * QuestionAnswer
-     * @description Option the user chose for one open question, as sent by a client.
+     * @description Send question and option for a choice, or unknown=true for a question left open.
      */
     QuestionAnswer: {
       /**
@@ -2229,16 +2239,18 @@ export interface components {
        */
       field?: string | null;
       /** Option */
-      option: string;
+      option?: string | null;
       /**
        * Question
        * @description Wording shown with the option: it finds the question again once its id changed.
        */
-      question: string;
+      question?: string | null;
       /** Question Id */
       question_id: string;
       /** @description Stage the question was asked for: an answer kept from another stage answers nothing. */
       stage?: components["schemas"]["Stage"] | null;
+      /** Unknown */
+      unknown?: boolean;
     };
     /**
      * QuestionHelp
@@ -2280,6 +2292,16 @@ export interface components {
      * @description One deterministic checklist outcome.
      */
     ReadinessItem: {
+      /**
+       * Code
+       * @description Stable message code for this rule outcome.
+       */
+      code?: string | null;
+      /**
+       * Detail
+       * @description Additional text to preserve verbatim.
+       */
+      detail?: string | null;
       /** Id */
       id: string;
       /** Message */
@@ -2407,6 +2429,36 @@ export interface components {
       type: "review.required";
     };
     /**
+     * RiskAttribute
+     * @description Independent commitments on one risk.
+     * @enum {string}
+     */
+    RiskAttribute: "impact" | "probability" | "mitigation" | "action";
+    /**
+     * RiskChoice
+     * @description Server-owned snapshot that binds a choice to the displayed values.
+     */
+    RiskChoice: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Candidates */
+      candidates: string[];
+      /** Current */
+      current: string;
+      /** Risk Id */
+      risk_id: string;
+    };
+    /**
+     * RiskEvidence
+     * @description The register value that a fact explains.
+     */
+    RiskEvidence: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Risk Id */
+      risk_id: string;
+      /** Value */
+      value: string;
+    };
+    /**
      * RiskField
      * @description Typed risk field with stable identity.
      */
@@ -2439,6 +2491,17 @@ export interface components {
       risks_by_category: components["schemas"]["RiskField"][] | null;
     };
     /**
+     * RiskGap
+     * @description One outstanding question about a risk attribute.
+     */
+    RiskGap: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Reason */
+      reason: string;
+      /** Risk Id */
+      risk_id: string;
+    };
+    /**
      * RiskItem
      * @description Structured risk captured during a turn.
      */
@@ -2457,6 +2520,15 @@ export interface components {
       mitigation: string;
       /** Probability */
       probability: string;
+    };
+    /**
+     * RiskRef
+     * @description Stable identity of a single attribute, never inferred from prose.
+     */
+    RiskRef: {
+      attribute: components["schemas"]["RiskAttribute"];
+      /** Risk Id */
+      risk_id: string;
     };
     /**
      * SearchResult

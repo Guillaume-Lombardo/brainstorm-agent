@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import pytest
 
+from brainstorm_agent.core.check_messages import CHECK_TEXTS_EN, CHECK_TEXTS_FR
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.quality_rules import STAGE_RULES, reference_catalog
 from brainstorm_agent.core.validation import validate_stage
-from brainstorm_agent.core.vocabulary import CHECK_TEXTS_FR, check_text
+from brainstorm_agent.core.vocabulary import check_text
 from tests.unit.core.test_delivery import DELIVERY_CASES
 
 S = Stage
@@ -15,6 +16,8 @@ PREVIOUS = {
     S.STAGE_5_RISK_STORMING.value: {"risks_by_category": [{"id": "r1", "description": "Loss"}]},
 }
 ITEM = {
+    "id": "B1",
+    "statement": "Export a report",
     "objective": "Reduce delay",
     "definition_of_done": "Timing verified",
     "link": "r1",
@@ -22,7 +25,14 @@ ITEM = {
     "ears_criteria": ["WHEN export starts THE SYSTEM SHALL write a file"],
 }
 RISKS = [
-    {"category": c, "description": "Loss", "mitigation": "Backup", "action": "Restore drill"}
+    {
+        "impact": "high",
+        "probability": "low",
+        "category": c,
+        "description": "Loss",
+        "mitigation": "Backup",
+        "action": "Restore drill",
+    }
     for c in ["technical", "business", "technical"]
 ]
 CASES = [
@@ -117,7 +127,11 @@ def test_each_rule_accepts_and_rejects(stage, rule_id, valid, invalid):
 def test_each_rule_says_in_both_languages_what_failed_and_what_holds(rule):
     wordings = [rule.message, rule.holds, *([rule.not_applicable] if rule.not_applicable else [])]
     assert len(set(wordings)) == len(wordings)
-    assert all(wording in CHECK_TEXTS_FR for wording in wordings)
+    codes = [f"{rule.id}.failed", f"{rule.id}.passed"]
+    if rule.not_applicable:
+        codes.append(f"{rule.id}.not_applicable")
+    assert [CHECK_TEXTS_EN[code] for code in codes] == wordings
+    assert all(CHECK_TEXTS_FR[code] for code in codes)
 
 
 def test_all_registered_rules_are_tested():
@@ -126,7 +140,7 @@ def test_all_registered_rules_are_tested():
     } | {(S.STAGE_7_DELIVERY_SLICING, name) for _, name in DELIVERY_CASES}
 
 
-@pytest.mark.parametrize("key", ["objective", "definition_of_done", "link"])
+@pytest.mark.parametrize("key", ["statement", "objective", "definition_of_done", "link"])
 def test_backlog_requires_every_attribute(key):
     rule = STAGE_RULES[S.STAGE_6_BACKLOG_SYNTHESIS][0]
     assert not rule.condition({"risk_spikes": [{**ITEM, key: ""}]}, PREVIOUS)
@@ -180,6 +194,58 @@ def test_reference_ids_are_exposed():
         ("Launch in 03/2027", False),
         ("Launch on 15/03/2027", False),
         ("Go live by 15 March 2027", False),
+        ("Deliver by March 15, 2027", False),
+        ("Deliver by Mar. 15", False),
+        ("Deliver by 03/15", False),
+        ("Deliver by 15/03/27", False),
+        ("4 accountants need faster exports", False),
+        ("The 4 accountants should be happier", False),
+        ("Help the 4 accountants by 2027", False),
+        ("Serve 200 customers", True),
+        ("Hire 2 engineers", True),
+        ("Grow revenue by 50k", True),
+        ("Passer à 200k", True),
+        ("Launch in 3 cities", True),
+        ("Serve the 2 main markets", True),
+        ("Satisfaction ≥ 4/5", True),
+        ("Livraison cible 2027/12", False),
+        ("Livraison ≤ 31/12", False),
+        ("Cible : 4/5", True),
+        ("Augmenter le revenu de 50k à 200k avant juin", True),
+        ("Livraison cible 30/6", False),
+        ("Target 12/31", False),
+        ("Ouvert de 9 à 18", False),
+        ("Simplifier le travail des équipes de 2 à 4 comptables", False),
+        ("Zero clipped names across every row of the next 20 files", True),
+        ("0 clipped names, checked on every row", True),
+        ("Zéro erreur sur le prochain lot", True),
+        ("Livraison ≤ 12/2027", False),
+        ("Satisfaction at least 4/5", True),
+        ("Satisfaction de 4/5", True),
+        ("Atteindre 4/5 de satisfaction", True),
+        ("Réduire les erreurs de 12 à 4 avant juin", True),
+        ("Reduce time for reviews performed by 4 accountants", False),
+        ("Donner accès à 4 comptables", False),
+        ("100 active users", True),
+        ("500 paying users by June", True),
+        ("Reduce errors from 5 to 2", True),
+        ("Reach 4.5/5 stars", True),
+        ("Cut errors by 4", True),
+        ("Gain 50 subscribers", True),
+        ("Save 5 minutes per user", True),
+        ("Gagner 50 clients", True),
+        ("Help the 4 accountants close faster", False),
+        ("Improve reporting for 4 accountants", False),
+        ("Simplifier le travail des 4 comptables", False),
+        ("Make life easier for our 10 pilot users", False),
+        ("Comply with ISO 27001", False),
+        ("Upgrade Python 3.12", False),
+        ("Ship release 2.0", False),
+        ("Make it faster by phase 2", False),
+        ("Reduce errors by 20% for the 4 accountants", True),
+        ("Process 40 invoices by March 15, 2027", True),
+        ("Help the 4 accountants close in 10 minutes", True),
+        ("Onboard 4 accountants", True),
         ("Livrer le 15 mars", False),
         ("Use OAuth2", False),
         ("Enable 2FA for admins", False),
@@ -269,6 +335,59 @@ def test_repeated_risk_id_would_hide_a_backlog_link() -> None:
     )
     message = f"{rule.message} Fix duplicate risk IDs in stage 5: 0"
     assert message in backlog.blocking_reasons
-    assert check_text(message, Language.FR) == (
-        f"{CHECK_TEXTS_FR[rule.message]} {CHECK_TEXTS_FR['Fix duplicate risk IDs in stage 5']}\u00a0: 0"
+    check = next(item for item in backlog.readiness if item.id == rule.id)
+    assert check.code == "backlog_traceability.duplicate_ids"
+    assert check.detail == "0"
+    assert check_text(check, Language.FR).endswith(
+        "Corrigez les identifiants de risque en double à l'étape 5\u00a0: 0",
     )
+
+
+@pytest.mark.parametrize("rating", ["impact", "probability"])
+@pytest.mark.parametrize(
+    "value",
+    ["", "  ", "TBD", "unknown", "à confirmer", "not rated", "TBC", "not assessed"],
+)
+def test_each_risk_requires_both_ratings(rating: str, value: str) -> None:
+    risks = [{**risk, "id": str(i)} for i, risk in enumerate(RISKS)]
+    risks[1][rating] = value
+    result = validate_stage(
+        stage=S.STAGE_5_RISK_STORMING,
+        extracted_fields={"risks_by_category": risks},
+        open_questions=[],
+    )
+    assert not result.stage_is_clear_enough
+    assert result.coverage["risks_by_category"] == "partial"
+
+
+@pytest.mark.parametrize("collection", ["mvp_user_stories", "risk_spikes", "cross_cutting_work"])
+@pytest.mark.parametrize("statement", ["   ", "TBD", "unknown", " ... "])
+def test_each_backlog_list_requires_an_actionable_statement(collection: str, statement: str) -> None:
+    fields = {
+        name: [{**ITEM, "id": name}] for name in ("mvp_user_stories", "risk_spikes", "cross_cutting_work")
+    }
+    fields[collection][0]["statement"] = statement
+    result = validate_stage(
+        stage=S.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=fields,
+        previous_fields=PREVIOUS,
+        open_questions=[],
+    )
+    assert not result.stage_is_clear_enough
+    assert {name for name, status in result.coverage.items() if status == "partial"} == {collection}
+
+
+@pytest.mark.parametrize("item", [{}, {**ITEM, "id": " "}])
+def test_an_empty_backlog_item_or_identifier_blocks_the_list(item: dict[str, object]) -> None:
+    result = validate_stage(
+        stage=S.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields={
+            "mvp_user_stories": [ITEM],
+            "risk_spikes": [item],
+            "cross_cutting_work": [{**ITEM, "id": "C1"}],
+        },
+        previous_fields=PREVIOUS,
+        open_questions=[],
+    )
+    assert not result.stage_is_clear_enough
+    assert result.coverage["risk_spikes"] == "partial"
