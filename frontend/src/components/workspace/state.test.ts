@@ -262,6 +262,61 @@ describe("workspaceReducer", () => {
     expect(loaded(notYet)).toBe("");
   });
 
+  it("takes each given-back message out of the composer once a read shows it stored", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    const user = (id: string, content: string) => turnFixture({ id, role: "user", content });
+    const loaded = (state: WorkspaceState, ...messages: ReturnType<typeof user>[]) =>
+      workspaceReducer(state, {
+        type: "snapshot.loaded",
+        snapshot: { session: sessionFixture(), messages },
+      });
+    let state = workspaceReducer(start, { type: "draft.changed", draft: "Also this" });
+    state = workspaceReducer(state, { type: "draft.restored", content: "First", turnId: "t-1" });
+    state = workspaceReducer(state, { type: "draft.restored", content: "Second", turnId: "t-2" });
+    expect(state.draft).toBe("Second\n\nFirst\n\nAlso this");
+    // Each read takes out what it shows stored, wherever it sits in the composer.
+    state = loaded(state, user("t-1", "First"));
+    expect(state.draft).toBe("Second\n\nAlso this");
+    state = loaded(state, user("t-1", "First"), user("t-2", "Second"));
+    expect(state.draft).toBe("Also this");
+    // Given back last, a message stays last once the one before it proves stored.
+    let last = workspaceReducer(start, { type: "draft.restored", content: "First", turnId: "t-1" });
+    last = workspaceReducer(last, { type: "draft.changed", draft: "Typed\n\nFirst" });
+    expect(loaded(last, user("t-1", "First")).draft).toBe("Typed");
+  });
+
+  it("takes a stored message out of the composer after a refused one was given back before it", () => {
+    let state = initialWorkspaceState({ session, messages: history });
+    state = workspaceReducer(state, { type: "draft.restored", content: "Kept", turnId: "t-1" });
+    state = workspaceReducer(state, {
+      type: "turn.submitted",
+      message: { id: "local-2", role: "user", content: "Queued", stage: STAGE },
+    });
+    // Refused before the backend announced it: given back at once, before the composer's text.
+    state = workspaceReducer(state, {
+      type: "turn.failed",
+      error: { code: "backend_unavailable", message: "Down" },
+    });
+    expect(state.draft).toBe("Queued\n\nKept");
+    state = workspaceReducer(state, {
+      type: "snapshot.loaded",
+      snapshot: {
+        session,
+        messages: [...history, turnFixture({ id: "t-1", role: "user", content: "Kept" })],
+      },
+    });
+    expect(state.draft).toBe("Queued");
+  });
+
+  it("drops the pending bubble of a message given back to the composer", () => {
+    // Stopped, then the read failed: the message goes back to the composer, not twice on screen.
+    let state = workspaceReducer(submitted(), { type: "turn.closed" });
+    expect(state.messages.some((message) => message.local)).toBe(true);
+    state = workspaceReducer(state, { type: "draft.restored", content: "Hello", turnId: "t1" });
+    expect(state.messages.some((message) => message.local)).toBe(false);
+    expect(state.draft).toBe("Hello");
+  });
+
   it("restores the draft when the request itself is refused", () => {
     const state = workspaceReducer(submitted(), {
       type: "turn.failed",

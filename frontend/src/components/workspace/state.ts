@@ -48,11 +48,11 @@ export interface WorkspaceState {
    */
   draftStage: Stage | null;
   /**
-   * Message of an announced turn given back to the composer while nothing told whether the
-   * backend kept it: a later read showing it stored takes it back out of the composer, while the
-   * composer still starts with it (a click leaves it there; sending or clearing it ends this).
+   * Messages of announced turns given back to the composer while nothing told whether the backend
+   * kept them: a later read showing one stored takes it back out of the composer, while the
+   * composer still holds it (a click leaves it there; sending, clearing or editing it ends this).
    */
-  restored: { turnId: string; content: string } | null;
+  restored: { turnId: string; content: string }[];
 }
 
 export type WorkspaceAction =
@@ -87,7 +87,7 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     pushedDocuments: [],
     draft: "",
     draftStage: null,
-    restored: null,
+    restored: [],
   };
 }
 
@@ -97,23 +97,34 @@ function restoredDraft(content: string | undefined, draft: string): string {
 }
 
 /**
- * Takes out of the composer a message given back while nothing told whether the backend kept it,
- * once the snapshot shows it stored: what was typed beside it stays, and so does an edited text.
+ * The draft without one block the composer was given back, `restoredDraft` joining blocks with a
+ * blank line: first, last, between two others or alone. A text edited since is left as it is.
+ */
+function withoutBlock(draft: string, content: string): string {
+  if (draft === content) return "";
+  if (draft.startsWith(`${content}\n\n`)) return draft.slice(content.length + 2);
+  if (draft.endsWith(`\n\n${content}`)) return draft.slice(0, -(content.length + 2));
+  const at = draft.indexOf(`\n\n${content}\n\n`);
+  return at < 0 ? draft : draft.slice(0, at) + draft.slice(at + content.length + 2);
+}
+
+/**
+ * Takes out of the composer each message given back while nothing told whether the backend kept
+ * it, once the snapshot shows it stored: what was typed beside it stays, and so does an edited
+ * text. A message the snapshot does not show stays tracked, for a later read to tell.
  */
 function withoutStored(state: WorkspaceState, snapshot: SessionSnapshot): Partial<WorkspaceState> {
-  const { restored } = state;
-  if (!restored) return {};
-  const kept = snapshot.messages.some(
-    (message) => message.role === "user" && message.id === restored.turnId,
+  const stored = new Set(
+    snapshot.messages.filter((message) => message.role === "user").map((message) => message.id),
   );
-  if (!kept) return {};
-  const draft =
-    state.draft === restored.content
-      ? ""
-      : state.draft.startsWith(`${restored.content}\n\n`)
-        ? state.draft.slice(restored.content.length + 2)
-        : state.draft;
-  return { draft, draftStage: draft ? state.draftStage : null, restored: null };
+  const kept = state.restored.filter((item) => stored.has(item.turnId));
+  if (!kept.length) return {};
+  const draft = kept.reduce((text, item) => withoutBlock(text, item.content), state.draft);
+  return {
+    draft,
+    draftStage: draft ? state.draftStage : null,
+    restored: state.restored.filter((item) => !stored.has(item.turnId)),
+  };
 }
 
 /**
@@ -260,16 +271,22 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         draft: action.draft,
         draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
-        // A given-back text that left the composer (sent, cleared) is no longer the one tracked.
-        restored:
-          state.restored && action.draft.startsWith(state.restored.content) ? state.restored : null,
+        // A given-back text that left the composer (sent, cleared, edited) is no longer tracked.
+        restored: state.restored.filter((item) => action.draft.includes(item.content)),
       };
     case "draft.restored":
       return {
         ...state,
+        // The message is in the composer now: its pending bubble would show it twice.
+        messages: state.messages.filter((message) => !message.local),
         draft: restoredDraft(action.content, state.draft),
         draftStage: null,
-        restored: action.turnId ? { turnId: action.turnId, content: action.content } : null,
+        restored: action.turnId
+          ? [
+              ...state.restored.filter((item) => item.turnId !== action.turnId),
+              { turnId: action.turnId, content: action.content },
+            ]
+          : state.restored,
       };
   }
 }

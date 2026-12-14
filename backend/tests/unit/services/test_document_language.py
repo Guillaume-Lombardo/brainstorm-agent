@@ -446,6 +446,18 @@ def test_a_part_name_the_user_wrote_in_an_item_stays_as_written() -> None:
     assert "\n  objective\\: on its own line, Objectif\u00a0: Win" in french
 
 
+def test_only_the_part_names_of_the_field_rendered_are_escaped() -> None:
+    markdown = _fields_document(
+        Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        BacklogFields(
+            mvp_user_stories=[BacklogItem(statement="Plan it, goal: win more", objective="Win")],
+        ),
+    )
+    # `goal` names a part of a slice, not of a story: no localizer reads it as a label here.
+    assert "Plan it, goal: win more, objective: Win" in markdown
+    assert "Plan it, goal: win more, Objectif\u00a0: Win" in localize_document(markdown, Language.FR)
+
+
 def test_a_part_name_in_the_prose_around_a_code_block_stays_as_written_and_code_gets_no_backslash() -> None:
     markdown = _fields_document(
         Stage.STAGE_6_BACKLOG_SYNTHESIS,

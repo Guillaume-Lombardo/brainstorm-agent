@@ -32,6 +32,7 @@ from brainstorm_agent.core.models import (
     CoverageStatus,
     OpenQuestionItem,
     PartialField,
+    QuestionHelp,
     ReadinessItem,
     StageState,
     StageValidationResult,
@@ -500,7 +501,8 @@ def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_questi
     llm.analyze.assert_awaited_once()
 
 
-@pytest.mark.parametrize("found_by", ["analysis", "challenge"])
+# Listed by the analysis, the challenge, or the analysis alone while the challenge omits it.
+@pytest.mark.parametrize("found_by", ["analysis", "challenge", "analysis-only"])
 # Written again with a final full stop, the conflict is the same one, kept as the analysis wrote it.
 @pytest.mark.parametrize("written", ["Ops pay vs Sales pay", "Ops pay vs Sales pay."])
 def test_a_conflict_put_off_stays_put_off_while_the_analysis_still_lists_it(
@@ -517,12 +519,14 @@ def test_a_conflict_put_off_stays_put_off_while_the_analysis_still_lists_it(
         summary="",
         assistant_message="",
         resolved_question_ids=[conflict.id],
-        contradictions=listed if found_by == "analysis" else [],
+        contradictions=[] if found_by == "challenge" else listed,
     )
     llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
     llm.analyze = mocker.AsyncMock(return_value=patch)
     llm.challenge = mocker.AsyncMock(
-        return_value=patch.model_copy(update={"contradictions": listed}),
+        return_value=patch.model_copy(
+            update={"contradictions": [] if found_by == "analysis-only" else listed},
+        ),
     )
     typed = "The pilot starts in June."
     state = _click_turn(previous, [])
@@ -537,6 +541,45 @@ def test_a_conflict_put_off_stays_put_off_while_the_analysis_still_lists_it(
     assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == listed
     # Still listed, it was not explained: a later turn omitting it does not settle it.
     assert update["deferred_contradictions"] == listed
+
+
+@pytest.mark.parametrize(("listed", "kept"), [([], []), (["Ops pay vs Sales pay"], ["Ops pay vs Sales pay"])])
+def test_a_conflict_question_saved_by_an_older_version_and_reworded_on_request_still_explains_what_was_put_off(
+    mocker: MockerFixture,
+    listed: list[str],
+    kept: list[str],
+) -> None:
+    # Saved before `gate:` ids named their check: only its first wording tells it is the conflict
+    # question, and a simpler wording given on request replaced it on the stored question.
+    conflict, previous = conflict_stage("gate:" + "d" * 31)
+    asked = conflict.question
+    conflict.question = "Simply put: which pay rule is right?"
+    previous.question_help = [
+        QuestionHelp(asked=asked, question=conflict.question, options=[], question_id=conflict.id),
+    ]
+    previous.deferred_contradictions = ["Ops pay vs Sales pay"]
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_question_ids=[conflict.id],
+        contradictions=listed,
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=patch)
+    llm.challenge = mocker.AsyncMock(return_value=patch.model_copy())
+    typed = "Ops pay; Sales only approves."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        update = await make_extract_node(llm)(state)
+        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
+        return {**update, **await make_challenge_node(llm)(state)}
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == kept
+    assert update["deferred_contradictions"] == kept
 
 
 def test_a_click_on_another_question_keeps_what_was_put_off_whatever_the_analysis_resolves(

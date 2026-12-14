@@ -149,10 +149,12 @@ jobs:
       - name: Generated code is up to date
         run: |
           pnpm generate:api
-          git diff --exit-code -- src/lib/backend/generated || {
+          # A changed file and a new one the generator wrote both mean the committed copy is stale.
+          if [ -n "$(git status --porcelain --untracked-files=all -- src/lib/backend/generated)" ]; then
+            git status --short --untracked-files=all -- src/lib/backend/generated
             echo "::error::Run pnpm generate:api and commit src/lib/backend/generated."
             exit 1
-          }
+          fi
 
       - name: Format check
         run: pnpm format:check

@@ -6,23 +6,25 @@ import re
 from typing import TYPE_CHECKING, cast
 
 from brainstorm_agent.core.elicitation import selected_questions
-from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import MISSING_WHY
 from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.stage_contracts import DeliveryFields
-from brainstorm_agent.core.vocabulary import ITEM_FIELD_LABELS
+from brainstorm_agent.core.vocabulary import item_keys
 from brainstorm_agent.services.delivery import FENCE_LINE, render_delivery
 from brainstorm_agent.services.inline_code import NO_FENCE, fenced, guard, restore
 
 # Uncertainty the analysis writes for a required field nobody gave yet.
 MISSING_FIELD = re.compile(r"^Required field `(\w+)` is still missing\.$")
-_PART_NAMES = "|".join(sorted(ITEM_FIELD_LABELS[Language.EN], key=lambda key: -len(key)))
-# A part name opening a line, after its indent, or following a separator the renderer writes: the
-# localizers would read it as the label of a part (`services/document_language.py`). The renderer
-# escapes its colon, after doubling the backslashes the user wrote before it: Markdown shows the
-# text as written, and no two texts are stored alike.
-_PART_COLON = re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({_PART_NAMES})(\\*):(?= |$)")
+# A part name of the field's items opening a line, after its indent, or following a separator the
+# renderer writes: the localizers would read it as the label of a part (`services/document_language.py`).
+# The renderer escapes its colon, after doubling the backslashes the user wrote before it: Markdown
+# shows the text as written, and no two texts are stored alike. Another field's part names are the
+# user's words there, as the localizers read them.
+_PART_COLONS = {
+    name: re.compile(rf"(?:^ *|(?<=, )|(?<=; )|(?<=: ))({'|'.join(keys)})(\\*):(?= |$)")
+    for name, keys in item_keys().items()
+}
 # Where the text of an item starts in the document: after the label of its field and part.
 _FIELD_BULLET = "- field: part: "
 
@@ -57,7 +59,7 @@ def format_field_value(value: object) -> str:
     return str(value)
 
 
-def _escaped_parts(text: str, *, own_lines: bool) -> str:
+def _escaped_parts(text: str, *, own_lines: bool, field: str) -> str:
     """Escape the colon after a part name a text inside an item holds, as `objective: x`.
 
     The localizers read `name: ` after a separator as the label of a part: with a backslash before
@@ -70,10 +72,14 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
     Args:
         text (str): Text of a part of an item.
         own_lines (bool): Whether the text starts on a line of its own, below its label.
+        field (str): Stage field whose value holds the item.
 
     Returns:
         str: The text, no part name in its prose read as a label.
     """
+    part_colon = _PART_COLONS.get(field)
+    if part_colon is None:
+        return text
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     # The text as the document holds it: after the field's bullet, or on lines below it.
     prefixes = ["  "] * len(lines)
@@ -88,7 +94,7 @@ def _escaped_parts(text: str, *, own_lines: bool) -> str:
     for line, held, prefix in zip(document[len(document) - len(lines) :], guarded, prefixes, strict=True):
         state, code = fenced(line, state)
         own = held[len(prefix) :]
-        written.append(own if code else _PART_COLON.sub(_escaped_colon, own))
+        written.append(own if code else part_colon.sub(_escaped_colon, own))
     return restore("\n".join(written))
 
 
@@ -105,7 +111,7 @@ def _escaped_colon(part: re.Match[str]) -> str:
     return f"{part.group(0)[: -1 - len(typed)]}{typed * 2}\\:"
 
 
-def _document_value(value: object, *, nested: bool = False, in_item: bool = False) -> str:
+def _document_value(value: object, *, field: str, nested: bool = False, in_item: bool = False) -> str:
     """Write a field value for the stage document, as `format_field_value` does.
 
     A text holding a fenced code block inside a list or an item is set on its own lines, so the
@@ -113,6 +119,7 @@ def _document_value(value: object, *, nested: bool = False, in_item: bool = Fals
 
     Args:
         value (object): Field value, its empty parts left out.
+        field (str): Stage field the value is written for.
         nested (bool): Whether the value is a part of a list or an item.
         in_item (bool): Whether the value is a part of a structured item, or of a list in one.
 
@@ -120,20 +127,23 @@ def _document_value(value: object, *, nested: bool = False, in_item: bool = Fals
         str: Readable text.
     """
     if isinstance(value, list):
-        texts = (_document_value(item, nested=True, in_item=in_item) for item in cast("list[object]", value))
+        texts = (
+            _document_value(item, field=field, nested=True, in_item=in_item)
+            for item in cast("list[object]", value)
+        )
         return "; ".join(text for text in texts if text.strip())
     if isinstance(value, dict):
         parts = (
-            (key, _document_value(item, nested=True, in_item=True))
+            (key, _document_value(item, field=field, nested=True, in_item=True))
             for key, item in cast("dict[str, object]", value).items()
         )
         # A code block set on its own lines leaves its label at the end of the line before.
         return ", ".join(f"{key}:{'' if text.startswith(chr(10)) else ' '}{text}" for key, text in parts)
     if nested and isinstance(value, str) and FENCE_LINE.search(value):
         text = value.strip(chr(10))
-        return f"\n{_escaped_parts(text, own_lines=True) if in_item else text}\n"
+        return f"\n{_escaped_parts(text, own_lines=True, field=field) if in_item else text}\n"
     if in_item and isinstance(value, str):
-        return _escaped_parts(value, own_lines=False)
+        return _escaped_parts(value, own_lines=False, field=field)
     return format_field_value(value)
 
 
@@ -433,7 +443,7 @@ class MarkdownRenderer:
                     f"- {name}:{'' if text.startswith(chr(10)) else ' '}{_indented(text)}"
                     for name, value in analysis.extracted_fields.model_dump(exclude_none=True).items()
                     # An empty value, such as a list with no item yet, says nothing.
-                    if (text := _document_value(_shown(value))).strip()
+                    if (text := _document_value(_shown(value), field=name)).strip()
                 ],
             ),
             "### Readiness",

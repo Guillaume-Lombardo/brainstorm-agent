@@ -225,19 +225,17 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
     return TurnError()
 
 
-def _still_put_off(graph_output: dict[str, Any], previous: StageState | None) -> list[str] | None:
+def _still_put_off(graph_output: dict[str, Any]) -> list[str]:
     """Give the conflicting statements still put off once the turn is applied.
+
+    The extraction node runs on every turn and always tells them, also when it analysed nothing.
 
     Args:
         graph_output (dict[str, Any]): Completed graph state.
-        previous (StageState | None): Stage as stored before the turn.
 
     Returns:
-        list[str] | None: Statements put off that the stage still holds; what was stored when the
-            graph analysed nothing (None for a stage stored before the stage kept them).
+        list[str]: Statements put off that the stage still holds.
     """
-    if "deferred_contradictions" not in graph_output:
-        return previous.deferred_contradictions if previous else []
     return [
         item
         for item in graph_output["deferred_contradictions"]
@@ -632,7 +630,7 @@ class SessionService:  # noqa: PLR0904 - One application service per session use
                 stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
                 contradictions=graph_output["analysis"]["contradictions"],
-                deferred_contradictions=_still_put_off(graph_output, previous),
+                deferred_contradictions=_still_put_off(graph_output),
                 partial_fields={
                     item["field"]: item["reason"] for item in graph_output["analysis"]["partial_fields"]
                 },

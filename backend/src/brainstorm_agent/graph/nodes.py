@@ -414,6 +414,9 @@ def _deferred_conflicts(
         return []
     if any(defers_contradictions(item) for item in chosen):
         return list(previous.contradictions)
+    # The question as it was first asked: a simpler wording given on request no longer tells an
+    # older version's conflict question.
+    wordings = {item.question_id: item.asked for item in previous.question_help}
     asked = {
         q.id
         for q in previous.open_questions
@@ -421,7 +424,7 @@ def _deferred_conflicts(
             ChosenAnswer(
                 question_id=q.id,
                 question=q.question,
-                asked=q.question,
+                asked=wordings.get(q.id, q.question),
                 option="",
                 kind=AnswerKind.VALUE,
             ),
@@ -477,6 +480,7 @@ def _kept_conflicts(
     state: TurnGraphState,
     previous: StageState | None,
     resolved: Collection[str],
+    listed: Collection[str] = (),
 ) -> list[str]:
     """Give the stored conflicting statements that stay, whatever the analysis says.
 
@@ -489,6 +493,8 @@ def _kept_conflicts(
         state (TurnGraphState): Current graph state.
         previous (StageState | None): Stored stage, if analysed before.
         resolved (Collection[str]): Questions the turn resolves.
+        listed (Collection[str]): Conflicts the analysis of the turn lists; what was put off among
+            them stays, as listed, whatever a later step of the turn says.
 
     Returns:
         list[str]: Stored statements that must stay.
@@ -502,7 +508,7 @@ def _kept_conflicts(
     # holds, whatever is typed beside it: the analysis omitting it then is no settlement.
     if any(defers_contradictions(item) for item in chosen) or _conflict_stands(state, answers):
         return list(previous.contradictions)
-    return _deferred_conflicts(state, previous, resolved, ())
+    return _deferred_conflicts(state, previous, resolved, listed)
 
 
 def _as_stored(previous: StageState) -> AssistantAnalysis:
@@ -1367,8 +1373,9 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         previous = BrainstormSessionState.model_validate(state["session_state"]).stage_states.get(stage.value)
         analysis = AssistantAnalysis.model_validate(state["analysis"])
         challenged = await llm.challenge(stage=stage, analysis=analysis)
-        # Clicks that do not name a statement leave the conflict standing, whatever the model says.
-        kept = _kept_conflicts(state, previous, analysis.resolved_question_ids)
+        # Clicks that do not name a statement leave the conflict standing, whatever the model says,
+        # and so does the extraction still listing what was put off.
+        kept = _kept_conflicts(state, previous, analysis.resolved_question_ids, analysis.contradictions)
         challenged.contradictions = list(
             dict.fromkeys([
                 *(item for item in analysis.contradictions if item in kept),

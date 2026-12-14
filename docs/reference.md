@@ -855,9 +855,11 @@ is applied by the server, with no analysis and no conflict check, when every cli
 
 - the confirmation of every proposal, or its "I want to change some: I will say which";
 - "Both, depending on the context: I will explain" on a conflict question, also under an id saved
-  by an older version: the conflict stays until the explanation comes, also on a turn the analysis
-  reads and beside typed text; only naming one statement, or a later turn the analysis reads
-  without that option, settles it;
+  by an older version (also when "Simpler question" reworded it): the conflict stays until the
+  explanation comes, also on a turn the analysis reads and beside typed text; only naming one
+  statement, or a later turn the analysis reads that resolves the conflict question and no longer
+  lists it (neither the extraction nor the conflict check), settles it. Clicks alone, or help asked
+  on the conflict question, never do;
 - a suggested answer (one of the candidates "Suggest a few answers" gave the question) on a text or
   text-list field: a text field takes it, a list gets it added;
 - an option the analysis offered on a question about a text-list field that it marked
@@ -1021,7 +1023,8 @@ OpenAI-compatible facade do not: there, a new stage starts with the next user me
   session, with the document version it names for each stage; Markdown indentation counts a tab up to the next multiple of four columns, also after a quote marker. A passed check says what holds, or why it did not apply. A stale stage (an earlier stage reopened or a new benchmark saved
   since) is marked "(to review)" after its heading in `markdown` and opens with a "To review" banner
   in the archive. The JSON
-  exports keep the stored English documents.
+  exports keep the stored English documents; `json` reads the session on its own, outside that
+  single reading, so a turn stored meanwhile may show in it.
 
 Session snapshots expose stage coverage, readiness, prioritized question options, clarifications
 and stale markers. `CORS_ORIGINS` is an explicit JSON allowlist, empty by default.
