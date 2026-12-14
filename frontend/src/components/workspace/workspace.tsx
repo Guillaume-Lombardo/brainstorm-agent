@@ -386,7 +386,13 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     void runTurns({ ...mergeQueue(taken), stage: session.current_stage });
   }
 
-  async function act(run: () => Promise<SessionOverview>, resetSelection = false) {
+  async function act(
+    run: () => Promise<SessionOverview>,
+    {
+      resetSelection = false,
+      afterChange,
+    }: { resetSelection?: boolean; afterChange?: (changed: SessionOverview) => void } = {},
+  ) {
     const end = requests.beginWrite("change");
     setActing(true);
     try {
@@ -397,6 +403,8 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
       if (resetSelection) {
         setSelectedStage(null);
       }
+      // Start any follow-up turn before the benchmark can finish on the change snapshot.
+      afterChange?.(changed);
       return true;
     } catch (error) {
       setActionError(error);
@@ -464,27 +472,21 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
     action: ReviewAction,
     note?: string,
   ): Promise<boolean> {
-    let reviewed: SessionOverview | null = null;
-    const done = await act(async () => {
-      reviewed = await api.submitReview(sessionId, {
-        stage: shown.from_stage,
-        action,
-        note,
-        requested_at: shown.requested_at,
-      });
-      return reviewed;
-    }, true);
-    if (!done) {
-      // Another tab may have replaced the review: `act` showed the current one under the error.
-      return false;
-    }
-    openStage(reviewed);
-    return true;
+    return act(
+      () =>
+        api.submitReview(sessionId, {
+          stage: shown.from_stage,
+          action,
+          note,
+          requested_at: shown.requested_at,
+        }),
+      { resetSelection: true, afterChange: openStage },
+    );
   }
 
   /** Lets the assistant start the current stage when nobody worked on it yet. */
-  function openStage(current: SessionOverview | null) {
-    if (current && canOpen(current) && !requests.turnRunning) {
+  function openStage(current: SessionOverview) {
+    if (canOpen(current) && !requests.turnRunning) {
       setSelectedStage(null);
       void runTurns({ opening: current.current_stage });
     }
@@ -517,7 +519,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
               }
         }
         onReopen={async (target) => {
-          await act(() => api.reopenStage(sessionId, target), true);
+          await act(() => api.reopenStage(sessionId, target), { resetSelection: true });
         }}
       />
       {actionError ? (
