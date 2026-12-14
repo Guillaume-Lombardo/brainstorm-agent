@@ -26,6 +26,7 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.risk_answers import _snapshot
 from brainstorm_agent.core.risk_provenance import REGISTER, register_detail
 from brainstorm_agent.services.markdown import format_field_value
 
@@ -195,19 +196,34 @@ def _bind_question_ids(previous: StageState | None, patch: AssistantAnalysis) ->
         patch (AssistantAnalysis): Incoming questions to reconcile in place.
     """
     known = {q.id: q for q in previous.open_questions} if previous else {}
-    # Reusing a stored ID cannot turn an unassigned question into an
-    # attribute-specific one or move the question to another risk.
-    incoming = {item.id: item for item in patch.open_questions}
-    for key in known.keys() & incoming.keys():
-        prior, current = known[key], incoming[key]
-        if REGISTER in {prior.field, current.field} and (
-            prior.field != current.field or prior.risk_ref != current.risk_ref
+    # Separate collisions before merging by ID, even when the same batch
+    # includes an echo of the stored question or a clean copy of the new one.
+    incoming = {}
+    collisions = []
+    for item in patch.open_questions:
+        prior = known.get(item.id)
+        if (
+            prior
+            and REGISTER in {prior.field, item.field}
+            and (prior.field != item.field or prior.risk_ref != item.risk_ref)
         ):
-            incoming[key] = prior.model_copy(deep=True)
+            if item.risk_ref and item.question != prior.question:
+                collisions.append(item)
+        else:
+            incoming[item.id] = item
     patch.open_questions = [
         item if item.id in known else item.model_copy(update={"id": str(uuid4())})
         for item in incoming.values()
     ]
+    if not collisions:
+        return
+    seen = {(q.risk_ref, q.question) for q in [*known.values(), *patch.open_questions]}
+    targets = _snapshot(patch)
+    for item in collisions:
+        ref = item.risk_ref
+        if ref and (ref.risk_id, ref.attribute) in targets and (ref, item.question) not in seen:
+            patch.open_questions.append(item.model_copy(update={"id": str(uuid4())}))
+            seen.add((ref, item.question))
 
 
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
@@ -220,8 +236,8 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     Returns:
         AssistantAnalysis: Merged state; question resolutions are explicit.
     """
-    _bind_question_ids(previous, patch)
     if previous is None:
+        _bind_question_ids(previous, patch)
         patch.facts = current_facts(patch.facts, type(patch.extracted_fields).model_fields, set())
         return drop_repeated_statements(patch, {}, {})
     # Items the turn changed under their known id; a known text under a new id, or an item
@@ -292,6 +308,9 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     patch.facts = without_outdated(patch.facts, previous.facts, names, changed | stated, retouched)
     previous = previous.model_copy(update={"facts": current_facts(previous.facts, names, changed | stated)})
     for collection in ("facts", "assumptions", "decisions", "risks", "open_questions"):
+        if collection == "open_questions":
+            # Use both final risk lists to validate a new question's target.
+            _bind_question_ids(previous, patch)
         items = {item.id: item for item in getattr(previous, collection)}
         for item in getattr(patch, collection):
             items[item.id] = item

@@ -74,3 +74,9 @@ A subsequent extraction cannot reuse that ID to change the target. An answer
 to an ordinary register question must match its exact ID even if only one
 older question with identical wording remains. Automatic gate questions
 retain their existing check-based renewal rules.
+
+When a provider reuses an existing ID for a different risk target, the
+stored question keeps its identity. A differently worded question with an
+explicit, unambiguous active target can be kept separately under a new ID.
+Repeating that collision does not create another copy. A changed reference
+alone or an omitted reference cannot move the original question.

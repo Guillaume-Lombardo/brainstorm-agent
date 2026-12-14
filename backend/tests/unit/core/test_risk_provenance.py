@@ -475,7 +475,12 @@ def test_repeated_id_cannot_retarget_an_open_question(prior, incoming):
         ),
     ]
     result = run_extract(patch, previous=previous, user_text="I am checking.")
-    assert result.open_questions == [question]
+    assert result.open_questions[0] == question
+    if incoming:
+        assert len(result.open_questions) == 2
+        assert result.open_questions[1].id != question.id
+    else:
+        assert result.open_questions == [question]
     after = previous.model_copy(deep=True)
     after.open_questions = result.open_questions
     _register(after)[0].impact = "high"
@@ -491,3 +496,69 @@ def test_repeated_evidence_cannot_reserve_an_unused_id():
     patch.facts = [_fact("R1"), _fact("R1").model_copy(update={"id": "shared"}), second]
     result = run_extract(patch, previous=previous, user_text="Both impacts are low")
     assert result.facts == [_fact("R1"), second]
+
+
+def test_distinct_question_with_reused_id_survives_once_under_a_new_id():
+    previous = _state("R1", "R2", "R3")
+    original = OpenQuestionItem(question="Who owns the response?")
+    previous.open_questions = [original]
+    incoming = OpenQuestionItem(
+        id=original.id,
+        field=FIELD,
+        question="What is R1 impact?",
+        risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+    )
+
+    def repeat() -> AssistantAnalysis:
+        patch = _patch(previous)
+        patch.open_questions = [incoming.model_copy(deep=True)]
+        return run_extract(patch, previous=previous, user_text="I am checking.")
+
+    result = repeat()
+    first, second = result.open_questions
+    assert first == original
+    assert second.id != original.id
+    assert second == incoming.model_copy(update={"id": second.id})
+    previous.open_questions = result.open_questions
+    assert repeat().open_questions == [first, second]
+
+
+@pytest.mark.parametrize("risk_id", ["R1", "absent"])
+def test_collision_does_not_create_a_question_for_an_absent_or_withdrawn_risk(risk_id):
+    previous = _state("R1", "R2")
+    original = OpenQuestionItem(question="Who owns the response?")
+    previous.open_questions = [original]
+    patch = _patch(_state("R2"))
+    patch.resolved_item_ids = ["R1"]
+    patch.open_questions = [
+        OpenQuestionItem(
+            id=original.id,
+            question="Which impact?",
+            field=FIELD,
+            risk_ref=RiskRef(risk_id=risk_id, attribute=RiskAttribute.IMPACT),
+        ),
+    ]
+    result = run_extract(patch, previous=previous, user_text="Remove R1")
+    assert result.open_questions == [original]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("echo", [False, True])
+def test_colliding_question_is_independent_of_batch_order(reverse, echo):
+    previous = _state("R1")
+    original = OpenQuestionItem(question="Who owns the response?")
+    previous.open_questions = [original]
+    incoming = OpenQuestionItem(
+        id=original.id,
+        field=FIELD,
+        question="What is R1 impact?",
+        risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+    )
+    other = original if echo else incoming.model_copy(update={"id": "other"})
+    patch = _patch(previous)
+    patch.open_questions = [other, incoming] if reverse else [incoming, other]
+    result = run_extract(patch, previous=previous, user_text="Checking")
+    first, second = result.open_questions
+    assert first == original
+    assert second.id != original.id
+    assert second == incoming.model_copy(update={"id": second.id})
