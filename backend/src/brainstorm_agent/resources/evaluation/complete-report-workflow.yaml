@@ -1,286 +1,207 @@
 id: complete-report-workflow
-persona: Accountant designing monthly report exports for a small practice.
+persona: I manage a small accounting practice and prepare reports alongside three other accountants.
+answer_mode: simulated
+must_complete: true
 hidden_facts:
-- 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly reports
-  for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'': [''Export
-  format to confirm''], ''missing_information'': [''Retention to confirm'']}'
-- 'Confirmed project facts: {''problem_statement'': ''Monthly reports'', ''users_actors'':
-  [''Monthly reports''], ''measurable_objectives'': [''Reduce delay by 20 percent''],
-  ''constraints'': [''Monthly reports''], ''non_goals'': [''Monthly reports''], ''hypotheses'':
-  [''Monthly reports''], ''initial_risks'': [''Monthly reports''], ''five_w_one_h'':
-  ''Monthly reports''}'
-- 'Confirmed project facts: {''actors_personas'': [''Monthly reports''], ''user_journeys'':
-  [''Monthly reports''], ''capabilities'': [''Monthly reports''], ''mvp_scope'': [''Monthly
-  reports''], ''dependencies'': [''Monthly reports''], ''functional_gaps'': [''Monthly
-  reports''], ''edge_cases'': [''Monthly reports'']}'
-- 'Confirmed project facts: {''event_storming_relevant'': True, ''domain_events'':
-  [''Report exported''], ''commands'': [''Export report''], ''actors'': [''Monthly
-  reports''], ''business_rules'': [''Only accountants export reports''], ''complexity_hotspots'':
-  [''Retention''], ''aggregates'': [''Monthly reports'']}'
-- 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-  [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-  [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
-- 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'', ''category'':
-  ''business'', ''description'': ''Data loss'', ''impact'': ''high'', ''probability'':
-  ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}, {''id'':
-  ''risk-1'', ''category'': ''technical'', ''description'': ''Data loss'', ''impact'':
-  ''high'', ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'':
-  ''Restore drill''}, {''id'': ''risk-2'', ''category'': ''business'', ''description'':
-  ''Data loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'': ''Daily
-  backup'', ''action'': ''Restore drill''}]}'
-- 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-  ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-  ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-  ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'': ''Export monthly reports'',
-  ''objective'': ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'':
-  ''risk-0'', ''capability'': ''Monthly reports''}], ''cross_cutting_work'': [{''id'':
-  ''cross_cutting_work'', ''statement'': ''Export monthly reports'', ''objective'':
-  ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'',
-  ''capability'': ''Monthly reports''}]}'
-- 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'': ''Walking
-  skeleton and report export'', ''owned_domain'': [''Monthly reports''], ''backlog_item_ids'':
-  [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''], ''integration_scenarios'':
-  [{''ears'': ''WHEN export requested THE SYSTEM SHALL return reports''}]}]}'
+- &pitch >-
+  Our accountants need to export a monthly PDF for each client from the closed ledger.
+  Today we copy totals into spreadsheets, which delays delivery and leads to mistakes.
+- &problem >-
+  At month end our four accountants spend a median of 30 minutes per client copying and checking
+  totals at the office. By the third close we want that down to 10 minutes, measured from client
+  selection to PDF download. We think reusing ledger totals will save most of that time.
+  Only assigned accountants may read a client's ledger, and we must use the existing read-only
+  ledger API. We won't email reports or change entries. Mixing clients is our biggest concern.
+- &journey >-
+  For the MVP an accountant selects one assigned client and a closed month, previews income
+  and expenses, checks the totals and downloads the PDF. We need both a totals preview and a
+  PDF export. The ledger API provides assignments and closing status. It lacks batch downloads,
+  which can wait. An open month blocks export and a reopened month invalidates the preview.
+- &events >-
+  Event storming matters because a report changes state. The MonthlyReport aggregate belongs
+  to one client and month. An assigned accountant runs Preview totals and then Export PDF,
+  producing Report previewed and Report exported. When the ledger reopens a month, the report
+  becomes invalid. We must check the ledger revision again at download to catch that race.
+- &impact >-
+  To hit 10 minutes per report, accountants should check the preview instead of retyping totals.
+  Give them a preview with a download button. We expect fewer corrections when both views use
+  the same figures, and will compare correction counts across the first three closes.
+- &risks >-
+  R1 is a privacy risk with high impact and low probability. An accountant could download
+  another client's data. Check assignments at download and test with two accounts.
+  R2 is a technical risk with high impact and medium probability. A reopened ledger could
+  leave stale totals. Compare revisions and simulate reopening between preview and export.
+  R3 is a business risk with medium impact and medium probability. Accountants might keep
+  their spreadsheets. Pilot the preview with all four accountants and time the third close.
+- &backlog >-
+  Our MVP story B1 covers totals preview for R3. Accountants need to check figures faster,
+  and all four must verify the sample totals without a spreadsheet. Story B2 covers PDF export
+  for R2. The downloaded figures must match the preview, and a changed revision must block it.
+  Spike B3 investigates R2 by reproducing the race and documenting the API revision check.
+  Cross-cutting task B4 addresses R1 by enforcing assignments. Both operations must reject
+  an unassigned account in the two-account test.
+- &slices >-
+  Start with slice-0, the walking skeleton for B4 and B3. It exposes a ledger-snapshot contract
+  returning assigned client totals and revision for a closed month. An unassigned request must
+  be denied. Then slice-1 owns MonthlyReport and uses ledger-snapshot for B1 and B2. When an
+  accountant exports an unchanged preview the PDF must match it exactly.
 turns:
 - stage: stage_0_pitch
-  answer: 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly
-    reports for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'':
-    [''Export format to confirm''], ''missing_information'': [''Retention to confirm'']}'
+  answer: *pitch
   should_advance: true
   recorded_analysis:
     stage: stage_0_pitch
-    summary: 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly
-      reports for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'':
-      [''Export format to confirm''], ''missing_information'': [''Retention to confirm'']}'
-    assistant_message: Please continue with the next project details.
+    summary: Accountants want to replace spreadsheet copying with a monthly PDF export.
+    assistant_message: How long does preparation take and what constraints apply?
     extracted_fields:
-      pitch_summary: Accountants export monthly reports for clients
-      clear_points:
-      - Monthly reports
-      ambiguities:
-      - Export format to confirm
-      missing_information:
-      - Retention to confirm
+      pitch_summary: Accountants export monthly client PDFs from a closed ledger to avoid copying errors.
+      clear_points: [Accountants need a PDF per client and month.]
+      ambiguities: [The source of the ledger totals needs clarification.]
+      missing_information: [The target preparation time is unknown.]
 - stage: stage_1_problem_framing
-  answer: 'Confirmed project facts: {''problem_statement'': ''Monthly reports'', ''users_actors'':
-    [''Monthly reports''], ''measurable_objectives'': [''Reduce delay by 20 percent''],
-    ''constraints'': [''Monthly reports''], ''non_goals'': [''Monthly reports''],
-    ''hypotheses'': [''Monthly reports''], ''initial_risks'': [''Monthly reports''],
-    ''five_w_one_h'': ''Monthly reports''}'
+  answer: *problem
   should_advance: true
   recorded_analysis:
     stage: stage_1_problem_framing
-    summary: 'Confirmed project facts: {''problem_statement'': ''Monthly reports'',
-      ''users_actors'': [''Monthly reports''], ''measurable_objectives'': [''Reduce
-      delay by 20 percent''], ''constraints'': [''Monthly reports''], ''non_goals'':
-      [''Monthly reports''], ''hypotheses'': [''Monthly reports''], ''initial_risks'':
-      [''Monthly reports''], ''five_w_one_h'': ''Monthly reports''}'
-    assistant_message: Please continue with the next project details.
+    summary: The practice wants to cut median preparation time by two thirds.
+    assistant_message: Walk me through the first version from client selection to download.
     extracted_fields:
-      problem_statement: Monthly reports
-      users_actors:
-      - Monthly reports
-      measurable_objectives:
-      - Reduce delay by 20 percent
-      constraints:
-      - Monthly reports
-      non_goals:
-      - Monthly reports
-      hypotheses:
-      - Monthly reports
-      initial_risks:
-      - Monthly reports
-      five_w_one_h: Monthly reports
+      problem_statement: Manual copying makes month-end reporting slow and error-prone.
+      users_actors: [Accountants]
+      measurable_objectives: [Reduce median time per PDF from 30 to 10 minutes by the third close.]
+      constraints: [Use the read-only ledger API., Restrict each account to assigned clients.]
+      non_goals: [Email delivery, Ledger edits]
+      hypotheses: [Reusing ledger totals saves most of the preparation time.]
+      initial_risks: [A report could mix clients.]
+      five_w_one_h: Four office accountants copy totals at month end to prepare a PDF for each client.
 - stage: stage_2_user_story_mapping
-  answer: 'Confirmed project facts: {''actors_personas'': [''Monthly reports''], ''user_journeys'':
-    [''Monthly reports''], ''capabilities'': [''Monthly reports''], ''mvp_scope'':
-    [''Monthly reports''], ''dependencies'': [''Monthly reports''], ''functional_gaps'':
-    [''Monthly reports''], ''edge_cases'': [''Monthly reports'']}'
+  answer: *journey
   should_advance: true
   recorded_analysis:
     stage: stage_2_user_story_mapping
-    summary: 'Confirmed project facts: {''actors_personas'': [''Monthly reports''],
-      ''user_journeys'': [''Monthly reports''], ''capabilities'': [''Monthly reports''],
-      ''mvp_scope'': [''Monthly reports''], ''dependencies'': [''Monthly reports''],
-      ''functional_gaps'': [''Monthly reports''], ''edge_cases'': [''Monthly reports'']}'
-    assistant_message: Please continue with the next project details.
+    summary: An accountant checks a closed month before exporting it.
+    assistant_message: What happens to a report when a month reopens?
     extracted_fields:
-      actors_personas:
-      - Monthly reports
-      user_journeys:
-      - Monthly reports
-      capabilities:
-      - Monthly reports
-      mvp_scope:
-      - Monthly reports
-      dependencies:
-      - Monthly reports
-      functional_gaps:
-      - Monthly reports
-      edge_cases:
-      - Monthly reports
+      actors_personas: [Accountants]
+      user_journeys: [Select a client and month, Check income and expenses, Download the PDF]
+      capabilities: [Totals preview, PDF export]
+      mvp_scope: [Totals preview, PDF export]
+      dependencies: [Ledger API for assignments and closing status]
+      functional_gaps: [Batch downloads are unavailable.]
+      edge_cases: [Open months block export., Reopening invalidates the preview.]
 - stage: stage_3_event_storming
-  answer: 'Confirmed project facts: {''event_storming_relevant'': True, ''domain_events'':
-    [''Report exported''], ''commands'': [''Export report''], ''actors'': [''Monthly
-    reports''], ''business_rules'': [''Only accountants export reports''], ''complexity_hotspots'':
-    [''Retention''], ''aggregates'': [''Monthly reports'']}'
+  answer: *events
   should_advance: true
   recorded_analysis:
     stage: stage_3_event_storming
-    summary: 'Confirmed project facts: {''event_storming_relevant'': True, ''domain_events'':
-      [''Report exported''], ''commands'': [''Export report''], ''actors'': [''Monthly
-      reports''], ''business_rules'': [''Only accountants export reports''], ''complexity_hotspots'':
-      [''Retention''], ''aggregates'': [''Monthly reports'']}'
-    assistant_message: Please continue with the next project details.
+    summary: A reopened month invalidates a report before download.
+    assistant_message: What change in the accountants' routine will save time?
     extracted_fields:
       event_storming_relevant: true
-      domain_events:
-      - Report exported
-      commands:
-      - Export report
-      actors:
-      - Monthly reports
-      business_rules:
-      - Only accountants export reports
-      complexity_hotspots:
-      - Retention
-      aggregates:
-      - Monthly reports
+      domain_events: [Report previewed, Report exported, Report invalidated]
+      commands: [Preview totals, Export PDF]
+      actors: [Accountants]
+      business_rules: [Only an assigned accountant can export a closed month with an unchanged revision.]
+      complexity_hotspots: [The month can reopen between preview and export.]
+      aggregates: [MonthlyReport]
 - stage: stage_4_impact_mapping
-  answer: 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-    [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-    [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
+  answer: *impact
   should_advance: true
   recorded_analysis:
     stage: stage_4_impact_mapping
-    summary: 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-      [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-      [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
-    assistant_message: Please continue with the next project details.
+    summary: Reusing the preview figures should save time and reduce corrections.
+    assistant_message: What could go wrong and how will you test the mitigations?
     extracted_fields:
-      business_goal: Monthly reports
-      influential_actors:
-      - Monthly reports
-      expected_behaviors:
-      - Monthly reports
-      deliverables:
-      - Monthly reports
-      value_hypotheses:
-      - Monthly reports
+      business_goal: Reach a median of 10 minutes per report.
+      influential_actors: [Accountants]
+      expected_behaviors: [Check the preview instead of retyping totals.]
+      deliverables: [Totals preview with a PDF download button]
+      value_hypotheses: [Using the same figures in both views reduces corrections over three closes.]
 - stage: stage_5_risk_storming
-  answer: 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'',
-    ''category'': ''business'', ''description'': ''Data loss'', ''impact'': ''high'',
-    ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore
-    drill''}, {''id'': ''risk-1'', ''category'': ''technical'', ''description'': ''Data
-    loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'': ''Daily
-    backup'', ''action'': ''Restore drill''}, {''id'': ''risk-2'', ''category'': ''business'',
-    ''description'': ''Data loss'', ''impact'': ''high'', ''probability'': ''low'',
-    ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}]}'
+  answer: *risks
   should_advance: true
   recorded_analysis:
     stage: stage_5_risk_storming
-    summary: 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'',
-      ''category'': ''business'', ''description'': ''Data loss'', ''impact'': ''high'',
-      ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore
-      drill''}, {''id'': ''risk-1'', ''category'': ''technical'', ''description'':
-      ''Data loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'':
-      ''Daily backup'', ''action'': ''Restore drill''}, {''id'': ''risk-2'', ''category'':
-      ''business'', ''description'': ''Data loss'', ''impact'': ''high'', ''probability'':
-      ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}]}'
-    assistant_message: Please continue with the next project details.
+    summary: The pilot must check access, ledger freshness and adoption.
+    assistant_message: Which stories and technical tasks address those risks?
     extracted_fields:
       risks_by_category:
-      - id: risk-0
-        category: business
-        description: Data loss
+      - id: R1
+        category: privacy
+        description: An accountant could download another client's data.
         impact: high
         probability: low
-        mitigation: Daily backup
-        action: Restore drill
-      - id: risk-1
+        mitigation: Verify assignments at download.
+        action: Test with two accounts.
+      - id: R2
         category: technical
-        description: Data loss
+        description: A reopened month could leave stale report totals.
         impact: high
-        probability: low
-        mitigation: Daily backup
-        action: Restore drill
-      - id: risk-2
+        probability: medium
+        mitigation: Compare ledger revisions.
+        action: Reopen a month between preview and export.
+      - id: R3
         category: business
-        description: Data loss
-        impact: high
-        probability: low
-        mitigation: Daily backup
-        action: Restore drill
+        description: Accountants might keep using spreadsheets.
+        impact: medium
+        probability: medium
+        mitigation: Pilot the preview with all four accountants.
+        action: Time the third close.
 - stage: stage_6_backlog_synthesis
-  answer: 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-    ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-    ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-    ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'': ''Export monthly reports'',
-    ''objective'': ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'':
-    ''risk-0'', ''capability'': ''Monthly reports''}], ''cross_cutting_work'': [{''id'':
-    ''cross_cutting_work'', ''statement'': ''Export monthly reports'', ''objective'':
-    ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'',
-    ''capability'': ''Monthly reports''}]}'
+  answer: *backlog
   should_advance: true
   recorded_analysis:
     stage: stage_6_backlog_synthesis
-    summary: 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-      ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'',
-      ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'', ''capability'':
-      ''Monthly reports''}], ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'':
-      ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-      ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-      ''cross_cutting_work'': [{''id'': ''cross_cutting_work'', ''statement'': ''Export
-      monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-      ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}]}'
-    assistant_message: Please continue with the next project details.
+    summary: The backlog covers preview, export, revision checks and client access.
+    assistant_message: How should we split delivery and test the shared interface?
     extracted_fields:
       mvp_user_stories:
-      - id: mvp_user_stories
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B1
+        statement: As an accountant I can preview totals without a spreadsheet.
+        objective: Speed up verification.
+        definition_of_done: All four accountants verify the sample totals without a spreadsheet.
+        link: R3
+        capability: Totals preview
+      - id: B2
+        statement: As an accountant I can download the checked figures as a PDF.
+        objective: Export only current totals.
+        definition_of_done: The PDF matches the preview and a changed revision blocks export.
+        link: R2
+        capability: PDF export
       risk_spikes:
-      - id: risk_spikes
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B3
+        statement: Reproduce a reopening during export.
+        objective: Verify the API revision check.
+        definition_of_done: The race is reproduced and the revision check documented.
+        link: R2
       cross_cutting_work:
-      - id: cross_cutting_work
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B4
+        statement: Enforce client assignments on both operations.
+        objective: Prevent cross-client access.
+        definition_of_done: The two-account test denies both actions for the unassigned account.
+        link: R1
 - stage: stage_7_delivery_slicing
-  answer: 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'':
-    ''Walking skeleton and report export'', ''owned_domain'': [''Monthly reports''],
-    ''backlog_item_ids'': [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''],
-    ''integration_scenarios'': [{''ears'': ''WHEN export requested THE SYSTEM SHALL
-    return reports''}]}]}'
+  answer: *slices
   should_advance: true
   recorded_analysis:
     stage: stage_7_delivery_slicing
-    summary: 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'':
-      ''Walking skeleton and report export'', ''owned_domain'': [''Monthly reports''],
-      ''backlog_item_ids'': [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''],
-      ''integration_scenarios'': [{''ears'': ''WHEN export requested THE SYSTEM SHALL
-      return reports''}]}]}'
-    assistant_message: Please continue with the next project details.
+    summary: Build the ledger access boundary before the report workflow.
+    assistant_message: The delivery plan covers all four backlog items.
     extracted_fields:
       slices:
       - id: slice-0
-        goal: Walking skeleton and report export
-        owned_domain:
-        - Monthly reports
-        backlog_item_ids:
-        - mvp_user_stories
-        - risk_spikes
-        - cross_cutting_work
+        goal: Walking skeleton for authorized access to ledger revisions.
+        backlog_item_ids: [B4, B3]
+        provided_contracts:
+        - id: ledger-snapshot
+          specification: Return an assigned client's totals and revision for a closed month.
         integration_scenarios:
-        - ears: WHEN export requested THE SYSTEM SHALL return reports
-must_complete: true
+        - ears: WHEN an unassigned account requests a snapshot THE SYSTEM SHALL deny access
+      - id: slice-1
+        goal: Preview and export consistent figures.
+        owned_domain: [MonthlyReport]
+        backlog_item_ids: [B1, B2]
+        dependencies: [slice-0]
+        consumed_contracts: [ledger-snapshot]
+        integration_scenarios:
+        - ears: WHEN an accountant exports an unchanged preview THE SYSTEM SHALL produce a matching PDF

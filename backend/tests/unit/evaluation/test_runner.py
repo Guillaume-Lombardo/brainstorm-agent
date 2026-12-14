@@ -5,6 +5,7 @@ import pytest
 from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.enums import Language, LLMMode
 from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 from brainstorm_agent.evaluation.actors import EvaluationActors
 from brainstorm_agent.evaluation.models import AnswerMode, load_scenarios
@@ -30,10 +31,16 @@ def test_live_adapter_constructs_without_network():
 def test_judge_failure_does_not_change_target_result():
     scenario = load_scenarios(default_scenarios())[0]
     actors = MagicMock(spec=EvaluationActors)
+    actors.answer = AsyncMock(side_effect=[turn.answer for turn in scenario.turns])
     actors.judge = AsyncMock(side_effect=ValueError("invalid judge JSON"))
     with patch(
         "brainstorm_agent.evaluation.runner.build_llm",
-        return_value=FakeBrainstormLLM(prompt_loader=PromptLoader()),
+        return_value=FakeBrainstormLLM(
+            prompt_loader=PromptLoader(),
+            scripted_responses=[
+                AssistantAnalysis.model_validate(turn.recorded_analysis) for turn in scenario.turns
+            ],
+        ),
     ):
         result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors))
     assert result["passed"]
@@ -116,3 +123,89 @@ def test_replay_ignores_an_empty_fixture_for_a_copied_proposal_question():
     assert "An app" in initial
     assert "An app" in ignored
     assert "Reports for accountants" in continued
+
+
+def test_follow_up_recovers_the_workflow_but_not_checkpoint_recall():
+    scenario = load_scenarios(default_scenarios())[0]
+    scenario.answer_mode = AnswerMode.SCRIPTED
+    scenario.turns = scenario.turns[:2]
+    scenario.must_complete = False
+    pitch, framing = scenario.turns
+    blocked = next(s for s in load_scenarios(default_scenarios()) if s.id == "vague-pitch").turns[0]
+    pitch_answer = pitch.answer
+    pitch.answer = blocked.answer
+    responses = [
+        AssistantAnalysis.model_validate(turn.recorded_analysis) for turn in (blocked, pitch, framing)
+    ]
+    responses[1].prompt_tokens = 13
+    responses[1].completion_tokens = 7
+    actors = MagicMock(spec=EvaluationActors)
+    actors.answer = AsyncMock(return_value=pitch_answer)
+    actors.judge = AsyncMock(return_value=None)
+    with (
+        patch("brainstorm_agent.evaluation.runner.build_llm", return_value=FakeBrainstormLLM(PromptLoader())),
+        patch.object(FakeBrainstormLLM, "analyze", side_effect=responses) as analyze,
+    ):
+        result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors))
+
+    assert not result["passed"]
+    assert result["failures"] == ["turn 1: expectation failed (gate/contradiction)"]
+    assert [(o["expected"], o["actual"]) for o in result["observations"]] == [
+        (True, False),
+        (None, True),
+        (True, True),
+    ]
+    metrics = result["metrics"]
+    assert metrics["transition_recall"] == pytest.approx(0.5)
+    assert metrics["transition_precision"] == 1
+    assert metrics["false_negative"] == 1
+    assert metrics["turns_per_stage"] == {pitch.stage.value: 2, framing.stage.value: 1}
+    assert metrics["prompt_tokens"] == 13
+    assert metrics["completion_tokens"] == 7
+    actors.answer.assert_awaited_once()
+    previous = analyze.await_args_list[1].kwargs["current_stage_state"]
+    assert previous.readiness
+    assert previous.open_questions[0].question in actors.answer.await_args_list[0].args[1]
+    assert analyze.await_args_list[2].kwargs["session_state"].stage_states[pitch.stage.value].coverage
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+def test_live_divergence_after_follow_up_budget(limit: int):
+    scenario = load_scenarios(default_scenarios())[0]
+    scenario.answer_mode = AnswerMode.SCRIPTED
+    scenario.turns = scenario.turns[:2]
+    scenario.must_complete = False
+    blocked = next(s for s in load_scenarios(default_scenarios()) if s.id == "vague-pitch").turns[0]
+    actors = MagicMock(spec=EvaluationActors)
+    scenario.turns[0].answer = blocked.answer
+    actors.answer = AsyncMock(return_value=blocked.answer)
+    actors.judge = AsyncMock(return_value=None)
+    with (
+        patch("brainstorm_agent.evaluation.runner.build_llm", return_value=FakeBrainstormLLM(PromptLoader())),
+        patch.object(
+            FakeBrainstormLLM,
+            "analyze",
+            return_value=AssistantAnalysis.model_validate(blocked.recorded_analysis),
+        ),
+    ):
+        result = run_async(
+            run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors, max_follow_ups=limit),
+        )
+
+    assert actors.answer.await_count == limit
+    assert result["metrics"]["turns_per_stage"] == {"stage_0_pitch": limit + 1}
+    assert result["metrics"]["false_negative"] == 1
+    assert result["metrics"]["true_negative"] == 0
+    assert any("Workflow diverged" in failure for failure in result["failures"])
+
+
+def test_offline_replay_never_adds_follow_ups():
+    scenario = load_scenarios(default_scenarios())[0]
+    scenario.answer_mode = AnswerMode.SIMULATED
+    blocked = next(s for s in load_scenarios(default_scenarios()) if s.id == "vague-pitch").turns[0]
+    scenario.turns[0] = blocked.model_copy(update={"should_advance": True})
+    result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), None))
+
+    assert result["metrics"]["turns_per_stage"] == {"stage_0_pitch": 1}
+    assert all(o["expected"] is True for o in result["observations"])
+    assert not result["observations"][1]["target_attempted"]

@@ -1,267 +1,204 @@
 id: event-storming-not-relevant
-persona: Accountant designing monthly report exports for a small practice.
+persona: I am the bookkeeper for a two-person accounting office.
+answer_mode: simulated
+must_complete: true
 hidden_facts:
-- 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly reports
-  for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'': [''Export
-  format to confirm''], ''missing_information'': [''Retention to confirm'']}'
-- 'Confirmed project facts: {''problem_statement'': ''Monthly reports'', ''users_actors'':
-  [''Monthly reports''], ''measurable_objectives'': [''Reduce delay by 20 percent''],
-  ''constraints'': [''Monthly reports''], ''non_goals'': [''Monthly reports''], ''hypotheses'':
-  [''Monthly reports''], ''initial_risks'': [''Monthly reports''], ''five_w_one_h'':
-  ''Monthly reports''}'
-- 'Confirmed project facts: {''actors_personas'': [''Monthly reports''], ''user_journeys'':
-  [''Monthly reports''], ''capabilities'': [''Monthly reports''], ''mvp_scope'': [''Monthly
-  reports''], ''dependencies'': [''Monthly reports''], ''functional_gaps'': [''Monthly
-  reports''], ''edge_cases'': [''Monthly reports'']}'
-- This is a stateless local report formatter with no domain lifecycle.
-- 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-  [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-  [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
-- 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'', ''category'':
-  ''business'', ''description'': ''Data loss'', ''impact'': ''high'', ''probability'':
-  ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}, {''id'':
-  ''risk-1'', ''category'': ''technical'', ''description'': ''Data loss'', ''impact'':
-  ''high'', ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'':
-  ''Restore drill''}, {''id'': ''risk-2'', ''category'': ''business'', ''description'':
-  ''Data loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'': ''Daily
-  backup'', ''action'': ''Restore drill''}]}'
-- 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-  ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-  ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-  ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'': ''Export monthly reports'',
-  ''objective'': ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'':
-  ''risk-0'', ''capability'': ''Monthly reports''}], ''cross_cutting_work'': [{''id'':
-  ''cross_cutting_work'', ''statement'': ''Export monthly reports'', ''objective'':
-  ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'',
-  ''capability'': ''Monthly reports''}]}'
-- 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'': ''Walking
-  skeleton and report export'', ''owned_domain'': [''Monthly reports''], ''backlog_item_ids'':
-  [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''], ''integration_scenarios'':
-  [{''ears'': ''WHEN export requested THE SYSTEM SHALL return reports''}]}]}'
+- &pitch >-
+  I need a local tool to format each client's monthly CSV into a printable PDF.
+  I spend too much time adjusting columns in a spreadsheet and long names get clipped.
+- &problem >-
+  At my office desk each month I reformat 20 client files by hand for print.
+  I want to cut average formatting time from eight minutes to 2 minutes per file
+  over the next 20 files. A fixed layout should remove manual adjustments.
+  Files must stay on my laptop and work offline. I need no archiving or email.
+  A misplaced column could put the wrong amount next to a client.
+- &journey >-
+  As the bookkeeper I select a UTF-8 CSV from our accounting software, check the columns
+  and save a printable A4 PDF. CSV validation and PDF formatting are the whole MVP.
+  Each file contains name and amount columns. The exporter cannot preview print layout.
+  Reject a missing column and wrap long names instead of clipping them.
+- &events >-
+  Event storming is irrelevant. This is a stateless local conversion from one file to another.
+  There are no business events, stored records, approvals or changes to the ledger.
+- &impact >-
+  To reach 2 minutes per file I will use a single conversion dialog instead of opening a
+  spreadsheet. An A4 template should eliminate resizing and reduce reprints.
+- &risks >-
+  R1 is a technical risk of high impact and medium probability. Reordered columns can swap
+  values. Match headers by name and test a reversed file. R2 is a usability risk of medium
+  impact and high probability. Long names can be clipped. Wrap them and print a 100-character
+  sample. R3 is a privacy risk of high impact and low probability. Temporary files can expose
+  client data. Convert in memory and inspect the temporary directory after a failed conversion.
+- &backlog >-
+  Story B1 for CSV validation tackles R1. To avoid wrong amounts I need the same rows for
+  either column order and an error for missing headers. Story B2 for PDF formatting tackles
+  R2. I need readable A4 reports and every character of the long sample must print.
+  Spike B3 for R2 checks wrapping by printing that sample and recording the result.
+  Cross-cutting work B4 for R3 keeps client data in memory and passes when a failed conversion
+  leaves no temporary file.
+- &slices >-
+  The walking skeleton slice-0 owns B4 and provides a row contract with a name and a decimal
+  amount. A failed conversion must leave no temporary file. Slice-1 owns CSV validation for B1
+  and uses that contract. Reversed columns must yield the same rows. Slice-2 owns PDF formatting
+  for B2 and B3 and also uses the row contract. Printing a long name must show every character.
 turns:
 - stage: stage_0_pitch
-  answer: 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly
-    reports for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'':
-    [''Export format to confirm''], ''missing_information'': [''Retention to confirm'']}'
+  answer: *pitch
   should_advance: true
   recorded_analysis:
     stage: stage_0_pitch
-    summary: 'Confirmed project facts: {''pitch_summary'': ''Accountants export monthly
-      reports for clients'', ''clear_points'': [''Monthly reports''], ''ambiguities'':
-      [''Export format to confirm''], ''missing_information'': [''Retention to confirm'']}'
-    assistant_message: Please continue with the next project details.
+    summary: A bookkeeper needs to print client reports without manual resizing.
+    assistant_message: What volumes, time targets and restrictions apply?
     extracted_fields:
-      pitch_summary: Accountants export monthly reports for clients
-      clear_points:
-      - Monthly reports
-      ambiguities:
-      - Export format to confirm
-      missing_information:
-      - Retention to confirm
+      pitch_summary: A bookkeeper converts monthly client CSV files to printable PDFs locally.
+      clear_points: [Manual column adjustments take time and clip names.]
+      ambiguities: [The print layout is unspecified.]
+      missing_information: [The input columns are unknown.]
 - stage: stage_1_problem_framing
-  answer: 'Confirmed project facts: {''problem_statement'': ''Monthly reports'', ''users_actors'':
-    [''Monthly reports''], ''measurable_objectives'': [''Reduce delay by 20 percent''],
-    ''constraints'': [''Monthly reports''], ''non_goals'': [''Monthly reports''],
-    ''hypotheses'': [''Monthly reports''], ''initial_risks'': [''Monthly reports''],
-    ''five_w_one_h'': ''Monthly reports''}'
+  answer: *problem
   should_advance: true
   recorded_analysis:
     stage: stage_1_problem_framing
-    summary: 'Confirmed project facts: {''problem_statement'': ''Monthly reports'',
-      ''users_actors'': [''Monthly reports''], ''measurable_objectives'': [''Reduce
-      delay by 20 percent''], ''constraints'': [''Monthly reports''], ''non_goals'':
-      [''Monthly reports''], ''hypotheses'': [''Monthly reports''], ''initial_risks'':
-      [''Monthly reports''], ''five_w_one_h'': ''Monthly reports''}'
-    assistant_message: Please continue with the next project details.
+    summary: The bookkeeper aims to save six minutes per file while working offline.
+    assistant_message: What steps and unusual inputs should the first version handle?
     extracted_fields:
-      problem_statement: Monthly reports
-      users_actors:
-      - Monthly reports
-      measurable_objectives:
-      - Reduce delay by 20 percent
-      constraints:
-      - Monthly reports
-      non_goals:
-      - Monthly reports
-      hypotheses:
-      - Monthly reports
-      initial_risks:
-      - Monthly reports
-      five_w_one_h: Monthly reports
+      problem_statement: Reformatting 20 client files manually each month is slow and error-prone.
+      users_actors: [Bookkeeper]
+      measurable_objectives: [Cut average formatting time from 8 to 2 minutes over the next 20 files.]
+      constraints: [Process files offline on the laptop.]
+      non_goals: [Archiving, Email]
+      hypotheses: [A fixed layout removes manual adjustments.]
+      initial_risks: [A misplaced column could associate an amount with the wrong client.]
+      five_w_one_h: The bookkeeper adjusts columns at the office each month to print 20 client files.
 - stage: stage_2_user_story_mapping
-  answer: 'Confirmed project facts: {''actors_personas'': [''Monthly reports''], ''user_journeys'':
-    [''Monthly reports''], ''capabilities'': [''Monthly reports''], ''mvp_scope'':
-    [''Monthly reports''], ''dependencies'': [''Monthly reports''], ''functional_gaps'':
-    [''Monthly reports''], ''edge_cases'': [''Monthly reports'']}'
+  answer: *journey
   should_advance: true
   recorded_analysis:
     stage: stage_2_user_story_mapping
-    summary: 'Confirmed project facts: {''actors_personas'': [''Monthly reports''],
-      ''user_journeys'': [''Monthly reports''], ''capabilities'': [''Monthly reports''],
-      ''mvp_scope'': [''Monthly reports''], ''dependencies'': [''Monthly reports''],
-      ''functional_gaps'': [''Monthly reports''], ''edge_cases'': [''Monthly reports'']}'
-    assistant_message: Please continue with the next project details.
+    summary: The first version validates two columns and prints wrapped names on A4.
+    assistant_message: Does conversion involve a business lifecycle?
     extracted_fields:
-      actors_personas:
-      - Monthly reports
-      user_journeys:
-      - Monthly reports
-      capabilities:
-      - Monthly reports
-      mvp_scope:
-      - Monthly reports
-      dependencies:
-      - Monthly reports
-      functional_gaps:
-      - Monthly reports
-      edge_cases:
-      - Monthly reports
+      actors_personas: [Bookkeeper]
+      user_journeys: [Select a CSV, Verify columns, Save an A4 PDF]
+      capabilities: [CSV validation, PDF formatting]
+      mvp_scope: [CSV validation, PDF formatting]
+      dependencies: [UTF-8 CSV with name and amount columns from the accounting software]
+      functional_gaps: [The exporter lacks a print preview.]
+      edge_cases: [Reject missing columns., Wrap long names.]
 - stage: stage_3_event_storming
-  answer: This is a stateless local report formatter with no domain lifecycle.
+  answer: *events
   should_advance: true
   recorded_analysis:
     stage: stage_3_event_storming
-    summary: This is a stateless local report formatter with no domain lifecycle.
-    assistant_message: Please continue with the next project details.
+    summary: File conversion has no domain lifecycle.
+    assistant_message: How will this change the bookkeeper's routine?
     extracted_fields:
       event_storming_relevant: false
-      not_relevant_reason: Stateless local report formatter with no domain events
-        or business lifecycle
+      not_relevant_reason: Stateless local conversion has no business events or stored records.
 - stage: stage_4_impact_mapping
-  answer: 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-    [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-    [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
+  answer: *impact
   should_advance: true
   recorded_analysis:
     stage: stage_4_impact_mapping
-    summary: 'Confirmed project facts: {''business_goal'': ''Monthly reports'', ''influential_actors'':
-      [''Monthly reports''], ''expected_behaviors'': [''Monthly reports''], ''deliverables'':
-      [''Monthly reports''], ''value_hypotheses'': [''Monthly reports'']}'
-    assistant_message: Please continue with the next project details.
+    summary: The bookkeeper expects the template to reduce manual resizing and reprints.
+    assistant_message: Which problems should we test before using real client files?
     extracted_fields:
-      business_goal: Monthly reports
-      influential_actors:
-      - Monthly reports
-      expected_behaviors:
-      - Monthly reports
-      deliverables:
-      - Monthly reports
-      value_hypotheses:
-      - Monthly reports
+      business_goal: Average 2 minutes per file.
+      influential_actors: [Bookkeeper]
+      expected_behaviors: [Use a single conversion dialog instead of a spreadsheet.]
+      deliverables: [Conversion dialog with an A4 template]
+      value_hypotheses: [A fixed template eliminates resizing and reduces reprints.]
 - stage: stage_5_risk_storming
-  answer: 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'',
-    ''category'': ''business'', ''description'': ''Data loss'', ''impact'': ''high'',
-    ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore
-    drill''}, {''id'': ''risk-1'', ''category'': ''technical'', ''description'': ''Data
-    loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'': ''Daily
-    backup'', ''action'': ''Restore drill''}, {''id'': ''risk-2'', ''category'': ''business'',
-    ''description'': ''Data loss'', ''impact'': ''high'', ''probability'': ''low'',
-    ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}]}'
+  answer: *risks
   should_advance: true
   recorded_analysis:
     stage: stage_5_risk_storming
-    summary: 'Confirmed project facts: {''risks_by_category'': [{''id'': ''risk-0'',
-      ''category'': ''business'', ''description'': ''Data loss'', ''impact'': ''high'',
-      ''probability'': ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore
-      drill''}, {''id'': ''risk-1'', ''category'': ''technical'', ''description'':
-      ''Data loss'', ''impact'': ''high'', ''probability'': ''low'', ''mitigation'':
-      ''Daily backup'', ''action'': ''Restore drill''}, {''id'': ''risk-2'', ''category'':
-      ''business'', ''description'': ''Data loss'', ''impact'': ''high'', ''probability'':
-      ''low'', ''mitigation'': ''Daily backup'', ''action'': ''Restore drill''}]}'
-    assistant_message: Please continue with the next project details.
+    summary: Test column order, long names and file leakage.
+    assistant_message: What backlog items and acceptance checks address these risks?
     extracted_fields:
       risks_by_category:
-      - id: risk-0
-        category: business
-        description: Data loss
-        impact: high
-        probability: low
-        mitigation: Daily backup
-        action: Restore drill
-      - id: risk-1
+      - id: R1
         category: technical
-        description: Data loss
+        description: Reordered columns can swap values.
+        impact: high
+        probability: medium
+        mitigation: Match headers by name.
+        action: Test reversed columns.
+      - id: R2
+        category: usability
+        description: Long names may be clipped in print.
+        impact: medium
+        probability: high
+        mitigation: Wrap long names.
+        action: Print a 100-character name.
+      - id: R3
+        category: privacy
+        description: Temporary files can expose client data.
         impact: high
         probability: low
-        mitigation: Daily backup
-        action: Restore drill
-      - id: risk-2
-        category: business
-        description: Data loss
-        impact: high
-        probability: low
-        mitigation: Daily backup
-        action: Restore drill
+        mitigation: Convert in memory.
+        action: Inspect the temporary directory after failure.
 - stage: stage_6_backlog_synthesis
-  answer: 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-    ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-    ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-    ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'': ''Export monthly reports'',
-    ''objective'': ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'':
-    ''risk-0'', ''capability'': ''Monthly reports''}], ''cross_cutting_work'': [{''id'':
-    ''cross_cutting_work'', ''statement'': ''Export monthly reports'', ''objective'':
-    ''Reduce delay'', ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'',
-    ''capability'': ''Monthly reports''}]}'
+  answer: *backlog
   should_advance: true
   recorded_analysis:
     stage: stage_6_backlog_synthesis
-    summary: 'Confirmed project facts: {''mvp_user_stories'': [{''id'': ''mvp_user_stories'',
-      ''statement'': ''Export monthly reports'', ''objective'': ''Reduce delay'',
-      ''definition_of_done'': ''Delay measured'', ''link'': ''risk-0'', ''capability'':
-      ''Monthly reports''}], ''risk_spikes'': [{''id'': ''risk_spikes'', ''statement'':
-      ''Export monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-      ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}],
-      ''cross_cutting_work'': [{''id'': ''cross_cutting_work'', ''statement'': ''Export
-      monthly reports'', ''objective'': ''Reduce delay'', ''definition_of_done'':
-      ''Delay measured'', ''link'': ''risk-0'', ''capability'': ''Monthly reports''}]}'
-    assistant_message: Please continue with the next project details.
+    summary: Two stories, a printing experiment and a privacy task cover the MVP.
+    assistant_message: Which interfaces and tests belong to each slice?
     extracted_fields:
       mvp_user_stories:
-      - id: mvp_user_stories
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B1
+        statement: As a bookkeeper I can validate columns before printing.
+        objective: Avoid associating the wrong amount with a name.
+        definition_of_done: Both column orders give identical rows and missing headers cause an error.
+        link: R1
+        capability: CSV validation
+      - id: B2
+        statement: As a bookkeeper I can print a legible A4 report.
+        objective: Preserve long names.
+        definition_of_done: Every character of the 100-character name prints.
+        link: R2
+        capability: PDF formatting
       risk_spikes:
-      - id: risk_spikes
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B3
+        statement: Print a sample with a wrapped name.
+        objective: Verify wrapping on paper.
+        definition_of_done: Record the result of the 100-character print test.
+        link: R2
       cross_cutting_work:
-      - id: cross_cutting_work
-        statement: Export monthly reports
-        objective: Reduce delay
-        definition_of_done: Delay measured
-        link: risk-0
-        capability: Monthly reports
+      - id: B4
+        statement: Keep conversion data in memory.
+        objective: Avoid leaving client data on disk after failure.
+        definition_of_done: A failed conversion leaves no temporary file.
+        link: R3
 - stage: stage_7_delivery_slicing
-  answer: 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'':
-    ''Walking skeleton and report export'', ''owned_domain'': [''Monthly reports''],
-    ''backlog_item_ids'': [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''],
-    ''integration_scenarios'': [{''ears'': ''WHEN export requested THE SYSTEM SHALL
-    return reports''}]}]}'
+  answer: *slices
   should_advance: true
   recorded_analysis:
     stage: stage_7_delivery_slicing
-    summary: 'Confirmed project facts: {''slices'': [{''id'': ''slice-0'', ''goal'':
-      ''Walking skeleton and report export'', ''owned_domain'': [''Monthly reports''],
-      ''backlog_item_ids'': [''mvp_user_stories'', ''risk_spikes'', ''cross_cutting_work''],
-      ''integration_scenarios'': [{''ears'': ''WHEN export requested THE SYSTEM SHALL
-      return reports''}]}]}'
-    assistant_message: Please continue with the next project details.
+    summary: CSV validation and PDF formatting share an in-memory row contract.
+    assistant_message: The delivery plan covers both capabilities and the privacy check.
     extracted_fields:
       slices:
       - id: slice-0
-        goal: Walking skeleton and report export
-        owned_domain:
-        - Monthly reports
-        backlog_item_ids:
-        - mvp_user_stories
-        - risk_spikes
-        - cross_cutting_work
+        goal: Walking skeleton for in-memory conversion.
+        backlog_item_ids: [B4]
+        provided_contracts:
+        - id: row
+          specification: A name and a decimal amount.
         integration_scenarios:
-        - ears: WHEN export requested THE SYSTEM SHALL return reports
-must_complete: true
+        - ears: WHEN conversion fails THE SYSTEM SHALL leave no temporary file
+      - id: slice-1
+        goal: Validate the input headers.
+        owned_domain: [CSV validation]
+        backlog_item_ids: [B1]
+        consumed_contracts: [row]
+        integration_scenarios:
+        - ears: WHEN columns are reversed THE SYSTEM SHALL return the same rows
+      - id: slice-2
+        goal: Print readable A4 reports.
+        owned_domain: [PDF formatting]
+        backlog_item_ids: [B2, B3]
+        consumed_contracts: [row]
+        integration_scenarios:
+        - ears: WHEN a long name is printed THE SYSTEM SHALL show every character

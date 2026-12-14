@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from brainstorm_agent import __version__
 from brainstorm_agent.async_runner import run_async
-from brainstorm_agent.evaluation.runner import default_scenarios, evaluate
+from brainstorm_agent.evaluation.runner import DEFAULT_MAX_FOLLOW_UPS, default_scenarios, evaluate
 from brainstorm_agent.logging import configure_logging, get_logger
 from brainstorm_agent.persistence.models import UserRecord
 from brainstorm_agent.persistence.session import (
@@ -53,6 +53,12 @@ def build_parser() -> argparse.ArgumentParser:
     evaluation = subparsers.add_parser("eval", help="Evaluate golden scenarios (fake mode is offline).")
     evaluation.add_argument("--model", action="append", dest="models")
     evaluation.add_argument("--judge-model", default="claude-opus-5-5")
+    evaluation.add_argument(
+        "--max-follow-ups",
+        type=int,
+        default=DEFAULT_MAX_FOLLOW_UPS,
+        help="Maximum simulated follow-ups per stage in live mode (default: %(default)s).",
+    )
     evaluation.add_argument("--scenarios", type=Path, default=default_scenarios())
     evaluation.add_argument("--output", type=Path, default=Path(".evaluation-reports"))
     return parser
@@ -98,6 +104,8 @@ def _run_backend(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     command = getattr(args, "command", None)
     settings = get_settings()
     if command == "eval":
+        if args.max_follow_ups < 0:
+            parser.error("--max-follow-ups must be non-negative")
         return (
             0
             if run_async(
@@ -107,6 +115,7 @@ def _run_backend(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
                     scenarios_dir=args.scenarios,
                     output_dir=args.output,
                     judge_model=args.judge_model,
+                    max_follow_ups=args.max_follow_ups,
                 ),
             )
             else 1

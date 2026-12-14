@@ -28,7 +28,6 @@ from brainstorm_agent.core.enums import (
     Modality,
     Stage,
 )
-from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.language import (
     HUMAN_VALIDATION,
     LANGUAGE_MEMORY_MESSAGES,
@@ -43,7 +42,6 @@ from brainstorm_agent.core.models import (
     StageState,
     StoredDocument,
 )
-from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.exceptions import (
     ConflictError,
     LLMResponseError,
@@ -54,6 +52,7 @@ from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM, build_llm
 from brainstorm_agent.services.session_store import SessionStore
 from brainstorm_agent.services.turn_input import TurnText, proposal_turn_input
+from brainstorm_agent.services.turn_state import stage_after_turn
 from brainstorm_agent.settings.app import TURN_SAVE_SECONDS
 
 if TYPE_CHECKING:
@@ -117,22 +116,6 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
         # Retrying the same request cannot help: the user must read the current state.
         return TurnError(code="conflict", reason=exc.reason, message=str(exc))
     return TurnError()
-
-
-def _still_put_off(graph_output: dict[str, Any]) -> list[str]:
-    """Give the conflicting statements still put off once the turn is applied.
-
-    The extraction node runs on every turn and always tells them, also when it analysed nothing.
-
-    Args:
-        graph_output (dict[str, Any]): Completed graph state.
-
-    Returns:
-        list[str]: Statements put off that the stage still holds, as it holds them: a conflict
-            put off under another wording (`statement_key`) stays put off.
-    """
-    put_off = {statement_key(item) for item in graph_output["deferred_contradictions"]}
-    return [item for item in graph_output["analysis"]["contradictions"] if statement_key(item) in put_off]
 
 
 @dataclass(frozen=True)
@@ -426,39 +409,7 @@ class SessionTurns:
             previous = state.stage_states.get(output.processed_stage.value)
             # Help, or a turn that says nothing, analyses nothing on a stage already analysed.
             quiet = (turn.asks_only_help or bool(graph_output.get("said_nothing"))) and previous is not None
-            processed_stage_state = StageState(
-                # A stage left stale by a reopening stays stale.
-                stale=quiet and previous is not None and previous.stale,
-                stage=output.processed_stage,
-                user_pitch=graph_output.get("user_pitch"),
-                contradictions=graph_output["analysis"]["contradictions"],
-                deferred_contradictions=_still_put_off(graph_output),
-                partial_fields={
-                    item["field"]: PartialCoverage.model_validate(
-                        {key: value for key, value in item.items() if key != "field"},
-                    )
-                    for item in graph_output["analysis"]["partial_fields"]
-                },
-                coverage=output.coverage,
-                readiness=output.readiness,
-                clarifications=graph_output["analysis"]["clarifications"],
-                summary=output.summary,
-                assistant_message=output.assistant_message,
-                extracted_fields=graph_output["analysis"]["extracted_fields"],
-                facts=output.facts,
-                assumptions=output.assumptions,
-                decisions=output.decisions,
-                uncertainties=output.uncertainties,
-                open_questions=graph_output["analysis"]["open_questions"],
-                question_help=graph_output.get("question_help", []),
-                risks=output.risks,
-                # Such a turn writes no document version (see below): the latest one stays stored.
-                latest_markdown=previous.latest_markdown
-                if quiet and previous is not None
-                else output.step_markdown,
-                stage_is_clear_enough=output.stage_clear_enough,
-                transition_decision_reason=output.transition_decision_reason,
-            )
+            processed_stage_state = stage_after_turn(graph_output, output, previous, quiet=quiet)
             document = None
             if quiet:
                 output.step_markdown = self.session.latest_stage_markdown(
