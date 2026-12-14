@@ -18,7 +18,8 @@ The user can send either or both. Match an answer to a current open question by 
 changed, accept the full wording only when the answer names the current stage and exactly one
 open question for that field has the same untruncated wording. Require an offered option for a
 business answer. Recognized help labels can still match an open question. Any choice on the
-proposal question, including a help request, carries over to a new ID only for the same proposals.
+proposal question, including a help request, carries over to a new ID only when both IDs encode
+the same proposals. Older IDs without that key are matched without this check.
 Drop stale answers before analysis. Keep the last valid answer for each question.
 Clients that send only `content` can still confirm a proposal with the question and choice on two
 successive lines.

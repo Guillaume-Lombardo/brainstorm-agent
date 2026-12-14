@@ -44,8 +44,9 @@ questions the turn resolves. Conflict choices, rule actions, and other options t
 interpretation follow the same path as typed text. That path can update any stage field.
 
 With saved stage state and no pending comment to analyze, copying only the proposal question
-keeps the stage data and summary. The turn keeps the saved checks and questions. If the stage has
-no saved checks, as can happen after a benchmark, the turn computes checks and questions. In both
+keeps the stage data and summary. The turn keeps the saved checks and questions, then applies
+any help the user asked for. If the stage has no saved checks, as can happen after a benchmark,
+the turn computes checks and questions. In both
 cases it keeps the document version and writes no transition decision. It returns a fixed reply,
 or the help reply if the user also asked for help.
 
