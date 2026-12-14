@@ -1,8 +1,9 @@
 from brainstorm_agent.core.answers import chosen_answer
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION, SIMPLER_OPTION
-from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp, StageState
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
+from brainstorm_agent.core.questions import SIMPLER_OPTION, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.services.turn_input import proposal_turn_input
 
 

@@ -16,12 +16,12 @@ from brainstorm_agent.core.models import (
     DecisionItem,
     FactItem,
     HumanReviewRecord,
-    OpenQuestionItem,
     PendingHumanReview,
     RiskItem,
     SessionOverview,
     StepDocument,
 )
+from brainstorm_agent.core.questions import OpenQuestionItem  # noqa: TC001 - Pydantic resolves it at runtime
 from brainstorm_agent.core.research import Benchmark  # noqa: TC001 - Pydantic resolves it at runtime
 
 

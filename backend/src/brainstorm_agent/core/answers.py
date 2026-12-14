@@ -7,34 +7,26 @@ server for candidate answers or a simpler wording and never answer the question.
 
 from __future__ import annotations
 
-from collections import Counter
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from brainstorm_agent.core.enums import (
-    Language,
-    OpenQuestionStatus,
-    Stage,
-)
+from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
 from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import (
-    CONFLICT_DEFER_INDEX,
     GATE_ID_PREFIX,
-    PROPOSAL_QUESTION,
     duplicate_proposal_question,
     gate_check,
     is_proposal_question,
-    rule_check,
 )
-from brainstorm_agent.core.models import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.question_help import assign_help, same_field
+from brainstorm_agent.core.questions import HELP_KINDS, QUESTION_TEXT_LIMIT, RETIRED_OPTIONS, clipped
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
-
-    from brainstorm_agent.core.models import OpenQuestionItem, QuestionHelp
+    from brainstorm_agent.core.questions import OpenQuestionItem, QuestionHelp
     from brainstorm_agent.core.stage_contracts import StageFields
 
 # Bounds of the candidate answers a suggestion offers.
@@ -159,19 +151,6 @@ def chosen_answer(question: OpenQuestionItem, option: str, *, asked: str | None 
     )
 
 
-def same_field(first: str | None, second: str | None) -> bool:
-    """Tell whether two questions may target the same stage field: an unknown field never differs.
-
-    Args:
-        first (str | None): Field of one question.
-        second (str | None): Field of the other.
-
-    Returns:
-        bool: False only for two different known fields.
-    """
-    return first is None or second is None or first == second
-
-
 def _stale_proposal(answer: QuestionAnswer, question: OpenQuestionItem) -> bool:
     """Tell whether an answer was chosen on a proposal question that proposed something else.
 
@@ -192,131 +171,6 @@ def _stale_proposal(answer: QuestionAnswer, question: OpenQuestionItem) -> bool:
     if not (shown or now):
         return False
     return not (shown and now and gate_check(answer.question_id) == gate_check(question.id))
-
-
-def _anchored(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
-    """Find the question a help was given to, or the same gate check raised again.
-
-    Args:
-        item (QuestionHelp): Help kept for the stage.
-        candidates (list[OpenQuestionItem]): Open questions still without help.
-
-    Returns:
-        OpenQuestionItem | None: Question it was given to.
-    """
-    same = next((q for q in candidates if item.question_id and q.id == item.question_id), None)
-    if same is not None:
-        return same
-    check = gate_check(item.question_id)
-    return next((q for q in candidates if check is not None and gate_check(q.id) == check), None)
-
-
-def _moves(item: QuestionHelp) -> bool:
-    """Tell whether a help may follow its field: help on a rule question stays with that rule.
-
-    Args:
-        item (QuestionHelp): Help kept for the stage.
-
-    Returns:
-        bool: False for help given to a rule question.
-    """
-    return rule_check(item.question_id, item.field) is None
-
-
-def _worded(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
-    """Find a question worded as the help was asked or rewritten, for the same field.
-
-    Args:
-        item (QuestionHelp): Help that may follow its field.
-        candidates (list[OpenQuestionItem]): Open questions still without help.
-
-    Returns:
-        OpenQuestionItem | None: Question worded alike.
-    """
-    # Older gate ids still have the prefix, even when they name no check.
-    if not (item.question_id or "").startswith(GATE_ID_PREFIX):
-        candidates = [q for q in candidates if q.conflict is None]
-    words = {item.asked, item.question}
-    free = sorted(
-        (
-            q
-            for q in candidates
-            if rule_check(q.id, q.field) is None and q.question in words and same_field(q.field, item.field)
-        ),
-        key=lambda q: q.field != item.field,
-    )
-    if free:
-        return free[0]
-    if gate_check(item.question_id) is not None:
-        return None
-    # Help kept by an older version names no check: the rule question with its exact wording and
-    # field is the one, if only one has them.
-    ruled = [q for q in candidates if rule_check(q.id, q.field) is not None and q.question in words]
-    ruled = [q for q in ruled if q.field == item.field]
-    return ruled[0] if len(ruled) == 1 else None
-
-
-def _by_field(item: QuestionHelp, candidates: list[OpenQuestionItem]) -> OpenQuestionItem | None:
-    """Find a question about the same field, worded differently.
-
-    Args:
-        item (QuestionHelp): Help that may follow its field.
-        candidates (list[OpenQuestionItem]): Open questions still without help.
-
-    Returns:
-        OpenQuestionItem | None: Question about the field.
-    """
-    if item.field is None:
-        return None
-    return next((q for q in candidates if rule_check(q.id, q.field) is None and q.field == item.field), None)
-
-
-def helped_question(item: QuestionHelp, questions: list[OpenQuestionItem]) -> OpenQuestionItem | None:
-    """Find the open question one help, or help request, is about.
-
-    Args:
-        item (QuestionHelp): Help, or help request.
-        questions (list[OpenQuestionItem]): Questions it may be about.
-
-    Returns:
-        OpenQuestionItem | None: Open question it is about.
-    """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
-    found = _anchored(item, candidates)
-    if found is None and _moves(item):
-        found = _worded(item, candidates) or _by_field(item, candidates)
-    return found
-
-
-def assign_help(
-    questions: list[OpenQuestionItem],
-    help_items: list[QuestionHelp],
-) -> list[tuple[QuestionHelp, OpenQuestionItem]]:
-    """Give each help one open question, over all of them at once.
-
-    In order, for all the help: the question it was given to or the same gate check raised
-    again, then a question worded alike for the same field, then a question about the same field.
-    Help on a rule question, such as a dependency cycle, never moves to another question: once
-    the rule passes, the help is gone with it. Within each step, the most recent help goes first.
-
-    Args:
-        questions (list[OpenQuestionItem]): Questions of the stage.
-        help_items (list[QuestionHelp]): Help kept for the stage, most recent first.
-
-    Returns:
-        list[tuple[QuestionHelp, OpenQuestionItem]]: Each help with its question, in the order given.
-    """
-    candidates = [q for q in questions if q.status is OpenQuestionStatus.OPEN]
-    found: dict[int, OpenQuestionItem] = {}
-    for step in (_anchored, _worded, _by_field):
-        for index, item in enumerate(help_items):
-            if index in found or (step is not _anchored and not _moves(item)):
-                continue
-            taken = {q.id for q in found.values()}
-            question = step(item, [q for q in candidates if q.id not in taken])
-            if question is not None:
-                found[index] = question
-    return [(item, found[index]) for index, item in enumerate(help_items) if index in found]
 
 
 def _offered(question: OpenQuestionItem, option: str, kind: AnswerKind) -> bool:
@@ -404,104 +258,6 @@ def asks_only_help(typed: str, answers: list[ChosenAnswer]) -> bool:
     return not typed and bool(answers) and all(item.kind is not AnswerKind.VALUE for item in answers)
 
 
-def answers_text(answers: list[ChosenAnswer], shared: Collection[str] = ()) -> str:
-    """Write the chosen options as the user message shown in the conversation.
-
-    The questions are already in the reply above: one line per option is enough, with the
-    number of questions it answers. Each help request has its own line, naming the question it
-    is about: by its field when no other help request of the turn nor other open question shares
-    it (the interface shows the field's label), else by its wording on one line.
-
-    Args:
-        answers (list[ChosenAnswer]): Chosen answers.
-        shared (Collection[str]): Fields asked about by several open questions.
-
-    Returns:
-        str: One line per distinct option and one per help request.
-    """
-    helped = Counter(
-        answer.field for answer in answers if answer.kind is not AnswerKind.VALUE and answer.field
-    )
-    counts: Counter[tuple[str, int]] = Counter()
-    for index, answer in enumerate(answers):
-        if answer.kind is AnswerKind.VALUE:
-            counts[answer.option, -1] += 1
-        else:
-            about = (
-                answer.field
-                if answer.field and helped[answer.field] == 1 and answer.field not in shared
-                else " ".join(answer.question.split())
-            )
-            counts[f"{answer.option}: {about}", index] += 1
-    return "\n".join(
-        line if count == 1 else f"{line} ({count} questions)" for (line, _), count in counts.items()
-    )
-
-
-def apply_help(questions: list[OpenQuestionItem], help_items: list[QuestionHelp]) -> list[QuestionHelp]:
-    """Give the open questions the help kept for them, and keep only the help still in use.
-
-    Each help goes to one open question (see `assign_help`) and remembers its id.
-
-    Args:
-        questions (list[OpenQuestionItem]): Open questions, updated in place.
-        help_items (list[QuestionHelp]): Help kept for the stage, most recent first.
-
-    Returns:
-        list[QuestionHelp]: Help given to an open question, in the order given.
-    """
-    kept = []
-    for item, question in assign_help(questions, help_items):
-        # Validated again, so the options asking for help among the new ones stay typed as help.
-        helped = question.model_validate({
-            **question.model_dump(),
-            "question": item.question,
-            "options": list(item.options),
-            "recommended_option": item.recommended_option,
-        })
-        # The analysis marked the options it offered, not others the help wrote in their place.
-        offered = {option.strip() for option in question.options}
-        question.options_are_items = question.options_are_items and all(
-            option.strip() in offered for option in helped.options
-        )
-        # A simpler question retains the original choices, even across a change of language.
-        if question.conflict and not item.suggested and len(helped.options) > CONFLICT_DEFER_INDEX:
-            question.conflict.defer_option = helped.options[CONFLICT_DEFER_INDEX]
-        question.question, question.options = helped.question, helped.options
-        question.recommended_option, question.help_options = helped.recommended_option, helped.help_options
-        kept.append(item.model_copy(update={"question_id": question.id}))
-    return kept
-
-
-def answers_context(answers: list[ChosenAnswer]) -> str:
-    """Write the chosen answers for the model, each with its question.
-
-    Args:
-        answers (list[ChosenAnswer]): Chosen answers.
-
-    Returns:
-        str: Model context, empty without answers.
-    """
-    sections = []
-    values = [answer for answer in answers if answer.kind is AnswerKind.VALUE]
-    if values:
-        sections.append(
-            "Answers the user chose in the interface:\n"
-            + "\n".join(f"- Question: {item.question}\n  Answer: {item.option}" for item in values),
-        )
-    for kind, intro in (
-        (
-            AnswerKind.SUGGEST,
-            "The user asked for candidate answers to choose from (the server prepares them) for:",
-        ),
-        (AnswerKind.SIMPLER, "The user asked for a simpler wording (the server prepares it) of:"),
-    ):
-        asked = [item.question for item in answers if item.kind is kind]
-        if asked:
-            sections.append(intro + "\n" + "\n".join(f"- {question}" for question in asked))
-    return "\n\n".join(sections)
-
-
 def _as_shown(text: str) -> str:
     return clipped(" ".join(text.split())).casefold()
 
@@ -544,122 +300,6 @@ def clean_suggestions(options: list[str]) -> list[str]:
     kept = list(dict.fromkeys(text for text in shown if text and text not in RETIRED_OPTIONS))
     kept = [option for option in kept if AnswerKind.of(option) is AnswerKind.VALUE][:MAX_SUGGESTIONS]
     return kept if len(kept) >= MIN_SUGGESTIONS else []
-
-
-# Reply of a turn that only asked for help, written by the server: the help is in the questions.
-SIMPLER_REPLY = {
-    Language.EN: "Put more simply:",
-    Language.FR: "Plus simplement :",
-}
-SUGGEST_REPLY = {
-    Language.EN: "A few possible answers are below: pick one, or write your own.",
-    Language.FR: "Quelques réponses possibles sont proposées ci-dessous : choisissez-en une, ou écrivez la vôtre.",
-}
-
-NOTHING_SAID_REPLY = {
-    Language.EN: "Nothing changes for now: pick an answer below, or tell me what to change.",
-    Language.FR: "Rien ne change pour l'instant : choisissez une réponse ci-dessous, ou dites-moi quoi changer.",
-}
-
-CLICK_REPLY = {
-    Language.EN: "Noted:",
-    Language.FR: "C'est noté :",
-}
-
-NEXT_QUESTION_REPLY = {
-    Language.EN: "Next question: **{question}**",
-    Language.FR: "Question suivante : **{question}**",
-}
-
-CLEAR_STAGE_REPLY = {
-    Language.EN: "This stage is clear enough.",
-    Language.FR: "Cette étape est assez claire.",
-}
-
-NOTHING_OPEN_REPLY = {
-    Language.EN: "Nothing else is open on this stage.",
-    Language.FR: "Plus rien n'est ouvert sur cette étape.",
-}
-
-HELP_FAILED_REPLY = {
-    Language.EN: "The help could not be prepared this time: your answers are saved. Ask for it again.",
-    Language.FR: (
-        "L'aide n'a pas pu être préparée cette fois : vos réponses sont enregistrées. Redemandez-la."
-    ),
-}
-
-NO_HELP_REPLY = {
-    Language.EN: (
-        "No help could be prepared for that question: it may have changed since it was shown. "
-        "Read the questions below again, then ask for help on one of them."
-    ),
-    Language.FR: (
-        "Aucune aide n'a pu être préparée pour cette question : elle a peut-être changé depuis son "
-        "affichage. Relisez les questions ci-dessous, puis redemandez de l'aide sur l'une d'elles."
-    ),
-}
-
-
-def help_reply(language: Language, given: list[tuple[AnswerKind, str]]) -> str:
-    """Write the reply of a turn that only asked for help, without a model call.
-
-    The candidate answers are the options shown under the reply: the reply does not repeat the
-    questions they answer. A simpler wording is the help itself, so the reply gives it. Each kind
-    of help is told once, in the order it was first asked for.
-
-    Args:
-        language (Language): Session language.
-        given (list[tuple[AnswerKind, str]]): Help given this turn, in the order it was asked:
-            its kind and the question as worded now.
-
-    Returns:
-        str: Markdown reply, saying so when no help could be prepared.
-    """
-    parts: list[str] = []
-    for kind in dict.fromkeys(kind for kind, _ in given):
-        if kind is AnswerKind.SIMPLER:
-            reworded = [f"- **{question}**" for item, question in given if item is AnswerKind.SIMPLER]
-            parts.append("\n".join([SIMPLER_REPLY[language], "", *reworded]))
-        elif kind is AnswerKind.SUGGEST:
-            parts.append(SUGGEST_REPLY[language])
-    # Nothing was prepared, for a question gone since it was shown or an unusable model answer.
-    return "\n\n".join(parts) or NO_HELP_REPLY[language]
-
-
-def click_reply(
-    language: Language,
-    chosen: list[ChosenAnswer],
-    *,
-    help_text: str | None,
-    next_question: str | None,
-    clear: bool,
-) -> str:
-    """Write the reply of a turn of clicks the server applied itself, without a model call.
-
-    The reply says what was recorded, then what comes next: the help asked for in the same turn,
-    else the stage verdict when it is clear enough, else the next question.
-
-    Args:
-        language (Language): Session language.
-        chosen (list[ChosenAnswer]): Options chosen as answers, in the order they were clicked.
-        help_text (str | None): Reply to the help asked for in the same turn, if any.
-        next_question (str | None): First open question after the turn, if any.
-        clear (bool): Whether the stage is clear enough after the turn.
-
-    Returns:
-        str: Markdown reply.
-    """
-    recorded = [f"- {item.asked} **{item.option}**" for item in chosen]
-    lines = [CLICK_REPLY[language], "", *recorded, ""] if recorded else []
-    if help_text:
-        lines.append(help_text)
-    elif clear:
-        lines.append(CLEAR_STAGE_REPLY[language])
-    elif next_question:
-        lines.append(NEXT_QUESTION_REPLY[language].format(question=next_question))
-    else:
-        lines.append(NOTHING_OPEN_REPLY[language])
-    return "\n".join(lines)
 
 
 def _suggestion_help(answer: ChosenAnswer, helps: list[QuestionHelp]) -> QuestionHelp | None:

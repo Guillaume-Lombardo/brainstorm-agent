@@ -9,17 +9,16 @@ from brainstorm_agent.core.document_sections import DocumentItem, ItemKind, Sect
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.gate_questions import MISSING_WHY
+from brainstorm_agent.core.gate_wording import MISSING_WHY
 from brainstorm_agent.core.language import BENCHMARK_RATIONALE
 from brainstorm_agent.core.models import (
-    BenchmarkSnapshot,
     CoverageStatus,
     DocumentSnapshot,
     StageValidationResult,
     StoredDocument,
 )
 from brainstorm_agent.core.quality_rules import legacy_passed_checks
-from brainstorm_agent.core.research import BENCHMARK_DECISION_PREFIX, escape_markdown
+from brainstorm_agent.core.research import BENCHMARK_DECISION_PREFIX, BenchmarkSnapshot, escape_markdown
 from brainstorm_agent.core.stage_contracts import DeliveryFields
 from brainstorm_agent.core.vocabulary import (
     COLON,
@@ -41,10 +40,10 @@ if TYPE_CHECKING:
         AssistantAnalysis,
         Clarification,
         FactItem,
-        OpenQuestionItem,
         StageState,
         StepDocument,
     )
+    from brainstorm_agent.core.questions import OpenQuestionItem
     from brainstorm_agent.core.research import Benchmark
 
 # Uncertainty the analysis writes for a required field nobody gave yet.

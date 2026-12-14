@@ -9,9 +9,9 @@ from __future__ import annotations
 import re
 
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.models import HELP_KINDS
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 from brainstorm_agent.core.quality_rules import BACKLOG_TRACEABILITY_MESSAGE, DUPLICATE_RISK_NOTE
+from brainstorm_agent.core.questions import HELP_KINDS
 
 # Field labels written for people rather than generated from the contract names.
 FIELD_LABELS: dict[Language, dict[str, str]] = {

@@ -9,21 +9,16 @@ from pytest_mock import MockerFixture  # noqa: TC002
 
 from brainstorm_agent.core.answers import ChosenAnswer  # noqa: TC001
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    SIMPLER_OPTION,
-    gate_id,
-)
+from brainstorm_agent.core.gate_questions import gate_id
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     BrainstormSessionState,
     Clarification,
-    OpenQuestionItem,
-    QuestionHelp,
     StageState,
     StageValidationResult,
-    clipped,
 )
+from brainstorm_agent.core.questions import SIMPLER_OPTION, OpenQuestionItem, QuestionHelp, clipped
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
     make_challenge_node,

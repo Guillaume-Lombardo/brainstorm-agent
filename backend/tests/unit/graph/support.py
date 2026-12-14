@@ -7,19 +7,11 @@ from typing import Any
 
 from brainstorm_agent.core.answers import ChosenAnswer, chosen_answer
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    SIMPLER_OPTION,
-    gate_id,
-)
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    BrainstormSessionState,
-    OpenQuestionItem,
-    QuestionHelp,
-    StageState,
-)
+from brainstorm_agent.core.gate_questions import gate_id
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
+from brainstorm_agent.core.questions import SIMPLER_OPTION, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.stage_contracts import (
     ProblemFields,
 )

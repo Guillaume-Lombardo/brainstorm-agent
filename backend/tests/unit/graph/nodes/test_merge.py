@@ -5,15 +5,9 @@ from __future__ import annotations
 import pytest
 
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    AssumptionItem,
-    DecisionItem,
-    FactItem,
-    OpenQuestionItem,
-    StageState,
-)
+from brainstorm_agent.core.models import AssistantAnalysis, AssumptionItem, DecisionItem, FactItem, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,

@@ -8,25 +8,17 @@ from collections.abc import AsyncIterator  # noqa: TC003
 import pytest
 from pytest_mock import MockerFixture  # noqa: TC002
 
-from brainstorm_agent.core.answers import (
+from brainstorm_agent.core.answer_text import (
     CLICK_REPLY,
     HELP_FAILED_REPLY,
     NO_HELP_REPLY,
     NOTHING_SAID_REPLY,
 )
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    SIMPLER_OPTION,
-    SUGGEST_OPTION,
-)
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    AssistantTurnOutput,
-    OpenQuestionItem,
-    StageState,
-)
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import AssistantAnalysis, AssistantTurnOutput, StageState
 from brainstorm_agent.core.partial_coverage import PartialField
+from brainstorm_agent.core.questions import SIMPLER_OPTION, SUGGEST_OPTION, OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     PitchFields,
     ProblemFields,

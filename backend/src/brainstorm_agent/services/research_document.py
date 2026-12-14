@@ -12,7 +12,7 @@ from brainstorm_agent.services.document_sections import bullet, section
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.document_sections import DocumentSection
-    from brainstorm_agent.core.models import BenchmarkSnapshot
+    from brainstorm_agent.core.research import BenchmarkSnapshot
 
 
 def benchmark_section(snapshot: BenchmarkSnapshot, language: Language) -> DocumentSection:

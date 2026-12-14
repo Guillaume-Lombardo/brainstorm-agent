@@ -20,12 +20,8 @@ from brainstorm_agent.evaluation.metrics import calculate_metrics
 from brainstorm_agent.evaluation.models import AnswerMode, Observation, Scenario, load_scenarios
 from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.graph.builder import build_turn_graph
-from brainstorm_agent.services.llm_client import (
-    FakeBrainstormLLM,
-    OpenAICompatibleBrainstormLLM,
-    build_llm,
-    decode_provider_partial_fields,
-)
+from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM, build_llm
+from brainstorm_agent.services.llm_contracts import decode_provider_partial_fields
 from brainstorm_agent.services.markdown import MarkdownRenderer
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.turn_input import proposal_turn_input

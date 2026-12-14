@@ -14,7 +14,8 @@ import type {
 } from "@/lib/backend/types";
 import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from "@/test/fixtures";
 
-import { REFRESH_LIMIT_MS, Workspace } from "./workspace";
+import { REFRESH_LIMIT_MS } from "./session-requests";
+import { Workspace } from "./workspace";
 
 /** How the benchmark panel reads the session again after a change or a refusal. */
 const benchmarkPanel = vi.hoisted(() => ({

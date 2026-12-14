@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import (
-    HELP_FAILED_REPLY,
-    click_reply,
-    help_reply,
-)
+from brainstorm_agent.core.answer_text import HELP_FAILED_REPLY, click_reply, help_reply
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import (

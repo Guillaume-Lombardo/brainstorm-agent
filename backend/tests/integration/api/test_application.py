@@ -18,27 +18,25 @@ from pytest_mock import MockerFixture  # noqa: TC002
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
-from brainstorm_agent.core.gate_questions import (
+from brainstorm_agent.core.gate_wording import (
     DEFAULT_OPTIONS,
     FIELD_QUESTIONS,
     PROPOSAL_QUESTION,
     RULE_QUESTIONS,
-    SIMPLER_OPTION,
-    SUGGEST_OPTION,
 )
 from brainstorm_agent.core.language import HUMAN_VALIDATION
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
-    OpenQuestionItem,
     ReadinessItem,
     SessionOverview,
     StageState,
     StoredDocument,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
+from brainstorm_agent.core.questions import SIMPLER_OPTION, SUGGEST_OPTION, OpenQuestionItem
+from brainstorm_agent.persistence.document_repository import DocumentRepository
 from brainstorm_agent.persistence.models import DocumentRecord, SessionRecord
 from brainstorm_agent.persistence.repositories import (
-    DocumentRepository,
     MessageRepository,
     OpenQuestionRepository,
     SessionRepository,

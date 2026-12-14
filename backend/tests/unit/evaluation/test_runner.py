@@ -4,7 +4,7 @@ import pytest
 
 from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.enums import Language, LLMMode
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PROPOSAL_REASON_TEXT
 from brainstorm_agent.evaluation.actors import EvaluationActors

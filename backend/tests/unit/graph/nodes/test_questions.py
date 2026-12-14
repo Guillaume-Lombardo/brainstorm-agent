@@ -11,18 +11,9 @@ from brainstorm_agent.core.answers import (
     ChosenAnswer,
 )
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    SIMPLER_OPTION,
-    SUGGEST_OPTION,
-    gate_id,
-)
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    AssistantTurnOutput,
-    OpenQuestionItem,
-    QuestionHelp,
-    StageState,
-)
+from brainstorm_agent.core.gate_questions import gate_id
+from brainstorm_agent.core.models import AssistantAnalysis, AssistantTurnOutput, StageState
+from brainstorm_agent.core.questions import SIMPLER_OPTION, SUGGEST_OPTION, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.graph.nodes import (
     decide_transition,
 )

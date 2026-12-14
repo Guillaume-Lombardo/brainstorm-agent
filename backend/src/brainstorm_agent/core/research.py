@@ -79,6 +79,48 @@ class Benchmark(BaseModel):
     selected_ids: list[str] = Field(default_factory=list)
 
 
+class BenchmarkFeatureSnapshot(BaseModel):
+    """Candidate attributes presented in a document."""
+
+    id: str
+    feature: str
+    recommendation: Recommendation
+    justification: str
+
+
+class BenchmarkSynthesisSnapshot(BaseModel):
+    """Rendered evidence, proposals and questions, including in older snapshots."""
+
+    products: list[Product]
+    features: list[BenchmarkFeatureSnapshot]
+    assumptions: list[str]
+    open_questions: list[str]
+
+
+class BenchmarkSnapshot(BaseModel):
+    """The benchmark content and owner selection shown in a document version."""
+
+    version: int
+    synthesis: BenchmarkSynthesisSnapshot
+    selected_ids: list[str]
+
+    @classmethod
+    def capture(cls, benchmark: Benchmark) -> BenchmarkSnapshot:
+        """Capture the benchmark data displayed by a document version.
+
+        Args:
+            benchmark (Benchmark): Research execution and the owner's selection.
+
+        Returns:
+            BenchmarkSnapshot: Rendering inputs snapshot without unused candidate evidence.
+        """
+        return cls(
+            version=benchmark.version,
+            synthesis=BenchmarkSynthesisSnapshot.model_validate(benchmark.synthesis, from_attributes=True),
+            selected_ids=benchmark.selected_ids,
+        )
+
+
 class FeatureSelection(BaseModel):
     """Replacement selection for a specific benchmark version."""
 

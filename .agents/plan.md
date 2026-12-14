@@ -637,7 +637,7 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - [x] D. MCP server: an agent can start a session, answer, read the document, approve a stage and
       export the backlog and slices, so the deliverable reaches an issue tracker through the
       agent's own tools.
-- [ ] E. Smaller modules: the file-size guard drops to 600 lines and the files above it are split
+- [x] E. Smaller modules: the file-size guard drops to 600 lines and the files above it are split
       by responsibility, without behaviour change.
 - [x] F. Live baseline: the four packaged scenarios run against `GLM-5.3-Flash` and
       `claude-opus-5-5`, and the report (turns per stage, gates passed or blocked wrongly,

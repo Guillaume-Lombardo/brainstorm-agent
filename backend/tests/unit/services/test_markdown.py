@@ -6,19 +6,19 @@ import pytest
 
 from brainstorm_agent.core.document_sections import ItemKind, SectionKind
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import DEFAULT_OPTIONS, MISSING_WHY
+from brainstorm_agent.core.gate_wording import DEFAULT_OPTIONS, MISSING_WHY
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssumptionItem,
     Clarification,
     DecisionItem,
     FactItem,
-    OpenQuestionItem,
     RiskItem,
     StageState,
     StageValidationResult,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,

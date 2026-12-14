@@ -5,14 +5,14 @@ from pydantic import HttpUrl
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.language import BENCHMARK_RATIONALE
 from brainstorm_agent.core.models import (
-    BenchmarkSnapshot,
-    BenchmarkSynthesisSnapshot,
     DecisionItem,
     DocumentSnapshot,
     StageState,
 )
 from brainstorm_agent.core.research import (
     Benchmark,
+    BenchmarkSnapshot,
+    BenchmarkSynthesisSnapshot,
     CandidateFeature,
     Product,
     Recommendation,

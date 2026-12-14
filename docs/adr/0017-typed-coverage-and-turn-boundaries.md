@@ -43,4 +43,4 @@ module and still supports fake-mode runs and evaluation.
 
 The workspace coordinates reads and writes with a request sequencer. Only the latest read can
 update the workspace, and a benchmark refresh waits for writes and their final reads. A shared
-pre-commit and CI check limits handwritten source files to 900 backend or 800 frontend lines.
+pre-commit and CI check limits handwritten source files to 600 lines in both the backend and frontend.

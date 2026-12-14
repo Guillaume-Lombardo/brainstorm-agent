@@ -10,23 +10,18 @@ from sqlalchemy import String
 from brainstorm_agent.core.answers import chosen_answer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    SUGGEST_OPTION,
-    gate_check,
-    gate_id,
-)
+from brainstorm_agent.core.gate_questions import gate_check, gate_id
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssistantTurnOutput,
     BrainstormSessionState,
     CoverageStatus,
-    OpenQuestionItem,
-    QuestionHelp,
     ReadinessItem,
     StageValidationResult,
 )
 from brainstorm_agent.core.partial_coverage import PartialField
+from brainstorm_agent.core.questions import SUGGEST_OPTION, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.stage_contracts import EventFields, PitchFields
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
