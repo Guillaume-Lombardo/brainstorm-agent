@@ -335,7 +335,9 @@ uses the newest text with a detectable language, looking at typed user messages 
 replies. Structured clicks do not supply user language. When detection is inconclusive, the
 welcome message can provide the initial language. `GET /api/v1/sessions/{id}` exposes the current
 language. The workspace interface can use a different language from the conversation and documents.
-Question help and the help requests shown in the conversation use the session language.
+Question help and the help requests shown in the conversation use the session language. The
+workspace's fields and checks toggle, review notes, and stage comment action use the interface
+language.
 
 ### Structured documents and exports
 

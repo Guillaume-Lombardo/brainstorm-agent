@@ -120,6 +120,7 @@ describe("OpenQuestions", () => {
       <OpenQuestions questions={[question]} language="fr" disabled={false} onAnswer={onAnswer} />,
     );
     expect(screen.getByRole("region", { name: "Questions to answer" })).toBeVisible();
+    expect(screen.getByText(/Besoin d'aide sur une question/)).toBeVisible();
     const action = screen.getByRole("button", {
       name: /^Proposer des réponses.*Utilisateurs et acteurs/,
     });

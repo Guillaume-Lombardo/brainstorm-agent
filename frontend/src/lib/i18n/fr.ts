@@ -87,6 +87,7 @@ export const fr: Messages = {
     resizeHint: "Glisser pour redimensionner, double-cliquer pour réinitialiser",
   },
   stageDetails: {
+    blockingQuestions: "Répondez aux questions bloquantes dans la conversation.",
     stale:
       "Une étape précédente a changé depuis sa rédaction. Validez celle-ci de nouveau avant de vous y fier.",
     optional: "facultatif",
@@ -151,6 +152,8 @@ export const fr: Messages = {
     reviewNotes: "Notes de validation",
     addReviewNote: "Ajouter une note de validation",
     record: "Champs et contrôles",
+    checks: "Contrôles",
+    commentStage: "Commenter cette étape",
     commentOn: (heading) => `Commenter ${heading}`,
     addComment: "Ajouter le commentaire",
     consumed: "(pris en compte)",

@@ -2,12 +2,15 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PreferencesProvider } from "@/components/preferences/provider";
 import { api } from "@/lib/api/client";
 import type { StepDocument } from "@/lib/backend/types";
 import { sessionFixture } from "@/test/fixtures";
 
 import { DocumentPanel } from "./document-panel";
 import { initialWorkspaceState, workspaceReducer } from "./state";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
@@ -37,7 +40,6 @@ function panel(
       pushed={pushed}
       pushedBeforeFetch={pushedBeforeFetch}
       stored={stored}
-      asked={[]}
       comments={[]}
       readOnly={false}
       onComment={vi.fn(async () => true)}
@@ -241,7 +243,7 @@ describe("DocumentPanel", () => {
     expect(list).toHaveBeenCalledTimes(4);
   });
 
-  it("uses localized sections and keeps the original comment anchor", async () => {
+  it("shows questions as concise document content and keeps existing notes", async () => {
     const anchor = "Open Questions and Uncertainties";
     const heading = "Questions ouvertes et incertitudes";
     const question = "Qui achète ?";
@@ -260,8 +262,14 @@ describe("DocumentPanel", () => {
               {
                 kind: "question",
                 question,
-                markdown: `* ${question} (bloquante)`,
+                markdown: `* ${question} (bloquante) : Pour fixer le prix.`,
                 answer_options: " | Options : Administration",
+              },
+              {
+                kind: "bullet",
+                markdown: "* Le financement reste incertain.",
+                question: null,
+                answer_options: null,
               },
             ],
           },
@@ -273,7 +281,6 @@ describe("DocumentPanel", () => {
         sessionId={SESSION}
         stage="stage_0_pitch"
         revision={0}
-        asked={[question]}
         comments={[
           { stage: "stage_0_pitch", section: anchor, body: "Existing note", consumed: true },
         ]}
@@ -284,19 +291,13 @@ describe("DocumentPanel", () => {
     );
 
     const section = (await screen.findByRole("heading", { name: heading })).closest("section");
-    expect(section).toHaveTextContent(question);
+    expect(section?.querySelector("li")).toHaveTextContent(/^Qui achète \?$/);
+    expect(section).toHaveTextContent("Le financement reste incertain.");
     expect(section).toHaveTextContent("Existing note");
+    expect(section?.querySelector("button")).toBeNull();
     expect(screen.queryByText("Review notes")).not.toBeInTheDocument();
     expect(screen.queryByText(/Administration/)).not.toBeInTheDocument();
     expect(screen.queryByText("The structured display reads sections.")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: `Comment on ${heading}` }));
-    await userEvent.type(
-      screen.getByRole("textbox", { name: `Comment on ${heading}` }),
-      "New note",
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
-    expect(submit).toHaveBeenCalledWith(anchor, "New note");
   });
 
   it("keeps the original Markdown and review notes of a legacy version", async () => {
@@ -309,7 +310,6 @@ describe("DocumentPanel", () => {
         sessionId={SESSION}
         stage="stage_0_pitch"
         revision={0}
-        asked={[]}
         comments={[
           { stage: "stage_0_pitch", section: "Facts", body: "Legacy note", consumed: false },
         ]}
@@ -328,7 +328,7 @@ describe("DocumentPanel", () => {
     expect(submit).toHaveBeenCalledWith("Review notes", "New note");
   });
 
-  it("keeps checks folded and lets the user comment on a checks-only stage", async () => {
+  it("uses French interface labels and preserves the stage comment anchor", async () => {
     const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       {
@@ -337,24 +337,24 @@ describe("DocumentPanel", () => {
           {
             kind: "deliverable",
             level: 1,
-            heading: "Livrable de l'étape",
+            heading: "Stage Deliverable",
             anchor: null,
             children: [
               {
                 kind: "stage",
                 level: 2,
-                heading: "Étape 0",
+                heading: "Stage 0 - Pitch",
                 anchor: "Stage 0",
                 children: [
                   {
                     kind: "checks",
                     level: 3,
-                    heading: "Contrôles",
+                    heading: "Readiness",
                     anchor: null,
                     items: [
                       {
                         kind: "check",
-                        markdown: "- [x] Aucune contradiction non résolue.",
+                        markdown: "- [x] No unresolved contradiction.",
                         question: null,
                         answer_options: null,
                       },
@@ -368,26 +368,94 @@ describe("DocumentPanel", () => {
       },
     ]);
     render(
-      <DocumentPanel
-        sessionId={SESSION}
-        stage="stage_0_pitch"
-        revision={0}
-        asked={[]}
-        comments={[]}
-        readOnly={false}
-        onComment={submit}
-      />,
+      <PreferencesProvider locale="fr" theme="system">
+        <DocumentPanel
+          sessionId={SESSION}
+          stage="stage_0_pitch"
+          revision={0}
+          comments={[]}
+          readOnly={false}
+          onComment={submit}
+          language="en"
+        />
+      </PreferencesProvider>,
     );
-    const details = await screen.findByText("Fields and checks");
-    expect(screen.queryByRole("heading", { name: "Livrable de l'étape" })).not.toBeInTheDocument();
-    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Comment on Étape 0" }));
-    await userEvent.type(screen.getByRole("textbox", { name: "Comment on Étape 0" }), "New note");
-    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    const details = await screen.findByText("Champs et contrôles");
+    expect(screen.getByRole("heading", { name: "Notes de validation" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Stage Deliverable" })).not.toBeInTheDocument();
+    expect(screen.getByText("No unresolved contradiction.")).not.toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Commenter cette étape" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Commenter cette étape" }),
+      "New note",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Ajouter le commentaire" }));
     expect(submit).toHaveBeenCalledWith("Stage 0", "New note");
-    expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
+    expect(screen.getByText("No unresolved contradiction.")).not.toBeVisible();
     await userEvent.click(details);
     expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+
+  it("expands versioned fields during review and keeps checks folded", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([
+      {
+        ...version(1, "First take."),
+        sections: [
+          {
+            kind: "fields",
+            level: 3,
+            heading: "Stage Fields",
+            anchor: null,
+            items: [
+              {
+                kind: "bullet",
+                markdown: "* Pitch summary: A weekly meal planner.",
+                question: null,
+                answer_options: null,
+              },
+            ],
+          },
+          {
+            kind: "checks",
+            level: 3,
+            heading: "Readiness",
+            anchor: null,
+            items: [
+              {
+                kind: "check",
+                markdown: "- [x] No blocking question remains open.",
+                question: null,
+                answer_options: null,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    function display(reviewing: boolean) {
+      return (
+        <DocumentPanel
+          sessionId={SESSION}
+          stage="stage_0_pitch"
+          revision={0}
+          reviewing={reviewing}
+          comments={[]}
+          readOnly={false}
+          onComment={vi.fn(async () => true)}
+        />
+      );
+    }
+    const { rerender } = render(display(false));
+    const field = await screen.findByText("Pitch summary: A weekly meal planner.");
+    expect(field).not.toBeVisible();
+
+    rerender(display(true));
+    expect(screen.getByRole("heading", { name: "Stage Fields" })).toBeVisible();
+    expect(screen.getByText("Pitch summary: A weekly meal planner.")).toBeVisible();
+    expect(screen.getByText("No blocking question remains open.")).not.toBeVisible();
+
+    rerender(display(false));
+    expect(screen.getByText("Pitch summary: A weekly meal planner.")).not.toBeVisible();
   });
 
   it("stays behind when the stored session names a version the panel could not read", async () => {
@@ -467,7 +535,6 @@ describe("DocumentPanel", () => {
         stage={stage}
         revision={0}
         stored={1}
-        asked={[]}
         comments={[]}
         readOnly={false}
         onComment={vi.fn(async () => true)}
@@ -525,7 +592,6 @@ describe("DocumentPanel", () => {
         sessionId={SESSION}
         stage={stage}
         revision={0}
-        asked={[]}
         comments={[]}
         readOnly={false}
         onComment={vi.fn(async () => true)}
@@ -576,7 +642,6 @@ describe("DocumentPanel", () => {
         stage="stage_0_pitch"
         revision={0}
         stored={1}
-        asked={[]}
         comments={[]}
         readOnly={false}
         onComment={vi.fn(async () => true)}

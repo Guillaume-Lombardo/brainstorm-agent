@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useMessages } from "@/components/preferences/provider";
 import type { Language, OpenQuestionItem } from "@/lib/backend/types";
+import { MESSAGES } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { helpLabel, sessionFieldLabel } from "./help-options";
@@ -171,7 +172,7 @@ export function OpenQuestions({
       ) : null}
       {helped.length > 0 ? (
         <div className="flex flex-col gap-1.5">
-          <p className="text-xs text-muted-foreground">{t.help.title}</p>
+          <p className="text-xs text-muted-foreground">{MESSAGES[language].questions.help.title}</p>
           <ul className="flex flex-col gap-1.5">
             {helped.map((question, index) => (
               <li

@@ -128,7 +128,9 @@ test("login, new session, streamed turn, updated document, review and approval",
   await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
   await expect(page.getByPlaceholder("Review the stage to continue.")).toBeVisible();
   await expect(page.getByLabel("Message")).toBeDisabled();
-  await expect(page.getByTestId("stage-document")).toContainText("weekly meal planner");
+  await expect(
+    page.getByTestId("stage-document").getByText(/Pitch summary:.*weekly meal planner/),
+  ).toBeInViewport();
   await page.screenshot({ path: `${SCREENSHOTS}/03-review-required.png` });
 
   // The backend itself refuses a turn while the review is pending (409).
@@ -561,6 +563,7 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
     .getByRole("region", { name: "Conversation" })
     .getByRole("region", { name: "Questions to answer" });
   const row = panel.getByRole("group", { name: "Résumé du pitch" });
+  await expect(panel.getByText(/Besoin d'aide sur une question/)).toBeVisible();
   await expect(row.getByRole("button")).toHaveText([
     "Résumé du pitch",
     "Proposer des réponses",
@@ -573,6 +576,18 @@ test("a French pitch gets actionable questions and help in French", async ({ pag
   await expect(
     page.getByTestId("stage-document").getByRole("heading", { name: "Synthèse" }),
   ).toBeVisible();
+  const documentQuestions = page
+    .getByTestId("stage-document")
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Questions ouvertes et incertitudes" }) })
+    .last();
+  const question = await reply.locator("strong").innerText();
+  await expect(documentQuestions.getByRole("listitem")).toHaveText(question);
+  await expect(documentQuestions.getByRole("button")).toHaveCount(0);
+  const stages = page.getByTestId("stage-details");
+  await expect(stages).toContainText("Answer blocking questions in chat.");
+  await expect(stages).not.toContainText(question);
+  await expect(page.getByRole("button", { name: "Comment on this stage" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop waiting for the reply" })).toHaveCount(0);
   expect(reads).toEqual([]);
   await page.screenshot({ path: `${SCREENSHOTS}/07-questions-fr.png` });
@@ -786,11 +801,16 @@ test("the interface switches language in place and remembers it", async ({ page 
   await signIn(page, "journey@example.com");
   const title = `Langue ${Date.now()}`;
   await createSession(page, title);
+  await send(page, "pitch: Meal planner.");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
   await page.getByLabel("Message").fill("An unsent draft");
 
   await page.getByRole("button", { name: "Passer en français" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await expect(page.getByRole("button", { name: /1\. Cadrage du problème/ })).toBeVisible();
+  await expect(page.getByText("Champs et contrôles")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notes de validation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Commenter cette étape" })).toBeVisible();
   // Nothing on screen was reloaded: the unsent draft is still there.
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("An unsent draft");
 
@@ -849,6 +869,9 @@ test("on a phone the review opens the document it asks to validate", async ({ pa
   await expect(page.getByRole("tab", { name: "Document" })).toHaveCount(0);
   await expect(page.getByTestId("stage-document")).toBeInViewport();
   await expect(page.getByTestId("document-stage")).toHaveText("Pitch");
+  await expect(
+    page.getByTestId("stage-document").getByText(/Pitch summary:.*weekly meal planner/),
+  ).toBeInViewport();
   await expect(page.getByRole("button", { name: "Approve" })).toBeVisible();
   await page.screenshot({ path: `${SCREENSHOTS}/12-phone-review.png` });
 });
