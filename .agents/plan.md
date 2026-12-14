@@ -296,10 +296,13 @@ Reuse lot 2 validators and elicitation metadata; exports delegate to lot 4 deliv
       the frontend proxy relays it and ends a stream only after 60 silent seconds, so slow
       provider calls and their retries are no longer cut by the proxies.
 
+### Delivered integrations
+
+- [x] Local MCP session tools for listing, starting, answering, reading, reviewing and exporting.
+- [x] Structured backlog and slice export for GitHub Issues and Linear through the client's own tools.
+
 ### Later (not scheduled)
 
-- [ ] MCP server exposing session tools (start, answer, document, approve, export slices).
-- [ ] Backlog and slice export to GitHub Issues and Linear.
 - [ ] OpenWebUI Pipe Function / agent mode, with facade session continuity fixed.
 - [ ] Groups / teams and shared sessions.
 - [ ] Project-type templates (stage depth presets).

@@ -33,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="brainstorm-agent")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")
+    subparsers.add_parser("mcp", help="Run the local MCP server over stdio.")
     serve_parser = subparsers.add_parser("serve", help="Run the FastAPI backend.")
     serve_parser.add_argument("--host", default=None)
     serve_parser.add_argument("--port", default=None, type=int)
@@ -65,10 +66,33 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     command = getattr(args, "command", None)
+    if command == "mcp":
+        from brainstorm_agent.mcp_server import create_server  # noqa: PLC0415 - load the SDK only for stdio
+
+        try:
+            server = create_server()
+        except ValueError:
+            parser.error("Set BRAINSTORM_MCP_BASE_URL (HTTPS or localhost) and at most one MCP credential.")
+        server.run(transport="stdio")
+        return 0
     if command == "hash-api-key":
         print(hash_api_key(args.value, pepper=args.pepper))
         return 0
 
+    return _run_backend(parser, args)
+
+
+def _run_backend(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Run a command that needs the backend environment.
+
+    Args:
+        parser (argparse.ArgumentParser): Parser for reporting usage errors.
+        args (argparse.Namespace): Parsed command arguments.
+
+    Returns:
+        int: Command exit code.
+    """
+    command = getattr(args, "command", None)
     settings = get_settings()
     if command == "eval":
         return (
