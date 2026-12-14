@@ -634,7 +634,7 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
       ADR 0011, ADR 0016 and this plan's status describe today's behaviour.
 - [x] C. Typed conflicts end to end: a conflict question carries its statements as data; older
       questions are upgraded once when read, so nothing else parses the question text.
-- [ ] D. MCP server: an agent can start a session, answer, read the document, approve a stage and
+- [x] D. MCP server: an agent can start a session, answer, read the document, approve a stage and
       export the backlog and slices, so the deliverable reaches an issue tracker through the
       agent's own tools.
 - [ ] E. Smaller modules: the file-size guard drops to 600 lines and the files above it are split
