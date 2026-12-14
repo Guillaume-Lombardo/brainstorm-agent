@@ -202,4 +202,4 @@ def test_required_redis_lost_after_start_fails_readiness(tmp_path: Path, mocker)
     assert ready.status_code == 503
     assert ready.json()["redis"] == "degraded"
     # A Redis that stops answering must not hang the probe or the startup check.
-    assert connect.call_args.kwargs == {"socket_connect_timeout": 2.0, "socket_timeout": 2.0}
+    assert connect.call_args.kwargs == {"socket_connect_timeout": 1.0, "socket_timeout": 1.0}
