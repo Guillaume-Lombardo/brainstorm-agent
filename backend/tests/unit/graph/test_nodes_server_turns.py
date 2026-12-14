@@ -582,6 +582,75 @@ def test_a_conflict_question_saved_by_an_older_version_and_reworded_on_request_s
     assert update["deferred_contradictions"] == kept
 
 
+def test_a_conflict_put_off_is_listed_once_when_the_challenge_words_it_a_little_differently(
+    mocker: MockerFixture,
+) -> None:
+    conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))
+    previous.deferred_contradictions = ["Ops pay vs Sales pay"]
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        resolved_question_ids=[conflict.id],
+        contradictions=["Ops pay vs Sales pay"],
+    )
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(return_value=patch)
+    llm.challenge = mocker.AsyncMock(
+        return_value=patch.model_copy(update={"contradictions": ["ops pay vs sales pay."]}),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        update = await make_extract_node(llm)(state)
+        state["analysis"] = AssistantAnalysis.model_validate(update["analysis"]).model_dump(mode="json")
+        return {**update, **await make_challenge_node(llm)(state)}
+
+    update = asyncio.run(run())
+    # The same conflict, as first listed: the conflict question names it once.
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
+    assert update["deferred_contradictions"] == ["Ops pay vs Sales pay"]
+
+
+def test_a_stage_stored_before_it_kept_what_was_put_off_reads_a_reworded_older_conflict_question(
+    mocker: MockerFixture,
+) -> None:
+    # An older version's conflict question, reworded on request, then put off: the clarification
+    # holds the simpler wording, the help the first one.
+    conflict, built = conflict_stage("gate:" + "e" * 31)
+    asked = conflict.question
+    conflict.question = "Simply put: which pay rule is right?"
+    built.question_help = [
+        QuestionHelp(asked=asked, question=conflict.question, options=[], question_id=conflict.id),
+    ]
+    built.clarifications.append(
+        Clarification(
+            question_id=conflict.id,
+            question=conflict.question,
+            answer="Both, depending on the context: I will explain",
+        ),
+    )
+    stored = built.model_dump(mode="json")
+    del stored["deferred_contradictions"]
+    previous = StageState.model_validate(stored)
+    llm = mocker.Mock(spec=OpenAICompatibleBrainstormLLM)
+    llm.analyze = mocker.AsyncMock(
+        return_value=AssistantAnalysis(stage=previous.stage, summary="", assistant_message=""),
+    )
+    typed = "The pilot starts in June."
+    state = _click_turn(previous, [])
+    state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
+
+    async def run() -> dict[str, object]:
+        return await make_extract_node(llm)(state)
+
+    update = asyncio.run(run())
+    assert AssistantAnalysis.model_validate(update["analysis"]).contradictions == ["Ops pay vs Sales pay"]
+    assert update["deferred_contradictions"] == ["Ops pay vs Sales pay"]
+
+
 def test_a_click_on_another_question_keeps_what_was_put_off_whatever_the_analysis_resolves(
     mocker: MockerFixture,
 ) -> None:

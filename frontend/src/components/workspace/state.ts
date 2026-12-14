@@ -49,10 +49,18 @@ export interface WorkspaceState {
   draftStage: Stage | null;
   /**
    * Messages of announced turns given back to the composer while nothing told whether the backend
-   * kept them: a later read showing one stored takes it back out of the composer, while the
-   * composer still holds it (a click leaves it there; sending, clearing or editing it ends this).
+   * kept them, with where each starts in the draft: a later read showing one stored takes that
+   * very text back out of the composer, while it is still there as given back (a click leaves it
+   * there; sending, clearing or editing it ends this).
    */
-  restored: { turnId: string; content: string }[];
+  restored: RestoredMessage[];
+}
+
+/** A message given back to the composer, and where it starts in the draft. */
+export interface RestoredMessage {
+  turnId: string;
+  content: string;
+  start: number;
 }
 
 export type WorkspaceAction =
@@ -96,22 +104,53 @@ function restoredDraft(content: string | undefined, draft: string): string {
   return [content, draft].filter(Boolean).join("\n\n");
 }
 
+/** Moves the messages given back after a text put before them, as `restoredDraft` puts it. */
+function shifted(restored: RestoredMessage[], before: string, draft: string): RestoredMessage[] {
+  if (!draft) return [];
+  const offset = before ? before.length + 2 : 0;
+  return restored.map((item) => ({ ...item, start: item.start + offset }));
+}
+
 /**
- * The draft without one block the composer was given back, `restoredDraft` joining blocks with a
- * blank line: first, last, between two others or alone. A text edited since is left as it is.
+ * Follows the messages given back through an edit of the draft: one before or after the edit
+ * moves with it, one the edit touches inside is the user's text now. A text typed right against
+ * one keeps it tracked: only a message still a paragraph of its own is taken out (`withoutStored`).
  */
-function withoutBlock(draft: string, content: string): string {
-  if (draft === content) return "";
-  if (draft.startsWith(`${content}\n\n`)) return draft.slice(content.length + 2);
-  if (draft.endsWith(`\n\n${content}`)) return draft.slice(0, -(content.length + 2));
-  const at = draft.indexOf(`\n\n${content}\n\n`);
-  return at < 0 ? draft : draft.slice(0, at) + draft.slice(at + content.length + 2);
+function followed(restored: RestoredMessage[], before: string, after: string): RestoredMessage[] {
+  if (before === after || !restored.length) return restored;
+  const shortest = Math.min(before.length, after.length);
+  let from = 0;
+  while (from < shortest && before[from] === after[from]) from += 1;
+  let tail = 0;
+  while (
+    tail < shortest - from &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const to = before.length - tail;
+  const delta = after.length - before.length;
+  return restored.flatMap((item) => {
+    const end = item.start + item.content.length;
+    const moved =
+      to <= item.start ? { ...item, start: item.start + delta } : from >= end ? item : null;
+    return moved && after.startsWith(moved.content, moved.start) ? [moved] : [];
+  });
+}
+
+/** Whether a range of the draft is a paragraph of its own, as `restoredDraft` joins them. */
+function ownParagraph(draft: string, start: number, end: number): boolean {
+  return (
+    (start === 0 || draft.slice(start - 2, start) === "\n\n") &&
+    (end === draft.length || draft.startsWith("\n\n", end))
+  );
 }
 
 /**
  * Takes out of the composer each message given back while nothing told whether the backend kept
- * it, once the snapshot shows it stored: what was typed beside it stays, and so does an edited
- * text. A message the snapshot does not show stays tracked, for a later read to tell.
+ * it, once the snapshot shows it stored: that very text, with the blank line joining it, while it
+ * is still a paragraph as given back. What was typed beside it stays, and so does an edited text
+ * or the same words written elsewhere. A message the snapshot does not show stays tracked.
  */
 function withoutStored(state: WorkspaceState, snapshot: SessionSnapshot): Partial<WorkspaceState> {
   const stored = new Set(
@@ -119,12 +158,25 @@ function withoutStored(state: WorkspaceState, snapshot: SessionSnapshot): Partia
   );
   const kept = state.restored.filter((item) => stored.has(item.turnId));
   if (!kept.length) return {};
-  const draft = kept.reduce((text, item) => withoutBlock(text, item.content), state.draft);
-  return {
-    draft,
-    draftStage: draft ? state.draftStage : null,
-    restored: state.restored.filter((item) => !stored.has(item.turnId)),
-  };
+  let draft = state.draft;
+  let restored = state.restored.filter((item) => !stored.has(item.turnId));
+  // The last first: taking one out leaves where the earlier ones start as it was.
+  for (const item of [...kept].sort((a, b) => b.start - a.start)) {
+    const end = item.start + item.content.length;
+    if (!draft.startsWith(item.content, item.start) || !ownParagraph(draft, item.start, end)) {
+      continue;
+    }
+    const [from, to] = draft.startsWith("\n\n", end)
+      ? [item.start, end + 2]
+      : item.start >= 2
+        ? [item.start - 2, end]
+        : [item.start, end];
+    draft = draft.slice(0, from) + draft.slice(to);
+    restored = restored.map((other) =>
+      other.start >= to ? { ...other, start: other.start - (to - from) } : other,
+    );
+  }
+  return { draft, draftStage: draft ? state.draftStage : null, restored };
 }
 
 /**
@@ -141,6 +193,7 @@ function failTurn(state: WorkspaceState, error: TurnFailure): WorkspaceState {
     streaming: null,
     turnError: error,
     draft: restoredDraft(given, state.draft),
+    restored: given ? shifted(state.restored, given, state.draft) : state.restored,
     // A draft given back is about the stage on screen when it is sent again.
     draftStage: given ? null : state.draftStage,
   };
@@ -272,7 +325,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         draft: action.draft,
         draftStage: action.draft ? (state.draftStage ?? state.session.current_stage) : null,
         // A given-back text that left the composer (sent, cleared, edited) is no longer tracked.
-        restored: state.restored.filter((item) => action.draft.includes(item.content)),
+        restored: followed(state.restored, state.draft, action.draft),
       };
     case "draft.restored":
       return {
@@ -281,12 +334,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         messages: state.messages.filter((message) => !message.local),
         draft: restoredDraft(action.content, state.draft),
         draftStage: null,
-        restored: action.turnId
-          ? [
-              ...state.restored.filter((item) => item.turnId !== action.turnId),
-              { turnId: action.turnId, content: action.content },
-            ]
-          : state.restored,
+        restored: [
+          ...(action.turnId ? [{ turnId: action.turnId, content: action.content, start: 0 }] : []),
+          ...shifted(
+            state.restored.filter((item) => item.turnId !== action.turnId),
+            action.content,
+            state.draft,
+          ),
+        ],
       };
   }
 }

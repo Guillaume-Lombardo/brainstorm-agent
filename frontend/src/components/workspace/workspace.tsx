@@ -316,7 +316,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
           const live = [...pending.current].filter((entry) => entry.live());
           if (live.length === 0) {
             // What replaced it may still show the session; otherwise it is read again after it. A
-            // turn that already ended without showing it is read after too.
+            // turn or a change that already ended without showing it is read after too.
             if (busy() || workRuns.current !== workAt) break;
             return false;
           }

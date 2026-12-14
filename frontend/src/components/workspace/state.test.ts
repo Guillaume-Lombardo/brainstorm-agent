@@ -285,6 +285,52 @@ describe("workspaceReducer", () => {
     expect(loaded(last, user("t-1", "First")).draft).toBe("Typed");
   });
 
+  it("takes out the very text given back, never the same words typed or given back beside it", () => {
+    const start = initialWorkspaceState({ session: sessionFixture(), messages: [] });
+    const loaded = (state: WorkspaceState, ...ids: string[]) =>
+      workspaceReducer(state, {
+        type: "snapshot.loaded",
+        snapshot: {
+          session: sessionFixture(),
+          messages: ids.map((id) => turnFixture({ id, role: "user", content: id })),
+        },
+      }).draft;
+    // The user typed "Pilot" too, then edited the copy given back: their paragraph stays.
+    let typed = workspaceReducer(start, { type: "draft.changed", draft: "Pilot" });
+    typed = workspaceReducer(typed, { type: "draft.restored", content: "Pilot", turnId: "t-1" });
+    expect(typed.draft).toBe("Pilot\n\nPilot");
+    typed = workspaceReducer(typed, { type: "draft.changed", draft: "Pilot confirmed\n\nPilot" });
+    expect(loaded(typed, "t-1")).toBe("Pilot confirmed\n\nPilot");
+    // A later message that opens with the same paragraph keeps it.
+    let both = workspaceReducer(start, { type: "draft.restored", content: "Pilot", turnId: "t-1" });
+    both = workspaceReducer(both, {
+      type: "draft.restored",
+      content: "Pilot\n\nIn June",
+      turnId: "t-2",
+    });
+    expect(both.draft).toBe("Pilot\n\nIn June\n\nPilot");
+    expect(loaded(both, "t-1")).toBe("Pilot\n\nIn June");
+    // Text typed before, between or after given-back messages moves them, and stays.
+    let moved = workspaceReducer(both, {
+      type: "draft.changed",
+      draft: "Note\n\nPilot\n\nIn June\n\nPilot",
+    });
+    moved = workspaceReducer(moved, {
+      type: "draft.changed",
+      draft: "Note\n\nPilot\n\nIn June\n\nPilot\n\nEnd",
+    });
+    expect(loaded(moved, "t-1", "t-2")).toBe("Note\n\nEnd");
+    moved = workspaceReducer(moved, {
+      type: "snapshot.loaded",
+      snapshot: {
+        session: sessionFixture(),
+        messages: [turnFixture({ id: "t-2", role: "user", content: "x" })],
+      },
+    });
+    expect(moved.draft).toBe("Note\n\nPilot\n\nEnd");
+    expect(loaded(moved, "t-1")).toBe("Note\n\nEnd");
+  });
+
   it("takes a stored message out of the composer after a refused one was given back before it", () => {
     let state = initialWorkspaceState({ session, messages: history });
     state = workspaceReducer(state, { type: "draft.restored", content: "Kept", turnId: "t-1" });

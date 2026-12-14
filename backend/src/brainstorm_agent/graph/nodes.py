@@ -456,11 +456,14 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
     """
     if previous.deferred_contradictions is not None:
         return previous.deferred_contradictions
+    # The question as it was first asked: a simpler wording given on request no longer tells an
+    # older version's conflict question, nor what it listed.
+    wordings = {item.question_id: item.asked for item in previous.question_help}
     answers = [
         ChosenAnswer(
             question_id=item.question_id,
             question=item.question,
-            asked=item.question,
+            asked=wordings.get(item.question_id, item.question),
             option=item.answer,
             kind=AnswerKind.VALUE,
         )
@@ -474,6 +477,21 @@ def _put_off(previous: StageState, asked: Collection[str]) -> list[str]:
     # A question that no longer tells what it listed puts off every stored statement: what was
     # put off may be among them, and only an answer settles it.
     return [item for item in previous.contradictions if statements is None or item in statements]
+
+
+def _distinct_statements(statements: list[str]) -> list[str]:
+    """Keep each conflicting statement once, as first listed, however a later step words it.
+
+    Args:
+        statements (list[str]): Statements, the stored or extracted ones first.
+
+    Returns:
+        list[str]: One statement per `statement_key`, in order.
+    """
+    first: dict[str, str] = {}
+    for item in statements:
+        first.setdefault(statement_key(item), item)
+    return list(first.values())
 
 
 def _kept_conflicts(
@@ -668,9 +686,10 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             wrote = _turn_clicks(state, current_stage_state) is None
             _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
         resolved = analysis.resolved_question_ids
-        merged.contradictions = list(
-            dict.fromkeys([*_kept_conflicts(state, current_stage_state, resolved), *merged.contradictions]),
-        )
+        merged.contradictions = _distinct_statements([
+            *_kept_conflicts(state, current_stage_state, resolved),
+            *merged.contradictions,
+        ])
         return {
             "analysis": merged.model_dump(mode="json"),
             "deferred_contradictions": _deferred_conflicts(
@@ -1376,12 +1395,10 @@ def make_challenge_node(llm: BrainstormLLM) -> TurnNode:
         # Clicks that do not name a statement leave the conflict standing, whatever the model says,
         # and so does the extraction still listing what was put off.
         kept = _kept_conflicts(state, previous, analysis.resolved_question_ids, analysis.contradictions)
-        challenged.contradictions = list(
-            dict.fromkeys([
-                *(item for item in analysis.contradictions if item in kept),
-                *challenged.contradictions,
-            ]),
-        )
+        challenged.contradictions = _distinct_statements([
+            *(item for item in analysis.contradictions if item in kept),
+            *challenged.contradictions,
+        ])
         return {
             "analysis": challenged.model_dump(mode="json"),
             # What the challenge still lists was not explained either.
