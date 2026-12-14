@@ -411,3 +411,83 @@ def test_new_risk_question_cannot_inherit_a_queued_answer_by_wording():
     )
     assert not match_answers([answer], [q], [], state.stage)
     assert match_answers([answer.model_copy(update={"question_id": q.id})], [q], [], state.stage)
+
+
+def test_wrong_stage_reference_does_not_change_question_identity():
+    patch = AssistantAnalysis(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(),
+        open_questions=[
+            OpenQuestionItem(
+                question="Who reports the incident?",
+                field="users_actors",
+                risk_ref=RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT),
+            ),
+        ],
+    )
+    result = run_extract(patch, user_text="Reporting takes too long.")
+    [question] = result.open_questions
+    assert question.field == "users_actors"
+    assert question.risk_ref is None
+
+
+def test_stale_risk_answer_cannot_move_to_legacy_question():
+    previous = _state("R1", "R2", "R3")
+    legacy = OpenQuestionItem(field=FIELD, question="Which impact?", options=["High"])
+    targeted = legacy.model_copy(
+        update={"id": "r1", "risk_ref": RiskRef(risk_id="R1", attribute=RiskAttribute.IMPACT)},
+    )
+    answer = QuestionAnswer(
+        question_id="old-r3",
+        question=legacy.question,
+        field=FIELD,
+        option="High",
+        stage=previous.stage,
+    )
+    for questions in ([targeted, legacy], [legacy]):
+        assert not match_answers([answer], questions, [], previous.stage)
+        assert match_answers(
+            [answer.model_copy(update={"question_id": legacy.id})],
+            questions,
+            [],
+            previous.stage,
+        )
+
+
+@pytest.mark.parametrize(("prior", "incoming"), [(None, "R1"), ("R2", "R1"), ("R2", None)])
+def test_repeated_id_cannot_retarget_an_open_question(prior, incoming):
+    previous = _state("R1", "R2", "R3")
+    question = OpenQuestionItem(
+        question="Who owns the response?",
+        field=FIELD,
+        risk_ref=RiskRef(risk_id=prior, attribute=RiskAttribute.IMPACT) if prior else None,
+    )
+    previous.open_questions = [question]
+    patch = _patch(previous)
+    patch.open_questions = [
+        question.model_copy(
+            update={
+                "risk_ref": RiskRef(risk_id=incoming, attribute=RiskAttribute.IMPACT) if incoming else None,
+                "question": "What is R1 impact?",
+            },
+        ),
+    ]
+    result = run_extract(patch, previous=previous, user_text="I am checking.")
+    assert result.open_questions == [question]
+    after = previous.model_copy(deep=True)
+    after.open_questions = result.open_questions
+    _register(after)[0].impact = "high"
+    reconcile_manual_risks(previous, after)
+    StageEditService.settle_edited_fields(previous, after)
+    assert after.open_questions == [question]
+
+
+def test_repeated_evidence_cannot_reserve_an_unused_id():
+    previous = _state("R1", "R2")
+    patch = _patch(previous)
+    second = _fact("R2").model_copy(update={"id": "shared"})
+    patch.facts = [_fact("R1"), _fact("R1").model_copy(update={"id": "shared"}), second]
+    result = run_extract(patch, previous=previous, user_text="Both impacts are low")
+    assert result.facts == [_fact("R1"), second]

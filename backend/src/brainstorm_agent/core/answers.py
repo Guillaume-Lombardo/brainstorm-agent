@@ -257,7 +257,7 @@ def _renewed_question(answer: QuestionAnswer, questions: list[OpenQuestionItem])
             for q in questions
             if q.risk_choice is None
             and q.risk_ref is None
-            and not (q.unknown and q.field == "risks_by_category")
+            and not (q.field == "risks_by_category" and (q.unknown or check is None))
             and q.question.strip() == answer.question
             and q.field == answer.field
             and len(q.question) < QUESTION_TEXT_LIMIT

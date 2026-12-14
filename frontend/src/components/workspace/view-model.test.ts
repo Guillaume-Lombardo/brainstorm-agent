@@ -358,6 +358,32 @@ describe("turn recovery", () => {
     expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
   });
 
+  it("never redirects a queued risk answer to an identical legacy question", () => {
+    const stage = "stage_5_risk_storming";
+    const field = "risks_by_category";
+    const legacy = questionFixture({ id: "legacy", field, question: "Impact?", options: ["High"] });
+    const target = questionFixture({
+      ...legacy,
+      id: "r1",
+      risk_ref: { risk_id: "R1", attribute: "impact" },
+    });
+    const answer = {
+      question_id: "old-r3",
+      field,
+      stage,
+      question: legacy.question,
+      option: "High",
+    } as const;
+    for (const questions of [[legacy, target], [legacy]]) {
+      const session = sessionFixture({
+        current_stage: stage,
+        stage_states: { [stage]: stageStateFixture(stage, { open_questions: questions }) },
+      });
+      expect(stillOpen(session, [answer])).toEqual([]);
+      expect(stillOpen(session, [{ ...answer, question_id: "legacy" }])).toHaveLength(1);
+    }
+  });
+
   it("recovers a queued unknown only for the same renewed gate check and stage", () => {
     const stage = "stage_0_pitch";
     const question = questionFixture({

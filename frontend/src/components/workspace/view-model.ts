@@ -272,7 +272,7 @@ function answeredQuestion(
     if (
       question.risk_choice ||
       question.risk_ref ||
-      (!answer.unknown && question.unknown && question.field === "risks_by_category")
+      (!answer.unknown && question.field === "risks_by_category" && (question.unknown || !check))
     )
       return false;
     if (check && gateCheck(question.id) !== check) return false;

@@ -68,3 +68,9 @@ a reference stays open for an explicit answer, even if its wording mentions
 the edited attribute. An explicit unknown still requires acknowledgement.
 A pending proposal does not store evidence for later promotion. Withdrawing
 a summary-only row leaves confirmation of an unchanged proposal pending.
+
+The original question ID fixes the risk reference, including its absence.
+A subsequent extraction cannot reuse that ID to change the target. An answer
+to an ordinary register question must match its exact ID even if only one
+older question with identical wording remains. Automatic gate questions
+retain their existing check-based renewal rules.

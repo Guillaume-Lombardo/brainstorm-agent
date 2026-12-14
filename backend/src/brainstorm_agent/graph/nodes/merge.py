@@ -187,6 +187,29 @@ def _merge_collections(
             )
 
 
+def _bind_question_ids(previous: StageState | None, patch: AssistantAnalysis) -> None:
+    """Assign new IDs and reject attempts to retarget stored risk questions.
+
+    Args:
+        previous (StageState | None): Stored questions and original references.
+        patch (AssistantAnalysis): Incoming questions to reconcile in place.
+    """
+    known = {q.id: q for q in previous.open_questions} if previous else {}
+    # Reusing a stored ID cannot turn an unassigned question into an
+    # attribute-specific one or move the question to another risk.
+    incoming = {item.id: item for item in patch.open_questions}
+    for key in known.keys() & incoming.keys():
+        prior, current = known[key], incoming[key]
+        if REGISTER in {prior.field, current.field} and (
+            prior.field != current.field or prior.risk_ref != current.risk_ref
+        ):
+            incoming[key] = prior.model_copy(deep=True)
+    patch.open_questions = [
+        item if item.id in known else item.model_copy(update={"id": str(uuid4())})
+        for item in incoming.values()
+    ]
+
+
 def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> AssistantAnalysis:
     """Merge non-null field updates and stable item ids before gate validation.
 
@@ -197,11 +220,7 @@ def merge_analysis(*, previous: StageState | None, patch: AssistantAnalysis) -> 
     Returns:
         AssistantAnalysis: Merged state; question resolutions are explicit.
     """
-    known_ids = {item.id for item in previous.open_questions} if previous else set()
-    patch.open_questions = [
-        item if item.id in known_ids else item.model_copy(update={"id": str(uuid4())})
-        for item in {item.id: item for item in patch.open_questions}.values()
-    ]
+    _bind_question_ids(previous, patch)
     if previous is None:
         patch.facts = current_facts(patch.facts, type(patch.extracted_fields).model_fields, set())
         return drop_repeated_statements(patch, {}, {})

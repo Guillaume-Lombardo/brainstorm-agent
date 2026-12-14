@@ -156,11 +156,11 @@ class RiskProvenance:
         Returns:
             RiskProvenance: Evidence to validate after the choice protocol.
         """
-        # Outside the risk register the reference has no authority. The plain
-        # statement still belongs to the normal field reconciliation path.
-        for fact in patch.facts:
-            if fact.field != REGISTER or REGISTER not in type(patch.extracted_fields).model_fields:
-                fact.risk_ref = None
+        # Misplaced references must not affect ordinary facts or queued answers.
+        has_register = REGISTER in type(patch.extracted_fields).model_fields
+        for item in [*patch.facts, *patch.open_questions]:
+            if item.field != REGISTER or not has_register:
+                item.risk_ref = None
         facts = [f for f in patch.facts if f.risk_ref]
         patch.facts = [f for f in patch.facts if not f.risk_ref]
         gaps = [g for p in patch.partial_fields if p.field == REGISTER for g in p.risk_gaps]
@@ -228,7 +228,7 @@ class RiskProvenance:
         prior_refs = {f.id: f.risk_ref for f in stored}
         stored = scoped_facts(merged, stored)
         reserved = {f.id for f in stored} | {f.id for f in kept} | set(merged.resolved_item_ids)
-        additions = []
+        seen = {(f.risk_ref, statement_key(f.statement)) for f in stored}
         values = _snapshot(merged)
         for fact in self.facts:
             ref = fact.risk_ref
@@ -242,10 +242,12 @@ class RiskProvenance:
                 continue
             if prior and (prior.risk_id, prior.attribute) != (ref.risk_id, ref.attribute):
                 continue
-            if fact.id not in reserved:
-                additions.append(fact)
+            identity = (ref, statement_key(fact.statement))
+            if fact.id not in reserved and identity not in seen:
+                stored.append(fact)
+                seen.add(identity)
                 reserved.add(fact.id)
-        merged.facts = kept + scoped_facts(merged, stored + additions)
+        merged.facts = kept + stored
 
 
 def coverage_choices(

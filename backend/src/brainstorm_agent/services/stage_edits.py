@@ -150,15 +150,15 @@ class StageEditService:
     def settle_edited_fields(before: StageState, after: StageState) -> None:
         """Treat the fields an edit set as stated by the user, as a turn would.
 
-        A field the edit fills with a usable value, where it held none or a placeholder such as
-        `TBD`, no longer needs its questions or its missing-field note: they asked for a value the
-        user has now written, and the facts the stage held on it give way. A partly covered field
-        the edit rewrites with a usable value no longer needs its questions either. A field the edit
-        changes loses its partial-coverage reason and, when its value is usable, gets a fact
-        stating it: a fact in the `<field>: <value>` form with another value, or on a field left
-        without a usable value, gives way, and one stating it otherwise is kept instead. A
-        collection the edit only adds to keeps the facts on its items; the fact stating its whole
-        former value follows the new one.
+        Filling or rewriting a partly covered field normally retires its outstanding
+        questions. For the risk register, only an explicit reference to a settled
+        attribute or a withdrawn risk can retire an ordinary question. Unassigned
+        gaps and explicit unknowns still need an answer. Editing only a summary
+        row cannot confirm an unchanged register proposal.
+
+        Replace stale field statements with the edited values. When an edit only
+        adds to a collection, retain facts about existing items and update the
+        statement describing the collection as a whole.
 
         Args:
             before (StageState): Stage before the edit.
