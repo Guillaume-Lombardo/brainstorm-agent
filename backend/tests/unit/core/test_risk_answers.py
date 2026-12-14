@@ -240,3 +240,53 @@ def test_french_enumeration_and_separate_clauses():
         ("élevé", "moyenne"),
         ("élevé", "low"),
     ]
+
+
+def test_joint_ids_and_separate_negative_clause():
+    for text in [
+        "R1 & R2: impact high",
+        "R1/R2: impact high",
+        "R1, R2: impact high, but don't change probability",
+        "R1 et R2 : impact high, mais ne change pas la probabilité",
+    ]:
+        risks = [_risk("R1"), _risk("R2")]
+        analysis = AssistantAnalysis(summary="", assistant_message="", risks=risks)
+        preserve_risk_answers(analysis, StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=risks), text)
+        assert [r.impact for r in analysis.risks] == ["high", "high"], text
+
+
+def test_preamble_and_references_cannot_override_the_next_risk():
+    for text in [
+        "Impact high for R2. R1: probability medium.",
+        "R2: use the mitigation of R1, impact high. R1: probability medium.",
+    ]:
+        risks = [_risk("R1"), _risk("R2")]
+        analysis = AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            risks=[risks[0], risks[1].model_copy(update={"impact": "high"})],
+        )
+        preserve_risk_answers(analysis, StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=risks), text)
+        assert [(r.impact, r.probability) for r in analysis.risks] == [("low", "medium"), ("high", "low")]
+
+
+def test_change_from_old_to_new_selects_the_destination_for_both_registers():
+    old = _risk("R1").model_copy(update={"mitigation": "weekly backups"})
+    saved = RiskFields(risks_by_category=[RiskField.model_validate(old.model_dump())])
+    previous = StageState(stage=Stage.STAGE_5_RISK_STORMING, risks=[old], extracted_fields=saved)
+    new = old.model_copy(update={"mitigation": "daily backups"})
+    analysis = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        risks=[new],
+        extracted_fields=saved,
+    )
+    preserve_risk_answers(
+        analysis,
+        previous,
+        "R1: Change the mitigation from weekly backups to daily backups.",
+    )
+    assert analysis.risks == [new]
+    assert isinstance(analysis.extracted_fields, RiskFields)
+    assert [r.mitigation for r in analysis.extracted_fields.risks_by_category or []] == ["daily backups"]

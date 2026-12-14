@@ -62,10 +62,11 @@ _COMMAND = re.compile(
     rf"(?:(?:change|set|lower|raise|update|modifier|réduire|baisser|changer|modifie|changez|passe)\s+)?"
     rf"(?:pas\s+)?(?:(?:the|la|l['\u2019])\s*)?"
     rf"(?:(?:{_ATTRIBUTE}|mitigation|parade|atténuation|action)\s+(?:of|de)\s+)?"
+    rf"(?:(?:{_ATTRIBUTE})\s+{_LEVEL}\s+(?=for\b|pour\b))?"
     rf"(?:(?:for|pour)\s+)?",
     re.IGNORECASE,
 )
-_JOIN = re.compile(r"\s*(?:,\s*(?:(?:and|et)\s+)?|\s+(?:and|et)\s+)", re.IGNORECASE)
+_JOIN = re.compile(r"\s*(?:[&/]\s*|,\s*(?:(?:and|et)\s+)?|\s+(?:and|et)\s+)", re.IGNORECASE)
 _NEGATED = re.compile(r"\b(?:not|never|pas|jamais|aucun|aucune)\b|n['\u2019]t\b", re.IGNORECASE)
 
 
@@ -162,7 +163,11 @@ def _revision(saved: dict[str, str], text: str, candidates: list[RiskItem | Risk
     # Labelled measures own their entire body, including negative instructions.
     # Only the remaining prose can supply a rating or ground a model-suggested edit.
     prose = _MEASURE.sub(" ", _plain_labels(text))
-    clauses = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", prose) if not _NEGATED.search(part)]
+    clauses = [
+        part
+        for part in re.split(r"(?<=[.!?;])\s+|\n+|,\s*(?=but\b|mais\b)", prose, flags=re.IGNORECASE)
+        if not _NEGATED.search(part)
+    ]
     for key, label in labels.items():
         matches = {
             value

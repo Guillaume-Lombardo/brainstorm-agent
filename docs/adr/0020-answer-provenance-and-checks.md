@@ -38,3 +38,23 @@ the stricter risk and backlog descriptions. Their stored outcomes are never reco
 Risk preservation relies on distinct identifiers and explicit English or French labels.
 It handles common prose edits when the extracted replacement occurs in the relevant passage.
 It cannot disambiguate arbitrary paraphrases or match a renamed risk reliably.
+
+## Risk answer boundaries
+
+The first implementation split an answer at every mention of a risk. That could move an
+action to the risk referenced by a mitigation. The parser now reads an optional command
+and a list of IDs at a clause boundary, then processes the body separately. Labelled actions
+and mitigations are excluded from rating extraction. The result is resolved once per ID
+and applied to both the narrative list and the typed register.
+
+Use distinct IDs and explicit labels for reliable updates. For example:
+
+```text
+R1: Impact: high. Probability: low. Mitigation: Check the owner. Action: Test two accounts.
+R2: Mitigation: Apply the mitigation of R1. Action: Audit access.
+```
+
+A coordinated list applies the same edit to every named ID. For different edits, start
+a separate line per risk. Arbitrary negation, pronouns and references without explicit
+headers remain ambiguous. A typed edit per risk and attribute would remove this dependence
+on sentence structure. That would require a separate input contract and interface.

@@ -68,8 +68,8 @@ class EvaluationActors:
             scenario (Scenario): Private persona and facts.
             question (str): Last assistant message and questions.
             stage (Stage | None): Current stage reported by the running graph.
-            previous_answers (list[str] | None): Earlier user messages, including clarifications.
             follow_up (bool): Whether the user is clarifying an earlier answer.
+            previous_answers (list[str] | None): Earlier user messages, including clarifications.
 
         Returns:
             str: Natural language user answer.
