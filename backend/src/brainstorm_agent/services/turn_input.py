@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, ProposalAction, assign_help, chosen_answer
-from brainstorm_agent.core.enums import Language
+from brainstorm_agent.core.answers import (
+    AnswerKind,
+    ChosenAnswer,
+    ProposalAction,
+    QuestionAnswer,
+    answers_context,
+    answers_text,
+    asks_only_help,
+    assign_help,
+    chosen_answer,
+    match_answers,
+)
+from brainstorm_agent.core.enums import Language, OpenQuestionStatus
 from brainstorm_agent.core.gate_questions import (
     PROPOSAL_QUESTION,
     gate_id,
@@ -14,9 +27,10 @@ from brainstorm_agent.core.gate_questions import (
     proposal_question_wordings,
 )
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.exceptions import ConflictError
 
 if TYPE_CHECKING:
-    from brainstorm_agent.core.models import StageState
+    from brainstorm_agent.core.models import BrainstormSessionState, StageState
     from brainstorm_agent.graph.state import ProposalTurnInput
 
 
@@ -108,3 +122,70 @@ def _confirmation(previous: StageState, answers: list[ChosenAnswer]) -> ChosenAn
         kind=AnswerKind.VALUE,
         proposal_action=ProposalAction.CONFIRM,
     )
+
+
+@dataclass(frozen=True)
+class TurnText:
+    """What a turn shows in the conversation and what the model reads."""
+
+    answers: list[ChosenAnswer]
+    # What the user typed.
+    typed: str
+    # The typed text, then one line per chosen option.
+    shown: str
+    # The typed text and each chosen answer with its question; None when the assistant opens.
+    model_input: str | None
+
+    @classmethod
+    def read(
+        cls,
+        state: BrainstormSessionState,
+        content: str | None,
+        answers: list[QuestionAnswer],
+    ) -> TurnText:
+        """Match the chosen options with the open questions of the current stage.
+
+        Args:
+            state (BrainstormSessionState): Session state.
+            content (str | None): Typed text, or None when the assistant opens the stage.
+            answers (list[QuestionAnswer]): Options chosen for open questions.
+
+        Returns:
+            TurnText: Texts of the turn.
+
+        Raises:
+            questions_closed: The turn only answers questions that are no longer open.
+        """
+        stage_state = state.stage_states.get(state.current_stage.value)
+        chosen = match_answers(
+            answers,
+            stage_state.open_questions if stage_state else [],
+            stage_state.question_help if stage_state else [],
+            state.current_stage,
+        )
+        typed = (content or "").strip()
+        # Fields several open questions ask about: a help line names its question by its wording.
+        fields = Counter(
+            item.field
+            for item in (stage_state.open_questions if stage_state else [])
+            if item.field and item.status is not OpenQuestionStatus.RESOLVED
+        )
+        shared = {field for field, count in fields.items() if count > 1}
+        shown = "\n\n".join(part for part in (typed, answers_text(chosen, shared)) if part)
+        if answers and not shown:
+            raise ConflictError.questions_closed()
+        model_input = (
+            None
+            if content is None
+            else "\n\n".join(part for part in (typed, answers_context(chosen)) if part)
+        )
+        return cls(answers=chosen, typed=typed, shown=shown, model_input=model_input)
+
+    @property
+    def asks_only_help(self) -> bool:
+        """Whether the user typed nothing and only asked for help on questions.
+
+        Returns:
+            bool: True when the turn has nothing for the model to analyse.
+        """
+        return asks_only_help(self.typed, self.answers)

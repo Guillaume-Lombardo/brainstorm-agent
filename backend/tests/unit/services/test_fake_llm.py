@@ -3,7 +3,7 @@ from __future__ import annotations
 from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, OpenQuestionItem
-from brainstorm_agent.services.llm_client import FakeBrainstormLLM
+from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
 
 

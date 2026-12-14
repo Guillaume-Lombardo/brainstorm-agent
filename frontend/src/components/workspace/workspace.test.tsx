@@ -829,6 +829,59 @@ describe("Workspace layout", () => {
     await expect(read).resolves.toBe(true);
   });
 
+  it("keeps the benchmark locked through an approval's stage opening and its final read", async () => {
+    const nextStage = "stage_2_user_story_mapping";
+    const underReview = {
+      ...opened,
+      pending_human_review: {
+        from_stage: PROBLEM,
+        to_stage: nextStage,
+        summary: "Problem framed.",
+        transition_decision_reason: "All gates passed.",
+        requested_at: "2026-12-11T20:05:42.123456Z",
+      },
+    } as const;
+    const approved: SessionOverview = { ...opened, current_stage: nextStage };
+    const snapshot: SessionSnapshot = {
+      session: {
+        ...approved,
+        stage_states: { ...opened.stage_states, [nextStage]: stageStateFixture(nextStage) },
+      },
+      messages: pitchTurns,
+    };
+    const opening = Promise.withResolvers<void>();
+    const finalRead = Promise.withResolvers<SessionSnapshot>();
+    vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
+    vi.spyOn(api, "submitReview").mockResolvedValue(approved);
+    const openStage = vi.spyOn(api, "openStage").mockImplementation(async function* () {
+      await opening.promise;
+      yield* turn(nextStage, nextStage, "Prepared the story map");
+    });
+    const load = vi
+      .spyOn(api, "getSession")
+      .mockResolvedValueOnce({ session: underReview, messages: pitchTurns })
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockReturnValueOnce(finalRead.promise);
+    render(<Workspace sessionId={pitching.session_id} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Benchmark" }));
+
+    let shown: boolean | undefined;
+    act(() => {
+      void benchmarkPanel.changed?.().then((value) => (shown = value));
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(openStage).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(shown).toBeUndefined();
+
+    await act(async () => opening.resolve());
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(shown).toBeUndefined();
+
+    await act(async () => finalRead.resolve(snapshot));
+    expect(shown).toBe(true);
+  });
+
   it("reads the session for the benchmark only after a change already running answered", async () => {
     vi.spyOn(api, "getResearch").mockResolvedValue({ enabled: true, benchmarks: [] });
     stored({ session: framing, messages: pitchTurns });

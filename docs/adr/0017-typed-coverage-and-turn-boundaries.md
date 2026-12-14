@@ -19,3 +19,12 @@ to routes and envelopes.
 The turn API and the OpenAI-compatible facade share an input adapter. It resolves proposal
 confirmations against the current stage under the session lock, then sends structured choices to
 the graph. The original text stays available for conversation history and provider context.
+
+The graph package separates turn input, extraction, merging, conflicts, question help, rendering
+and transitions. The session service delegates turn processing and reviews and shares an
+owner-scoped store for session snapshots and documents. The deterministic provider has its own
+module and still supports fake-mode runs and evaluation.
+
+The workspace coordinates reads and writes with a request sequencer. Only the latest read can
+update the workspace, and a benchmark refresh waits for writes and their final reads. A shared
+pre-commit and CI check limits handwritten source files to 900 backend or 800 frontend lines.

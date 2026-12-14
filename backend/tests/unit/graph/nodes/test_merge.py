@@ -1,0 +1,225 @@
+"""Behavior of the merge nodes."""
+
+from __future__ import annotations
+
+from brainstorm_agent.core.enums import Stage
+from brainstorm_agent.core.models import (
+    AssistantAnalysis,
+    AssumptionItem,
+    DecisionItem,
+    FactItem,
+    OpenQuestionItem,
+    StageState,
+)
+from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField, PartialStatus
+from brainstorm_agent.core.stage_contracts import (
+    BacklogFields,
+    BacklogItem,
+    ProblemFields,
+    RiskFields,
+)
+from brainstorm_agent.graph.nodes import (
+    merge_analysis,
+)
+from tests.unit.graph.nodes.support import PROPOSED, RISK
+from tests.unit.graph.support import (
+    confirm_all,
+)
+
+
+def test_patch_preserves_fields_ids_and_resolves_questions():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        extracted_fields=ProblemFields(problem_statement="Slow discovery"),
+        facts=[FactItem(id="fact-1", statement="Confirmed")],
+        open_questions=[OpenQuestionItem(id="question-1", question="Who?")],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="More detail",
+        assistant_message="Continue",
+        extracted_fields=ProblemFields(users_actors=["Teams"]),
+        facts=[FactItem(id="fact-2", statement="New fact")],
+        resolved_question_ids=["question-1"],
+    )
+    result = merge_analysis(previous=previous, patch=patch)
+    assert result.extracted_fields.get("problem_statement") == "Slow discovery"
+    assert result.extracted_fields.get("users_actors") == ["Teams"]
+    assert [item.id for item in result.facts] == ["fact-1", "fact-2"]
+    assert result.open_questions == []
+
+
+def test_identified_backlog_patch_preserves_empty_lists_and_retracts_by_id():
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(
+            mvp_user_stories=[
+                BacklogItem(id="story-1", statement="Original"),
+                BacklogItem(id="story-2", statement="Remove"),
+            ],
+        ),
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="Update",
+        assistant_message="Continue",
+        extracted_fields=BacklogFields(mvp_user_stories=[]),
+    )
+    assert (
+        len(merge_analysis(previous=previous, patch=patch).extracted_fields.model_dump()["mvp_user_stories"])
+        == 2
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="Update",
+        assistant_message="Continue",
+        extracted_fields=BacklogFields(mvp_user_stories=[BacklogItem(id="story-1", statement="Revised")]),
+        resolved_item_ids=["story-2"],
+    )
+    result = merge_analysis(previous=previous, patch=patch).extracted_fields.model_dump()["mvp_user_stories"]
+    assert [item["id"] for item in result] == ["story-1"]
+    assert result[0]["statement"] == "Revised"
+
+
+def test_clarified_uncertainty_disappears_from_current_state():
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, uncertainties=["Target users are unknown"])
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="Users clarified",
+        assistant_message="Continue",
+        uncertainties=[],
+    )
+    assert merge_analysis(previous=previous, patch=patch).uncertainties == []
+
+
+def test_adding_an_item_does_not_confirm_a_proposed_collection():
+    items = [BacklogItem(id=f"R{n}", statement=f"Risk {n}") for n in (1, 2)]
+    previous = StageState(
+        stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
+        extracted_fields=BacklogFields(risk_spikes=items[:1]),
+        partial_fields={"risk_spikes": PROPOSED},
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            extracted_fields=BacklogFields(risk_spikes=items[1:]),
+        ),
+    )
+    assert [item.field for item in merged.partial_fields] == ["risk_spikes"]
+
+
+def test_confirming_a_proposed_collection_keeps_a_new_ambiguity():
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        extracted_fields=RiskFields.model_validate({"risks_by_category": [RISK]}),
+        partial_fields={"risks_by_category": PROPOSED},
+    )
+    merged = merge_analysis(
+        previous=previous,
+        patch=AssistantAnalysis(
+            stage=previous.stage,
+            summary="",
+            assistant_message="",
+            confirmed_fields=["risks_by_category"],
+            partial_fields=[PartialField(field="risks_by_category", detail="Which data?")],
+        ),
+    )
+    assert [(item.field, item.reason) for item in merged.partial_fields] == [
+        ("risks_by_category", "Which data?"),
+    ]
+
+
+def test_an_item_returned_twice_unchanged_last_does_not_drop_one_worded_alike():
+    decisions = [
+        DecisionItem(id="d-1", statement="Web first", rationale="Users are on desktop"),
+        DecisionItem(id="d-2", statement="Web first", rationale="The team knows the web"),
+    ]
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, decisions=decisions)
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        # Listed twice, the decision ends as stored: the turn did not change it.
+        decisions=[decisions[0].model_copy(update={"rationale": "Changed"}), decisions[0]],
+    )
+    assert merge_analysis(previous=previous, patch=patch).decisions == decisions
+
+
+def test_an_item_updated_into_a_duplicate_keeps_its_update():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False)],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_a_repeated_item_does_not_hide_a_real_update_with_its_text():
+    previous = StageState(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Shops pay", to_confirm=True),
+        ],
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        assumptions=[
+            AssumptionItem(id="a-1", statement="Teams pay", to_confirm=True),
+            AssumptionItem(id="a-2", statement="Teams pay", to_confirm=False),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    assert [(item.id, item.to_confirm) for item in merged.assumptions] == [("a-2", False)]
+
+
+def test_a_gap_found_on_a_proposal_still_to_confirm_is_kept_at_merge():
+    _, previous = confirm_all()
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        extracted_fields=ProblemFields(users_actors=["Sales", "Ops"]),
+        partial_fields=[PartialField(field="users_actors", detail="What Ops does is unknown.")],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item for item in merged.partial_fields}["users_actors"]
+    assert reason.status is PartialStatus.PROPOSED
+    assert reason.detail == "What Ops does is unknown."
+
+
+def test_a_gap_found_on_a_proposal_already_joined_is_not_repeated_at_merge():
+    _, previous = confirm_all()
+    previous.partial_fields["users_actors"] = PartialCoverage(
+        status=PartialStatus.PROPOSED,
+        detail="Who signs is unknown.",
+    )
+    patch = AssistantAnalysis(
+        stage=previous.stage,
+        summary="",
+        assistant_message="",
+        partial_fields=[
+            PartialField(
+                field="users_actors",
+                status=PartialStatus.PROPOSED,
+                detail="Who signs is unknown. What Ops does is unknown.",
+            ),
+        ],
+    )
+    merged = merge_analysis(previous=previous, patch=patch)
+    reason = {item.field: item for item in merged.partial_fields}["users_actors"]
+    assert reason.detail == "Who signs is unknown. What Ops does is unknown."

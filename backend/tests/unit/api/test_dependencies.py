@@ -28,5 +28,5 @@ def test_api_session_service_closes_owned_provider(mocker):
         lock_manager=NoopSessionLockManager(),
     )
     mocker.patch.object(service.graph, "ainvoke", new=AsyncMock(return_value={}))
-    run_async(service._invoke_graph({}))
+    run_async(service.turns._invoke_graph({}))
     cast("AsyncMock", client.close).assert_awaited_once()
