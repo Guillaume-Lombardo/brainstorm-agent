@@ -629,7 +629,7 @@ Validated scope: recommendations 1 to 5 of the second 2026-12-14 project health 
 - [x] B. Small fixes and docs: the phone layout can switch between the document and the other
       tabs, a Redis error while releasing a session lock no longer fails a committed turn, and
       ADR 0011, ADR 0016 and this plan's status describe today's behaviour.
-- [ ] C. Typed conflicts end to end: a conflict question carries its statements as data; older
+- [x] C. Typed conflicts end to end: a conflict question carries its statements as data; older
       questions are upgraded once when read, so nothing else parses the question text.
 - [ ] D. MCP server: an agent can start a session, answer, read the document, approve a stage and
       export the backlog and slices, so the deliverable reaches an issue tracker through the
