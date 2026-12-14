@@ -490,6 +490,22 @@ describe("workspaceReducer", () => {
     expect(unknown.pushedDocuments).toHaveLength(1);
   });
 
+  it.each([
+    [{}, 0],
+    [{ [STAGE]: 1 }, 1],
+  ])("refreshes on a language change only if older documents exist (%j)", (versions, fetches) => {
+    const initial = sessionFixture({ language: "en", document_versions: versions });
+    const state = initialWorkspaceState({ session: initial, messages: [] });
+    const snapshot = {
+      session: sessionFixture({ language: "fr", document_versions: { [STAGE]: 2 } }),
+      messages: [],
+    };
+    expect(
+      workspaceReducer(state, { type: "snapshot.loaded", snapshot, documentsKnown: true })
+        .documentFetch,
+    ).toBe(fetches);
+  });
+
   it("keeps the stage a draft was started on until it is sent or given back", () => {
     let state = initialWorkspaceState({ session: sessionFixture(), messages: [] });
     state = workspaceReducer(state, { type: "draft.changed", draft: "A" });

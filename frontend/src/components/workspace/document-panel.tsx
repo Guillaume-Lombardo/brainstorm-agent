@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDownIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ErrorState } from "@/components/error-state";
 import { Markdown } from "@/components/markdown";
@@ -81,7 +81,7 @@ export function DocumentPanel({
   const [resync, setResync] = useState<{ base: string; stored?: number; count: number } | null>(
     null,
   );
-  const base = `${stage}:${revision}:${language ?? ""}`;
+  const base = `${stage}:${revision}`;
   const key = resync?.base === base ? `${base}:${resync.count}` : base;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [selection, setSelection] = useState<{ key: string; version: number } | null>(null);
@@ -190,17 +190,21 @@ export function DocumentPanel({
   const showDiff = diffOf?.stage === stage && diffOf.version === selectedVersion.version;
   const record: DocumentSection[] = [];
   const anchors = new Set<string>();
-  const sections = selectedVersion.sections?.map(function documentBody(section): DocumentSection {
-    const children = section.children?.flatMap((child) => {
-      if (child.kind === "fields" || child.kind === "checks" || child.kind === "transition") {
-        record.push(child);
+  const sections = selectedVersion.sections?.flatMap(
+    function documentBody(section): DocumentSection[] {
+      const hasText = section.items?.some(
+        (item) => item.kind !== "transition_reason" && item.markdown.trim(),
+      );
+      if (section.kind === "fields" || section.kind === "checks" || section.kind === "transition") {
+        if (hasText) record.push(section);
         return [];
       }
-      return [documentBody(child)];
-    });
-    if (section.anchor) anchors.add(section.anchor);
-    return { ...section, children };
-  });
+      const children = section.children?.flatMap(documentBody);
+      if (!children?.length && !hasText) return [];
+      if (section.anchor) anchors.add(section.anchor);
+      return [{ ...section, children }];
+    },
+  );
   const stageComments = comments.filter((comment) => comment.stage === stage);
   const otherComments = stageComments.filter((comment) => !anchors.has(comment.section));
 
@@ -285,16 +289,16 @@ export function DocumentPanel({
               ))}
             </details>
           ) : null}
-          {otherComments.length > 0 ? (
-            <section aria-label={t.reviewNotes} className="mt-4 flex flex-col gap-2 border-t pt-3">
-              <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                {t.reviewNotes}
-              </h3>
-              {otherComments.map((comment, index) => (
-                <CommentNote key={comment.id ?? index} comment={comment} showAnchor={!sections} />
-              ))}
-            </section>
-          ) : null}
+          <CommentableSection
+            key={stage}
+            anchor={!sections && selectedVersion === latest ? "Review notes" : undefined}
+            label={t.addReviewNote}
+            region={t.reviewNotes}
+            notes={otherComments}
+            showAnchor={!sections}
+            readOnly={readOnly}
+            onComment={onComment}
+          />
         </article>
       )}
     </div>
@@ -354,27 +358,16 @@ function Section({
   readOnly: boolean;
   onComment: (section: string, body: string) => Promise<boolean>;
 }) {
-  const messages = useMessages();
-  const t = messages.document;
-  const [draft, setDraft] = useState<string | null>(null);
+  const t = useMessages().document;
   const { anchor } = section;
-  const notes = anchor ? comments.filter((comment) => comment.section === anchor) : [];
-  const label = t.commentOn(section.heading);
-
   return (
-    <section className="group/section first:[&_h1]:mt-0">
-      {anchor && !readOnly && draft === null ? (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="float-right ml-2 focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100"
-          aria-label={label}
-          title={label}
-          onClick={() => setDraft("")}
-        >
-          <MessageSquarePlusIcon />
-        </Button>
-      ) : null}
+    <CommentableSection
+      anchor={anchor}
+      label={t.commentOn(section.heading)}
+      notes={anchor ? comments.filter((comment) => comment.section === anchor) : []}
+      readOnly={readOnly}
+      onComment={onComment}
+    >
       <SectionContent section={section} hideOptionsOf={hideOptionsOf} />
       {section.children?.map((child, index) => (
         <Section
@@ -386,10 +379,68 @@ function Section({
           onComment={onComment}
         />
       ))}
-      {notes.length > 0 || draft !== null ? (
-        <div className="my-2 flex flex-col gap-2">
+    </CommentableSection>
+  );
+}
+
+function CommentableSection({
+  anchor,
+  label,
+  children,
+  region,
+  notes,
+  showAnchor,
+  readOnly,
+  onComment,
+}: {
+  anchor?: string | null;
+  label: string;
+  children?: ReactNode;
+  region?: string;
+  notes: SectionComment[];
+  showAnchor?: boolean;
+  readOnly: boolean;
+  onComment: (section: string, body: string) => Promise<boolean>;
+}) {
+  const messages = useMessages();
+  const t = messages.document;
+  const [draft, setDraft] = useState<string | null>(null);
+  const canAdd = Boolean(anchor) && !readOnly;
+  const editing = Boolean(anchor && draft !== null);
+  if (!children && notes.length === 0 && !canAdd && !editing) return null;
+
+  return (
+    <section
+      aria-label={region}
+      className={region ? "mt-4 border-t pt-3" : "group/section first:[&_h1]:mt-0"}
+    >
+      {canAdd && draft === null ? (
+        <Button
+          variant="ghost"
+          size={region ? "sm" : "icon-xs"}
+          className={
+            region
+              ? "float-right ml-2"
+              : "float-right ml-2 focus-visible:opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover/section:opacity-100"
+          }
+          aria-label={label}
+          title={label}
+          onClick={() => setDraft("")}
+        >
+          <MessageSquarePlusIcon />
+          {region ? label : null}
+        </Button>
+      ) : null}
+      {region ? (
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+          {region}
+        </h3>
+      ) : null}
+      {children}
+      {notes.length > 0 || editing ? (
+        <div className="clear-both my-2 flex flex-col gap-2">
           {notes.map((comment, index) => (
-            <CommentNote key={comment.id ?? index} comment={comment} />
+            <CommentNote key={comment.id ?? index} comment={comment} showAnchor={showAnchor} />
           ))}
           {!anchor || draft === null ? null : (
             <form

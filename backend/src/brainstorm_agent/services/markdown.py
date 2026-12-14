@@ -246,15 +246,17 @@ def _question(item: OpenQuestionItem, language: Language) -> DocumentItem:
 def _gaps(content: AssistantAnalysis | StepDocument, language: Language) -> list[DocumentItem]:
     questions = selected_questions(content.open_questions)
     asked = {question.field for question in questions if question.field}
-    return [
-        *[
-            bullet(item)
-            for item in content.uncertainties
-            if item.strip()
-            and ((missing := MISSING_FIELD.match(item)) is None or missing.group(1) not in asked)
-        ],
-        *[_question(item, language) for item in questions],
-    ]
+    gaps = []
+    for item in content.uncertainties:
+        if not item.strip():
+            continue
+        missing = MISSING_FIELD.match(item)
+        if missing is None:
+            gaps.append(bullet(item))
+        elif (name := missing.group(1)) not in asked:
+            status = COVERAGE_WORDS[language][CoverageStatus.MISSING]
+            gaps.append(bullet(f"{field_label(name, language)} ({status})"))
+    return [*gaps, *(_question(item, language) for item in questions)]
 
 
 def _checks(validation: StageValidationResult, language: Language) -> list[DocumentItem]:
@@ -304,6 +306,16 @@ def _record_sections(
     language: Language,
 ) -> list[DocumentSection]:
     values = snapshot.extracted_fields.model_dump(exclude_none=True)
+    benchmark = snapshot.benchmark
+    selected = (
+        {
+            f"{BENCHMARK_DECISION_PREFIX}{feature.id}": feature.feature
+            for feature in benchmark.synthesis.features
+            if feature.id in benchmark.selected_ids
+        }
+        if benchmark is not None
+        else {}
+    )
     return [
         section(
             SectionKind.FACTS,
@@ -330,7 +342,7 @@ def _record_sections(
             [
                 bullet(
                     f"{escape_markdown(item.statement)} ({BENCHMARK_RATIONALE[language]})"
-                    if item.id.startswith(BENCHMARK_DECISION_PREFIX)
+                    if selected.get(item.id) == item.statement
                     else item.statement + (f" ({item.rationale})" if item.rationale else ""),
                 )
                 for item in content.decisions
@@ -502,12 +514,6 @@ class MarkdownRenderer:
                     stage_is_clear_enough=state.stage_is_clear_enough,
                     transition_decision_reason=state.transition_decision_reason,
                 ),
-                benchmark=BenchmarkSnapshot(
-                    version=benchmark.version,
-                    synthesis=benchmark.synthesis,
-                    selected_ids=benchmark.selected_ids,
-                )
-                if benchmark is not None
-                else None,
+                benchmark=BenchmarkSnapshot.capture(benchmark) if benchmark is not None else None,
             ),
         )

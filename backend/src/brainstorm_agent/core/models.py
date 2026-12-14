@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection  # noqa: TC003 - Annotation evaluated by Pydantic
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
@@ -23,8 +24,11 @@ from brainstorm_agent.core.partial_coverage import (  # noqa: TC001 - Evaluated 
     PartialCoverage,
     PartialField,
 )
-from brainstorm_agent.core.research import ResearchSynthesis  # noqa: TC001
+from brainstorm_agent.core.research import Product, Recommendation  # noqa: TC001
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
+
+if TYPE_CHECKING:
+    from brainstorm_agent.core.research import Benchmark
 
 
 def utc_now() -> datetime:
@@ -309,12 +313,46 @@ class StageValidationResult(BaseModel):
     transition_decision_reason: str
 
 
+class BenchmarkFeatureSnapshot(BaseModel):
+    """Candidate attributes presented in a document."""
+
+    id: str
+    feature: str
+    recommendation: Recommendation
+    justification: str
+
+
+class BenchmarkSynthesisSnapshot(BaseModel):
+    """Rendered evidence, proposals and questions, including in older snapshots."""
+
+    products: list[Product]
+    features: list[BenchmarkFeatureSnapshot]
+    assumptions: list[str]
+    open_questions: list[str]
+
+
 class BenchmarkSnapshot(BaseModel):
     """The benchmark content and owner selection shown in a document version."""
 
     version: int
-    synthesis: ResearchSynthesis
+    synthesis: BenchmarkSynthesisSnapshot
     selected_ids: list[str]
+
+    @classmethod
+    def capture(cls, benchmark: Benchmark) -> BenchmarkSnapshot:
+        """Capture the benchmark data displayed by a document version.
+
+        Args:
+            benchmark (Benchmark): Research execution and the owner's selection.
+
+        Returns:
+            BenchmarkSnapshot: Rendering inputs snapshot without unused candidate evidence.
+        """
+        return cls(
+            version=benchmark.version,
+            synthesis=BenchmarkSynthesisSnapshot.model_validate(benchmark.synthesis, from_attributes=True),
+            selected_ids=benchmark.selected_ids,
+        )
 
 
 class DocumentSnapshot(BaseModel):

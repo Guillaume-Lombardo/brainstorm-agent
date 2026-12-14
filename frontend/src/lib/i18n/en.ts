@@ -152,6 +152,7 @@ export const en = {
     loadingDiff: "Loading diff",
     noChange: "No change between these versions.",
     reviewNotes: "Review notes",
+    addReviewNote: "Add review note",
     record: "Fields and checks",
     commentOn: (heading: string) => `Comment on ${heading}`,
     addComment: "Add comment",

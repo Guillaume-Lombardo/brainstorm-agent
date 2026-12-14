@@ -192,6 +192,7 @@ describe("DocumentPanel", () => {
   });
 
   it("keeps the original Markdown and review notes of a legacy version", async () => {
+    const submit = vi.fn(async () => true);
     vi.spyOn(api, "listDocuments").mockResolvedValue([
       { ...version(1, "First take."), markdown: "## Facts\n\n- Original text.", sections: null },
     ]);
@@ -205,7 +206,7 @@ describe("DocumentPanel", () => {
           { stage: "stage_0_pitch", section: "Facts", body: "Legacy note", consumed: false },
         ]}
         readOnly={false}
-        onComment={vi.fn(async () => true)}
+        onComment={submit}
         language="fr"
       />,
     );
@@ -213,6 +214,10 @@ describe("DocumentPanel", () => {
     expect(screen.getByRole("region", { name: "Review notes" })).toHaveTextContent(
       "Facts · Legacy note",
     );
+    await userEvent.click(screen.getByRole("button", { name: "Add review note" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Add review note" }), "New note");
+    await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(submit).toHaveBeenCalledWith("Review notes", "New note");
   });
 
   it("keeps the checks folded under the document", async () => {
@@ -227,16 +232,24 @@ describe("DocumentPanel", () => {
             anchor: null,
             children: [
               {
-                kind: "checks",
-                level: 3,
-                heading: "Contrôles",
-                anchor: null,
-                items: [
+                kind: "stage",
+                level: 2,
+                heading: "Étape 0",
+                anchor: "Stage 0",
+                children: [
                   {
-                    kind: "check",
-                    markdown: "- [x] Aucune contradiction non résolue.",
-                    question: null,
-                    answer_options: null,
+                    kind: "checks",
+                    level: 3,
+                    heading: "Contrôles",
+                    anchor: null,
+                    items: [
+                      {
+                        kind: "check",
+                        markdown: "- [x] Aucune contradiction non résolue.",
+                        question: null,
+                        answer_options: null,
+                      },
+                    ],
                   },
                 ],
               },
@@ -247,6 +260,7 @@ describe("DocumentPanel", () => {
     ]);
     render(panel(0));
     const details = await screen.findByText("Fields and checks");
+    expect(screen.queryByRole("heading", { name: "Livrable de l'étape" })).not.toBeInTheDocument();
     expect(screen.getByText("Aucune contradiction non résolue.")).not.toBeVisible();
     await userEvent.click(details);
     expect(screen.getByRole("checkbox")).toBeChecked();

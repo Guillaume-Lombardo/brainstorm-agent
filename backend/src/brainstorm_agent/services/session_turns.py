@@ -446,16 +446,15 @@ class SessionTurns:
                 stage_is_clear_enough=output.stage_clear_enough,
                 transition_decision_reason=output.transition_decision_reason,
             )
-            document = (
-                self._turn_document(
+            document = None
+            if quiet:
+                output.step_markdown = processed_stage_state.latest_markdown
+            elif not turn.asks_only_help:
+                document = self._turn_document(
                     output,
                     processed_stage_state,
                     session_language(turn.typed, state.transcript),
-                    quiet=quiet,
                 )
-                if quiet or not turn.asks_only_help
-                else None
-            )
             state.stage_states[output.processed_stage.value] = processed_stage_state
             if (
                 self.session.settings.require_human_validation_for_transitions
@@ -540,26 +539,17 @@ class SessionTurns:
         output: AssistantTurnOutput,
         state: StageState,
         language: Language,
-        *,
-        quiet: bool,
-    ) -> StoredDocument | None:
-        """Capture a new version, or show the existing document on a quiet turn.
+    ) -> StoredDocument:
+        """Capture a new document version.
 
         Args:
             output (AssistantTurnOutput): Turn output, updated with the document and decisions.
             state (StageState): Stage being written.
             language (Language): Session language.
-            quiet (bool): Whether the turn keeps the previous document.
 
         Returns:
-            StoredDocument | None: New document when the turn writes one.
+            StoredDocument: New document for the turn.
         """
-        if quiet:
-            saved = self.session.documents.get_latest_for_stage(output.session_id, output.processed_stage)
-            output.step_markdown = (
-                self.session.renderer.present(saved, language).markdown if saved else state.latest_markdown
-            )
-            return None
         benchmark = self.session.research.reconcile_framing(output.session_id, state, language)
         document = self.session.renderer.new_version(output.session_id, state, benchmark)
         if benchmark is not None:
@@ -682,7 +672,7 @@ class SessionTurns:
         Yields:
             TurnEvent: Ordered typed event, exactly one terminal event.
         """
-        current = self.session.get_session(session_id).current_stage
+        current = Stage(self.session.require_owned(session_id).current_stage)
         turn_id = str(uuid4())
         yield TurnStarted(turn_id=turn_id, stage=current)
         yield AnalysisStatus()
@@ -720,16 +710,14 @@ class SessionTurns:
                     with suppress(asyncio.CancelledError):
                         await waiter
             output = await task
-            document = next(
-                (item for item in self.session.list_documents(session_id) if item.id in recorded),
-                None,
-            )
-            overview = self.session.get_session(session_id)
+            state = self.session.sessions.to_state(self.session.require_owned(session_id))
+            document = self.session.documents.get_version(session_id, recorded[0]) if recorded else None
             if document is not None:
-                yield DocumentUpdated(document=document)
+                language = session_language("", state.transcript)
+                yield DocumentUpdated(document=self.session.renderer.present(document, language))
             # The stage read before the lock may have moved meanwhile: report the one processed.
             processed = output.processed_stage
-            yield CoverageUpdated(stage=overview.stage_states[processed.value])
+            yield CoverageUpdated(stage=state.stage_states[processed.value])
             if output.current_stage != processed:
                 yield StageChanged(from_stage=processed, to_stage=output.current_stage)
             if output.pending_review:

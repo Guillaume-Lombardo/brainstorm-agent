@@ -149,6 +149,7 @@ export const fr: Messages = {
     loadingDiff: "Chargement des différences",
     noChange: "Aucune différence entre ces versions.",
     reviewNotes: "Notes de validation",
+    addReviewNote: "Ajouter une note de validation",
     record: "Champs et contrôles",
     commentOn: (heading) => `Commenter ${heading}`,
     addComment: "Ajouter le commentaire",

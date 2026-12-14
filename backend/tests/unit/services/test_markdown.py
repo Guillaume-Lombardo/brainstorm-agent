@@ -8,6 +8,7 @@ from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssumptionItem,
     Clarification,
+    DecisionItem,
     FactItem,
     OpenQuestionItem,
     RiskItem,
@@ -86,12 +87,55 @@ def test_gaps_skip_a_missing_field_already_asked_and_the_help_options() -> None:
 
     gaps = markdown.split("# Open Questions and Uncertainties")[1].split("# Stage Deliverable")[0]
     assert "clear_points" not in gaps
-    assert "- Required field `ambiguities` is still missing." in gaps
+    assert "- Ambiguities (missing)" in gaps
     # Help options are actions of the interface: the document neither lists nor recommends them.
     # A question has its own bullet: the interface tells it from an uncertainty quoting options.
     assert "* Which points are settled? (blocking)\n" in gaps
     assert "Options" not in gaps
     assert "Recommended" not in gaps
+
+
+def test_french_gaps_localize_required_fields_and_preserve_free_text() -> None:
+    markdown = MarkdownRenderer.render(
+        stage=Stage.STAGE_1_PROBLEM_FRAMING,
+        analysis=AssistantAnalysis(
+            summary="Une précision reste à apporter.",
+            assistant_message="Précisez les contraintes.",
+            uncertainties=[
+                "Required field `constraints` is still missing.",
+                "The budget may vary across regions.",
+            ],
+        ),
+        validation=StageValidationResult(
+            stage=Stage.STAGE_1_PROBLEM_FRAMING,
+            transition_decision_reason="Open.",
+        ),
+        language=Language.FR,
+    )
+
+    assert "- Contraintes (manquant)" in markdown
+    assert "- The budget may vary across regions." in markdown
+    assert "`constraints`" not in markdown
+
+
+def test_a_manually_edited_benchmark_prefixed_decision_keeps_its_rationale() -> None:
+    markdown = MarkdownRenderer.render(
+        stage=Stage.STAGE_0_PITCH,
+        analysis=AssistantAnalysis(
+            summary="The owner edited the pitch.",
+            assistant_message="Pitch updated.",
+            decisions=[
+                DecisionItem(
+                    id="benchmark:manuel",
+                    statement="Start with a pilot",
+                    rationale="The team has two weeks",
+                ),
+            ],
+        ),
+        validation=StageValidationResult(stage=Stage.STAGE_0_PITCH, transition_decision_reason="Open."),
+    )
+
+    assert "Start with a pilot (The team has two weeks)" in markdown
 
 
 def test_a_stage_with_no_gap_has_no_gap_section() -> None:

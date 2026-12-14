@@ -13,6 +13,7 @@ from brainstorm_agent.core.answers import AnswerKind, QuestionAnswer
 from brainstorm_agent.core.application import (
     TURN_LOCKED_MESSAGE,
     CoverageUpdated,
+    DocumentUpdated,
     StageChanged,
     TurnCompleted,
     TurnError,
@@ -493,6 +494,32 @@ def test_stream_turn_tells_a_busy_session_apart_from_a_failure(
     assert event == TurnError(message=TURN_LOCKED_MESSAGE)
 
 
+def test_a_streamed_turn_loads_only_the_document_version_it_writes(
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    settings = _build_settings(tmp_path)
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+
+    async def consume(service: SessionService, session_id: str) -> list[TurnEvent]:
+        return [event async for event in service.stream_turn(session_id, "clear: weekly planning")]
+
+    with create_session_factory(engine)() as db_session:
+        service = SessionService(db_session=db_session, settings=settings)
+        session_id = service.create_session().session_id
+        service.process_user_message(session_id=session_id, content="pitch: Meal planning for families")
+        load = mocker.spy(service.documents, "_to_model")
+
+        events = asyncio.run(consume(service, session_id))
+
+        assert isinstance(events[-1], TurnCompleted)
+        announced = next(event.document for event in events if isinstance(event, DocumentUpdated))
+        assert announced.version == 2
+        load.assert_called_once()
+        assert load.call_args.args[0].id == announced.id
+
+
 def test_a_help_only_turn_writes_no_document_version_and_no_transition(
     tmp_path: Path,
     mocker: MockerFixture,
@@ -501,8 +528,12 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
     engine = create_engine_from_settings(settings)
     create_all(engine)
 
-    async def consume(service: SessionService, session_id: str, answers: list[QuestionAnswer]) -> list[str]:
-        return [event.type async for event in service.stream_turn(session_id, "", answers)]
+    async def consume(
+        service: SessionService,
+        session_id: str,
+        answers: list[QuestionAnswer],
+    ) -> list[TurnEvent]:
+        return [event async for event in service.stream_turn(session_id, "", answers)]
 
     with create_session_factory(engine)() as db_session:
         service = SessionService(db_session=db_session, settings=settings)
@@ -516,10 +547,16 @@ def test_a_help_only_turn_writes_no_document_version_and_no_transition(
         first = service.get_session(session_id).open_questions[0]
         help_option = next(option for option in first.options if AnswerKind.of(option) is AnswerKind.SIMPLER)
         answers = [QuestionAnswer(question_id=first.id, question=first.question, option=help_option)]
+        load = mocker.spy(service.documents, "_to_model")
+        latest_versions = mocker.spy(service.documents, "latest_versions")
         events = asyncio.run(consume(service, session_id, answers))
 
-        assert events[-1] == "turn.completed"
-        assert "document.updated" not in events
+        completed = events[-1]
+        assert isinstance(completed, TurnCompleted)
+        assert completed.output.step_markdown == before[-1].markdown
+        load.assert_not_called()
+        latest_versions.assert_not_called()
+        assert not any(isinstance(event, DocumentUpdated) for event in events)
         assert service.list_documents(session_id) == before
         assert db_session.scalars(select(TransitionDecisionRecord)).all() == transitions
         assert service.get_current_document(session_id).markdown == before[-1].markdown

@@ -363,21 +363,19 @@ class DocumentRepository:
             return None
         return self._to_model(record)
 
-    def get_latest_for_stage(self, session_id: str, stage: Stage) -> StoredDocument | None:
-        """Load the latest numbered version of a stage.
+    def get_version(self, session_id: str, document_id: str) -> StoredDocument | None:
+        """Load a single document version by its recorded id.
 
         Args:
             session_id (str): Owned session identifier.
-            stage (Stage): Stage whose document is requested.
+            document_id (str): Document version identifier.
 
         Returns:
-            StoredDocument | None: Latest version if the stage has a document.
+            StoredDocument | None: The version when it belongs to the session.
         """
-        query = (
-            select(DocumentRecord)
-            .where(DocumentRecord.session_id == session_id, DocumentRecord.stage == stage.value)
-            .order_by(DocumentRecord.version.desc())
-            .limit(1)
+        query = select(DocumentRecord).where(
+            DocumentRecord.session_id == session_id,
+            DocumentRecord.id == document_id,
         )
         record = self.db_session.execute(query).scalar_one_or_none()
         return self._to_model(record) if record is not None else None
