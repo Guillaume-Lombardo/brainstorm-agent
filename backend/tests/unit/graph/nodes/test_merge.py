@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -241,7 +243,8 @@ def test_duplicate_ids_in_one_patch_reach_the_gate_without_losing_a_story():
     assert result.extracted_fields.get("mvp_user_stories") == stories
 
 
-def test_renaming_a_spike_keeps_the_story_reissued_under_the_shared_id() -> None:
+@pytest.mark.parametrize("reissue", [True, False])
+def test_renaming_a_spike_keeps_the_story_under_the_shared_id(*, reissue: bool) -> None:
     story = BacklogItem(id="report", statement="Export")
     spike = BacklogItem(id="report", statement="Explore file formats")
     previous = StageState(
@@ -256,14 +259,18 @@ def test_renaming_a_spike_keeps_the_story_reissued_under_the_shared_id() -> None
             summary="",
             assistant_message="",
             resolved_item_ids=["report"],
-            extracted_fields=BacklogFields(mvp_user_stories=[story], risk_spikes=[renamed]),
+            extracted_fields=BacklogFields(
+                mvp_user_stories=[story] if reissue else None,
+                risk_spikes=[renamed],
+            ),
         ),
     )
     assert merged.extracted_fields.get("mvp_user_stories") == [story]
     assert merged.extracted_fields.get("risk_spikes") == [renamed]
 
 
-def test_an_edit_by_ambiguous_id_cannot_silently_discard_a_story() -> None:
+@pytest.mark.parametrize("extra", [[], ["Email", "Print"]])
+def test_an_edit_by_ambiguous_id_preserves_stories_and_extra_occurrences(extra: list[str]) -> None:
     stories = [BacklogItem(id="report", statement=action) for action in ("Export", "Email")]
     previous = StageState(
         stage=Stage.STAGE_6_BACKLOG_SYNTHESIS,
@@ -276,11 +283,14 @@ def test_an_edit_by_ambiguous_id_cannot_silently_discard_a_story() -> None:
             summary="",
             assistant_message="",
             extracted_fields=BacklogFields(
-                mvp_user_stories=[BacklogItem(id="report", statement="Export CSV")],
+                mvp_user_stories=[
+                    BacklogItem(id="report", statement=action) for action in ["Export CSV", *extra]
+                ],
             ),
         ),
     )
-    assert merged.extracted_fields.get("mvp_user_stories") == stories
+    expected = [*stories, BacklogItem(id="report", statement="Print")] if extra else stories
+    assert merged.extracted_fields.get("mvp_user_stories") == expected
     result = validate_stage(
         stage=previous.stage,
         extracted_fields=merged.extracted_fields.model_dump(),

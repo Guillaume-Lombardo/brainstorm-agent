@@ -251,6 +251,8 @@ class StageEditService:
             except ValidationError as exc:
                 message = "Edit does not match the stage contract."
                 raise ConflictError(message) from exc
+            if "pitch_summary" in patch.fields:
+                current.user_pitch = patch.fields["pitch_summary"] or ""
             current.facts = self.edited_facts(before, current, sent="facts" in patch.items)
             self.settle_edited_fields(before, current)
             analysis_data = {
@@ -269,7 +271,7 @@ class StageEditService:
                     "user_message": "",
                     "analysis": analysis_data,
                 },
-                pitch_text=patch.fields.get("pitch_summary"),
+                pitch_text=current.user_pitch,
             )
             analysis = AssistantAnalysis.model_validate(validated["analysis"])
             validation = StageValidationResult.model_validate(validated["validation"])

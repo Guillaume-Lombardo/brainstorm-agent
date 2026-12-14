@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
 from brainstorm_agent.core.models import (
-    INVALIDATED,
     CoverageStatus,
     OpenQuestionItem,
     ReadinessItem,
@@ -17,41 +16,11 @@ from brainstorm_agent.core.quality_rules import STAGE_RULES, concrete
 from brainstorm_agent.core.stage_contracts import (
     PITCH_ANALYSIS_FIELDS,
     STAGE_CONTRACTS,
-    STAGE_FIELD_ALIASES,
     STAGE_MODELS,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-
-def user_pitch(transcript: list[dict[str, str]], current: str = "") -> str:
-    """Collect the user's stage 0 text, excluding generated options and stale turns.
-
-    Args:
-        transcript (list[dict[str, str]]): Retained messages, with typed text on newer turns.
-        current (str): Text typed this turn, before it enters the transcript.
-
-    Returns:
-        str: The user's pitch across turns.
-    """
-    parts = [
-        item.get("typed", item.get("content", ""))
-        for item in transcript
-        if item.get("role") == "user" and item.get("stage") == Stage.STAGE_0_PITCH and INVALIDATED not in item
-    ]
-    aliases = STAGE_FIELD_ALIASES[Stage.STAGE_0_PITCH]
-    pitch = []
-    for text in [*parts, current]:
-        # A labelled pitch replaces the previous one. Its label and analysis notes
-        # are not part of the pitch. Free-form follow-ups add to it.
-        label, colon, value = text.partition(":")
-        name = label.strip().casefold()
-        if colon and name in aliases["pitch_summary"]:
-            pitch = [value.partition("\n")[0]]
-        elif not colon or not any(name in names for names in aliases.values()):
-            pitch.append(text)
-    return " ".join(pitch)
 
 
 def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain boundary
@@ -117,7 +86,9 @@ def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain bou
             ReadinessItem(
                 id=rule.id,
                 passed=passed,
-                message=rule.passed_message(extracted_fields) if passed else rule.failed_message(previous),
+                message=rule.passed_message(extracted_fields)
+                if passed
+                else rule.failed_message(extracted_fields, previous),
             ),
         )
     # Later stages read optional fields too: a proposal never leaves its stage unconfirmed.

@@ -430,6 +430,7 @@ class SessionTurns:
                 # A stage left stale by a reopening stays stale.
                 stale=quiet and previous is not None and previous.stale,
                 stage=output.processed_stage,
+                user_pitch=graph_output.get("user_pitch"),
                 contradictions=graph_output["analysis"]["contradictions"],
                 deferred_contradictions=_still_put_off(graph_output),
                 partial_fields={

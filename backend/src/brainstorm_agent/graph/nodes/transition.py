@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import AnswerKind
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, answer_field
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.gate_questions import (
@@ -14,14 +15,16 @@ from brainstorm_agent.core.gate_questions import (
     gate_rule,
 )
 from brainstorm_agent.core.models import (
+    HELP_KINDS,
     AssistantAnalysis,
     AssistantTurnOutput,
     CoverageStatus,
     OpenQuestionItem,
+    QuestionHelp,
     StageValidationResult,
 )
-from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
-from brainstorm_agent.core.validation import user_pitch, validate_stage, with_open_questions
+from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS, pitch_lines
+from brainstorm_agent.core.validation import validate_stage, with_open_questions
 from brainstorm_agent.core.vocabulary import check_text, covered_summary
 from brainstorm_agent.graph.nodes.questions import _helped
 from brainstorm_agent.graph.nodes.turn import _said_nothing, _server_applied, _typed, turn_language
@@ -42,6 +45,18 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
+# Standalone requests for help still reach the assistant for a reply. Match the
+# whole line so a concrete explanation after an introduction counts.
+_PITCH_HELP = re.compile(
+    r"(?:(?:can|could|would) you (?:give|show) me (?:an example|some examples)"
+    r"|(?:peux-tu|pouvez-vous) me donner (?:un exemple|des exemples)"
+    r"|(?:i want to|help me) (?:clarify|explain) my (?:project )?(?:pitch|idea|project)"
+    r"|(?:je veux|je voudrais|aide-moi à) (?:préciser|clarifier|expliquer) "
+    r"(?:mon pitch|mon projet|mon idée|l['\u2019]idée de mon projet))\s*[?.!]?",
+    re.IGNORECASE,
+)
+
+
 def _turn_pitch(state: TurnGraphState) -> str:
     """Collect what the user typed or explicitly selected for the pitch.
 
@@ -51,12 +66,25 @@ def _turn_pitch(state: TurnGraphState) -> str:
     Returns:
         str: Pitch text without server context, help requests or analysis.
     """
-    selected = [
-        answer["option"]
-        for answer in state.get("answers", [])
-        if answer.get("field") == "pitch_summary" and answer["kind"] == AnswerKind.VALUE
-    ]
-    return user_pitch(state["session_state"].get("transcript", []), " ".join([_typed(state), *selected]))
+    stored = state["session_state"].get("stage_states", {}).get(Stage.STAGE_0_PITCH, {})
+    basis = stored.get("user_pitch")
+    if basis is None:
+        basis = stored.get("extracted_fields", {}).get("pitch_summary") or ""
+    if _said_nothing(state):
+        return basis
+    parts = [basis] if basis else []
+    if not state.get("quiet_text"):
+        for field, value in pitch_lines(_typed(state)):
+            if field == "pitch_summary":
+                parts = [value]
+            elif field is None and value not in HELP_KINDS and not _PITCH_HELP.fullmatch(value):
+                parts.append(value)
+    helps = [QuestionHelp.model_validate(item) for item in stored.get("question_help", [])]
+    for item in state.get("answers", []):
+        answer = ChosenAnswer.model_validate(item)
+        if answer.kind is AnswerKind.VALUE and answer_field(answer, helps) == "pitch_summary":
+            parts.append(answer.option)
+    return " ".join(parts)
 
 
 def apply_stage_rules(state: TurnGraphState, *, pitch_text: str | None = None) -> dict[str, object]:
@@ -64,7 +92,7 @@ def apply_stage_rules(state: TurnGraphState, *, pitch_text: str | None = None) -
 
     Args:
         state (TurnGraphState): Current graph state.
-        pitch_text (str | None): A direct user replacement of the pitch field.
+        pitch_text (str | None): Pitch wording retained or replaced by a direct edit.
 
     Returns:
         dict[str, object]: Validation payload update.
@@ -168,6 +196,7 @@ def apply_stage_rules(state: TurnGraphState, *, pitch_text: str | None = None) -
     return {
         "analysis": analysis.model_dump(mode="json"),
         "validation": validation.model_dump(mode="json"),
+        "user_pitch": pitch_text,
     }
 
 

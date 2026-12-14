@@ -352,8 +352,8 @@ RULE_QUESTIONS: dict[str, Wording] = {
     ),
     "unique_backlog_ids": Wording(
         _text(
-            "Which distinct identifiers should the backlog items use across all three lists?",
-            "Quels identifiants distincts donner aux éléments des trois listes du backlog ?",
+            "Which old ID should we retract, and which distinct IDs should the affected backlog items use across all three lists?",
+            "Quel ancien identifiant retirer et quels identifiants distincts donner aux éléments concernés dans les trois listes du backlog ?",
         ),
     ),
     "concrete_risks": Wording(

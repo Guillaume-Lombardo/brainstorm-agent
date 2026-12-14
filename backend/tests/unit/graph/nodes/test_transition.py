@@ -7,6 +7,7 @@ from itertools import starmap
 import pytest
 from sqlalchemy import String
 
+from brainstorm_agent.core.answers import chosen_answer
 from brainstorm_agent.core.elicitation import selected_questions
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import (
@@ -21,6 +22,7 @@ from brainstorm_agent.core.models import (
     BrainstormSessionState,
     CoverageStatus,
     OpenQuestionItem,
+    QuestionHelp,
     ReadinessItem,
     StageValidationResult,
 )
@@ -422,7 +424,7 @@ def test_a_turn_that_says_nothing_on_a_stage_stored_without_checks_checks_it_aga
 def test_pitch_counts_only_user_words_from_this_stage_across_turns() -> None:
     pitch = Stage.STAGE_0_PITCH
     transcript = [
-        {"stage": pitch.value, "role": "user", "content": "An app"},
+        {"stage": pitch.value, "role": "user", "content": "Can you give me an example?"},
         {"stage": pitch.value, "role": "assistant", "content": "Who will use the app?"},
         {"stage": pitch.value, "role": "user", "typed": "", "content": "Suggest a few answers"},
         {"stage": Stage.STAGE_1_PROBLEM_FRAMING.value, "role": "user", "content": "Three more words"},
@@ -436,12 +438,56 @@ def test_pitch_counts_only_user_words_from_this_stage_across_turns() -> None:
     state: TurnGraphState = {
         "session_id": "s",
         "current_stage": pitch.value,
-        "session_state": {"transcript": transcript},
+        "session_state": {
+            "stage_states": {pitch.value: {"stage": pitch.value, "user_pitch": "An app"}},
+            "transcript": transcript,
+        },
         "user_message": "Extra context supplied by the server",
         "typed_text": "for accountants",
         "analysis": analysis.model_dump(mode="json"),
     }
     blocked = StageValidationResult.model_validate(apply_stage_rules(state)["validation"])
     assert blocked.coverage["pitch_summary"] is CoverageStatus.PARTIAL
+    state["typed_text"] = (
+        "summary: Meal planner\nmissing:\nHow often do users cook?\nHelp me clarify my idea."
+    )
+    assert apply_stage_rules(state)["user_pitch"] == "Meal planner"
     state["typed_text"] = "for independent accountants"
     assert StageValidationResult.model_validate(apply_stage_rules(state)["validation"]).stage_is_clear_enough
+
+
+def test_selected_suggestion_uses_the_pitch_field_kept_on_its_help() -> None:
+    pitch = Stage.STAGE_0_PITCH
+    question = OpenQuestionItem(question="Who uses it?")
+    option = "for independent accountants"
+    help_item = QuestionHelp(
+        question_id=question.id,
+        question=question.question,
+        asked=question.question,
+        field="pitch_summary",
+        options=[option],
+        suggested=[option],
+    )
+    analysis = AssistantAnalysis(
+        stage=pitch,
+        summary="",
+        assistant_message="",
+        extracted_fields=PitchFields(pitch_summary="An app for independent accountants"),
+    )
+    update = apply_stage_rules({
+        "session_id": "s",
+        "current_stage": pitch.value,
+        "session_state": {
+            "stage_states": {
+                pitch.value: {
+                    "stage": pitch.value,
+                    "user_pitch": "An app",
+                    "question_help": [help_item.model_dump(mode="json")],
+                },
+            },
+        },
+        "user_message": "",
+        "answers": [chosen_answer(question, option).model_dump(mode="json")],
+        "analysis": analysis.model_dump(mode="json"),
+    })
+    assert StageValidationResult.model_validate(update["validation"]).stage_is_clear_enough

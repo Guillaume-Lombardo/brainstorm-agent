@@ -284,3 +284,5 @@ def test_duplicate_in_other_lists_is_asked_even_when_a_story_question_is_open() 
     )
     duplicate = next(q for q in questions if gate_rule(q.id) == gate_rule(gate_id("unique_backlog_ids")))
     assert duplicate.field is None
+    assert "retract" in duplicate.question.lower()
+    assert "distinct" in duplicate.question

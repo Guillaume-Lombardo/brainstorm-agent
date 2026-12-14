@@ -33,6 +33,7 @@ export function stageStateFixture(stage: Stage, overrides: Partial<StageState> =
     summary: "",
     stage_is_clear_enough: false,
     stale: false,
+    user_pitch: null,
     deferred_contradictions: [],
     transition_decision_reason: "",
     coverage: {},

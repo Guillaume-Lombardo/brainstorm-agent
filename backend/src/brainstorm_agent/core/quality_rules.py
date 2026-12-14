@@ -18,7 +18,10 @@ MINIMUM_CATEGORIES = 2
 MINIMUM_PITCH_WORDS = 5
 
 _NON_TARGET = re.compile(
-    r"\b(?:(?:19|20)\d{2}|[qt][1-4]|[hs][12]|v(?:ersion)?\s*\d+(?:\.\d+)*)\b",
+    r"\b(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|(?:\d{1,2}[-/])?\d{1,2}[-/]\d{4}"
+    r"|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December"
+    r"|janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)"
+    r"|(?:19|20)\d{2}|v(?:ersion)?\s*\d+(?:\.\d+)*)\b",
     re.IGNORECASE,
 )
 
@@ -26,15 +29,18 @@ _NON_TARGET = re.compile(
 def _has_target(objective: str) -> bool:
     """Look for a number outside calendar and version markers.
 
-    A count that looks like a year, such as "2027 subscribers", is also excluded.
+    Require a numeric token, optionally with a k, m or x suffix. This excludes fiscal
+    years, quarters and names such as B2B or OAuth2. Plain numbers in standards and
+    versions ("ISO 27001", "Python 3.12", "release 2.0") still count. Counts that
+    look like a year, such as "2027 subscribers", are excluded.
 
     Args:
         objective (str): One stated objective.
 
     Returns:
-        bool: Whether at least one digit remains.
+        bool: Whether at least one numeric target remains.
     """
-    return any(char.isdigit() for char in _NON_TARGET.sub("", objective))
+    return re.search(r"\b\d+[kmx]?\b", _NON_TARGET.sub(" ", objective), re.IGNORECASE) is not None
 
 
 PLACEHOLDERS = frozenset({"tbd", "todo", "unknown", "n/a", "?", "something", "à définir", "to confirm"})
@@ -73,15 +79,22 @@ class Rule:
     # When a check spans several lists, only the offending lists need correction.
     affected: Callable[[dict[str, Any], dict[str, Any]], set[str]] | None = None
 
-    def failed_message(self, previous: dict[str, Any]) -> str:
+    def failed_message(self, fields: dict[str, Any], previous: dict[str, Any]) -> str:
         """Point to the earlier stage when its identifiers make a link ambiguous.
 
         Args:
+            fields (dict[str, Any]): Fields of the current stage.
             previous (dict[str, Any]): Earlier stages used by this check.
 
         Returns:
-            str: What needs fixing, including any ambiguous backlog IDs.
+            str: What needs fixing, including any ambiguous IDs.
         """
+        if self.id == "backlog_traceability":
+            risks = previous.get(Stage.STAGE_5_RISK_STORMING, {}).get("risks_by_category") or []
+            counts = Counter(risk["id"] for risk in risks)
+            links = {item.get("link") for name in BACKLOG_LISTS for item in fields.get(name) or []}
+            if duplicates := [key for key, count in counts.items() if count > 1 and key in links]:
+                return "Fix duplicate risk IDs in stage 5: " + ", ".join(duplicates)
         if self.id == "backlog_references":
             counts = backlog_id_counts(previous.get(Stage.STAGE_6_BACKLOG_SYNTHESIS, {}))
             if duplicates := [key for key, count in counts.items() if count > 1]:

@@ -174,6 +174,17 @@ def test_reference_ids_are_exposed():
         ("Améliorer la qualité de 2026 à 2027", False),
         ("from 2026 to 2027", False),
         ("Ship v2 in Q3", False),
+        ("Reduce B2B churn", False),
+        ("Ship v2 in Q3 FY2027", False),
+        ("Launch in 2027-03", False),
+        ("Launch in 03/2027", False),
+        ("Launch on 15/03/2027", False),
+        ("Go live by 15 March 2027", False),
+        ("Livrer le 15 mars", False),
+        ("Use OAuth2", False),
+        ("Launch in 2027Q3", False),
+        ("Launch in Q3FY27", False),
+        ("Cut B2B churn by 30 % in FY27", True),
         ("Ship version 3 in T2, H2 or S1", False),
         ("make reports better", False),
         ("by Q3 2027 reach 500 paying users", True),
@@ -244,4 +255,4 @@ def test_repeated_risk_id_would_hide_a_backlog_link() -> None:
         previous_fields=previous,
         open_questions=[],
     )
-    assert not next(item.passed for item in backlog.readiness if item.id == "backlog_traceability")
+    assert "Fix duplicate risk IDs in stage 5: 0" in backlog.blocking_reasons

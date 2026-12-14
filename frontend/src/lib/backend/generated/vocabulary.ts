@@ -150,6 +150,8 @@ export const VOCABULARY = {
       "Prévoyez un seul lot slice-0, squelette complet avec les contrats partagés.",
     "Assign every MVP backlog item to exactly one slice.":
       "Affectez chaque élément du backlog MVP à un seul lot.",
+    "Fix duplicate risk IDs in stage 5":
+      "Corrigez les identifiants de risque en double à l'étape 5",
     "Fix duplicate backlog IDs in stage 6":
       "Corrigez les identifiants en double du backlog à l'étape 6",
     "Slice backlog references must exist in stage 6.":

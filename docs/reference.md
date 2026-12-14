@@ -20,14 +20,23 @@ Each substantive turn updates the stage summary, facts, assumptions, decisions, 
 uncertainties, and questions. Stage checks determine readiness from the stored answers.
 Unconfirmed proposals, unresolved contradictions, and blocking questions can keep a gate open.
 At the pitch stage the assistant derives what is clear, ambiguous, and missing from the pitch and
-records these fields for the user to correct. The user must supply at least five words across
-pitch messages or in a direct edit. A reported gap in the audience, problem, or intended outcome
-keeps the pitch open.
+records these fields for the user to correct. A pitch needs at least five words. Stage 0 keeps
+the user's wording in `user_pitch` across turns and reopenings. Free text and selected pitch
+answers add to it. A direct edit of `pitch_summary` or a line labelled `pitch:` or `summary:`
+replaces it. A label can also take its value from the next line. Analysis fields, requests for
+question help and copied confirmation questions add no words. Older sessions without this field
+use the saved pitch summary. A reported gap in the audience, problem, or outcome keeps the pitch open.
+
 Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
-errors per month, or a wait below 5 minutes. Years, quarters, half-years, and version numbers
-alone are insufficient. Relevant event storming requires both domain events and aggregates.
-Only unique risk IDs are available for backlog links.
-Each backlog item needs a distinct ID across MVP stories, risk spikes, and cross-cutting work.
+errors per month, or a wait below 5 minutes. Dates, fiscal years, quarters, half-years, marked
+versions such as `v2`, and digits in names like `B2B` or `OAuth2` do not qualify. Plain numbers
+in product names or standards can still count. Counts that look like years can be missed.
+
+Relevant event storming requires both domain events and aggregates. A backlog link to a duplicated
+risk ID names the ID to fix in stage 5. Each backlog item needs a distinct ID across MVP stories,
+risk spikes, and cross-cutting work. To fix a collision, retract the old ID and give the affected
+items distinct IDs. When several lists share the ID, only lists supplied in the update lose it.
+An ID confined to a single list can be retracted without resending the list.
 An accepted stage advances to the next one in order. Accepting delivery slicing completes the
 workflow. A [human review](#human-review-gate) can be required before each transition.
 

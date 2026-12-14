@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from brainstorm_agent.core.answers import QuestionAnswer
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
 from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import AssistantAnalysis, FactItem, OpenQuestionItem
@@ -273,3 +274,61 @@ def test_pitch_gap_blocks_until_the_audience_and_outcome_are_known(tmp_path, vag
         assert stored.partial_fields["pitch_summary"].detail
         second = service.process_user_message(session_id=session_id, content=f"pitch: {clarified}")
         assert second.next_stage is Stage.STAGE_1_PROBLEM_FRAMING
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    [PROPOSAL_QUESTION.question[Language.EN], "Can you give me an example?"],
+)
+def test_help_and_copied_questions_never_pad_a_short_pitch(tmp_path, request_text: str):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'pitch.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    fake.scripted_responses.append(
+        AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            extracted_fields=STAGE_MODELS[Stage.STAGE_0_PITCH].model_validate({
+                "pitch_summary": "An app for small business owners",
+            }),
+        ),
+    )
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        for text in ("An app", request_text, "yes"):
+            result = service.process_user_message(session_id=session_id, content=text)
+            assert not result.stage_clear_enough
+
+
+def test_pitch_choice_counts_on_the_following_turn(tmp_path):
+    settings = Settings(llm_mode=LLMMode.FAKE, database_url=f"sqlite+pysqlite:///{tmp_path / 'pitch.db'}")
+    engine = create_engine_from_settings(settings)
+    create_all(engine)
+    fake = FakeBrainstormLLM(prompt_loader=PromptLoader())
+    option = "for accountants"
+    fake.scripted_responses.append(
+        AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            extracted_fields=STAGE_MODELS[Stage.STAGE_0_PITCH].model_validate({"pitch_summary": "An app"}),
+            open_questions=[
+                OpenQuestionItem(question="Who uses it?", field="pitch_summary", options=[option]),
+            ],
+        ),
+    )
+    with create_session_factory(engine)() as db:
+        service = SessionService(db_session=db, settings=settings, llm=fake)
+        session_id = service.create_session().session_id
+        first = service.process_user_message(session_id=session_id, content="An app")
+        question = next(q for q in first.open_questions if option in q.options)
+        choice = QuestionAnswer(
+            question_id=question.id,
+            question=question.question,
+            option=option,
+            field=question.field,
+        )
+        second = service.process_user_message(session_id=session_id, content="", answers=[choice])
+        assert not second.stage_clear_enough
+        assert service.process_user_message(session_id=session_id, content="exporting").stage_clear_enough

@@ -85,6 +85,41 @@ def test_metadata_pagination_soft_delete(tmp_path: Path) -> None:
     assert client.get("/api/v1/sessions?include_archived=true").json()["total"] == 1
 
 
+def test_pitch_survives_reopening_and_only_pitch_edits_replace_it(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    base = f"/api/v1/sessions/{sid}"
+    stage = base + f"/stages/{STAGE}"
+    client.post(base + "/messages", json={"content": PITCH}).raise_for_status()
+    for _ in range(5):
+        client.post(base + "/messages", json={"content": "problem: Slow reporting"}).raise_for_status()
+    client.post(stage + "/reopen").raise_for_status()
+
+    def edit(fields: dict[str, Any]) -> bool:
+        snapshot = client.patch(stage, json={"fields": fields}).raise_for_status().json()
+        return snapshot["stage_states"][STAGE]["stage_is_clear_enough"]
+
+    assert edit({"clear_points": ["Teams"]})
+    assert not edit({"pitch_summary": "An app"})
+    assert not edit({"clear_points": ["App"]})
+    assert edit({"pitch_summary": "Export payroll reports for accountants"})
+    assert edit({"clear_points": ["Payroll"]})
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "clear: Benefits\npitch: Export payroll reports for accountants",
+        "Pitch:\nA web app for monthly payroll",
+    ],
+)
+def test_pitch_labels_are_read_line_by_line(tmp_path: Path, content: str) -> None:
+    client = client_for(tmp_path)
+    sid = client.post("/api/v1/sessions").json()["session_id"]
+    result = client.post(f"/api/v1/sessions/{sid}/messages", json={"content": content})
+    assert result.raise_for_status().json()["stage_clear_enough"]
+
+
 def test_reopen_edits_versions_comments_and_exports(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
@@ -1110,6 +1145,7 @@ def test_legacy_pitch_overview_rechecks_readiness_and_keeps_review_history(tmp_p
         sessions = SessionRepository(db)
         state = sessions.to_state(sessions.require(sid))
         pitch = state.stage_states[STAGE]
+        state.transcript = []
         pitch.open_questions = [OpenQuestionItem(question="Which parts are clear?", field="clear_points")]
         pitch.coverage = {}
         pitch.readiness = [
@@ -1118,7 +1154,10 @@ def test_legacy_pitch_overview_rechecks_readiness_and_keeps_review_history(tmp_p
         ]
         pitch.stage_is_clear_enough = False
         pitch.transition_decision_reason = "Blocking questions remain open."
-        sessions.save_state(sid, state)
+        record = sessions.save_state(sid, state)
+        legacy = state.model_dump(mode="json")
+        legacy["stage_states"][STAGE].pop("user_pitch", None)
+        record.state_payload = legacy
         OpenQuestionRepository(db).sync_stage_questions(
             session_id=sid,
             stage=Stage.STAGE_0_PITCH,

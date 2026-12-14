@@ -3945,6 +3945,18 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "user_pitch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Pitch"
           }
         },
         "required": [

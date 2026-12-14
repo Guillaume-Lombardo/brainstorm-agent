@@ -22,7 +22,12 @@ from brainstorm_agent.core.models import (
 )
 from brainstorm_agent.core.partial_coverage import PartialField
 from brainstorm_agent.core.quality_rules import MINIMUM_PITCH_WORDS
-from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_FIELD_ALIASES, STAGE_MODELS
+from brainstorm_agent.core.stage_contracts import (
+    STAGE_CONTRACTS,
+    STAGE_FIELD_ALIASES,
+    STAGE_MODELS,
+    pitch_lines,
+)
 from brainstorm_agent.core.vocabulary import STAGE_NAMES, field_label
 from brainstorm_agent.services.llm_help import HelpItem
 from brainstorm_agent.services.markdown import format_field_value
@@ -214,14 +219,8 @@ class FakeBrainstormLLM:
         )
         self.prompt_loader.system_prompt()
         self.prompt_loader.stage_prompt(stage)
-        aliases = STAGE_FIELD_ALIASES[stage]
         extracted_fields: dict[str, Any] = {}
-        normalized_lines = [line.strip() for line in user_message.splitlines() if line.strip()]
-
-        for field_name, field_aliases in aliases.items():
-            extracted = self._extract_by_alias(normalized_lines, field_aliases)
-            if extracted is None:
-                continue
+        for field_name, extracted in self._labelled_fields(stage, user_message).items():
             if field_name == "slices":
                 extracted_fields[field_name] = json.loads(extracted)
             elif field_name == "event_storming_relevant":
@@ -321,14 +320,25 @@ class FakeBrainstormLLM:
         return analysis
 
     @staticmethod
-    def _extract_by_alias(lines: list[str], aliases: tuple[str, ...]) -> str | None:
-        for line in lines:
-            if ":" not in line:
-                continue
-            key, value = line.split(":", maxsplit=1)
-            if key.strip().lower() in aliases:
-                return value.strip()
-        return None
+    def _labelled_fields(stage: Stage, text: str) -> dict[str, str]:
+        """Read labelled values, including a pitch supplied on the following line.
+
+        Args:
+            stage (Stage): Stage defining the labels.
+            text (str): Turn supplied to the offline adapter.
+
+        Returns:
+            dict[str, str]: Values by canonical field name.
+        """
+        if stage is Stage.STAGE_0_PITCH:
+            return {name: value for name, value in pitch_lines(text) if name}
+        aliases = {alias: name for name, names in STAGE_FIELD_ALIASES[stage].items() for alias in names}
+        fields = {}
+        for line in text.splitlines():
+            label, colon, value = line.partition(":")
+            if colon and (name := aliases.get(label.strip().casefold())):
+                fields.setdefault(name, value.strip())
+        return fields
 
     @staticmethod
     def _as_list(value: object) -> list[str]:
