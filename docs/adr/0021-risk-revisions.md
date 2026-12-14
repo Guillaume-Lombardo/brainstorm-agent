@@ -30,8 +30,10 @@ stage edit remains an explicit write and invalidates superseded choices, includi
 when the user clears a value. An additional change written alongside a click is
 offered against the newly selected value. Manual changes propagate only
 the attributes actually edited. An untouched placeholder in one view cannot
-erase an answer in the other. If the register stays unchanged during review, preserve its
-existing facts, IDs and justifications and discard new claims about the proposal.
+erase an answer in the other. When both risk lists stay unchanged during review,
+preserve existing facts, IDs and justifications except for retracted facts.
+New facts bound to the register are discarded during that review, even when
+they concern another risk. They have no reliable per-risk identity.
 After an actual change, retain statements still present verbatim and replace
 other bound prose with the register unless it is still proposed.
 

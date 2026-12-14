@@ -1,7 +1,10 @@
 """Only a choice can settle an existing risk attribute."""
 
+import pytest
+
 from brainstorm_agent.core.answers import QuestionAnswer, chosen_answer, match_answers
 from brainstorm_agent.core.models import FactItem, StageState
+from brainstorm_agent.core.partial_coverage import PartialCoverage
 from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.risk_answers import preserve_risk_answers, reconcile_manual_risks
 from brainstorm_agent.core.stage_contracts import RiskField, RiskFields
@@ -171,3 +174,83 @@ def test_duplicate_register_blocks_raw_replacement():
     assert result.open_questions
     assert result.risks == previous.risks
     assert result.extracted_fields == previous.extracted_fields
+
+
+def test_echo_preserves_unrelated_register_gap():
+    previous = _state("R0", "R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="R1 needs an owner")
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="R0 owner?", field="risks_by_category", unknown=True),
+    ]
+    result = run_extract(_patch(previous), previous=previous, user_text="Still thinking about R0.")
+    assert any(
+        p.field == "risks_by_category" and p.detail == "R1 needs an owner" for p in result.partial_fields
+    )
+
+
+def test_duplicate_echo_cannot_replace_justification():
+    previous = _state("R0")
+    previous.risks[0].impact = _register(previous)[0].impact = "high"
+    _register(previous).append(_register(previous)[0].model_copy(update={"impact": "medium"}))
+    previous.facts = [FactItem(field="risks_by_category", statement="R0 impact high due to outages")]
+    patch = _patch(_state("R0"))
+    patch.facts = [FactItem(field="risks_by_category", statement="R0 impact low")]
+    result = run_extract(patch, previous=previous, user_text="No other risks.")
+    assert result.facts == previous.facts
+
+
+def test_summary_only_click_removes_stale_claim():
+    previous = _state("R1", "R4")
+    _register(previous).pop()
+    previous.facts = [FactItem(field="risks_by_category", statement="R4 impact low")]
+    proposal = _patch(previous, ("R4", "impact", "high"))
+    preserve_risk_answers(proposal, previous, "R4 impact high")
+    [q] = previous.open_questions = proposal.open_questions
+    result = run_extract(_patch(previous), previous=previous, answers=[chosen_answer(q, q.options[1])])
+    assert result.risks[1].impact == "high"
+    assert not any(f.statement == "R4 impact low" for f in result.facts)
+
+
+def test_unknown_register_rejects_standalone_claim():
+    previous = _state("R0")
+    previous.risks[0].impact = _register(previous)[0].impact = "TBD"
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="R0 impact?", field="risks_by_category", unknown=True),
+    ]
+    patch = _patch(previous)
+    patch.facts = [FactItem(field="risks_by_category", statement="R0 impact low")]
+    result = run_extract(patch, previous=previous, user_text="Still thinking.")
+    assert not result.facts
+    assert result.open_questions == previous.open_questions
+
+
+def test_pending_choice_does_not_restore_retracted_fact():
+    previous, question, reason = _proposal_with_reason()
+    patch = _patch(previous)
+    patch.resolved_item_ids = [reason.id]
+    result = run_extract(patch, previous=previous, user_text="Forget the anonymisation reason.")
+    assert result.open_questions == [question]
+    assert reason not in result.facts
+
+
+def test_unbound_unknown_protects_both_views_from_partial_retraction():
+    previous = _state("R1", "R2")
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="R1 impact?", field="risks_by_category", unknown=True),
+    ]
+    patch = _patch(previous)
+    patch.resolved_item_ids = ["R2"]
+    result = run_extract(patch, previous=previous, user_text="Still thinking about R1.")
+    assert result.risks == previous.risks
+    assert result.extracted_fields == previous.extracted_fields
+
+
+@pytest.mark.parametrize("ids", [("R9",), ("R1", "R9")])
+def test_rejected_record_cannot_clear_a_register_gap(ids: tuple[str, ...]):
+    previous = _state("R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(detail="Missing security risks")
+    patch = _patch(_state(*ids), ("R9", "impact", "high"))
+    result = run_extract(patch, previous=previous, user_text="R9 impact high")
+    assert any(
+        p.field == "risks_by_category" and p.detail == "Missing security risks" for p in result.partial_fields
+    )

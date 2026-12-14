@@ -167,19 +167,27 @@ def guard_risk_choices(
     patch: AssistantAnalysis,
     previous: StageState | None,
     language: Language = Language.EN,
-) -> None:
+) -> bool:
     """Prevent provider content from creating, replacing or resolving a server choice.
 
     Args:
         patch (AssistantAnalysis): Incoming analysis, modified before the generic merge.
         previous (StageState | None): Last committed snapshot.
         language (Language): Session language for identity conflicts.
+
+    Returns:
+        bool: Whether raw records were rejected or an edit needs review.
     """
+    blocked: set[str] = set()
     protected = {q.id for q in previous.open_questions if q.risk_choice} if previous else set()
     patch.open_questions = [q for q in patch.open_questions if not q.risk_choice and q.id not in protected]
     patch.resolved_question_ids = [key for key in patch.resolved_question_ids if key not in protected]
     if previous:
         protected.update(q.risk_choice.risk_id for q in previous.open_questions if q.risk_choice)
+        if any(q.unknown and q.field == "risks_by_category" for q in previous.open_questions):
+            # A register-wide unknown cannot authorize deleting rows from either view.
+            protected.update(r.id for r in previous.risks)
+            protected.update(r.id for r in _register(previous))
         existing = {key for key, _ in _snapshot(previous)}
         repeated = {
             key
@@ -201,7 +209,7 @@ def guard_risk_choices(
             patch.risks = [r for r in patch.risks if r.id not in blocked]
             if register := _register(patch):
                 patch.extracted_fields = RiskFields(
-                    risks_by_category=[r for r in register if r.id not in blocked],
+                    risks_by_category=[r for r in register if r.id not in blocked] or None,
                 )
         if repeated:
             ids = ", ".join(sorted(repeated))
@@ -214,6 +222,7 @@ def guard_risk_choices(
     if isinstance(patch, RiskAnalysis):
         protected.update(edit.risk_id for edit in patch.risk_edits)
     patch.resolved_item_ids = [key for key in patch.resolved_item_ids if key not in protected]
+    return bool(blocked or (isinstance(patch, RiskAnalysis) and patch.risk_edits))
 
 
 def _apply[T: (RiskItem, RiskField)](items: list[T], values: dict[Key, str]) -> list[T]:

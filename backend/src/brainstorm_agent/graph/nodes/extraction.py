@@ -283,19 +283,51 @@ def _leave_unknown(
     return set(pending)
 
 
-def _refresh_risk_facts(merged: AssistantAnalysis, previous: StageState | None) -> None:
+def _risk_review_open(merged: AssistantAnalysis, previous: StageState | None) -> bool:
+    """Check for risk decisions still open or just answered.
+
+    Args:
+        merged (AssistantAnalysis): Result after applying the choices.
+        previous (StageState | None): Last committed snapshot.
+
+    Returns:
+        bool: Whether bound facts need reconciliation.
+    """
+    return any(
+        q.risk_choice or (q.unknown and q.field == "risks_by_category")
+        for state in (previous, merged)
+        if state
+        for q in state.open_questions
+    )
+
+
+def _refresh_risk_facts(merged: AssistantAnalysis, previous: StageState | None, *, reviewing: bool) -> None:
     """Replace superseded claims about individual risk attributes with the updated register.
 
     Args:
         merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
         previous (StageState | None): The last committed register and its facts.
+        reviewing (bool): A decision is pending, answered or rejected this turn.
     """
     name = "risks_by_category"
     fields = type(merged.extracted_fields).model_fields
     register = merged.extracted_fields.model_dump(mode="json").get(name) or []
-    if previous and previous.extracted_fields == merged.extracted_fields:
+    if reviewing and previous and previous.extracted_fields == merged.extracted_fields:
+        # A register echo or acknowledgement does not answer a separate gap.
+        gap = previous.partial_fields.get(name)
+        if (
+            gap
+            and gap.status is PartialStatus.PARTIAL
+            and not any(p.field == name for p in merged.partial_fields)
+        ):
+            merged.partial_fields.append(PartialField.on(name, gap))
+    if previous and previous.extracted_fields == merged.extracted_fields and previous.risks == merged.risks:
         # Keep IDs, justifications and provenance intact on proposals and refusals.
-        stored = [fact for fact in previous.facts if fact.bound_to(fields).field == name]
+        stored = [
+            fact
+            for fact in previous.facts
+            if fact.id not in merged.resolved_item_ids and fact.bound_to(fields).field == name
+        ]
         ids = {fact.id for fact in stored}
         merged.facts = [
             fact for fact in merged.facts if fact.id not in ids and fact.bound_to(fields).field != name
@@ -341,7 +373,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
         said = "\n".join(text for text in (typed, state.get("comment_text", "")) if text)
         values = {item.question_id: item for item in answers if item.kind is AnswerKind.VALUE}
         analysis = await _turn_patch(llm, state, session_state, current_stage_state, list(values.values()))
-        guard_risk_choices(analysis, current_stage_state, turn_language(state))
+        review_risks = guard_risk_choices(analysis, current_stage_state, turn_language(state))
         unanswered = {item.question_id for item in answers if item.kind is not AnswerKind.VALUE}
         if current_stage_state:
             unanswered.update(_leave_unknown(analysis, current_stage_state, answers))
@@ -383,7 +415,7 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
             wrote = _turn_clicks(state) is None
             _keep_clicked_gaps(merged, current_stage_state, analysed, values, said=wrote)
         if not state.get("opening") and not _said_nothing(state):
-            before = merged.extracted_fields, merged.risks, bool(getattr(merged, "risk_edits", None))
+            before = merged.extracted_fields, merged.risks
             preserve_risk_answers(
                 merged,
                 current_stage_state,
@@ -391,12 +423,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 choices=values,
                 language=turn_language(state),
             )
-            if (
-                before != (merged.extracted_fields, merged.risks, False)
-                or any(q.risk_choice for q in merged.open_questions)
-                or (current_stage_state and any(q.risk_choice for q in current_stage_state.open_questions))
-            ):
-                _refresh_risk_facts(merged, current_stage_state)
+            reviewing = review_risks or _risk_review_open(merged, current_stage_state)
+            if reviewing or before != (merged.extracted_fields, merged.risks):
+                _refresh_risk_facts(merged, current_stage_state, reviewing=reviewing)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),

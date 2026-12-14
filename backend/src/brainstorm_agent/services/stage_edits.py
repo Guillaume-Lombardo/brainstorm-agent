@@ -278,14 +278,18 @@ class StageEditService:
             validation = StageValidationResult.model_validate(validated["validation"])
             mark_unknown(analysis.open_questions, {q.id for q in current.open_questions if q.unknown})
             # Rebuilt gate questions get the help the user already asked for.
-            current.question_help = apply_help(analysis.open_questions, current.question_help)
+            language = session_language("", state.transcript)
+            current.question_help = apply_help(
+                analysis.open_questions,
+                current.question_help,
+                language=language,
+            )
             current.open_questions = analysis.open_questions
             current.coverage = validation.coverage
             current.readiness = validation.readiness
             current.stage_is_clear_enough = validation.stage_is_clear_enough
             current.transition_decision_reason = validation.transition_decision_reason
             current.stale = False
-            language = session_language("", state.transcript)
             latest = self.session.research.reconcile_framing(session_id, current, language)
             document = self.session.render_new_document(state, current, language, latest)
             state.stage_states[stage.value] = current
