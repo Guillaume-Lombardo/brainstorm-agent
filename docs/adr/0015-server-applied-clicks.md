@@ -43,9 +43,11 @@ Two different suggestions for one text field go through analysis. Analysis decid
 questions the turn resolves. Conflict choices, rule actions, and other options that need
 interpretation follow the same path as typed text. That path can update any stage field.
 
-With saved stage state and no pending comment to analyze, a turn that only copies the proposal
-question keeps the saved stage, checks, questions, and summary. It writes no document version or
-transition decision. It receives a fixed reply, or the help reply if the user also asked for help.
+With saved stage state and no pending comment to analyze, copying only the proposal question
+keeps the stage data and summary. The turn keeps the saved checks and questions. If the stage has
+no saved checks, as can happen after a benchmark, the turn computes checks and questions. In both
+cases it keeps the document version and writes no transition decision. It returns a fixed reply,
+or the help reply if the user also asked for help.
 
 [ADR 0016](0016-session-language-deliverable-and-server-replies.md) makes the server write replies
 to these clicks and refines the rules for deferred conflicts and list questions.

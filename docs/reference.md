@@ -262,23 +262,28 @@ is current when the turn runs.
 
 Use the question ID, wording, and chosen option from an open question. Send its `stage` and, when
 present, its `field`. If the ID has changed, the server can match a unique full wording for the same
-stage and field. A business answer must still be offered. Recognized help labels are accepted on a
-matched open question. A proposal confirmation carries over to a new question ID only if the
-proposals are the same. The last valid choice for a question wins. If every answer is stale and
-there is no typed text, reread the questions before submitting again. For clients without
-structured answers, the proposal question followed by its confirmation on the next line also
-confirms the proposals.
+stage and field. A business answer must still be offered. A matched open question accepts
+recognized help labels. Any choice on the proposal question, including a help request, carries
+over to a new question ID only if the proposals are the same. The last valid choice for a question
+wins. If every answer is stale and there is no typed text, reread the questions before submitting
+again. For clients without structured answers, the proposal question followed by its confirmation
+on the next line also confirms the proposals.
 
 The server can apply supported choices directly on a turn of clicks. These include confirming
 proposals, deferring a conflict, and choosing a value for a text or text-list field where the
 question supports it. A deferred conflict stays open until it is resolved. Other choices and typed
 explanations go through analysis. A help request can offer candidate answers or simpler wording.
 A help-only turn leaves the stage, readiness, review status, and document version intact. Pending
-comments wait for the next analysis that includes them. Sending only a copy of the proposal
-question leaves an existing stage and its document as saved if no comment is pending for analysis.
-An eligible comment makes the turn go through analysis. On an untouched stage after the pitch,
-`/turns` can treat a bare copy as an opening if no comment is pending for analysis. The legacy
-message routes and the facade process it as a regular turn.
+comments wait for the next analysis that includes them. If no comment is pending for analysis,
+copying only the proposal question keeps the existing stage data and document version. The turn
+keeps the saved checks and questions. If the stage has no saved checks, as can happen after a
+benchmark, the turn computes checks and questions. An eligible comment makes the turn go through
+analysis.
+
+On an untouched stage after the pitch, `/turns` can treat a bare copy as an opening if no comment
+is pending for analysis. For the same input, the legacy message routes and the facade save the
+stage without running analysis or generating opening proposals. A later `/opening` request for
+that stage returns `409`.
 
 ### Server-sent events
 
