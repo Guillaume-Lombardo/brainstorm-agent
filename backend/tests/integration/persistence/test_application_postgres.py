@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import String, create_engine, inspect
+from sqlalchemy import String, create_engine, event, inspect
 from sqlalchemy.engine import make_url
 
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import LLMMode
 from brainstorm_agent.persistence.session import upgrade_database
 from brainstorm_agent.settings import Settings
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.engine.interfaces import DBAPIConnection
+    from sqlalchemy.pool import ConnectionPoolEntry
 
 POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
 
@@ -85,3 +92,52 @@ def test_application_migrations_ids_and_reviews_on_postgres() -> None:
     assert client.delete(base).status_code == 204
     assert client.get(base).status_code == 404
     engine.dispose()
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not POSTGRES_URL,
+    reason="TEST_POSTGRES_URL requires an isolated PostgreSQL test database.",
+)
+def test_document_read_and_stream_use_the_same_timestamp_on_postgres() -> None:
+    assert POSTGRES_URL is not None
+    assert make_url(POSTGRES_URL).database == "brainstorm_test"
+    upgrade_database(database_url=POSTGRES_URL)
+    app = create_app(
+        Settings(
+            database_url=POSTGRES_URL,
+            llm_mode=LLMMode.FAKE,
+            redis_url="redis://localhost:6399/0",
+            auto_create_schema=False,
+            run_db_migrations_on_startup=False,
+        ),
+    )
+    engine: Engine = app.state.engine
+
+    def set_paris_timezone(connection: DBAPIConnection, _record: ConnectionPoolEntry) -> None:
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SET TIME ZONE 'Europe/Paris'")
+            connection.commit()
+        finally:
+            cursor.close()
+
+    event.listen(engine, "connect", set_paris_timezone)
+    try:
+        with TestClient(app) as client:
+            sid = client.post("/api/v1/sessions").json()["session_id"]
+            base = f"/api/v1/sessions/{sid}"
+            response = client.post(
+                base + "/turns",
+                json={"content": "pitch: A framing service for product teams."},
+            )
+            assert response.status_code == 200
+            events = [
+                json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+            ]
+            streamed = next(item["document"] for item in events if item["type"] == "document.updated")
+            read = client.get(base + "/document")
+            assert read.status_code == 200
+            assert read.json() == streamed
+    finally:
+        engine.dispose()

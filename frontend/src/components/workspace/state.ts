@@ -42,6 +42,8 @@ export interface WorkspaceState {
   documentRevision: number;
   /** Incremented when the stage documents must be read again from the backend. */
   documentFetch: number;
+  /** Number of pushed documents received before the latest history refresh was requested. */
+  pushedBeforeFetch: number;
   /** Versions a turn pushed since the last read: shown without reading them again. */
   pushedDocuments: StepDocument[];
   /** Composer text; a failed turn puts its message back here. */
@@ -106,6 +108,7 @@ export function initialWorkspaceState(snapshot: SessionSnapshot): WorkspaceState
     turnError: null,
     documentRevision: 0,
     documentFetch: 0,
+    pushedBeforeFetch: 0,
     pushedDocuments: [],
     draft: "",
     draftStage: null,
@@ -276,8 +279,9 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
           current_stage: event.output.current_stage,
           pending_human_review: event.output.pending_review,
         },
-        documentRevision: state.documentRevision + (document || refreshDocuments ? 1 : 0),
-        documentFetch: state.documentFetch + (refreshDocuments ? 1 : 0),
+        ...(refreshDocuments
+          ? documentsChanged(state)
+          : { documentRevision: state.documentRevision + (document ? 1 : 0) }),
         pushedDocuments: document ? [...state.pushedDocuments, document] : state.pushedDocuments,
         messages: [
           ...state.messages.map(({ local, ...message }) =>
@@ -303,13 +307,13 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
 }
 
 /**
- * The documents changed in a way no turn pushed: panels read them again. The versions pushed
- * stay: each is stored, and a read that fails must not take them off the screen.
+ * Read the history again after a change. Pushed versions stay visible, even if the read fails.
  */
 function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
   return {
     documentRevision: state.documentRevision + 1,
     documentFetch: state.documentFetch + 1,
+    pushedBeforeFetch: state.pushedDocuments.length,
   };
 }
 

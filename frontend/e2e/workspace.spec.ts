@@ -493,6 +493,50 @@ test("the side columns resize by dragging their inner edge, within bounds", asyn
   expect(await width("left")).toBe(before + 30);
 });
 
+test("the pushed French pitch is ready for review while older versions reload", async ({
+  page,
+}) => {
+  await signIn(page, "francais@example.com");
+  const sessionId = await createSession(page, `Translated review ${Date.now()}`);
+  await expect(page.getByText("No document yet for this stage.")).toBeVisible();
+  await send(page, "pitch: Meal planner.");
+  const version = page.getByRole("combobox", { name: "Version" });
+  await expect(version).toHaveValue("1");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  const history = `**/api/backend/sessions/${sessionId}/stages/stage_0_pitch/documents`;
+  const { promise: resume, resolve } = Promise.withResolvers<void>();
+  await page.route(history, async (route) => {
+    await resume;
+    await route.continue();
+  });
+  try {
+    const read = page.waitForRequest(history);
+    await send(
+      page,
+      "pitch: Un planificateur de repas pour les familles qui prépare la liste de courses.",
+    );
+    await read;
+
+    await expect(page.getByText("Ready for review: Pitch")).toBeVisible();
+    await expect(version).toHaveValue("2");
+    await expect(page.getByTestId("stage-document")).toContainText("planificateur de repas");
+    await expect(page.getByText("Updating the document…")).toBeVisible();
+    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Reject" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Request changes" })).toBeEnabled();
+
+    await version.selectOption("1");
+    await expect(approve).toBeDisabled();
+    await version.selectOption("2");
+    await expect(approve).toBeEnabled();
+  } finally {
+    resolve();
+  }
+  await expect(page.getByText("Updating the document…")).toBeHidden();
+});
+
 test("a French pitch gets actionable questions and help in French", async ({ page }) => {
   await signIn(page, "francais@example.com");
   await createSession(page, `Cadrage ${Date.now()}`);

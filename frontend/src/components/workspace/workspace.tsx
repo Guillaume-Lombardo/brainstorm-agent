@@ -671,6 +671,7 @@ function WorkspaceView({ initialSnapshot }: { initialSnapshot: SessionSnapshot }
                 stage={stage}
                 revision={state.documentFetch}
                 pushed={state.pushedDocuments}
+                pushedBeforeFetch={state.pushedBeforeFetch}
                 stored={
                   running || !session.document_versions
                     ? undefined

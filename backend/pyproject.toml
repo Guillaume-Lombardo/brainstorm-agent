@@ -77,7 +77,8 @@ pythonpath = ["src"]
 markers = [
   "unit: mark a test as a unit test.",
   "integration: mark a test as an integration test.",
-  "end2end: mark a test as an end-to-end test."
+  "end2end: mark a test as an end-to-end test.",
+  "postgres: requires an isolated PostgreSQL test database."
 ]
 
 [tool.coverage.run]

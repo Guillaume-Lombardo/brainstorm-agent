@@ -409,9 +409,11 @@ class DocumentRepository:
             (payload["risks"], payload["snapshot"]) if isinstance(payload, dict) else (payload, None)
         )
         created_at = record.created_at
-        # SQLite drops the timezone from persisted UTC timestamps.
+        # SQLite drops the timezone; PostgreSQL uses the connection's timezone.
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=UTC)
+        else:
+            created_at = created_at.astimezone(UTC)
         return StoredDocument.model_validate(
             {
                 "id": record.id,
