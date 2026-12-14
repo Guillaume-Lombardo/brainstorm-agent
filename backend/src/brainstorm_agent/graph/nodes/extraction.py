@@ -15,8 +15,10 @@ from brainstorm_agent.core.answers import (
 )
 from brainstorm_agent.core.elicitation import filter_defaults
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.facts import statement_key
-from brainstorm_agent.core.gate_questions import is_proposal_question, proposal_question_wordings
+from brainstorm_agent.core.gate_questions import (
+    is_proposal_question,
+    proposal_question_wordings,
+)
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     BrainstormSessionState,
@@ -43,6 +45,7 @@ from brainstorm_agent.graph.nodes.clicked_coverage import (
 )
 from brainstorm_agent.graph.nodes.conflicts import _distinct_statements, _kept_conflicts
 from brainstorm_agent.graph.nodes.merge import merge_analysis
+from brainstorm_agent.graph.nodes.risk_review import refresh_risk_facts, risk_review_open
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _answered_by_click,
@@ -283,77 +286,6 @@ def _leave_unknown(
     return set(pending)
 
 
-def _risk_review_open(merged: AssistantAnalysis, previous: StageState | None) -> bool:
-    """Check for risk decisions still open or just answered.
-
-    Args:
-        merged (AssistantAnalysis): Result after applying the choices.
-        previous (StageState | None): Last committed snapshot.
-
-    Returns:
-        bool: Whether bound facts need reconciliation.
-    """
-    return any(
-        q.risk_choice or (q.unknown and q.field == "risks_by_category")
-        for state in (previous, merged)
-        if state
-        for q in state.open_questions
-    )
-
-
-def _refresh_risk_facts(merged: AssistantAnalysis, previous: StageState | None, *, reviewing: bool) -> None:
-    """Replace superseded claims about individual risk attributes with the updated register.
-
-    Args:
-        merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
-        previous (StageState | None): The last committed register and its facts.
-        reviewing (bool): A decision is pending, answered or rejected this turn.
-    """
-    name = "risks_by_category"
-    fields = type(merged.extracted_fields).model_fields
-    register = merged.extracted_fields.model_dump(mode="json").get(name) or []
-    if reviewing and previous and previous.extracted_fields == merged.extracted_fields:
-        # A register echo or acknowledgement does not answer a separate gap.
-        gap = previous.partial_fields.get(name)
-        if (
-            gap
-            and gap.status is PartialStatus.PARTIAL
-            and not any(p.field == name for p in merged.partial_fields)
-        ):
-            merged.partial_fields.append(PartialField.on(name, gap))
-    if previous and previous.extracted_fields == merged.extracted_fields and previous.risks == merged.risks:
-        # Keep IDs, justifications and provenance intact on proposals and refusals.
-        stored = [
-            fact
-            for fact in previous.facts
-            if fact.id not in merged.resolved_item_ids and fact.bound_to(fields).field == name
-        ]
-        ids = {fact.id for fact in stored}
-        merged.facts = [
-            fact for fact in merged.facts if fact.id not in ids and fact.bound_to(fields).field != name
-        ] + stored
-        return
-    # Keep a statement that another risk still makes verbatim. Bound prose
-    # cannot otherwise be assigned reliably to an individual attribute.
-    stated = {
-        statement_key(value)
-        for item in register
-        for key, value in item.items()
-        if key != "id" and concrete(value)
-    }
-    kept = [
-        fact
-        for fact in merged.facts
-        if fact.bound_to(fields).field != name or statement_key(fact.statement) in stated
-    ]
-    if len(kept) != len(merged.facts):
-        if register and not any(
-            p.field == name and p.status is PartialStatus.PROPOSED for p in merged.partial_fields
-        ):
-            kept.append(FactItem(field=name, statement=f"{name}: {format_field_value(register)}"))
-        merged.facts = kept
-
-
 def make_extract_node(llm: BrainstormLLM) -> TurnNode:
     """Create the extract node closure.
 
@@ -423,9 +355,9 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 choices=values,
                 language=turn_language(state),
             )
-            reviewing = review_risks or _risk_review_open(merged, current_stage_state)
+            reviewing = review_risks or risk_review_open(merged, current_stage_state)
             if reviewing or before != (merged.extracted_fields, merged.risks):
-                _refresh_risk_facts(merged, current_stage_state, reviewing=reviewing)
+                refresh_risk_facts(merged, current_stage_state, values, reviewing=reviewing)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
             *_kept_conflicts(state, current_stage_state, resolved),

@@ -41,6 +41,11 @@ An unknown register question with no attribute identity cannot be settled by
 inference from another answer. The user can acknowledge that specific question
 after checking the register. Acknowledgement supplies no value and bypasses no
 required checks. Automatic checks still follow the underlying data.
+A register echo during review cannot settle a coverage gap, even if the user
+also types a confirmation. Answer the specific field check explicitly to confirm
+coverage without changing the register. A separate reason is added to the
+existing gap. Retractions may remove a risk while another question is unknown
+unless the same update also supplies that risk or a choice protects it.
 
 ## Consequences
 

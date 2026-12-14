@@ -184,10 +184,11 @@ def guard_risk_choices(
     patch.resolved_question_ids = [key for key in patch.resolved_question_ids if key not in protected]
     if previous:
         protected.update(q.risk_choice.risk_id for q in previous.open_questions if q.risk_choice)
+        incoming = {item.id for source in (patch.risks, _register(patch)) for item in source}
         if any(q.unknown and q.field == "risks_by_category" for q in previous.open_questions):
-            # A register-wide unknown cannot authorize deleting rows from either view.
-            protected.update(r.id for r in previous.risks)
-            protected.update(r.id for r in _register(previous))
+            # Reject conflicting instructions to remove and restate the same row.
+            # A consistent retraction still applies to both representations.
+            protected.update(incoming)
         existing = {key for key, _ in _snapshot(previous)}
         repeated = {
             key
@@ -203,7 +204,7 @@ def guard_risk_choices(
             else set()
         )
         ambiguous = {r.id for r in _register(previous)} - existing
-        blocked = repeated | invalid | ambiguous
+        blocked = repeated | invalid | (ambiguous & incoming)
         if blocked:
             protected.update(repeated)
             patch.risks = [r for r in patch.risks if r.id not in blocked]
