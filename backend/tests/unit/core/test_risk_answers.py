@@ -6,7 +6,7 @@ from brainstorm_agent.core.answers import QuestionAnswer, chosen_answer, match_a
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import FactItem, RiskAnalysis, RiskItem, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
-from brainstorm_agent.core.questions import RiskAttribute, RiskEdit
+from brainstorm_agent.core.questions import OpenQuestionItem, RiskAttribute, RiskEdit
 from brainstorm_agent.core.risk_answers import (
     guard_risk_choices,
     preserve_risk_answers,
@@ -15,6 +15,7 @@ from brainstorm_agent.core.risk_answers import (
 from brainstorm_agent.core.stage_contracts import RiskField, RiskFields
 from brainstorm_agent.graph.nodes.merge import merge_analysis
 from brainstorm_agent.services.stage_edits import StageEditService
+from tests.unit.graph.support import run_extract
 
 
 def _risk(key: str) -> RiskItem:
@@ -295,6 +296,15 @@ def test_typed_edit_updates_the_stage_opening_proposal():
     )
     patch = _patch(previous, ("R1", "impact", "high"))
     preserve_risk_answers(patch, previous, "Set R1 impact high")
+    [question] = patch.open_questions
+    assert patch.risks[0].impact == "low"
+    previous.open_questions = [question]
+    preserve_risk_answers(
+        patch,
+        previous,
+        "",
+        choices={question.id: chosen_answer(question, question.options[1])},
+    )
     assert patch.risks[0].impact == "high"
     assert patch.extracted_fields.model_dump()["risks_by_category"][0]["impact"] == "high"
 
@@ -348,3 +358,183 @@ def test_competing_values_for_a_blank_stay_pending_across_a_provider_echo():
     preserve_risk_answers(echo, previous, "Another topic")
     assert echo.risks[0].impact == "TBD"
     assert echo.open_questions == [q]
+
+
+def test_unique_register_survives_ambiguous_narrative():
+    previous = _state("R1")
+    previous.risks.append(_risk("R1"))
+    patch = _patch(previous).model_copy(deep=True)
+    assert isinstance(patch.extracted_fields, RiskFields)
+    assert patch.extracted_fields.risks_by_category
+    patch.extracted_fields.risks_by_category[0].impact = "high"
+    preserve_risk_answers(patch, previous, "R1 impact high")
+    assert patch.extracted_fields.risks_by_category[0].impact == "low"
+    assert patch.open_questions
+
+
+def test_a_confirmed_attribute_cannot_be_overwritten_while_other_items_are_proposed():
+    previous = _state("R1")
+    previous.partial_fields["risks_by_category"] = PartialCoverage(
+        status=PartialStatus.PROPOSED,
+        language=Language.EN,
+    )
+    patch = _patch(previous, ("R1", "impact", "high"), ("R1", "impact", "medium"))
+    preserve_risk_answers(patch, previous, "high or medium")
+    [q] = patch.open_questions
+    previous.open_questions = [q]
+    confirm = _patch(previous)
+    preserve_risk_answers(confirm, previous, "", choices={q.id: chosen_answer(q, q.options[1])})
+    assert confirm.risks[0].impact == "high"
+    previous.risks = confirm.risks
+    previous.extracted_fields = confirm.extracted_fields
+    previous.open_questions = confirm.open_questions
+    next_turn = _patch(previous, ("R1", "impact", "medium"))
+    preserve_risk_answers(next_turn, previous, "medium")
+    assert next_turn.risks[0].impact == "high"
+    assert next_turn.open_questions
+
+
+def test_a_full_echo_cannot_restore_an_explicit_clear():
+    previous = _state("R1")
+    echo = _patch(previous).model_copy(deep=True)
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.risks[0].impact = previous.extracted_fields.risks_by_category[0].impact = "TBD"
+    preserve_risk_answers(echo, previous, "No other risks.")
+    assert echo.risks[0].impact == "TBD"
+    assert echo.extracted_fields == previous.extracted_fields
+
+
+def test_a_click_cannot_silence_a_written_return_to_the_initial_value():
+    previous = _state("R1")
+    first = _patch(previous, ("R1", "impact", "high"))
+    preserve_risk_answers(first, previous, "high")
+    [q] = first.open_questions
+    previous.open_questions = [q]
+    patch = _patch(previous, ("R1", "impact", "low"))
+    preserve_risk_answers(patch, previous, "Actually low", choices={q.id: chosen_answer(q, q.options[1])})
+    assert patch.risks[0].impact == "high"
+    [new] = patch.open_questions
+    assert new.risk_choice
+    assert new.risk_choice.candidates == ["low"]
+
+
+def test_a_proposed_fact_does_not_state_that_the_change_was_applied():
+    previous = _state("R1")
+    patch = _patch(previous, ("R1", "impact", "high"))
+    patch.facts = [FactItem(field="risks_by_category", statement="R1 impact is high")]
+    result = run_extract(patch, previous=previous, user_text="R1 impact high")
+    assert result.open_questions
+    assert all(f.statement != "R1 impact is high" for f in result.facts)
+
+
+def test_typed_answer_can_fill_a_previously_unknown_impact():
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.risks[0].impact = previous.extracted_fields.risks_by_category[0].impact = "TBD"
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="R1 impact?", field="risks_by_category", unknown=True),
+    ]
+    patch = _patch(previous, ("R1", "impact", "high"))
+    patch.resolved_question_ids = ["q"]
+    result = run_extract(patch, previous=previous, user_text="R1 impact high")
+    assert result.risks[0].impact == "high"
+    assert not result.open_questions
+
+
+@pytest.mark.parametrize("edit_register", [True, False])
+def test_unrelated_manual_edit_does_not_copy_an_untouched_blank(edit_register):
+    previous = _state("R1", "R2")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    source = previous.extracted_fields.risks_by_category if edit_register else previous.risks
+    source[0].mitigation = ""
+    proposal = _patch(previous, ("R1", "mitigation", "Encrypt backups."))
+    preserve_risk_answers(proposal, previous, "Encrypt backups.")
+    previous.open_questions = proposal.open_questions
+    [q] = previous.open_questions
+    after = previous.model_copy(deep=True)
+    assert isinstance(after.extracted_fields, RiskFields)
+    assert after.extracted_fields.risks_by_category
+    changed = after.extracted_fields.risks_by_category if edit_register else after.risks
+    untouched = after.risks if edit_register else after.extracted_fields.risks_by_category
+    changed[1].impact = "high"
+    reconcile_manual_risks(previous, after)
+    assert untouched[0].mitigation == "Encrypt files."
+    assert after.open_questions == [q]
+    assert after.risks[1].impact == "high"
+    assert after.extracted_fields.risks_by_category[1].impact == "high"
+
+
+def test_one_answer_fills_an_unknown_after_competing_edits():
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.extracted_fields.risks_by_category[0].impact = previous.risks[0].impact = "TBD"
+    patch = _patch(previous, ("R1", "impact", "medium"), ("R1", "impact", "high"))
+    preserve_risk_answers(patch, previous, "medium or high")
+    previous.open_questions = patch.open_questions
+    assert len(previous.open_questions) == 1
+    answer = _patch(previous, ("R1", "impact", "high"))
+    preserve_risk_answers(answer, previous, "high")
+    assert answer.risks[0].impact == "high"
+    assert not answer.open_questions
+
+
+def test_unquoted_competing_full_records_cannot_fill_a_blank():
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.extracted_fields.risks_by_category[0].mitigation = previous.risks[0].mitigation = ""
+    patch = _patch(previous).model_copy(deep=True)
+    assert isinstance(patch.extracted_fields, RiskFields)
+    assert patch.extracted_fields.risks_by_category
+    patch.risks[0].mitigation = "Encrypt backups."
+    patch.extracted_fields.risks_by_category[0].mitigation = "Delete old files."
+    preserve_risk_answers(patch, previous, "No other risks.")
+    assert not patch.risks[0].mitigation
+    assert not patch.extracted_fields.risks_by_category[0].mitigation
+
+
+def test_edit_of_partial_summary_keeps_question_on_register_only_risk():
+    previous = _state("R1", "R2")
+    previous.risks = previous.risks[:1]
+    proposal = _patch(previous, ("R2", "impact", "high"))
+    preserve_risk_answers(proposal, previous, "R2 impact high")
+    [question] = proposal.open_questions
+    previous.open_questions = [question]
+    after = previous.model_copy(deep=True)
+    after.risks[0].impact = "medium"
+    reconcile_manual_risks(previous, after)
+    assert after.open_questions == [question]
+
+
+def test_short_candidate_can_replace_an_oversized_saved_value():
+    previous = _state("R1")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.extracted_fields.risks_by_category[0].action = previous.risks[0].action = "x" * 2001
+    patch = _patch(previous, ("R1", "action", "Audit"))
+    preserve_risk_answers(patch, previous, "Audit")
+    [q] = patch.open_questions
+    assert len(q.options) == 2
+    previous.open_questions = [q]
+    preserve_risk_answers(patch, previous, "", choices={q.id: chosen_answer(q, q.options[1])})
+    assert patch.risks[0].action == "Audit"
+    assert not patch.open_questions
+
+
+def test_unrelated_edit_cannot_close_a_previous_unknown():
+    previous = _state("R1", "R2")
+    assert isinstance(previous.extracted_fields, RiskFields)
+    assert previous.extracted_fields.risks_by_category
+    previous.risks[0].impact = previous.extracted_fields.risks_by_category[0].impact = "TBD"
+    previous.open_questions = [
+        OpenQuestionItem(id="q", question="R1 impact?", field="risks_by_category", unknown=True),
+    ]
+    patch = _patch(previous, ("R2", "impact", "high"))
+    patch.resolved_question_ids = ["q"]
+    result = run_extract(patch, previous=previous, user_text="R2 impact high")
+    assert any(q.id == "q" and q.unknown for q in result.open_questions)
+    assert any(q.risk_choice and q.risk_choice.risk_id == "R2" for q in result.open_questions)

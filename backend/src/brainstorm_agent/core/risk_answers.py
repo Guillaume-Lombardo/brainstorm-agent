@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.models import RiskAnalysis
-from brainstorm_agent.core.partial_coverage import proposed_fields
 from brainstorm_agent.core.quality_rules import concrete
 from brainstorm_agent.core.questions import (
     QUESTION_TEXT_LIMIT,
@@ -66,19 +65,38 @@ def _snapshot(state: StageState | AssistantAnalysis) -> dict[Key, str]:
         dict[Key,str]: Register values take precedence over a narrative summary.
     """
     result: dict[Key, str] = {}
-    ambiguous = set()
     for source in (state.risks, _register(state)):
         counts = Counter(risk.id for risk in source)
         for risk in source:
             if counts[risk.id] != 1 or not risk.id.strip():
-                ambiguous.add(risk.id)
                 continue
             for attr in RiskAttribute:
                 key = (risk.id, attr)
                 value = getattr(risk, attr)
                 if key not in result or concrete(value):
                     result[key] = value
-    return {key: v for key, v in result.items() if key[0] not in ambiguous}
+    return result
+
+
+def fills_missing_risk_value(patch: AssistantAnalysis, previous: StageState) -> bool:
+    """Check whether a typed answer fills a known blank instead of revising a commitment.
+
+    Args:
+        patch (AssistantAnalysis): Incoming extraction.
+        previous (StageState): Snapshot containing the unanswered question.
+
+    Returns:
+        bool: At least one missing attribute has a single concrete candidate.
+    """
+    if not isinstance(patch, RiskAnalysis) or not patch.risk_edits:
+        return False
+    snapshot = _snapshot(previous)
+    answers: dict[Key, set[str]] = defaultdict(set)
+    for edit in patch.risk_edits:
+        key = (edit.risk_id, edit.attribute)
+        if key in snapshot and not concrete(snapshot[key]) and concrete(edit.value):
+            answers[key].add(edit.value)
+    return any(len(values) == 1 for values in answers.values())
 
 
 def _saved(state: StageState | AssistantAnalysis) -> dict[Key, str]:
@@ -104,7 +122,10 @@ def _question(choice: RiskChoice, language: Language) -> OpenQuestionItem:
     prompt = f"{name} — Quelle valeur retenir ?" if fr else f"{name} — Which value should we use?"
     keep = "Conserver" if fr else "Keep"
     use = "Utiliser" if fr else "Use"
-    options = [f"{keep} · {name} · {choice.current}", *(f"{use} · {name} · {v}" for v in choice.candidates)]
+    retain = f"{keep} · {name} · {choice.current}"
+    if not choice.current.strip() or len(retain) > QUESTION_TEXT_LIMIT:
+        retain = f"{keep} · {name}"
+    options = [retain, *(f"{use} · {name} · {v}" for v in choice.candidates)]
     # Never authorize the unseen tail of a clipped option.
     if not choice.candidates or any(len(option) > QUESTION_TEXT_LIMIT for option in options):
         choice = choice.model_copy(update={"candidates": []})
@@ -126,15 +147,28 @@ def reconcile_manual_risks(before: StageState, after: StageState) -> None:
         after (StageState): User-edited stage, updated in place.
     """
     register = _register(after)
-    if register != _register(before):
-        values = _snapshot(after.model_copy(update={"risks": []}))
-        after.risks = _apply(after.risks, values)
-    elif after.risks != before.risks:
-        values = _snapshot(after.model_copy(update={"extracted_fields": RiskFields()}))
-        if register:
-            after.extracted_fields = RiskFields(risks_by_category=_apply(register, values))
-    else:
+    if register == _register(before) and after.risks == before.risks:
         return
+    changes: dict[Key, str] = {}
+    # Compare each representation to its own prior version. An untouched placeholder
+    # in an older document cannot erase a commitment in the other representation.
+    for old, new in ((before.risks, after.risks), (_register(before), register)):
+        if old == new:
+            continue
+        prior = {(r.id, attr): getattr(r, attr) for r in old for attr in RiskAttribute}
+        counts = Counter(r.id for r in new)
+        for risk in new:
+            if counts[risk.id] != 1:
+                continue
+            for attr in RiskAttribute:
+                key = (risk.id, attr)
+                value = getattr(risk, attr)
+                if (key in prior or concrete(value)) and prior.get(key) != value:
+                    changes[key] = value
+    after.risks = _apply(after.risks, changes)
+    if register:
+        after.extracted_fields = RiskFields(risks_by_category=_apply(register, changes))
+    values = _snapshot(after)
     remaining = (
         {item.id for item in register} if register or _register(before) else {item.id for item in after.risks}
     )
@@ -219,7 +253,7 @@ def _proposals(
                 )
                 if not any(q.question == prompt for q in analysis.open_questions):
                     analysis.open_questions.append(OpenQuestionItem(question=prompt))
-            elif edit.value != saved[key]:
+            else:
                 changes[key].add(edit.value)
         analysis.risk_edits = []
     # Full-record echoes can drift on unrelated turns. Only offer literal differences.
@@ -255,6 +289,7 @@ def _resolve(
         key = (choice.risk_id, choice.attribute)
         if saved.get(key) != choice.current:
             continue
+        alternatives = proposed.get(key, set()) - {saved[key]}
         click = choices.get(question.id)
         options = [option.strip() for option in question.options]
         if (
@@ -268,9 +303,7 @@ def _resolve(
             index = options.index(click.option)
             if index:
                 saved[key] = choice.candidates[index - 1]
-            if key in proposed:
-                proposed[key].discard(saved[key])
-        elif not proposed.get(key) or proposed[key] == set(choice.candidates):
+        elif not alternatives or alternatives == set(choice.candidates):
             pending.append(question)
             proposed.pop(key, None)
     return pending
@@ -299,22 +332,16 @@ def preserve_risk_answers(
         if register := _register(analysis):
             analysis.extracted_fields = RiskFields(risks_by_category=_apply(register, initial))
         return
-    snapshot = _snapshot(previous)
-    proposed = _proposals(analysis, snapshot, text, language)
-    pending = _resolve(previous, choices or {}, snapshot, proposed)
-    unconfirmed = "risks_by_category" in proposed_fields(previous.partial_fields)
-    # Even a blank becomes protected while a choice between competing values is open.
-    protected = {
-        (q.risk_choice.risk_id, q.risk_choice.attribute) for q in previous.open_questions if q.risk_choice
-    }
-    saved = {key: v for key, v in snapshot.items() if key in protected or (concrete(v) and not unconfirmed)}
+    saved = _snapshot(previous)
+    proposed = _proposals(analysis, saved, text, language)
+    pending = _resolve(previous, choices or {}, saved, proposed)
     for key, options in proposed.items():
+        options.discard(saved[key])
         if not options:
             continue
-        if key not in saved and len(options) == 1:
-            initial[key] = next(iter(options))
+        if not concrete(saved[key]) and len(options) == 1:
+            saved[key] = next(iter(options))
             continue
-        saved[key] = snapshot[key]
         risk_id, attr = key
         choice = RiskChoice(risk_id=risk_id, attribute=attr, current=saved[key], candidates=sorted(options))
         pending.append(_question(choice, language))

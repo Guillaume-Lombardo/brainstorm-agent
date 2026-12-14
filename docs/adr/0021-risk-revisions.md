@@ -16,10 +16,11 @@ value. The provider cannot supply the server's choice metadata. Edits are transi
 A full record with a changed value copied from the user's text can also propose that
 value. Neither path authorizes a change to an already recorded concrete attribute.
 
-The server groups candidates by ID and attribute. A single value for a missing
-attribute or an opening suggestion supplies an initial answer. Competing values
-require confirmation even when the previous attribute was empty. For a revision
-to a concrete commitment, the server always asks the user. It stores a blocking question with
+The server groups candidates by ID and attribute. A single explicit answer can
+fill a missing attribute. An unquoted full-record echo cannot restore a cleared
+value. Competing candidates require clarification. A later unambiguous answer
+can fill the blank. Replacing an existing concrete value requires a choice even
+when the register as a whole is still a suggestion. The server stores a blocking question with
 the old value and the alternatives. The user can keep the old value, accept one option
 or leave the decision open. Replacing the alternatives creates a new question ID.
 A click must match an open question on this stage and its stored options. The server
@@ -27,8 +28,11 @@ rechecks the original value and applies the selected value to both representatio
 by ID. Unrecognized targets and duplicate revisions require clarification. A direct
 stage edit remains an explicit write and invalidates superseded choices, including
 when the user clears a value. An additional change written alongside a click is
-offered against the newly selected value. Superseded facts bound to a changed
-register are replaced by its current representation.
+offered against the newly selected value. Manual changes propagate only
+the attributes actually edited. An untouched placeholder in one view cannot
+erase an answer in the other. When a change is proposed or settled, keep bound
+statements that the register still states verbatim. Replace other bound prose
+with the authoritative register, unless the register itself is still proposed.
 
 ## Consequences
 

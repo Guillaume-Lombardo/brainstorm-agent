@@ -15,7 +15,7 @@ from brainstorm_agent.core.answers import (
 )
 from brainstorm_agent.core.elicitation import filter_defaults
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.facts import current_facts
+from brainstorm_agent.core.facts import statement_key
 from brainstorm_agent.core.gate_questions import is_proposal_question, proposal_question_wordings
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
@@ -31,7 +31,11 @@ from brainstorm_agent.core.partial_coverage import (
     proposed_fields,
 )
 from brainstorm_agent.core.quality_rules import concrete
-from brainstorm_agent.core.risk_answers import guard_risk_choices, preserve_risk_answers
+from brainstorm_agent.core.risk_answers import (
+    fills_missing_risk_value,
+    guard_risk_choices,
+    preserve_risk_answers,
+)
 from brainstorm_agent.core.stage_contracts import PitchFields
 from brainstorm_agent.graph.nodes.clicked_coverage import (
     _keep_clicked_gaps,
@@ -232,12 +236,16 @@ def _leave_unknown(
         fields.update(proposed_fields(previous.partial_fields) & contract.keys())
     chosen = {item.question_id for item in answers if item.kind is AnswerKind.VALUE}
     proposed = proposed_fields(previous.partial_fields)
+    if "risks_by_category" in fields and isinstance(analysis, RiskAnalysis):
+        analysis.risk_edits = []
+    fills_risk = fills_missing_risk_value(analysis, previous)
     pending = {
         q.id: q.field
         for q in previous.open_questions
         if q.unknown
         and q.id not in chosen
         and q.field in contract
+        and not (q.field == "risks_by_category" and fills_risk)
         and (
             q.field not in analysis.confirmed_fields
             or q.field not in proposed
@@ -253,8 +261,6 @@ def _leave_unknown(
         return set()
     if "risks_by_category" in fields:
         analysis.risks = []
-        if isinstance(analysis, RiskAnalysis):
-            analysis.risk_edits = []
     analysis.extracted_fields = analysis.extracted_fields.model_copy(update=dict.fromkeys(fields))
     analysis.facts = [fact for fact in analysis.facts if fact.bound_to(contract).field not in fields]
     analysis.partial_fields = [item for item in analysis.partial_fields if item.field not in fields]
@@ -278,13 +284,26 @@ def _refresh_risk_facts(merged: AssistantAnalysis) -> None:
     Args:
         merged (AssistantAnalysis): Stage after applying or reverting proposed changes.
     """
-    # A bound fact can describe one attribute in arbitrary prose. Restate
-    # the authoritative register instead of carrying stale assertions forward.
     name = "risks_by_category"
-    kept = current_facts(merged.facts, type(merged.extracted_fields).model_fields, {name})
+    fields = type(merged.extracted_fields).model_fields
+    register = merged.extracted_fields.model_dump(mode="json").get(name) or []
+    # Keep a statement that another risk still makes verbatim. Bound prose
+    # cannot otherwise be assigned reliably to an individual attribute.
+    stated = {
+        statement_key(value)
+        for item in register
+        for key, value in item.items()
+        if key != "id" and concrete(value)
+    }
+    kept = [
+        fact
+        for fact in merged.facts
+        if fact.bound_to(fields).field != name or statement_key(fact.statement) in stated
+    ]
     if len(kept) != len(merged.facts):
-        register = merged.extracted_fields.model_dump(mode="json").get(name)
-        if register:
+        if register and not any(
+            p.field == name and p.status is PartialStatus.PROPOSED for p in merged.partial_fields
+        ):
             kept.append(FactItem(field=name, statement=f"{name}: {format_field_value(register)}"))
         merged.facts = kept
 
@@ -358,7 +377,11 @@ def make_extract_node(llm: BrainstormLLM) -> TurnNode:
                 choices=values,
                 language=turn_language(state),
             )
-            if before != merged.extracted_fields:
+            if (
+                before != merged.extracted_fields
+                or any(q.risk_choice for q in merged.open_questions)
+                or (current_stage_state and any(q.risk_choice for q in current_stage_state.open_questions))
+            ):
                 _refresh_risk_facts(merged)
         resolved = analysis.resolved_question_ids
         merged.contradictions = _distinct_statements([
