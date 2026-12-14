@@ -40,7 +40,7 @@ _TARGET = re.compile(
     r"moins de|plus de|au moins|au plus|sous|to|reach|achieve|process|onboard|gain|serve(?: the)?|gagner|servir|"
     r"hire|recruit|launch in|open|sign|win|embaucher|recruter|signer|ouvrir|"
     rf"atteindre|traiter|nps(?: of)?|target|cible))\s*{_NUMBER}(?:k|m|bn)?\b"
-    rf"|\b(?:by|à)\s+{_NUMBER}(?=\s*(?:$|[.!;,]|per\b|par\b))"
+    rf"|\b(?:by|à)\s+{_NUMBER}(?:k|m|bn)?(?=\s*(?:$|[.!;,]|per\b|par\b))"
     # A standalone count with its unit, or a rate.
     rf"|^\s*{_NUMBER}(?:k|m|bn)?\s+(?:[\w-]+\s+)?[\w-]+(?:\s+(?:by|in|avant|en)\b.*)?\s*[.!]?$"
     rf"|{_NUMBER}\s+\w+\s*(?:/|\b(?:per|par)\b)",
@@ -58,9 +58,17 @@ def _has_target(objective: str) -> bool:
         bool: Whether the number has a target context.
     """
     # A fraction after an explicit score comparison is a ratio, even if it resembles a date.
-    if re.search(r"[<>=≤≥]\s*\d+(?:[.,]\d+)?/\d+\b(?![/\d])", objective):
+    if re.search(
+        r"(?:[<>=≤≥]|\b(?:at least|at most|au moins|au plus|atteindre|reach|target|cible|satisfaction de))"
+        r"\s*\d+(?:[.,]\d+)?/[1-9]\d{0,2}\b(?!/)",
+        objective,
+        re.IGNORECASE,
+    ):
         return True
-    return _TARGET.search(_NON_TARGET.sub(" ", objective)) is not None
+    cleaned = _NON_TARGET.sub(" ", objective)
+    return bool(
+        _TARGET.search(cleaned) or re.search(rf"\bde\s+{_NUMBER}\s+à\s+{_NUMBER}\b", cleaned, re.IGNORECASE),
+    )
 
 
 PLACEHOLDERS = frozenset({

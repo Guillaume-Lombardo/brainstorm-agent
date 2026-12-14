@@ -120,6 +120,7 @@ class OpenAICompatibleBrainstormLLM:
     client: AsyncOpenAI
     settings: Settings
     prompt_loader: PromptLoader
+    on_usage: Callable[[int, int], None] | None = None
 
     @staticmethod
     def _invalid_response(message: str) -> None:
@@ -158,6 +159,20 @@ class OpenAICompatibleBrainstormLLM:
         if isinstance(parsed, AssistantAnalysis) and parsed.stage is not stage:
             cls._invalid_response(cls._stage_error())
         return parsed
+
+    def _record_usage(self, analysis: AssistantAnalysis | None, prompt: int, completion: int) -> None:
+        """Account for each billed response as soon as the provider reports it.
+
+        Args:
+            analysis (AssistantAnalysis | None): Turn accumulator when available.
+            prompt (int): Input tokens.
+            completion (int): Output tokens.
+        """
+        if self.on_usage:
+            self.on_usage(prompt, completion)
+        if analysis is not None:
+            analysis.prompt_tokens += prompt
+            analysis.completion_tokens += completion
 
     async def _structured(
         self,
@@ -226,9 +241,8 @@ class OpenAICompatibleBrainstormLLM:
                     max_tokens=self.settings.llm_max_tokens,
                     **cast("Any", options),
                 )
-            if usage is not None and completion.usage:
-                usage.prompt_tokens += completion.usage.prompt_tokens
-                usage.completion_tokens += completion.usage.completion_tokens
+            if completion.usage:
+                self._record_usage(usage, completion.usage.prompt_tokens, completion.usage.completion_tokens)
             message = completion.choices[0].message
             content = message.content or ""
             if mode is StructuredOutputMode.TOOL and message.tool_calls:
@@ -495,8 +509,7 @@ class OpenAICompatibleBrainstormLLM:
             )
             async for chunk in stream:
                 if chunk.usage:
-                    analysis.prompt_tokens += chunk.usage.prompt_tokens
-                    analysis.completion_tokens += chunk.usage.completion_tokens
+                    self._record_usage(analysis, chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
 

@@ -288,18 +288,20 @@ export function pendingQuestions(session: SessionOverview, answers: QuestionAnsw
   return answers.flatMap((answer) => {
     if (answer.stage && answer.stage !== session.current_stage) return [];
     const question = answeredQuestion(open, answer);
-    return question ? [{ answer, question }] : [];
+    if (!question) return [];
+    if (
+      !answer.unknown &&
+      !question.options?.some((option) => option.trim() === answer.option?.trim())
+    )
+      return [];
+    return [{ answer, question }];
   });
 }
 
 /** Recover only unstored unknowns and options still offered on the same stage. */
 export function stillOpen(session: SessionOverview, answers: QuestionAnswer[]): QuestionAnswer[] {
   return pendingQuestions(session, answers)
-    .filter(({ answer, question }) =>
-      answer.unknown
-        ? !question.unknown
-        : question.options?.some((option) => option.trim() === answer.option?.trim()),
-    )
+    .filter(({ answer, question }) => !answer.unknown || !question.unknown)
     .map(({ answer }) => answer);
 }
 

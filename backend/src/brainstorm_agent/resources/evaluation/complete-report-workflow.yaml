@@ -36,7 +36,8 @@ hidden_facts:
   checks per client. Both are explicitly outside the MVP.
   For now a list of assigned clients suffices. Show income, expenses and net in euros to two
   decimals, with client name and month on a single A4 page. No line items. An open month blocks export and a reopened month invalidates the preview.
-  Any revision change invalidates both preview and download. We check the ledger again
+  Revision changes make the preview stale. Detect them only on export and reject the
+  download then. Already downloaded files are handled manually. We check the ledger again
   before sending manually and handle reissues outside the tool. No alerts or tracking.
   The API exposes the assigned client list and monthly totals directly. Block on API
   errors and show retry. Our desktop browser saves the PDF to the secure downloads folder.
@@ -44,12 +45,14 @@ hidden_facts:
   Event storming matters because a report changes state. The MonthlyReport aggregate belongs
   to one client and month. An assigned accountant runs Preview totals and then Export PDF,
   producing Report previewed and Report exported. When the ledger reopens a month, the report
-  becomes invalid. We must check the ledger revision again at download to catch that race.
+  becomes invalid as a business rule only, without an extra event. We must check the ledger revision again at download to catch that race.
   The ledger service emits only Month reopened and changes the revision on any edit.
   No separate revision event exists. We do not subscribe to events. Accountants check status manually. Compare the revision synchronously before export. Reject
   changed revisions and ask for a fresh preview. If assignments or the API are unavailable,
   deny access and offer retry. We never cache a PDF.
 - &impact >-
+  Only accountants need to change behavior. Clients do not influence these goals.
+  We expect that reusing totals in a single preview and download flow saves 20 minutes.
   To hit 10 minutes per report, accountants should check the preview instead of retyping totals.
   Give them a preview with a download button. We expect fewer corrections when both views use
   the same figures, and will compare correction counts across the first three closes.
@@ -70,6 +73,10 @@ hidden_facts:
   Our MVP story B1 covers totals preview for R3. Accountants need to check figures faster,
   and all four must verify the sample totals without a spreadsheet. Story B2 covers PDF export
   for R2. The downloaded figures must match the preview, and a changed revision must block it.
+  B1 includes selecting an assigned client and closed month, blocking open months,
+  and checking income, expenses and net against the sample ledger in euros to two decimals.
+  B1 and B2 both include API error retry. B2 must also reject open months, and its single A4 page includes client, month and those
+  same three amounts. These are acceptance criteria, not separate stories.
   Spike B3 investigates R2 by reproducing the race and documenting the API revision check.
   Cross-cutting task B4 addresses R1 by enforcing assignments. Both operations must reject
   an unassigned account in the two-account test.

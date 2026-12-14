@@ -14,6 +14,7 @@ from brainstorm_agent.exceptions import LLMResponseError
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM, OpenAICompatibleBrainstormLLM, build_llm
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.settings import Settings
+from tests.unit.services.llm_support import completion, make_llm
 
 
 def test_live_adapter_constructs_without_network():
@@ -164,6 +165,7 @@ def test_follow_up_recovers_the_workflow_but_not_checkpoint_recall():
     assert metrics["prompt_tokens"] == 13
     assert metrics["completion_tokens"] == 7
     actors.answer.assert_awaited_once()
+    assert actors.answer.await_args_list[0].kwargs["previous_answers"] == [blocked.answer]
     previous = analyze.await_args_list[1].kwargs["current_stage_state"]
     assert previous.readiness
     assert previous.open_questions[0].question in actors.answer.await_args_list[0].args[1]
@@ -309,3 +311,19 @@ def test_simulation_reaches_delivery_with_only_current_brief_and_disclosed_evide
     assert actors.judge.await_args_list[0].args[0] == answers[:1]
     assert result["metrics"]["risk_fidelity_checks"] == 1
     assert result["metrics"]["risk_fidelity_failures"] == 0
+
+
+def test_timeout_after_a_billed_invalid_attempt_keeps_known_usage():
+    scenario = load_scenarios(default_scenarios())[0]
+    scenario.answer_mode = AnswerMode.SCRIPTED
+    scenario.turns = scenario.turns[:1]
+    actors = MagicMock(spec=EvaluationActors)
+    llm = make_llm([])
+    client = MagicMock()
+    client.close = AsyncMock()
+    client.chat.completions.create = AsyncMock(side_effect=[completion("bad"), TimeoutError()])
+    llm.client = client
+    with patch("brainstorm_agent.evaluation.runner.build_llm", return_value=llm):
+        result = run_async(run_scenario(scenario, Settings(llm_mode=LLMMode.FAKE), actors, max_follow_ups=0))
+    assert result["observations"][0]["error"] == "TimeoutError"
+    assert result["metrics"]["total_tokens"] == 15

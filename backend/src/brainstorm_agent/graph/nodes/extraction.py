@@ -190,7 +190,7 @@ def _clarifications(
             # cannot be distinguished by the extracted field, even when it quotes one answer.
             if len(written) > 1 and written[field] == 1 and field not in clicked_fields:
                 excerpt = field_answer(analysed, stored, field)
-                if excerpt:
+                if excerpt and "?" not in said and "\n" not in said:
                     sentences = [part for part in re.split(r"(?<=[.!?])\s+|\n+", said) if excerpt in part]
                     if len(sentences) == 1:
                         answer = sentences[0].strip()
@@ -234,7 +234,10 @@ def _leave_unknown(
         if q.unknown
         and q.id not in chosen
         and q.field in contract
-        and q.field not in analysis.confirmed_fields
+        and (
+            q.field not in analysis.confirmed_fields
+            or not concrete(getattr(previous.extracted_fields, q.field))
+        )
         and (
             not concrete(getattr(analysis.extracted_fields, q.field))
             or getattr(analysis.extracted_fields, q.field) == getattr(previous.extracted_fields, q.field)

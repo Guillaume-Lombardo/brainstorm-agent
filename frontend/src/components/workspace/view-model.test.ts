@@ -24,6 +24,7 @@ import {
   stageFields,
   stageStatus,
   stillOpen,
+  pendingQuestions,
   valueFromDraft,
 } from "./view-model";
 
@@ -321,6 +322,7 @@ describe("turn recovery", () => {
     expect(stillOpen(session, [{ ...answer, stage: undefined }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, stage: "stage_1_problem_framing" }])).toEqual([]);
     // Options replaced meanwhile, by candidates for instance: the old choice is no answer.
+    expect(pendingQuestions(session, [{ ...answer, option: "Finance" }])).toEqual([]);
     expect(stillOpen(session, [{ ...answer, option: "Suggest a few answers" }])).toEqual([]);
   });
 

@@ -73,6 +73,8 @@ class _Conversation:
     )
     question: str = "Please share your initial project pitch."
     completed: bool = False
+    # Each live scenario owns its client. Observe usage before graph output can fail.
+    adapter: OpenAICompatibleBrainstormLLM | None = None
 
     async def _reply(self, answer: str) -> AssistantTurnOutput:
         """Run the graph and retain the same stage context as a session turn.
@@ -114,6 +116,40 @@ class _Conversation:
         )
         return output
 
+    async def _measure(self, answer: str, observation: Observation) -> AssistantTurnOutput:
+        """Keep known provider costs even when a later request or graph node fails.
+
+        Args:
+            answer (str): User message.
+            observation (Observation): Target measurement for this attempt.
+
+        Returns:
+            AssistantTurnOutput: Successful turn output.
+        """
+
+        def count_usage(prompt: int, completion: int) -> None:
+            observation.prompt_tokens += prompt
+            observation.completion_tokens += completion
+
+        if self.adapter:
+            self.adapter.on_usage = count_usage
+        target_start = perf_counter()
+        try:
+            output = await self._reply(answer)
+        except Exception as exc:
+            if not self.adapter:
+                observation.prompt_tokens = getattr(exc, "prompt_tokens", 0)
+                observation.completion_tokens = getattr(exc, "completion_tokens", 0)
+            raise
+        finally:
+            if self.adapter:
+                self.adapter.on_usage = None
+            observation.target_latency_seconds = perf_counter() - target_start
+        if not self.adapter:
+            observation.prompt_tokens = output.prompt_tokens
+            observation.completion_tokens = output.completion_tokens
+        return output
+
     async def attempt(self, turn: GoldenTurn, *, follow_up: bool) -> Observation:
         """Measure one checkpoint or an unscored simulated follow-up.
 
@@ -138,20 +174,18 @@ class _Conversation:
                         self.question,
                         stage=self.state.current_stage,
                         follow_up=follow_up,
+                        previous_answers=[
+                            item["content"] for item in self.state.transcript if item["role"] == "user"
+                        ],
                     )
                 except Exception as exc:
                     observation.actor_errors["simulator"] = type(exc).__name__
                     observation.target_attempted = False
                     return observation
             observation.user_answer = answer
-            target_start = perf_counter()
-            try:
-                output = await self._reply(answer)
-            finally:
-                observation.target_latency_seconds = perf_counter() - target_start
+
+            output = await self._measure(answer, observation)
             observation.actual = output.stage_clear_enough
-            observation.prompt_tokens = output.prompt_tokens
-            observation.completion_tokens = output.completion_tokens
             observation.markdown = output.step_markdown
             snapshot = self.state.stage_states[turn.stage.value]
             if isinstance(snapshot.extracted_fields, EventFields):
@@ -170,12 +204,8 @@ class _Conversation:
                     )
                 except Exception as exc:
                     observation.actor_errors["judge"] = type(exc).__name__
-        except (ValidationError, LLMResponseError) as exc:
-            observation.prompt_tokens = getattr(exc, "prompt_tokens", 0)
-            observation.completion_tokens = getattr(exc, "completion_tokens", 0)
-            observation.schema_failure = True
-            observation.error = type(exc).__name__
         except Exception as exc:
+            observation.schema_failure = isinstance(exc, (ValidationError, LLMResponseError))
             observation.error = type(exc).__name__
         finally:
             observation.latency_seconds = perf_counter() - start
@@ -226,7 +256,12 @@ async def run_scenario(
         else build_llm(settings=settings, prompt_loader=loader)
     )
     graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
-    conversation = _Conversation(graph, scenario, actors)
+    conversation = _Conversation(
+        graph,
+        scenario,
+        actors,
+        adapter=llm if isinstance(llm, OpenAICompatibleBrainstormLLM) else None,
+    )
     observations: list[Observation] = []
     failures: list[str] = []
     try:

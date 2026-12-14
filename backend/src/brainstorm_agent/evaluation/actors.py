@@ -60,6 +60,7 @@ class EvaluationActors:
         *,
         stage: Stage | None = None,
         follow_up: bool = False,
+        previous_answers: list[str] | None = None,
     ) -> str:
         """Answer from private project knowledge without oracle expectations.
 
@@ -67,6 +68,7 @@ class EvaluationActors:
             scenario (Scenario): Private persona and facts.
             question (str): Last assistant message and questions.
             stage (Stage | None): Current stage reported by the running graph.
+            previous_answers (list[str] | None): Earlier user messages, including clarifications.
             follow_up (bool): Whether the user is clarifying an earlier answer.
 
         Returns:
@@ -83,12 +85,15 @@ class EvaluationActors:
         if stage and (brief := scenario.stage_facts.get(stage)):
             payload["current_topic"] = stage.label
             payload["current_facts"] = brief
+            if previous_answers:
+                payload["previous_answers"] = previous_answers
             order = stage.ordered()
-            payload["prior_facts"] = [
-                scenario.stage_facts[key]
-                for key in order[: order.index(stage)]
-                if key in scenario.stage_facts
-            ]
+            if not previous_answers:
+                payload["prior_facts"] = [
+                    scenario.stage_facts[key]
+                    for key in order[: order.index(stage)]
+                    if key in scenario.stage_facts
+                ]
             system += " Keep earlier commitments. Use prior facts only to resolve questions."
             if not follow_up:
                 system += (

@@ -81,7 +81,7 @@ export function OpenQuestions({
     .sort((left, right) => position(left) - position(right));
   const label = (question: OpenQuestionItem) =>
     question.field &&
-    questions.every((other) => other === question || other.field !== question.field)
+    chatQuestions.every((other) => other === question || other.field !== question.field)
       ? sessionFieldLabel(question.field, language)
       : question.question;
   function reference(question: OpenQuestionItem) {
@@ -126,7 +126,7 @@ export function OpenQuestions({
               className="flex flex-col gap-1.5"
             >
               {group.questions.length === 1 ? (
-                !asked.includes(group.questions[0]) || questions.length > 1 ? (
+                !asked.includes(group.questions[0]) || chatQuestions.length > 1 ? (
                   <p className="text-[13px] text-pretty text-muted-foreground">
                     {reference(group.questions[0])}
                   </p>

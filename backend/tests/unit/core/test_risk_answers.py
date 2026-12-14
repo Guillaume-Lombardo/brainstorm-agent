@@ -3,6 +3,7 @@
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.models import AssistantAnalysis, RiskItem, StageState
 from brainstorm_agent.core.risk_answers import preserve_risk_answers
+from brainstorm_agent.core.stage_contracts import RiskField, RiskFields
 
 
 def _risk(key: str) -> RiskItem:
@@ -120,3 +121,77 @@ def test_markdown_labels_do_not_become_part_of_the_answer():
     )
     assert analysis.risks[0].mitigation == "Compare totals."
     assert analysis.risks[0].action == "Test the export."
+
+
+def test_inline_revisions_and_grouped_ids():
+    for text, expected in [
+        ("R1 impact high, R2 impact medium", ("high", "medium")),
+        ("R1 : impact élevé et R2 : probabilité moyenne.", ("élevé", "low")),
+        ("For R1 and R2, impact high", ("high", "high")),
+    ]:
+        analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1"), _risk("R2")])
+        preserve_risk_answers(analysis, None, text)
+        assert tuple(r.impact for r in analysis.risks) == expected
+        if "moyenne" in text:
+            assert [r.probability for r in analysis.risks] == ["low", "moyenne"]
+
+
+def test_negated_changes_do_not_override_saved_answers():
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[_risk("R1")])
+    for text in ["R1: do not change probability to high", "R1 : ne passe pas la probabilité à élevée"]:
+        analysis = AssistantAnalysis(
+            summary="",
+            assistant_message="",
+            risks=[_risk("R1").model_copy(update={"probability": "high"})],
+        )
+        preserve_risk_answers(analysis, previous, text)
+        assert analysis.risks == previous.risks
+
+
+def test_markdown_list_uses_separate_ids():
+    analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1"), _risk("R2")])
+    preserve_risk_answers(
+        analysis,
+        None,
+        "- R1: Mitigation: Encrypt backups.\n- Pour R2, réduire la probabilité à faible.",
+    )
+    assert [r.probability for r in analysis.risks] == ["low", "faible"]
+
+
+def test_complementary_saved_values_survive_but_repeated_ids_are_ambiguous():
+    first = _risk("R1")
+    second = _risk("R2")
+    saved = RiskField.model_validate({**first.model_dump(), "impact": "high", "action": "TBD"})
+    previous = StageState(
+        stage=Stage.STAGE_5_RISK_STORMING,
+        risks=[first, second, second],
+        extracted_fields=RiskFields(risks_by_category=[saved]),
+    )
+    changed = second.model_copy(update={"action": "Retry."})
+    analysis = AssistantAnalysis(
+        summary="",
+        assistant_message="",
+        risks=[first.model_copy(update={"action": "Invented"}), changed],
+    )
+    preserve_risk_answers(analysis, previous, "Continue.")
+    assert analysis.risks == [first.model_copy(update={"impact": "high"}), changed]
+
+
+def test_negation_before_id_and_negative_action_are_distinct():
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[_risk("R1")])
+    analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1")])
+    preserve_risk_answers(
+        analysis, previous, "Do not change R1 probability to high. R1: Action: Never cache a PDF.",
+    )
+    assert analysis.risks == [_risk("R1").model_copy(update={"action": "Never cache a PDF."})]
+
+
+def test_from_to_revision_is_unambiguous_with_both_values_in_the_text():
+    previous = StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, risks=[_risk("R1")])
+    for text, value in [
+        ("R1: Raise probability from low to high.", "high"),
+        ("Pour R1, la probabilité passe à faible.", "faible"),
+    ]:
+        analysis = AssistantAnalysis(summary="", assistant_message="", risks=[_risk("R1")])
+        preserve_risk_answers(analysis, previous, text)
+        assert analysis.risks[0].probability == value

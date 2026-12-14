@@ -44,6 +44,9 @@ hidden_facts:
   Event storming is irrelevant. This is a stateless local conversion from one file to another.
   There are no business events, stored records, approvals or changes to the ledger.
 - &impact >-
+  I am the only influential actor. Clients receive the same paper copies and need
+  no behavior change. I will check headers automatically and use the PDF directly for
+  printing. I expect matching by name to eliminate all misplaced amounts.
   To reach 2 minutes per file I will use a single conversion dialog instead of opening a
   spreadsheet. An A4 template should eliminate resizing and reduce reprints.
   Last month I reprinted five files for clipping. I will log reprints alongside elapsed
@@ -62,6 +65,9 @@ hidden_facts:
   Story B1 for CSV validation tackles R1. To avoid wrong amounts I need the same rows for
   either column order and an error for missing headers. Story B2 for PDF formatting tackles
   R2. I need readable A4 reports and every character of the long sample must print.
+  B1 includes picking a file, enforcing every CSV and row rule above and reporting
+  the first error without partial output. B2 includes the output folder, naming,
+  overwrite rules and page layout from our journey. These are acceptance criteria.
   Spike B3 for R2 checks wrapping by printing that sample and recording the result.
   Cross-cutting work B4 for R3 keeps client data in memory and passes when a failed conversion
   leaves no temporary file.

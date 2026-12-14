@@ -182,7 +182,11 @@ def test_unrelated_text_does_not_settle_unknown_vague_objective():
     assert [q.id for q in result.open_questions] == ["goal"]
 
 
-def test_excerpt_cannot_drop_a_negation():
+@pytest.mark.parametrize(
+    "text",
+    ["Staff. We cannot run offline.", "Staff. offline? No.", "Staff. Never\nrun offline."],
+)
+def test_excerpt_cannot_drop_a_negation(text):
     questions = [
         OpenQuestionItem(id="a", question="Who?", field="users_actors"),
         OpenQuestionItem(id="b", question="Constraints?", field="constraints"),
@@ -194,6 +198,48 @@ def test_excerpt_cannot_drop_a_negation():
             resolved_question_ids=["a", "b"],
         ),
         previous=previous,
-        user_text="Staff. We cannot run offline.",
+        user_text=text,
     )
-    assert "cannot" in result.clarifications[-1].answer
+    assert result.clarifications[-1].answer in {text, text.removeprefix("Staff. ")}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Modifier la mitigation de risk-1 par Chiffrer les disques",
+        "Pour risk-1, la mitigation devient Chiffrer les disques",
+        "risk-1: the mitigation is now Chiffrer les disques",
+    ],
+)
+def test_one_revision_is_shared_between_both_risk_lists(text):
+    stage = Stage.STAGE_5_RISK_STORMING
+    saved = RiskFields(risks_by_category=[RiskField.model_validate(RISK)])
+    result = run_extract(
+        AssistantAnalysis(
+            stage=stage,
+            summary="",
+            assistant_message="",
+            risks=[RiskItem.model_validate({**RISK, "mitigation": "Chiffrer les disques"})],
+            extracted_fields=saved,
+        ),
+        previous=StageState(stage=stage, extracted_fields=saved),
+        user_text=text,
+    )
+    assert isinstance(result.extracted_fields, RiskFields)
+    assert [
+        risk.mitigation for risk in [*result.risks, *(result.extracted_fields.risks_by_category or [])]
+    ] == ["Chiffrer les disques"] * 2
+
+
+def test_model_cannot_confirm_empty_unknown_field():
+    question = OpenQuestionItem(id="who", question="Who?", field="users_actors", unknown=True)
+    result = run_extract(
+        _user_patch(
+            extracted_fields=ProblemFields(constraints=["SSO"]),
+            confirmed_fields=["users_actors"],
+            resolved_question_ids=["who"],
+        ),
+        previous=StageState(stage=Stage.STAGE_1_PROBLEM_FRAMING, open_questions=[question]),
+        user_text="constraints: SSO",
+    )
+    assert [q.id for q in result.open_questions] == ["who"]

@@ -309,3 +309,18 @@ describe("OpenQuestions", () => {
     expect(screen.getByRole("button", { name: /I don't know yet/ })).toBeEnabled();
   });
 });
+
+it("retains the number of a shared field after queuing the first question", () => {
+  const first = questionFixture({ id: "q1", field: "problem_statement", question: "Why?" });
+  const second = questionFixture({ id: "q2", field: "problem_statement", question: "When?" });
+  render(
+    <OpenQuestions
+      questions={[second]}
+      chatQuestions={[first, second]}
+      reply="Why? When?"
+      disabled={false}
+      onAnswer={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Question 2")).toBeInTheDocument();
+});
