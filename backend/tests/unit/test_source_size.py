@@ -69,13 +69,19 @@ def check_size(root: Path, paths: dict[str, int]) -> subprocess.CompletedProcess
     )
 
 
+def test_accepts_exactly_six_hundred_lines_in_both_workspaces(source_tree: Path) -> None:
+    result = check_size(source_tree, {"backend/src/example.py": 600, "frontend/src/example.tsx": 600})
+    assert result.returncode == 0, result.stderr
+    assert not result.stdout
+
+
 def test_checks_migrations_scripts_and_module_variants(source_tree: Path) -> None:
     paths = {
-        "backend/migrations/versions/0001_schema.py": 901,
-        "frontend/scripts/build.mjs": 801,
-        "frontend/src/module.mts": 801,
-        "frontend/src/module.cts": 801,
-        "frontend/vitest.config.mts": 801,
+        "backend/migrations/versions/0001_schema.py": 601,
+        "frontend/scripts/build.mjs": 601,
+        "frontend/src/module.mts": 601,
+        "frontend/src/module.cts": 601,
+        "frontend/vitest.config.mts": 601,
     }
     result = check_size(source_tree, paths)
     assert result.returncode == 1, result.stderr
@@ -84,13 +90,13 @@ def test_checks_migrations_scripts_and_module_variants(source_tree: Path) -> Non
 
 def test_checks_production_files_with_test_like_names(source_tree: Path) -> None:
     paths = {
-        "backend/src/example_test.py": 901,
-        "backend/src/test_helpers.py": 901,
-        "frontend/scripts/example.test.ts": 801,
-        "frontend/src/__tests__/helpers.ts": 801,
-        "frontend/src/example.spec.ts": 801,
-        "frontend/src/example.test.helpers.ts": 801,
-        "frontend/src/example.test.mts": 801,
+        "backend/src/example_test.py": 601,
+        "backend/src/test_helpers.py": 601,
+        "frontend/scripts/example.test.ts": 601,
+        "frontend/src/__tests__/helpers.ts": 601,
+        "frontend/src/example.spec.ts": 601,
+        "frontend/src/example.test.helpers.ts": 601,
+        "frontend/src/example.test.mts": 601,
     }
     result = check_size(source_tree, paths)
     assert result.returncode == 1, result.stderr
@@ -101,11 +107,11 @@ def test_skips_test_suites_and_generated_code(source_tree: Path) -> None:
     result = check_size(
         source_tree,
         {
-            "backend/tests/unit/test_example.py": 901,
-            "frontend/e2e/example.spec.ts": 801,
-            "frontend/src/example.test.ts": 801,
-            "frontend/src/nested/example.test.tsx": 801,
-            "frontend/src/lib/backend/generated/api.ts": 801,
+            "backend/tests/unit/test_example.py": 601,
+            "frontend/e2e/example.spec.ts": 601,
+            "frontend/src/example.test.ts": 601,
+            "frontend/src/nested/example.test.tsx": 601,
+            "frontend/src/lib/backend/generated/api.ts": 601,
         },
     )
     assert result.returncode == 0, result.stderr
@@ -120,7 +126,7 @@ def test_preserves_inherited_git_index(source_tree: Path, monkeypatch: pytest.Mo
     outer_index.write_bytes(original_bytes)
     monkeypatch.setenv("GIT_INDEX_FILE", str(outer_index))
 
-    result = check_size(source_tree, {"backend/src/new.py": 901})
+    result = check_size(source_tree, {"backend/src/new.py": 601})
 
     assert outer_index.read_bytes() == original_bytes
     assert result.returncode == 1, result.stderr

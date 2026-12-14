@@ -15,14 +15,12 @@ from brainstorm_agent.core.gate_questions import (
     gate_rule,
 )
 from brainstorm_agent.core.models import (
-    HELP_KINDS,
     AssistantAnalysis,
     AssistantTurnOutput,
     CoverageStatus,
-    OpenQuestionItem,
-    QuestionHelp,
     StageValidationResult,
 )
+from brainstorm_agent.core.questions import HELP_KINDS, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS, pitch_lines
 from brainstorm_agent.core.validation import validate_stage, with_open_questions
 from brainstorm_agent.core.vocabulary import check_text, covered_summary

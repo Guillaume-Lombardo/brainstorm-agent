@@ -5,12 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
-from brainstorm_agent.core.models import (
-    CoverageStatus,
-    OpenQuestionItem,
-    ReadinessItem,
-    StageValidationResult,
-)
+from brainstorm_agent.core.models import CoverageStatus, ReadinessItem, StageValidationResult
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus, proposed_fields
 from brainstorm_agent.core.quality_rules import STAGE_RULES, concrete
 from brainstorm_agent.core.stage_contracts import (
@@ -21,6 +16,8 @@ from brainstorm_agent.core.stage_contracts import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from brainstorm_agent.core.questions import OpenQuestionItem
 
 
 def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain boundary

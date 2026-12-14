@@ -5,7 +5,8 @@ from dataclasses import dataclass
 import pytest
 
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.models import SIMPLER_OPTION, SUGGEST_OPTION, AssistantTurnOutput, OpenQuestionItem
+from brainstorm_agent.core.models import AssistantTurnOutput
+from brainstorm_agent.core.questions import SIMPLER_OPTION, SUGGEST_OPTION, OpenQuestionItem
 from brainstorm_agent.core.vocabulary import document_word
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade
 

@@ -7,26 +7,21 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from brainstorm_agent.core.answer_text import answers_context, answers_text
 from brainstorm_agent.core.answers import (
     AnswerKind,
     ChosenAnswer,
     ProposalAction,
     QuestionAnswer,
-    answers_context,
-    answers_text,
     asks_only_help,
-    assign_help,
     chosen_answer,
     match_answers,
 )
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    gate_id,
-    is_proposal_question,
-    proposal_question_wordings,
-)
+from brainstorm_agent.core.gate_questions import gate_id, is_proposal_question, proposal_question_wordings
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.partial_coverage import proposed_fields
+from brainstorm_agent.core.question_help import assign_help
 from brainstorm_agent.core.stage_contracts import PITCH_ANALYSIS_FIELDS
 from brainstorm_agent.exceptions import ConflictError
 

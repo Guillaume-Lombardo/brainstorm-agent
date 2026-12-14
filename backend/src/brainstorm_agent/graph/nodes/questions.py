@@ -4,28 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from brainstorm_agent.core.answers import (
-    NOTHING_SAID_REPLY,
-    AnswerKind,
-    ChosenAnswer,
-    apply_help,
-    assign_help,
-    clean_suggestions,
-    help_reply,
-    helped_question,
-)
+from brainstorm_agent.core.answer_text import NOTHING_SAID_REPLY, help_reply
+from brainstorm_agent.core.answers import AnswerKind, ChosenAnswer, clean_suggestions
 from brainstorm_agent.core.enums import Language, OpenQuestionStatus, Stage
-from brainstorm_agent.core.gate_questions import (
-    SIMPLER_OPTION,
-    gate_check,
-    gate_rule,
-)
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    BrainstormSessionState,
-    OpenQuestionItem,
-    QuestionHelp,
-)
+from brainstorm_agent.core.gate_questions import gate_check, gate_rule
+from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState
+from brainstorm_agent.core.question_help import apply_help, assign_help, helped_question
+from brainstorm_agent.core.questions import SIMPLER_OPTION, OpenQuestionItem, QuestionHelp
 from brainstorm_agent.graph.nodes.turn import (
     TurnNode,
     _only_help,
@@ -36,7 +21,8 @@ from brainstorm_agent.graph.nodes.turn import (
 
 if TYPE_CHECKING:
     from brainstorm_agent.graph.state import TurnGraphState
-    from brainstorm_agent.services.llm_client import BrainstormLLM, HelpItem
+    from brainstorm_agent.services.llm_client import BrainstormLLM
+    from brainstorm_agent.services.llm_help import HelpItem
 
 
 def _helped(state: TurnGraphState) -> list[str]:

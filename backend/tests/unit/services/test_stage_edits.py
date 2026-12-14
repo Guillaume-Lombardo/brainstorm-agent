@@ -1,8 +1,9 @@
 """Fields an edit writes by hand are answered as a turn would answer them."""
 
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import FactItem, OpenQuestionItem, QuestionHelp, StageState
+from brainstorm_agent.core.models import FactItem, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage
+from brainstorm_agent.core.questions import OpenQuestionItem, QuestionHelp
 from brainstorm_agent.core.stage_contracts import BacklogFields, BacklogItem, ProblemFields
 from brainstorm_agent.services.stage_edits import StageEditService
 

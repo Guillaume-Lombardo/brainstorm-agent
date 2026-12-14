@@ -2,12 +2,8 @@ from __future__ import annotations
 
 from brainstorm_agent.async_runner import run_async
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    BrainstormSessionState,
-    OpenQuestionItem,
-    StageState,
-)
+from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, StageState
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
 

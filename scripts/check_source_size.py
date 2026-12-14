@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LIMITS = {"backend": 900, "frontend": 800}
+LIMITS = {"backend": 600, "frontend": 600}
 SOURCE_SUFFIXES = {
     ".py",
     ".ts",

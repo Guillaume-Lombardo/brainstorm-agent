@@ -1,5 +1,6 @@
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import AssistantAnalysis, AssistantTurnOutput, QuestionHelp, StageState
+from brainstorm_agent.core.models import AssistantAnalysis, AssistantTurnOutput, StageState
+from brainstorm_agent.core.questions import QuestionHelp
 from brainstorm_agent.services.turn_state import stage_after_turn
 
 

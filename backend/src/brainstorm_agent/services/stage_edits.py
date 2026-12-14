@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from brainstorm_agent.core.answers import apply_help
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.facts import (
     changed_fields,
@@ -25,6 +24,7 @@ from brainstorm_agent.core.models import (
     StageValidationResult,
 )
 from brainstorm_agent.core.quality_rules import concrete
+from brainstorm_agent.core.question_help import apply_help
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.graph.nodes import apply_stage_rules, follow_collections

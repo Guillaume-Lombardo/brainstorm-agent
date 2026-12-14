@@ -3,8 +3,9 @@ from __future__ import annotations
 import pytest
 
 from brainstorm_agent.core.enums import Stage
-from brainstorm_agent.core.models import CoverageStatus, OpenQuestionItem
+from brainstorm_agent.core.models import CoverageStatus
 from brainstorm_agent.core.quality_rules import STAGE_RULES
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.validation import validate_stage
 
 

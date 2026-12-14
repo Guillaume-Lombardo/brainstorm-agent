@@ -7,8 +7,9 @@ import pytest
 
 from brainstorm_agent.core.answers import QuestionAnswer
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
-from brainstorm_agent.core.models import AssistantAnalysis, FactItem, OpenQuestionItem
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import AssistantAnalysis, FactItem
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import STAGE_CONTRACTS, STAGE_MODELS
 from brainstorm_agent.persistence.session import (
     create_all,

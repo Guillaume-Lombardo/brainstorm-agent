@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
-from brainstorm_agent.core.models import AssistantAnalysis, OpenQuestionItem, QuestionPriority
+from brainstorm_agent.core.questions import OpenQuestionItem, QuestionPriority
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from brainstorm_agent.core.models import AssistantAnalysis
 
 QUESTION_BUDGET = 3
 # Only optional analytical gaps may be defaults; business-critical fields never default.

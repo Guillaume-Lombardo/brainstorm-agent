@@ -7,17 +7,11 @@ from typing import TYPE_CHECKING, Any, cast
 from pytest_mock import MockerFixture  # noqa: TC002
 
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    gate_id,
-)
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    BrainstormSessionState,
-    OpenQuestionItem,
-    StageState,
-)
+from brainstorm_agent.core.gate_questions import gate_id
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
+from brainstorm_agent.core.models import AssistantAnalysis, BrainstormSessionState, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     EventFields,
     ProblemFields,

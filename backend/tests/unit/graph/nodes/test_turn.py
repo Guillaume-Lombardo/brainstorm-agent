@@ -11,12 +11,9 @@ from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.gate_questions import (
     gate_id,
 )
-from brainstorm_agent.core.models import (
-    AssistantAnalysis,
-    OpenQuestionItem,
-    StageState,
-)
+from brainstorm_agent.core.models import AssistantAnalysis, StageState
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
+from brainstorm_agent.core.questions import OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,

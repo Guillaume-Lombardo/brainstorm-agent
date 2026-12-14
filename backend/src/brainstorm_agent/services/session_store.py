@@ -23,7 +23,6 @@ from brainstorm_agent.core.language import (
 from brainstorm_agent.core.models import (
     BrainstormSessionState,
     ConversationTurn,
-    OpenQuestionItem,
     SectionComment,
     SessionOverview,
     StepDocument,
@@ -34,9 +33,9 @@ from brainstorm_agent.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from brainstorm_agent.persistence.document_repository import DocumentRepository
 from brainstorm_agent.persistence.models import BOOTSTRAP_USER_ID, SessionRecord
 from brainstorm_agent.persistence.repositories import (
-    DocumentRepository,
     HumanReviewRepository,
     MessageRepository,
     OpenQuestionRepository,
@@ -51,6 +50,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from brainstorm_agent.core.models import StageState, StoredDocument
+    from brainstorm_agent.core.questions import OpenQuestionItem
     from brainstorm_agent.core.research import Benchmark
     from brainstorm_agent.settings import Settings
 

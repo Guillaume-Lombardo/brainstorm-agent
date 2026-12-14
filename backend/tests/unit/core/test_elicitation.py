@@ -4,8 +4,9 @@ import pytest
 
 from brainstorm_agent.core.elicitation import filter_defaults, selected_questions
 from brainstorm_agent.core.enums import OpenQuestionStatus, Stage
-from brainstorm_agent.core.models import AssistantAnalysis, AssumptionItem, OpenQuestionItem, QuestionPriority
+from brainstorm_agent.core.models import AssistantAnalysis, AssumptionItem
 from brainstorm_agent.core.partial_coverage import PartialCoverage
+from brainstorm_agent.core.questions import OpenQuestionItem, QuestionPriority
 from brainstorm_agent.core.validation import validate_stage
 
 

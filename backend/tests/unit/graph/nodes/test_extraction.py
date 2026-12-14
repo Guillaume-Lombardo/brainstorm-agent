@@ -5,22 +5,18 @@ from __future__ import annotations
 import pytest
 
 from brainstorm_agent.core.enums import Language, Stage
-from brainstorm_agent.core.gate_questions import (
-    PROPOSAL_QUESTION,
-    SIMPLER_OPTION,
-    SUGGEST_OPTION,
-    gate_id,
-)
+from brainstorm_agent.core.gate_questions import gate_id
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.models import (
     AssistantAnalysis,
     AssumptionItem,
     Clarification,
     DecisionItem,
     FactItem,
-    OpenQuestionItem,
     StageState,
 )
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialStatus
+from brainstorm_agent.core.questions import SIMPLER_OPTION, SUGGEST_OPTION, OpenQuestionItem
 from brainstorm_agent.core.stage_contracts import (
     BacklogFields,
     BacklogItem,

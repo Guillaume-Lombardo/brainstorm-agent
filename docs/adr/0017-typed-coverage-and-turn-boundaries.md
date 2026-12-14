@@ -43,4 +43,13 @@ module and still supports fake-mode runs and evaluation.
 
 The workspace coordinates reads and writes with a request sequencer. Only the latest read can
 update the workspace, and a benchmark refresh waits for writes and their final reads. A shared
-pre-commit and CI check limits handwritten source files to 900 backend or 800 frontend lines.
+pre-commit and CI check limits handwritten source files to 600 lines in both the backend and frontend.
+
+Lot 28 lowered that limit from 900 backend and 800 frontend lines and split the files above it
+by responsibility, without behaviour change: gate wording (`gate_wording`) from gate question
+building (`gate_questions`); question contracts (`questions`), help attachment
+(`question_help`) and answer rendering (`answer_text`) from answer handling; provider schemas
+and prompt context (`llm_contracts`) from the LLM client; the internal turn pipeline
+(`turn_processor`) from the session turn entry points; document versions
+(`document_repository`) from the session repositories; and the workspace turn runner
+(`turn-runner.ts`) from the workspace component.

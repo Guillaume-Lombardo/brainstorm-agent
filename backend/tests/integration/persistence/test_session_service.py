@@ -21,17 +21,16 @@ from brainstorm_agent.core.application import (
     TurnStarted,
 )
 from brainstorm_agent.core.enums import ConflictReason, Language, LLMMode, MessageRole, Stage
-from brainstorm_agent.core.gate_questions import PROPOSAL_QUESTION
+from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
 from brainstorm_agent.core.language import session_language
 from brainstorm_agent.core.models import (
     INVALIDATED,
     AssistantAnalysis,
-    OpenQuestionItem,
     PendingHumanReview,
-    QuestionPriority,
     SectionComment,
     StageState,
 )
+from brainstorm_agent.core.questions import OpenQuestionItem, QuestionPriority
 from brainstorm_agent.exceptions import ConflictError, LLMResponseError, LockAcquisitionError
 from brainstorm_agent.persistence.models import TransitionDecisionRecord
 from brainstorm_agent.persistence.session import (
