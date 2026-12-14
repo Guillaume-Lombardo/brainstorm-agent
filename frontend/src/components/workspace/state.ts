@@ -258,6 +258,7 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
       return { ...state, session: { ...session, pending_human_review: event.review } };
     case "turn.completed": {
       const { coverage, document } = streaming;
+      const refreshDocuments = needsDocumentTranslation(session, event.language);
       // The output tells where the session stands, even when no stage event came (another tab
       // moved it) and the reload that follows fails. The message sent belongs to the stage the
       // turn processed.
@@ -275,7 +276,8 @@ function applyEvent(state: WorkspaceState, event: TurnEvent): WorkspaceState {
           current_stage: event.output.current_stage,
           pending_human_review: event.output.pending_review,
         },
-        documentRevision: state.documentRevision + (document ? 1 : 0),
+        documentRevision: state.documentRevision + (document || refreshDocuments ? 1 : 0),
+        documentFetch: state.documentFetch + (refreshDocuments ? 1 : 0),
         pushedDocuments: document ? [...state.pushedDocuments, document] : state.pushedDocuments,
         messages: [
           ...state.messages.map(({ local, ...message }) =>
@@ -311,15 +313,19 @@ function documentsChanged(state: WorkspaceState): Partial<WorkspaceState> {
   };
 }
 
+/** Existing versions may have been read in the previous session language. */
+function needsDocumentTranslation(session: SessionOverview, language: SessionOverview["language"]) {
+  return session.language !== language && Object.keys(session.document_versions ?? {}).length > 0;
+}
+
 /** Pure reducer applying user actions and streamed turn events to the workspace. */
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case "snapshot.loaded": {
-      // The first document arrives in the turn's language. Existing versions may have been
-      // read in the previous language and need a fresh presentation.
-      const languageChanged =
-        state.session.language !== action.snapshot.session.language &&
-        Object.keys(state.session.document_versions ?? {}).length > 0;
+      const languageChanged = needsDocumentTranslation(
+        state.session,
+        action.snapshot.session.language,
+      );
       return {
         ...state,
         session: action.snapshot.session,

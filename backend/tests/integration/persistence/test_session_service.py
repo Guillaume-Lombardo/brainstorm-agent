@@ -891,7 +891,8 @@ def test_stream_completion_keeps_the_language_of_its_own_turn(
     document = next(event.document for event in events if isinstance(event, DocumentUpdated))
     assert document.version == 1
     assert document.sections
-    assert any(section.heading == "Champs" for section in document.sections)
+    deliverable = next(section for section in document.sections if section.kind == "deliverable")
+    assert any(section.heading == "Champs" for section in deliverable.children[0].children)
     assert document.markdown == events[-1].output.step_markdown
     coverage = next(event for event in events if isinstance(event, CoverageUpdated))
     assert coverage.stage.extracted_fields.model_dump()["pitch_summary"] == "Un outil de cuisine."

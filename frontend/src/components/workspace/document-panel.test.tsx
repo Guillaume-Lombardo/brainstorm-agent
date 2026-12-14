@@ -110,6 +110,32 @@ describe("DocumentPanel", () => {
       event: { type: "document.updated", document: french },
     });
     rerender(display());
+    expect(screen.queryByText("Synthèse française.")).not.toBeInTheDocument();
+
+    state = workspaceReducer(state, {
+      type: "turn.event",
+      event: {
+        type: "turn.completed",
+        turn_id: "opening",
+        language: "fr",
+        output: {
+          session_id: SESSION,
+          assistant_message: "",
+          current_stage: french.stage,
+          processed_stage: french.stage,
+          next_stage: null,
+          pending_review: null,
+          requires_human_review: false,
+          stage_clear_enough: false,
+          step_markdown: french.markdown,
+          summary: french.summary,
+          transition_decision_reason: "",
+          prompt_tokens: 0,
+          completion_tokens: 0,
+        },
+      },
+    });
+    rerender(display());
     expect(screen.getByText("Synthèse française.")).toBeVisible();
 
     state = workspaceReducer(state, {

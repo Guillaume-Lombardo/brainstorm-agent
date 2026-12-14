@@ -39,6 +39,7 @@ from brainstorm_agent.graph.nodes import (
 from brainstorm_agent.services.fake_llm import FakeBrainstormLLM
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.markdown import MarkdownRenderer
+from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.nodes.support import _apply_rules, _click_turn, _failing_llm, _server_click
 from tests.unit.graph.support import (
@@ -249,7 +250,7 @@ def test_a_suggested_pitch_goes_through_extraction_and_challenge(mocker: MockerF
     )
     llm = FakeBrainstormLLM(prompt_loader=PromptLoader())
     analyze, challenge = mocker.spy(llm, "analyze"), mocker.spy(llm, "challenge")
-    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
 
     async def run() -> dict[str, object]:
         return await graph.ainvoke(_click_turn(previous, [click_on(question, pitch)]))
@@ -305,7 +306,7 @@ def test_a_suggested_pitch_with_a_blocking_follow_up_does_not_advance(
             uncertainties=[uncertainty],
         ),
     )
-    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer(PromptLoader()))
+    graph = build_turn_graph(llm=llm, renderer=MarkdownRenderer())
 
     async def run() -> dict[str, object]:
         return await graph.ainvoke(_click_turn(previous, [click_on(question, pitch)]))

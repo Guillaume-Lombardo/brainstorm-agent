@@ -504,7 +504,7 @@ describe("workspaceReducer", () => {
       },
     });
     const pushed = apply(received, completed);
-    const snapshot = { session: sessionFixture(), messages: [] };
+    const snapshot = { session: sessionFixture({ language: "fr" }), messages: [] };
     const known = workspaceReducer(pushed, {
       type: "snapshot.loaded",
       snapshot,
@@ -532,6 +532,8 @@ describe("workspaceReducer", () => {
       workspaceReducer(state, { type: "snapshot.loaded", snapshot, documentsKnown: true })
         .documentFetch,
     ).toBe(fetches);
+    const opening = workspaceReducer(state, { type: "opening.started" });
+    expect(apply(opening, completed).documentFetch).toBe(fetches);
   });
 
   it("keeps the stage a draft was started on until it is sent or given back", () => {

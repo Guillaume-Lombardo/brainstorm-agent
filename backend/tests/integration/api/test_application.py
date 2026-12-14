@@ -133,7 +133,7 @@ def test_document_versions_and_exports_follow_session_language(tmp_path: Path) -
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
     base = f"/api/v1/sessions/{sid}"
-    original = "Nous voulons un outil de devis pour les artisans."
+    original = "Devis pour les artisans."
     assert client.post(base + "/messages", json={"content": f"pitch: {original}"}).is_success
     assert client.get(base).json()["language"] == "fr"
     first = client.get(base + "/document").json()
@@ -476,6 +476,22 @@ def test_explicit_reviews_persist_action_and_note(tmp_path: Path, action: str) -
     )
 
 
+def _document_items(sections: list[dict[str, Any]], kind: str) -> Iterator[dict[str, Any]]:
+    """Find items by their section kind in a versioned API document.
+
+    Args:
+        sections (list[dict[str, Any]]): Sections from the API.
+        kind (str): Section kind to inspect.
+
+    Yields:
+        dict[str, Any]: A document item of a matching section.
+    """
+    for section in sections:
+        if section["kind"] == kind:
+            yield from section["items"]
+        yield from _document_items(section["children"], kind)
+
+
 def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     client = client_for(tmp_path)
     sid = client.post("/api/v1/sessions").json()["session_id"]
@@ -485,8 +501,9 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     assert not before["stage_is_clear_enough"]
     assert {q["field"] for q in before["open_questions"]} == {"pitch_summary"}
     document = client.get(base + "/document").json()
-    fields = next(section for section in document["sections"] if section["kind"] == "fields")
-    assert "- What is clear: Framing service" in {item["markdown"] for item in fields["items"]}
+    assert "- What is clear: Framing service" in {
+        item["markdown"] for item in _document_items(document["sections"], "fields")
+    }
     result = client.patch(
         base + f"/stages/{STAGE}",
         json={
@@ -506,8 +523,9 @@ def test_direct_edit_rechecks_gate_questions(tmp_path: Path) -> None:
     assert not any(question["id"].startswith("gate:") for question in edited["open_questions"])
     assert edited["extracted_fields"]["ambiguities"] == ["Audience"]
     document = client.get(base + "/document").json()
-    fields = next(section for section in document["sections"] if section["kind"] == "fields")
-    assert "- Ambiguities: Audience" in {item["markdown"] for item in fields["items"]}
+    assert "- Ambiguities: Audience" in {
+        item["markdown"] for item in _document_items(document["sections"], "fields")
+    }
 
 
 def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: Path) -> None:
@@ -532,9 +550,8 @@ def test_an_edit_that_fills_an_empty_field_answers_it_as_a_turn_would(tmp_path: 
         (item["field"], item["statement"]) for item in stage["facts"]
     }
     document = client.get(base + "/document").json()
-    questions = next(section for section in document["sections"] if section["kind"] == "open_questions")
     assert FIELD_QUESTIONS["users_actors"].question[Language.EN] not in {
-        item["question"] for item in questions["items"]
+        item["question"] for item in _document_items(document["sections"], "open_questions")
     }
 
 
