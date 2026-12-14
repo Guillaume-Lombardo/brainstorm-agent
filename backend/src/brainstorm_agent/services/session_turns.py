@@ -376,7 +376,7 @@ class SessionTurns:
             "user_message": self._turn_context(state, None if opens else turn.model_input, comments),
             "user_text": "" if opens else turn.shown,
             "typed_text": "" if opens else turn.typed,
-            "comment_text": "\n".join(item.body for item in comments),
+            "comment_text": "\n\n".join(item.body for item in comments),
             **proposal_input,
             "opening": opens,
         }, comments

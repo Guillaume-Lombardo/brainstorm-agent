@@ -468,6 +468,12 @@ def test_pitch_counts_only_user_words_from_this_stage_across_turns() -> None:
         ("An app", "for independent accountants", "An app for independent accountants", True),
         ("An app", "Pitch: Meal planner\nMissing:\n- users\n- number of meals", "Meal planner", False),
         ("An app", "pitch: Can you give me an example?", "An app", False),
+        (
+            "An app",
+            "Missing:\n- Region\n\nfor independent payroll managers",
+            "An app for independent payroll managers",
+            True,
+        ),
         ("An app\npitch: Can you give me an example?", "", "An app", False),
         (f"An app\nsummary: {SUGGEST_OPTION[Language.EN]}", "", "An app", False),
     ],

@@ -32,10 +32,11 @@ can still count, but a gap the assistant reports in the audience, problem, or ou
 the stage open.
 
 Each objective needs a numeric target, such as a 20% drop in delays, a reduction from 8 to 3
-errors per month, or a wait below 5 minutes. Units of up to three letters can follow a number
-without a space, as in `200ms` or `24h`. Dates, fiscal years, quarters, half-years, marked
-versions such as `v2`, and digits in names like `B2B` or `OAuth2` do not qualify. Plain numbers
-in product names or standards can still count. Counts that look like years can be missed.
+errors per month, or a wait below 5 minutes. A common unit can follow a number without a
+space, as in `200ms`, `24h` or `10k`. Dates, fiscal years, quarters, half-years, marked
+versions such as `v2`, ordinals, and digits in names like `B2B`, `OAuth2` or `2FA` do not
+qualify. Plain numbers in product names or standards can still count. Counts that look like
+years can be missed.
 
 Relevant event storming requires both domain events and aggregates. A backlog link to a duplicated
 risk ID names the ID to fix in stage 5. Each backlog item needs a distinct ID across MVP stories,

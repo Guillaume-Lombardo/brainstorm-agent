@@ -849,6 +849,7 @@ def test_a_streamed_message_that_says_nothing_beside_a_comment_is_analysed_with_
     base = f"/api/v1/sessions/{sid}"
     assert client.post(base + "/messages", json={"content": PITCH}).status_code == 200
     client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Only Sales use it"})
+    client.post(base + "/comments", json={"stage": STAGE, "section": "Facts", "body": "Missing:\n- Region"})
     payloads: list[dict[str, object]] = []
     invoke = SessionTurns._invoke_graph
 
@@ -863,7 +864,8 @@ def test_a_streamed_message_that_says_nothing_beside_a_comment_is_analysed_with_
 
     # The comment says something: the turn is analysed with it rather than opening the stage.
     assert [(item["opening"], item["typed_text"]) for item in payloads] == [(False, said)]
-    assert "Only Sales use it" in str(payloads[0]["comment_text"])
+    # Each comment stays a separate block, so a label in one does not absorb the next.
+    assert payloads[0]["comment_text"] == "Only Sales use it\n\nMissing:\n- Region"
 
 
 @pytest.mark.parametrize(

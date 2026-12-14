@@ -30,14 +30,17 @@ _NON_TARGET = re.compile(
     re.IGNORECASE,
 )
 
+_TARGET = re.compile(r"\b\d+(?:[.,]\d+)?(?:ms|\u00b5s|sec|min|s|h|k|m|bn|x|kb|mb|gb|tb)?\b", re.IGNORECASE)
+
 
 def _has_target(objective: str) -> bool:
     """Look for a number outside calendar and version markers.
 
-    Require a numeric token, optionally with up to three unit letters. This excludes fiscal
-    years, quarters and names such as B2B or OAuth2. Plain numbers in standards and
-    versions ("ISO 27001", "Python 3.12", "release 2.0") still count. Counts that
-    look like a year, such as "2027 subscribers", are excluded.
+    Require a numeric token, optionally followed by a known unit (`200ms`, `24h`, `10k`, `2x`).
+    This excludes fiscal years, quarters, ordinals and names such as B2B, OAuth2, 2FA or 3D.
+    Plain numbers in standards and versions ("ISO 27001", "Python 3.12", "release 2.0") and
+    names ending in a unit letter ("4K") still count. Counts that look like a year, such as
+    "2027 subscribers", are excluded.
 
     Args:
         objective (str): One stated objective.
@@ -45,10 +48,7 @@ def _has_target(objective: str) -> bool:
     Returns:
         bool: Whether at least one numeric target remains.
     """
-    return (
-        re.search(r"\b\d+(?:[.,]\d+)?[a-z\u00b5]{0,3}\b", _NON_TARGET.sub(" ", objective), re.IGNORECASE)
-        is not None
-    )
+    return _TARGET.search(_NON_TARGET.sub(" ", objective)) is not None
 
 
 PLACEHOLDERS = frozenset({"tbd", "todo", "unknown", "n/a", "?", "something", "à définir", "to confirm"})
