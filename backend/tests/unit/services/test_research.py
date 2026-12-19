@@ -4,7 +4,7 @@ import asyncio
 import json
 from unittest.mock import Mock
 
-import httpx
+import httpx2 as httpx
 from openai import AsyncOpenAI
 
 from brainstorm_agent.core.enums import LLMMode, Stage, StructuredOutputMode

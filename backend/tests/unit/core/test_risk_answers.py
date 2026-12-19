@@ -503,8 +503,10 @@ def test_unquoted_competing_full_records_cannot_fill_a_blank():
     patch.risks[0].mitigation = "Encrypt backups."
     patch.extracted_fields.risks_by_category[0].mitigation = "Delete old files."
     preserve_risk_answers(patch, previous, "No other risks.")
-    assert not patch.risks[0].mitigation
-    assert not patch.extracted_fields.risks_by_category[0].mitigation
+    # Read back through fresh names: the call mutates both risks in place.
+    risk, category_risk = patch.risks[0], patch.extracted_fields.risks_by_category[0]
+    assert not risk.mitigation
+    assert not category_risk.mitigation
 
 
 def test_edit_of_partial_summary_keeps_question_on_register_only_risk():

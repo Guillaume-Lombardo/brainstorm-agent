@@ -144,7 +144,7 @@ def test_reply_stream_accounts_usage():
     llm = make_llm([payload()])
     analysis = analyze(llm)
 
-    async def chunks() -> AsyncIterator[SimpleNamespace]:  # noqa: RUF029
+    async def chunks() -> AsyncIterator[SimpleNamespace]:  # ruff: ignore[unused-async]
         yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Bonjour"))], usage=None)
         yield SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=20, completion_tokens=3))
 
@@ -160,7 +160,7 @@ def test_reply_keeps_the_analysis_as_internal_context():
     analysis = analyze(llm)
     analysis.clarifications = [Clarification(question_id="q", question="Who?", answer="Raw old answer")]
 
-    async def chunks() -> AsyncIterator[SimpleNamespace]:  # noqa: RUF029
+    async def chunks() -> AsyncIterator[SimpleNamespace]:  # ruff: ignore[unused-async]
         yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Bonjour"))], usage=None)
 
     create = cast("AsyncMock", llm.client.chat.completions.create)

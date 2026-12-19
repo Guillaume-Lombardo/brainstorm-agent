@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Language
 
 
-def section(  # noqa: PLR0913 - Heading, placement and comment metadata are independent.
+def section(  # ruff: ignore[too-many-parameters] - Heading, placement and comment metadata are independent.
     kind: SectionKind,
     heading: str,
     language: Language,

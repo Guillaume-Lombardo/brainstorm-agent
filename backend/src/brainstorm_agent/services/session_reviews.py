@@ -38,7 +38,7 @@ class SessionReviews:
         """
         self.session = session
 
-    def review_pending_transition(  # noqa: PLR0913 - one decision, named by its stage and request time
+    def review_pending_transition(  # ruff: ignore[too-many-parameters] - one decision, named by its stage and request time
         self,
         *,
         session_id: str,

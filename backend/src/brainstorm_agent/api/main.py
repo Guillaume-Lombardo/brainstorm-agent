@@ -236,12 +236,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             components[name] = event
         concrete_fields = []
         for model in STAGE_MODELS.values():
-            fields = model.model_json_schema(ref_template="#/components/schemas/{model}")  # noqa: RUF027
+            fields = model.model_json_schema(ref_template="#/components/schemas/{model}")  # ruff: ignore[possibly-missing-f-string-prefix]
             components.update(fields.pop("$defs", {}))
             components[model.__name__] = fields
             concrete_fields.append({"$ref": f"#/components/schemas/{model.__name__}"})
         components["StageFields"] = {"anyOf": concrete_fields}
         return schema
 
-    app.openapi: Any = application_openapi
+    app.openapi = application_openapi
     return app

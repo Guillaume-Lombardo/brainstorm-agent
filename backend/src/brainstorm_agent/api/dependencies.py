@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from redis import Redis
-from sqlalchemy.orm import Session  # noqa: TC002
+from sqlalchemy.orm import Session  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.enums import AuthMode
 from brainstorm_agent.exceptions import RedisUnavailableError
@@ -33,7 +33,7 @@ from brainstorm_agent.services.rate_limit import (
 )
 from brainstorm_agent.services.session_service import SessionService
 from brainstorm_agent.services.users import UserService
-from brainstorm_agent.settings import Settings  # noqa: TC001
+from brainstorm_agent.settings import Settings  # ruff: ignore[typing-only-first-party-import]
 
 _logger = get_logger(__name__)
 

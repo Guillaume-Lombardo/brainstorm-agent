@@ -142,7 +142,7 @@ def test_rate_limit_returns_too_many_requests(tmp_path: Path) -> None:
 
 
 def test_jwt_auth_allows_requests_when_enabled(tmp_path: Path) -> None:
-    jwt_secret = "0123456789abcdef0123456789abcdef"  # noqa: S105  # pragma: allowlist secret
+    jwt_secret = "0123456789abcdef0123456789abcdef"  # ruff: ignore[hardcoded-password-string]  # pragma: allowlist secret
     settings = _build_settings(tmp_path)
     settings.enable_auth = True
     settings.auth_mode = AuthMode.JWT

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - Pydantic resolves it at runtime
+from brainstorm_agent.core.answers import QuestionAnswer  # ruff: ignore[typing-only-first-party-import] - Pydantic resolves it at runtime
 from brainstorm_agent.core.enums import ConflictReason, Modality, Stage
 from brainstorm_agent.core.models import (
     AssumptionItem,
@@ -21,8 +21,8 @@ from brainstorm_agent.core.models import (
     SessionOverview,
     StepDocument,
 )
-from brainstorm_agent.core.questions import OpenQuestionItem  # noqa: TC001 - Pydantic resolves it at runtime
-from brainstorm_agent.core.research import Benchmark  # noqa: TC001 - Pydantic resolves it at runtime
+from brainstorm_agent.core.questions import OpenQuestionItem  # ruff: ignore[typing-only-first-party-import] - Pydantic resolves it at runtime
+from brainstorm_agent.core.research import Benchmark  # ruff: ignore[typing-only-first-party-import] - Pydantic resolves it at runtime
 
 
 class ResearchHistory(BaseModel):

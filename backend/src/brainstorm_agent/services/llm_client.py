@@ -368,7 +368,7 @@ class OpenAICompatibleBrainstormLLM:
         usage = AssistantAnalysis(stage=stage, summary="", assistant_message="")
         # The selected stage is supplied by the server, never inferred from model text.
         result = await self._structured(stage=stage, model=model, prompt=prompt, usage=usage)
-        data = result.model_dump(exclude={"open_questions": {"__all__": SERVER_QUESTION_FIELDS}})
+        data = result.model_dump(exclude={"open_questions": {"__all__": set(SERVER_QUESTION_FIELDS)}})
         # A fact whose field the provider left out is bound later by its text; an explicit null
         # is not: keep the key out of the dump when the provider did.
         for item, dumped in zip(getattr(result, "facts", []), data.get("facts", []), strict=True):

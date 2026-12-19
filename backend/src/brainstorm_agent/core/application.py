@@ -1,21 +1,21 @@
 """Application API contracts; domain validation remains in stage rules."""
 
-from datetime import datetime  # noqa: TC003
+from datetime import datetime  # ruff: ignore[typing-only-standard-library-import]
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from brainstorm_agent.core.delivery import DeliverySlice
-from brainstorm_agent.core.enums import ConflictReason, Language, Stage  # noqa: TC001
-from brainstorm_agent.core.models import (  # noqa: TC001
+from brainstorm_agent.core.enums import ConflictReason, Language, Stage  # ruff: ignore[typing-only-first-party-import]
+from brainstorm_agent.core.models import (  # ruff: ignore[typing-only-first-party-import]
     AssistantTurnOutput,
     PendingHumanReview,
     SessionOverview,
     StageState,
     StepDocument,
 )
-from brainstorm_agent.core.stage_contracts import BacklogFields  # noqa: TC001
+from brainstorm_agent.core.stage_contracts import BacklogFields  # ruff: ignore[typing-only-first-party-import]
 
 
 class ReviewAction(StrEnum):

@@ -25,8 +25,8 @@ from brainstorm_agent.api.schemas import (
 )
 from brainstorm_agent.exceptions import InvalidOpenAIRequestError, NotFoundError, UnsupportedOpenAIModelError
 from brainstorm_agent.services.openai_facade import OpenAIChatFacade, OpenAIChatFacadeResult
-from brainstorm_agent.services.session_service import SessionService  # noqa: TC001
-from brainstorm_agent.settings import Settings  # noqa: TC001
+from brainstorm_agent.services.session_service import SessionService  # ruff: ignore[typing-only-first-party-import]
+from brainstorm_agent.settings import Settings  # ruff: ignore[typing-only-first-party-import]
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence

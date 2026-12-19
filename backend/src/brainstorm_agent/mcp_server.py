@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated
-from uuid import UUID  # noqa: TC003 - SDK inspects tool signatures
+from uuid import UUID  # ruff: ignore[typing-only-standard-library-import] - SDK inspects tool signatures
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
@@ -15,7 +15,7 @@ from brainstorm_agent.api.schemas import (
     PostMessageRequest,
     PostMessageResponse,
 )
-from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001 - SDK inspects tool signatures
+from brainstorm_agent.core.answers import QuestionAnswer  # ruff: ignore[typing-only-first-party-import] - SDK inspects tool signatures
 from brainstorm_agent.core.application import BacklogExport, CreateSessionInput, ReviewInput, SliceSpecsExport
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.models import PendingHumanReview, StepDocument
@@ -71,7 +71,7 @@ def create_server(*, transport: httpx.AsyncBaseTransport | None = None) -> MCPSe
     Returns:
         MCPServer: Registered session tools.
     """
-    settings = MCPSettings()  # ty: ignore[missing-argument]  # BaseSettings reads the URL from the environment.
+    settings = MCPSettings()  # BaseSettings reads the URL from the environment.
     api = SessionAPI(settings, transport)
     server = MCPServer(
         "brainstorm-agent",

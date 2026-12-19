@@ -146,14 +146,14 @@ class Settings(BaseSettings):
         }
         for name in required.get(self.search_provider, []):
             if not getattr(self, name):
-                raise ValueError(f"SEARCH_PROVIDER={self.search_provider} requires {name.upper()}")  # noqa: TRY003 - Sanitized actionable application error
+                raise ValueError(f"SEARCH_PROVIDER={self.search_provider} requires {name.upper()}")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
             if name.endswith(("url", "base_url")) and urlsplit(getattr(self, name)).scheme not in {
                 "http",
                 "https",
             }:
-                raise ValueError(f"{name.upper()} must use HTTP or HTTPS")  # noqa: TRY003 - Sanitized actionable application error
+                raise ValueError(f"{name.upper()} must use HTTP or HTTPS")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
         if self.search_provider is SearchProviderName.FAKE and self.llm_mode is not LLMMode.FAKE:
-            raise ValueError("SEARCH_PROVIDER=fake requires LLM_MODE=fake")  # noqa: TRY003 - Sanitized actionable application error
+            raise ValueError("SEARCH_PROVIDER=fake requires LLM_MODE=fake")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
         return self
 
     llm_mode: LLMMode = Field(default=LLMMode.OPENAI, validation_alias="LLM_MODE")
@@ -291,7 +291,7 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def is_sqlite(self) -> bool:
-        """Return whether the configured database is SQLite.
+        """Whether the configured database is SQLite.
 
         Returns:
             bool: `True` when using SQLite.
@@ -301,7 +301,7 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def effective_auth_mode(self) -> AuthMode:
-        """Return the effective auth mode derived from feature flags.
+        """Effective auth mode derived from feature flags.
 
         Returns:
             AuthMode: Effective authentication mode.

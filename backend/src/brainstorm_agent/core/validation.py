@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from brainstorm_agent.core.questions import OpenQuestionItem
 
 
-def validate_stage(  # noqa: PLR0913 - independent gate inputs at the domain boundary
+def validate_stage(  # ruff: ignore[too-many-parameters] - independent gate inputs at the domain boundary
     *,
     stage: Stage,
     extracted_fields: dict[str, Any],

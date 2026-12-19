@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import func, select
 
 from brainstorm_agent.core.enums import (
     HumanReviewDecision,
@@ -202,10 +202,8 @@ class MessageRepository:
         self.db_session = db_session
 
     def _next_turn_index(self, session_id: str) -> int:
-        query: Select[tuple[int | None]] = select(func.max(MessageRecord.turn_index)).where(
-            MessageRecord.session_id == session_id,
-        )
-        current = self.db_session.execute(query).scalar_one()
+        query = select(func.max(MessageRecord.turn_index)).where(MessageRecord.session_id == session_id)
+        current: int | None = self.db_session.execute(query).scalar_one()
         return 0 if current is None else current + 1
 
     def add(self, turn: ConversationTurn) -> MessageRecord:

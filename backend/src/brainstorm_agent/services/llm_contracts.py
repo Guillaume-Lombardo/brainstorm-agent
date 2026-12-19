@@ -11,7 +11,7 @@ from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.models import INVALIDATED, AssistantAnalysis
 from brainstorm_agent.core.partial_coverage import PartialCoverage, PartialField
 from brainstorm_agent.core.questions import RiskGap, RiskRef
-from brainstorm_agent.services.llm_help import HelpItem  # noqa: TC001 - Evaluated by Pydantic
+from brainstorm_agent.services.llm_help import HelpItem  # ruff: ignore[typing-only-first-party-import] - Evaluated by Pydantic
 
 if TYPE_CHECKING:
     from brainstorm_agent.core.enums import Stage

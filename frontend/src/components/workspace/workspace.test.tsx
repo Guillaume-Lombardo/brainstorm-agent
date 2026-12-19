@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -16,6 +16,18 @@ import { questionFixture, sessionFixture, stageStateFixture, turnFixture } from 
 
 import { REFRESH_LIMIT_MS } from "./session-requests";
 import { Workspace } from "./workspace";
+
+/** Renders below the `lg` breakpoint: jsdom's default window is 1024px wide, a large screen. */
+function onSmallScreen(): void {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
 
 /** How the benchmark panel reads the session again after a change or a refusal. */
 const benchmarkPanel = vi.hoisted(() => ({
@@ -1387,6 +1399,7 @@ describe("Workspace layout", () => {
   });
 
   it("offers to read the reviewed document only while it is not on screen", async () => {
+    onSmallScreen();
     const review = {
       from_stage: PITCH,
       to_stage: PROBLEM,
@@ -1732,6 +1745,7 @@ describe("Workspace layout", () => {
   });
 
   it("holds a decision while an older version of the reviewed document is on screen", async () => {
+    onSmallScreen();
     documentBehind.value = true;
     const review = {
       from_stage: PITCH,

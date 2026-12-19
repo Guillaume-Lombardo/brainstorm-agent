@@ -17,8 +17,8 @@ _LOGGING_CONFIGURED = False
 
 
 def _rename_event_key(
-    logger: logging.Logger,  # noqa: ARG001
-    method_name: str,  # noqa: ARG001
+    logger: logging.Logger,  # ruff: ignore[unused-function-parameter]
+    method_name: str,  # ruff: ignore[unused-function-parameter]
     event_dict: EventDict,
 ) -> EventDict:
     """Normalize structlog payload keys.
@@ -38,7 +38,7 @@ def _rename_event_key(
 
 def configure_logging(*, settings: Settings | None = None, force: bool = False) -> None:
     """Configure structlog and stdlib logging once for the package."""
-    global _LOGGING_CONFIGURED  # noqa: PLW0603
+    global _LOGGING_CONFIGURED  # ruff: ignore[global-statement]
 
     if _LOGGING_CONFIGURED and not force:
         return

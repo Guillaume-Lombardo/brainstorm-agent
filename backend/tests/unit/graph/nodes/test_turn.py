@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.enums import Stage
 from brainstorm_agent.core.gate_questions import (
@@ -91,8 +91,8 @@ def test_an_ordinary_answer_beside_competing_suggestions_still_closes_its_questi
 )
 def test_a_choice_nested_in_a_structured_item_counts_as_that_click(
     mocker: MockerFixture,
-    on_gate: bool,  # noqa: FBT001 - parametrized expectation
-    closed: bool,  # noqa: FBT001 - parametrized expectation
+    on_gate: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation
+    closed: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation
 ) -> None:
     stored = BacklogItem(id="s-1", statement="As a seller, I send a quote")
     reason = "No story covers the quote audit yet."

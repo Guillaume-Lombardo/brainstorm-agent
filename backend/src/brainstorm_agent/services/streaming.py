@@ -29,7 +29,7 @@ class Keepalive:
     """Transport marker: the turn is still running but has nothing new to say."""
 
 
-async def stream_in_worker(  # noqa: PLR0913 - Keyword-only turn inputs
+async def stream_in_worker(  # ruff: ignore[too-many-parameters] - Keyword-only turn inputs
     service: SessionService,
     session_id: str,
     content: str | None,

@@ -222,7 +222,7 @@ def test_prompts_state_the_session_language():
     create = cast("AsyncMock", llm.client.chat.completions.create)
     assert "Session language: French" in create.call_args.kwargs["messages"][-1]["content"]
 
-    async def chunks() -> AsyncIterator[SimpleNamespace]:  # noqa: RUF029
+    async def chunks() -> AsyncIterator[SimpleNamespace]:  # ruff: ignore[unused-async]
         yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Bonjour"))], usage=None)
 
     create.side_effect = None

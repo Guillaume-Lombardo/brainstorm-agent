@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import gate_id
@@ -20,7 +20,7 @@ from brainstorm_agent.core.stage_contracts import (
 from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
 )
-from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.graph.state import TurnGraphState  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from tests.unit.graph.support import (
     click_on,

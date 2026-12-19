@@ -319,7 +319,7 @@ ALL_COVERED_SUMMARY: dict[Language, str] = {
 }
 
 
-def covered_summary(  # noqa: PLR0913 - Each part the summary states is its own input
+def covered_summary(  # ruff: ignore[too-many-parameters] - Each part the summary states is its own input
     stage: Stage,
     covered: list[str],
     missing: list[str],

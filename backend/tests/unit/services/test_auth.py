@@ -57,7 +57,7 @@ def test_auth_service_accepts_peppered_hashed_api_key() -> None:
 
 
 def test_auth_service_accepts_jwt_bearer() -> None:
-    jwt_secret = "0123456789abcdef0123456789abcdef"  # noqa: S105  # pragma: allowlist secret
+    jwt_secret = "0123456789abcdef0123456789abcdef"  # ruff: ignore[hardcoded-password-string]  # pragma: allowlist secret
     settings = Settings(
         enable_auth=True,
         auth_mode=AuthMode.JWT,
@@ -90,7 +90,7 @@ def test_jwt_without_expiry_is_rejected() -> None:
     settings = Settings(
         enable_auth=True,
         auth_mode=AuthMode.JWT,
-        jwt_secret_key="test-signing-key-with-sufficient-length",  # noqa: S106  # pragma: allowlist secret
+        jwt_secret_key="test-signing-key-with-sufficient-length",  # ruff: ignore[hardcoded-password-argument]  # pragma: allowlist secret
     )
     assert settings.jwt_secret_key is not None
     token = jwt.encode({"sub": "user"}, settings.jwt_secret_key, algorithm="HS256")

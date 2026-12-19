@@ -68,7 +68,7 @@ def test_adapters(provider: str) -> None:
 def test_provider_failures(provider: str, failure: str) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if failure == "timeout":
-            raise httpx.ReadTimeout(  # noqa: TRY003 - Test failure
+            raise httpx.ReadTimeout(  # ruff: ignore[raise-exception-with-message] - Test failure
                 "fixture private body",
                 request=request,
             )

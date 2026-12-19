@@ -6,7 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import gate_id
@@ -24,7 +24,7 @@ from brainstorm_agent.graph.nodes import (
     apply_stage_rules,
     make_extract_node,
 )
-from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.graph.state import TurnGraphState  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.nodes.support import _apply_rules, _click_turn, _failing_llm, _server_click
@@ -207,13 +207,13 @@ def test_an_item_listed_already_up_to_case_adds_nothing_and_keeps_the_gap(
         ("support team.", "constraints", "Finance validates the quotes.", ["Support team", "Finance"], True),
     ],
 )
-def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # noqa: PLR0913, PLR0917 - parametrized case
+def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - parametrized case
     mocker: MockerFixture,
     on_gap: str | None,
     elsewhere: str | None,
     typed: str,
     model_items: list[str] | None,
-    closed: bool,  # noqa: FBT001 - parametrized expectation
+    closed: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation
 ) -> None:
     previous, click = _support_gap(on_gap or "Support team")
     other = OpenQuestionItem(
@@ -239,7 +239,7 @@ def test_a_list_gap_closes_only_on_an_item_that_answers_it(  # noqa: PLR0913, PL
     )
     state = _click_turn(previous, clicks)
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
-    state.update(proposal_turn_input(typed, previous, clicks))
+    state.update(**proposal_turn_input(typed, previous, clicks))
 
     async def run() -> AssistantAnalysis:
         return AssistantAnalysis.model_validate((await make_extract_node(llm)(state))["analysis"])
@@ -301,7 +301,7 @@ def test_an_item_the_typed_text_removes_beside_a_click_elsewhere_closes_the_gap(
 def test_a_list_the_typed_text_confirms_beside_a_click_elsewhere_closes_the_gap(
     mocker: MockerFixture,
     typed: str,
-    closed: bool,  # noqa: FBT001 - parametrized expectation
+    closed: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation
 ) -> None:
     previous, _ = _support_gap("Finance")
     other = OpenQuestionItem(
@@ -451,7 +451,7 @@ def _run_turn(
     llm.analyze = mocker.AsyncMock(return_value=analysis)
     state = _click_turn(previous, clicks)
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
-    state.update(proposal_turn_input(typed, previous, clicks))
+    state.update(**proposal_turn_input(typed, previous, clicks))
 
     async def run() -> None:
         state["analysis"] = AssistantAnalysis.model_validate(
@@ -504,7 +504,7 @@ def _supplier_risk(description: str) -> RiskField:
 def test_a_structured_list_beside_clicks_keeps_its_gap_and_the_stage_unless_answered(
     mocker: MockerFixture,
     case: str,
-    closed: bool,  # noqa: FBT001 - parametrized expectation
+    closed: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation
 ) -> None:
     stored = [
         _risk_in_category("r-1", "Technical"),

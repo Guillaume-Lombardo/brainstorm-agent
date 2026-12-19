@@ -131,7 +131,7 @@ class HttpSearchProvider:
                 headers = {"Authorization": f"Bearer {settings.litellm_search_api_key}"}
                 body = {"query": query, "max_results": 5, "search_tool_name": settings.search_tool_name}
             case _:
-                raise SearchError("Search is disabled.")  # noqa: TRY003 - Sanitized actionable application error
+                raise SearchError("Search is disabled.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
         try:
             async with (
                 httpx.AsyncClient(
@@ -146,7 +146,7 @@ class HttpSearchProvider:
                 async for chunk in response.aiter_bytes():
                     content.extend(chunk)
                     if len(content) > MAX_RESPONSE_BYTES:
-                        raise SearchError("Search response exceeded the size limit.")  # noqa: TRY003 - Sanitized actionable application error
+                        raise SearchError("Search response exceeded the size limit.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
 
             payload = json.loads(content)
             rows = payload["web"]["results"] if provider is SearchProviderName.BRAVE else payload["results"]
@@ -167,7 +167,7 @@ class HttpSearchProvider:
                 for item in rows[:5]
             ]
         except (httpx.HTTPError, ValueError, KeyError, TypeError, ValidationError) as exc:
-            raise SearchError("Search provider failed; verify its configuration or retry.") from exc  # noqa: TRY003 - Sanitized actionable application error
+            raise SearchError("Search provider failed; verify its configuration or retry.") from exc  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
 
 
 def build_search_provider(
@@ -187,7 +187,7 @@ def build_search_provider(
         SearchError: Search is disabled.
     """
     if settings.search_provider is SearchProviderName.NONE:
-        raise SearchError("Search is disabled.")  # noqa: TRY003 - Sanitized actionable application error
+        raise SearchError("Search is disabled.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
     if settings.search_provider is SearchProviderName.FAKE:
         return FakeSearchProvider()
     return HttpSearchProvider(settings, transport)

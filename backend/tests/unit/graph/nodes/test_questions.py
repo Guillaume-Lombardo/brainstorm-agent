@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.answers import (
     AnswerKind,

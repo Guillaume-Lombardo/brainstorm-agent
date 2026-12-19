@@ -220,7 +220,7 @@ def _proposed_values(proposed: set[str], checked_on: Mapping[str, object] | None
     return json.dumps({name: values.get(name) for name in sorted(proposed)}, sort_keys=True, default=str)
 
 
-def gate_questions(  # noqa: PLR0913 - the gate inputs, as for validate_stage
+def gate_questions(  # ruff: ignore[too-many-parameters] - the gate inputs, as for validate_stage
     validation: StageValidationResult,
     *,
     language: Language,

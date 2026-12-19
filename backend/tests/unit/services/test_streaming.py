@@ -2,12 +2,12 @@
 
 import asyncio
 import threading
-from collections.abc import AsyncGenerator  # noqa: TC003
+from collections.abc import AsyncGenerator  # ruff: ignore[typing-only-standard-library-import]
 from contextlib import suppress
 from unittest.mock import AsyncMock, Mock
 
 import anyio
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.application import TurnEvent, TurnStarted
 from brainstorm_agent.core.enums import Stage

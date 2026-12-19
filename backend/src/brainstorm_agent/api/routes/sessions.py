@@ -23,8 +23,8 @@ from brainstorm_agent.api.schemas import (
 from brainstorm_agent.core.application import CreateSessionInput
 from brainstorm_agent.core.enums import Language
 from brainstorm_agent.core.language import WELCOME
-from brainstorm_agent.core.models import StepDocument  # noqa: TC001
-from brainstorm_agent.services.session_service import SessionService  # noqa: TC001
+from brainstorm_agent.core.models import StepDocument  # ruff: ignore[typing-only-first-party-import]
+from brainstorm_agent.services.session_service import SessionService  # ruff: ignore[typing-only-first-party-import]
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

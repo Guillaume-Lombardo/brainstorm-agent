@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection  # noqa: TC003 - Annotation evaluated by Pydantic
+from collections.abc import Collection  # ruff: ignore[typing-only-standard-library-import] - Annotation evaluated by Pydantic
 from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, SerializeAsAny, model_validator
 
 from brainstorm_agent.core.check_messages import legacy_check
-from brainstorm_agent.core.document_sections import DocumentSection  # noqa: TC001
+from brainstorm_agent.core.document_sections import DocumentSection  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.core.enums import (
     AuthMode,
     HumanReviewDecision,
@@ -19,17 +19,17 @@ from brainstorm_agent.core.enums import (
     Modality,
     Stage,
 )
-from brainstorm_agent.core.partial_coverage import (  # noqa: TC001 - Evaluated by Pydantic
+from brainstorm_agent.core.partial_coverage import (  # ruff: ignore[typing-only-first-party-import] - Evaluated by Pydantic
     PartialCoverage,
     PartialField,
 )
-from brainstorm_agent.core.questions import (  # noqa: TC001 - Evaluated by Pydantic
+from brainstorm_agent.core.questions import (  # ruff: ignore[typing-only-first-party-import] - Evaluated by Pydantic
     OpenQuestionItem,
     QuestionHelp,
     RiskEdit,
     RiskEvidence,
 )
-from brainstorm_agent.core.research import BenchmarkSnapshot  # noqa: TC001
+from brainstorm_agent.core.research import BenchmarkSnapshot  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.core.stage_contracts import STAGE_MODELS, StageFields
 
 
@@ -316,7 +316,7 @@ class StageState(BaseModel):
         Returns:
             StageState: State with explicit fact bindings and conflict data.
         """
-        from brainstorm_agent.core.gate_questions import upgrade_conflicts  # noqa: PLC0415 - circular import
+        from brainstorm_agent.core.gate_questions import upgrade_conflicts  # ruff: ignore[import-outside-top-level] - circular import
 
         upgrade_conflicts(self)
         fields = STAGE_MODELS[self.stage].model_fields

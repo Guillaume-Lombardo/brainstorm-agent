@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from brainstorm_agent.persistence.base import Base
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
@@ -84,7 +84,7 @@ def upgrade_database(*, database_url: str, revision: str = "head") -> None:
 
 
 @contextmanager
-def session_scope(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+def session_scope(session_factory: sessionmaker[Session]) -> Generator[Session]:
     """Yield a managed database session.
 
     Args:

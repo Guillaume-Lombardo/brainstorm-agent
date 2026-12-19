@@ -2,11 +2,11 @@
 
 import asyncio
 import json
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 from typing import TYPE_CHECKING
 
 from fastapi.testclient import TestClient
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import Language, LLMMode, Stage
@@ -95,7 +95,7 @@ def test_slow_turn_streams_keepalive_comments_until_completion(tmp_path: Path, m
     mocker.patch("brainstorm_agent.services.streaming.TURN_KEEPALIVE_SECONDS", 0.05)
     analyze = FakeBrainstormLLM.analyze
 
-    async def slow_analyze(  # noqa: PLR0913 - Same signature as the provider port
+    async def slow_analyze(  # ruff: ignore[too-many-parameters] - Same signature as the provider port
         self: FakeBrainstormLLM,
         *,
         stage: Stage,

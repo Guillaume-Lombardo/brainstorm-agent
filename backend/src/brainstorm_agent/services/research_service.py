@@ -48,7 +48,7 @@ class ResearchService:
 
     @property
     def enabled(self) -> bool:
-        """Return whether a search provider is configured."""
+        """Whether a search provider is configured."""
         return self.session.settings.search_provider is not SearchProviderName.NONE
 
     def list_benchmarks(self, session_id: str) -> list[Benchmark]:
@@ -97,7 +97,7 @@ class ResearchService:
         if state.archived:
             raise ConflictError.archived_session()
         if state.current_stage is Stage.STAGE_0_PITCH or not self.enabled:
-            raise ConflictError(  # noqa: TRY003 - Actionable application error
+            raise ConflictError(  # ruff: ignore[raise-exception-with-message] - Actionable application error
                 "Research requires a session at stage 1 or later and a search provider.",
             )
 
@@ -124,7 +124,7 @@ class ResearchService:
                 if (snapshot := state.stage_states.get(name.value)) is not None
             ]
             if not framing_context(stages):
-                raise ConflictError("Provide a pitch or stage 1 framing before researching products.")  # noqa: TRY003 - Sanitized actionable application error
+                raise ConflictError("Provide a pitch or stage 1 framing before researching products.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
             history = self.list_benchmarks(session_id)
             # Reserve time for persistence and release before the Redis lease can expire.
             async with asyncio.timeout(self.session.settings.redis_lock_timeout_seconds * 0.8):
@@ -162,12 +162,12 @@ class ResearchService:
             self.prepare_research(session_id)
             history = self.list_benchmarks(session_id)
             if not any(item.id == benchmark_id for item in history):
-                raise NotFoundError("Benchmark not found.")  # noqa: TRY003 - Sanitized actionable application error
+                raise NotFoundError("Benchmark not found.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
             latest = history[-1]
             if latest.id != benchmark_id or not set(selection.selected_ids) <= {
                 item.id for item in latest.synthesis.features
             }:
-                raise ConflictError("Select known features from the latest benchmark version.")  # noqa: TRY003 - Sanitized actionable application error
+                raise ConflictError("Select known features from the latest benchmark version.")  # ruff: ignore[raise-exception-with-message] - Sanitized actionable application error
             selected_ids = list(dict.fromkeys(selection.selected_ids))
             if set(selected_ids) == set(latest.selected_ids):
                 # Saving the same selection changes nothing: no framing version, no stale stage,

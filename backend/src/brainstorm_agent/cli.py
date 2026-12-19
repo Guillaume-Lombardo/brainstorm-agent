@@ -76,7 +76,7 @@ def main() -> int:
     if command == "mcp":
         if find_spec("mcp") is None:
             parser.error("Install MCP support with 'uv sync --extra mcp' in backend/.")
-        from brainstorm_agent.mcp_server import create_server  # noqa: PLC0415 - load the SDK only for stdio
+        from brainstorm_agent.mcp_server import create_server  # ruff: ignore[import-outside-top-level] - load the SDK only for stdio
 
         try:
             server = create_server()

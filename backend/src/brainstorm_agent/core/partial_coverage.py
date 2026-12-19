@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brainstorm_agent.core.enums import Language
-from brainstorm_agent.core.questions import RiskGap  # noqa: TC001 - Evaluated by Pydantic
+from brainstorm_agent.core.questions import RiskGap  # ruff: ignore[typing-only-first-party-import] - Evaluated by Pydantic
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
