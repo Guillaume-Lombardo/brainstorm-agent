@@ -1,6 +1,6 @@
 """Thin HTTP transport for the application session service."""
 
-from collections.abc import AsyncIterator  # noqa: TC003
+from collections.abc import AsyncIterator  # ruff: ignore[typing-only-standard-library-import]
 from contextlib import aclosing
 from typing import Annotated, Any
 
@@ -19,7 +19,7 @@ from brainstorm_agent.api.schemas import (
     ResearchStarted,
     ResearchStartedData,
 )
-from brainstorm_agent.core.answers import QuestionAnswer  # noqa: TC001
+from brainstorm_agent.core.answers import QuestionAnswer  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.core.application import (
     BacklogExport,
     CommentInput,
@@ -31,9 +31,9 @@ from brainstorm_agent.core.application import (
     SliceSpecsExport,
     StagePatch,
 )
-from brainstorm_agent.core.enums import Stage  # noqa: TC001
-from brainstorm_agent.core.models import SessionOverview, StepDocument  # noqa: TC001
-from brainstorm_agent.core.research import Benchmark, FeatureSelection  # noqa: TC001
+from brainstorm_agent.core.enums import Stage  # ruff: ignore[typing-only-first-party-import]
+from brainstorm_agent.core.models import SessionOverview, StepDocument  # ruff: ignore[typing-only-first-party-import]
+from brainstorm_agent.core.research import Benchmark, FeatureSelection  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.exceptions import ConflictError
 from brainstorm_agent.logging import get_logger
 from brainstorm_agent.services.session_service import SessionService

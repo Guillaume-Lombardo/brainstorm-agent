@@ -92,24 +92,26 @@ select = [
     # "T20",  # Flake8-print – disallows print statements
 ]
 ignore = [
-  "A002",   # Flake8-builtins – Argument name shadows a Python builtin (autorisé pour lisibilité/compatibilité interne)
-  "BLE001", # Flake8-blind-except – Blind except (autorisé pour capturer toutes les exceptions lors de l'exécution de code tiers)
-  "D100",   # Pydocstyle - missing docstring in public module
-  "D203",   # Pydocstyle - one blank line required before class docstring
-  "E501",   # Pycodestyle - line too long
-  "EM101",  # Flake8-errmsg - error message should not be a string literal.
-  "EM102",  # Flake8-errmsg - error message should not be a f-string.
-  "G201",   # flake8-logging-format - Logging exception instead of error
-  "S311",   # Flake8-bandit - Standard pseudo-random generators are not suitable for security/cryptographic purposes
+  "builtin-parameter-shadowing",   # Flake8-builtins – Argument name shadows a Python builtin (autorisé pour lisibilité/compatibilité interne)
+  "catch-exception-or-base-exception", # Flake8-blind-except – Blind except (autorisé pour capturer toutes les exceptions lors de l'exécution de code tiers)
+  "undocumented-public-module",   # Pydocstyle - missing docstring in public module
+  "incorrect-blank-line-before-class-docstring",   # Pydocstyle - one blank line required before class docstring
+  "line-too-long",   # Pycodestyle - line too long
+  "string-literal-in-exception",  # Flake8-errmsg - error message should not be a string literal.
+  "f-string-in-exception",  # Flake8-errmsg - error message should not be a f-string.
+  "logging-error-with-exc-info",   # flake8-logging-format - Logging exception instead of error
+  "suspicious-non-cryptographic-random-usage",   # Flake8-bandit - Standard pseudo-random generators are not suitable for security/cryptographic purposes
+  "yield-in-context-manager-in-async-generator",   # Flake8-async (preview) - SSE generators wrap their source in `aclosing`, which already guarantees cleanup
+  "too-many-statements-in-try-clause",   # Pylint (preview) - transaction and fallback blocks intentionally share one handler
   # "PGH003",   # type ignore should use specific rule code when ignoring type issue
   # "TRY003",   # Avoid specifying long messages outside the exception class
 ]
 
 [lint.per-file-ignores]
-"**/tests/**/*.py" = ["ANN001", "ANN201", "D103", "PLR2004", "S101", "SLF001"]
-"scripts/*.py" = ["T201", "T203"]
-"launch_*.py" = ["T201", "T203"]
-"**/__init__.py" = ["D104"]
+"**/tests/**/*.py" = ["unannotated-parameter", "missing-return-annotation-for-public-function", "undocumented-public-function", "magic-value-comparison", "assert", "private-member-access"]
+"scripts/*.py" = ["print", "pprint"]
+"launch_*.py" = ["print", "pprint"]
+"**/__init__.py" = ["undocumented-public-package"]
 
 [lint.pydocstyle]
 convention = "google"

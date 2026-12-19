@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
+from collections.abc import AsyncGenerator, Awaitable, Callable  # ruff: ignore[typing-only-standard-library-import]
 from typing import TYPE_CHECKING
 
 from brainstorm_agent.core.enums import (
@@ -55,7 +55,7 @@ class SessionService(SessionStore):
         """
         return PromptLoader.from_settings(settings)
 
-    def __init__(  # noqa: PLR0913 - Explicit application dependencies
+    def __init__(  # ruff: ignore[too-many-parameters] - Explicit application dependencies
         self,
         *,
         db_session: Session,
@@ -90,7 +90,7 @@ class SessionService(SessionStore):
         self.turns = SessionTurns(self, owns_llm=llm is None)
         self.reviews = SessionReviews(self)
 
-    async def aprocess_user_message(  # noqa: PLR0913 - Keyword-only turn inputs
+    async def aprocess_user_message(  # ruff: ignore[too-many-parameters] - Keyword-only turn inputs
         self,
         *,
         session_id: str,
@@ -227,7 +227,7 @@ class SessionService(SessionStore):
         """
         return self.turns.stream_turn(session_id, content, answers, stage)
 
-    def review_pending_transition(  # noqa: PLR0913 - one decision, named by its stage and request time
+    def review_pending_transition(  # ruff: ignore[too-many-parameters] - one decision, named by its stage and request time
         self,
         *,
         session_id: str,

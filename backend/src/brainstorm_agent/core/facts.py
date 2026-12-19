@@ -231,7 +231,7 @@ def keep_stored_fields(
             and statement_key(known.statement) == statement_key(item.statement)
             and "field" not in item.model_fields_set
         ):
-            item = item.model_copy(update={"field": known.field})  # noqa: PLW2901 - Repeat bound as stored
+            item = item.model_copy(update={"field": known.field})  # ruff: ignore[redefined-for-or-with-target] - Repeat bound as stored
         kept.append(item)
     return kept
 

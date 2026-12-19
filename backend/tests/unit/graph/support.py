@@ -19,7 +19,7 @@ from brainstorm_agent.graph.nodes import (
     make_extract_node,
     make_help_node,
 )
-from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.graph.state import TurnGraphState  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.services.llm_client import FakeBrainstormLLM
 from brainstorm_agent.services.prompt_loader import PromptLoader
 from brainstorm_agent.services.turn_input import proposal_turn_input
@@ -88,7 +88,7 @@ def confirm_all() -> tuple[OpenQuestionItem, StageState]:
     return confirm, previous
 
 
-def run_extract(  # noqa: PLR0913 - one argument per turn input
+def run_extract(  # ruff: ignore[too-many-parameters] - one argument per turn input
     patch: AssistantAnalysis,
     *,
     previous: StageState | None = None,

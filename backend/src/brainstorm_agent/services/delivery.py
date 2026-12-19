@@ -181,7 +181,7 @@ def export_slice_specs(
 
     Raises:
         ValueError: Plan violates a deterministic delivery rule.
-    """  # noqa: DOC502 - propagated domain validation
+    """  # ruff: ignore[extraneous-docstring-exception] - propagated domain validation
     slices = _validated_slices(fields, previous)
     graph = dependency_graph(slices)
     waves = delivery_waves(slices)
@@ -218,7 +218,7 @@ def export_backlog_json(fields: DeliveryFields, previous: dict[str, Any]) -> str
 
     Raises:
         ValueError: Plan violates a deterministic delivery rule.
-    """  # noqa: DOC502 - propagated domain validation
+    """  # ruff: ignore[extraneous-docstring-exception] - propagated domain validation
     slices = _validated_slices(fields, previous)
     graph = dependency_graph(slices)
     waves = delivery_waves(slices)

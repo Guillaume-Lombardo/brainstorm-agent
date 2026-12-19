@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from brainstorm_agent.core.delivery import DeliverySlice  # noqa: TC001 - Pydantic runtime schema
+from brainstorm_agent.core.delivery import DeliverySlice  # ruff: ignore[typing-only-first-party-import] - Pydantic runtime schema
 from brainstorm_agent.core.enums import Stage
 
 

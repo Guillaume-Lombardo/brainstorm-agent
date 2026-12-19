@@ -28,7 +28,7 @@ from brainstorm_agent.graph.nodes import (
     decide_transition,
     turn_language,
 )
-from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.graph.state import TurnGraphState  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.persistence.models import OpenQuestionRecord
 from brainstorm_agent.services.turn_input import proposal_turn_input
 from tests.unit.graph.nodes.support import PROPOSED, _proposed_state, _user_patch

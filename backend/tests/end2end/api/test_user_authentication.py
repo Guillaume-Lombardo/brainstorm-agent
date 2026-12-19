@@ -15,7 +15,7 @@ from brainstorm_agent.services.auth import hash_api_key
 from brainstorm_agent.services.users import UserService
 from brainstorm_agent.settings import Settings
 
-TEST_SECRET = "local-test-signing-value-32-chars!"  # noqa: S105  # pragma: allowlist secret
+TEST_SECRET = "local-test-signing-value-32-chars!"  # ruff: ignore[hardcoded-password-string]  # pragma: allowlist secret
 BRIDGE = {"X-Auth-Bridge": "test-bridge"}
 
 

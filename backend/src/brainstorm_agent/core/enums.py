@@ -50,7 +50,7 @@ class Stage(StrEnum):
 
     @property
     def label(self) -> str:
-        """Return a human-readable stage label.
+        """Human-readable stage label.
 
         Returns:
             str: Friendly stage name.

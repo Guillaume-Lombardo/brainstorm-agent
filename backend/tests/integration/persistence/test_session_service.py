@@ -45,7 +45,7 @@ from brainstorm_agent.services.session_turns import SessionTurns
 from brainstorm_agent.settings import Settings
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -667,7 +667,7 @@ def test_a_help_stream_does_not_announce_a_version_another_request_wrote(
         written: list[str] = []
 
         @contextmanager
-        def other_request_first(lock_id: str) -> Iterator[None]:
+        def other_request_first(lock_id: str) -> Generator[None]:
             # Another tab writes a version after this stream started, while its turn waits.
             if not written:
                 other = latest.model_copy(update={"id": "other", "version": latest.version + 1})
@@ -863,7 +863,7 @@ def test_stream_completion_keeps_the_language_of_its_own_turn(
         original = service.lock_manager.lock
 
         @contextmanager
-        def switch_language_after_unlock(locked_id: str) -> Iterator[None]:
+        def switch_language_after_unlock(locked_id: str) -> Generator[None]:
             with original(locked_id):
                 yield
             other.process_user_message(

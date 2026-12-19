@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable  # noqa: TC003
+from collections.abc import Awaitable, Callable  # ruff: ignore[typing-only-standard-library-import]
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -226,7 +226,7 @@ class TurnProcessor:
             "opening": opens,
         }, comments
 
-    async def _process_turn(  # noqa: PLR0913 - Keyword-only turn inputs
+    async def _process_turn(  # ruff: ignore[too-many-parameters] - Keyword-only turn inputs
         self,
         *,
         session_id: str,

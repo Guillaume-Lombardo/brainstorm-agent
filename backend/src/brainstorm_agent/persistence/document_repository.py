@@ -124,7 +124,7 @@ class DocumentRepository:
             .where(DocumentRecord.session_id == session_id)
             .group_by(DocumentRecord.stage)
         )
-        return dict(self.db_session.execute(query).tuples().all())
+        return dict(self.db_session.execute(query).all())
 
     def list_all(self, session_id: str) -> list[StoredDocument]:
         """List all versioned documents for a session.

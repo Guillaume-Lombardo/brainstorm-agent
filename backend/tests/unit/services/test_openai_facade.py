@@ -100,7 +100,7 @@ def test_openai_facade_names_the_help_a_question_offers(language: Language, labe
             update={"open_questions": [help_only]},
         )
 
-    session_service.process_user_message = with_question  # ty: ignore[invalid-assignment]
+    session_service.process_user_message = with_question
     facade = OpenAIChatFacade(session_service=session_service, public_model_name="brainstorm-agent")
 
     result = facade.process_chat_completion(

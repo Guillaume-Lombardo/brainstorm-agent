@@ -4,16 +4,16 @@ import asyncio
 import io
 import json
 import zipfile
-from collections.abc import Iterator  # noqa: TC003
+from collections.abc import Iterator  # ruff: ignore[typing-only-standard-library-import]
 from datetime import UTC, datetime, timedelta
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import Response  # noqa: TC002
-from pytest_mock import MockerFixture  # noqa: TC002
+from httpx2 import Response  # ruff: ignore[typing-only-third-party-import]
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.api.dependencies import get_session_service
 from brainstorm_agent.api.main import create_app
@@ -455,7 +455,7 @@ def test_new_endpoints_hide_other_owners(tmp_path: Path, method: str, path: str,
         user = UserService(db).create(
             email="other@example.com",
             display_name="Other",
-            password="strong-password",  # noqa: S106  # pragma: allowlist secret
+            password="strong-password",  # ruff: ignore[hardcoded-password-argument]  # pragma: allowlist secret
         )
         db.commit()
         other_id = user.id

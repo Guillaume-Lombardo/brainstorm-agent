@@ -1,11 +1,11 @@
 import json
 import os
-import subprocess  # noqa: S404 - fixed CLI smoke command
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed CLI smoke command
 import sys
 
 
 def test_evaluation_command(tmp_path):
-    result = subprocess.run(  # noqa: S603 - fixed CLI smoke command
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed CLI smoke command
         [sys.executable, "-m", "brainstorm_agent.cli", "eval", "--output", str(tmp_path)],
         env={**os.environ, "LLM_MODE": "fake"},
         capture_output=True,

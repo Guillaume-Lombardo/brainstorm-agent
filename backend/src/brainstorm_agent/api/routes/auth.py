@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session  # noqa: TC002 - FastAPI resolves annotations at runtime
+from sqlalchemy.orm import Session  # ruff: ignore[typing-only-third-party-import] - FastAPI resolves annotations at runtime
 
 from brainstorm_agent.api.dependencies import get_db_session
 from brainstorm_agent.services.users import UserService

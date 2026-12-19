@@ -2,7 +2,7 @@
 
 import os
 import shutil
-import subprocess  # noqa: S404 - exercise the guard in a temporary Git repository
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - exercise the guard in a temporary Git repository
 import sys
 from pathlib import Path
 
@@ -18,7 +18,7 @@ def isolated_git_env() -> dict[str, str]:
         dict[str, str]: Environment for commands using the temporary repository.
     """
     local_vars = subprocess.check_output(
-        ["git", "rev-parse", "--local-env-vars"],  # noqa: S607 - fixed Git command
+        ["git", "rev-parse", "--local-env-vars"],  # ruff: ignore[start-process-with-partial-path] - fixed Git command
         text=True,
     ).splitlines()
     return {name: value for name, value in os.environ.items() if name not in local_vars}
@@ -30,7 +30,7 @@ def source_tree(tmp_path: Path) -> Path:
     scripts.mkdir()
     shutil.copyfile(ROOT / "scripts/check_source_size.py", scripts / "check_source_size.py")
     subprocess.run(
-        ["git", "init", "-q"],  # noqa: S607 - fixed Git command
+        ["git", "init", "-q"],  # ruff: ignore[start-process-with-partial-path] - fixed Git command
         cwd=tmp_path,
         env=isolated_git_env(),
         check=True,
@@ -53,13 +53,13 @@ def check_size(root: Path, paths: dict[str, int]) -> subprocess.CompletedProcess
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text("\n" * lines)
     env = isolated_git_env()
-    subprocess.run(  # noqa: S603 - paths are test fixtures and follow the option separator
-        ["git", "add", "--", *paths],  # noqa: S607 - fixed Git command
+    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - paths are test fixtures and follow the option separator
+        ["git", "add", "--", *paths],  # ruff: ignore[start-process-with-partial-path] - fixed Git command
         cwd=root,
         env=env,
         check=True,
     )
-    return subprocess.run(  # noqa: S603 - fixed guard invocation with the running Python interpreter
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed guard invocation with the running Python interpreter
         [sys.executable, str(root / "scripts/check_source_size.py")],
         cwd=root,
         env=env,

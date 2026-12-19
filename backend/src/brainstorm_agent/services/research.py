@@ -68,9 +68,9 @@ async def execute_research(
                 ],
             )
         else:
-            assert isinstance(llm, OpenAICompatibleBrainstormLLM)  # noqa: S101 - Factory invariant
+            assert isinstance(llm, OpenAICompatibleBrainstormLLM)  # ruff: ignore[assert] - Factory invariant
             queries = ResearchQueries.model_validate(
-                await llm._structured(  # noqa: SLF001 - Shared bounded structured adapter
+                await llm._structured(  # ruff: ignore[private-member-access] - Shared bounded structured adapter
                     stage=Stage.STAGE_1_PROBLEM_FRAMING,
                     model=ResearchQueries,
                     prompt="\n\n".join([
@@ -113,9 +113,9 @@ async def execute_research(
                 open_questions=["Which features should be retained?"],
             )
         else:
-            assert isinstance(llm, OpenAICompatibleBrainstormLLM)  # noqa: S101 - Factory invariant
+            assert isinstance(llm, OpenAICompatibleBrainstormLLM)  # ruff: ignore[assert] - Factory invariant
             synthesis = ResearchSynthesis.model_validate(
-                await llm._structured(  # noqa: SLF001 - Shared bounded structured adapter
+                await llm._structured(  # ruff: ignore[private-member-access] - Shared bounded structured adapter
                     stage=Stage.STAGE_1_PROBLEM_FRAMING,
                     model=ResearchSynthesis,
                     prompt="\n\n".join([

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003
+from collections.abc import AsyncGenerator, Awaitable, Callable  # ruff: ignore[typing-only-standard-library-import]
 from contextlib import suppress
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -73,7 +73,7 @@ def _turn_error(exc: Exception, session_id: str, turn_id: str) -> TurnError:
 class SessionTurns(TurnProcessor):
     """Process, persist and stream turns under the session lock."""
 
-    async def aprocess_user_message(  # noqa: PLR0913 - Keyword-only turn inputs
+    async def aprocess_user_message(  # ruff: ignore[too-many-parameters] - Keyword-only turn inputs
         self,
         *,
         session_id: str,

@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
-from brainstorm_agent.core.answers import ChosenAnswer  # noqa: TC001
+from brainstorm_agent.core.answers import ChosenAnswer  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.core.enums import Language, Stage
 from brainstorm_agent.core.gate_questions import gate_id
 from brainstorm_agent.core.gate_wording import PROPOSAL_QUESTION
@@ -24,10 +24,10 @@ from brainstorm_agent.graph.nodes import (
     make_challenge_node,
     make_extract_node,
 )
-from brainstorm_agent.graph.state import TurnGraphState  # noqa: TC001
+from brainstorm_agent.graph.state import TurnGraphState  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.services.llm_client import OpenAICompatibleBrainstormLLM
 from brainstorm_agent.services.turn_input import proposal_turn_input
-from brainstorm_agent.services.turn_state import _still_put_off  # noqa: PLC2701 - stored by the service
+from brainstorm_agent.services.turn_state import _still_put_off  # ruff: ignore[import-private-name] - stored by the service
 from tests.unit.graph.nodes.support import _click_turn, _server_click
 from tests.unit.graph.support import (
     click_on,
@@ -236,7 +236,7 @@ def test_only_naming_a_statement_settles_a_conflict_in_a_turn_the_analysis_reads
 def test_a_conflict_put_off_earlier_stays_until_the_analysis_resolves_its_question(
     mocker: MockerFixture,
     deferred: list[str],
-    resolved: bool,  # noqa: FBT001 - parametrized case
+    resolved: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized case
     kept: list[str],
 ) -> None:
     conflict, previous = conflict_stage(gate_id("contradictions", "Ops pay vs Sales pay"))

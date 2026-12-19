@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from threading import Lock
 from time import time
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from redis import Redis
@@ -83,7 +83,7 @@ class RedisRateLimiter:
         now = time()
         bucket = int(now // window_seconds)
         key = f"{self.namespace}:rate-limit:{bucket}:{identifier}"
-        current = cast("int", self.redis_client.incr(key))
+        current = self.redis_client.incr(key)
         if current == 1:
             remaining = window_seconds - int(now % window_seconds)
             if remaining <= 0:

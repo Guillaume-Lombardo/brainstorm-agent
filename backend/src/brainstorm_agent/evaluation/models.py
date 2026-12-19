@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from brainstorm_agent.core.enums import Stage  # noqa: TC001 - Pydantic schema
+from brainstorm_agent.core.enums import Stage  # ruff: ignore[typing-only-first-party-import] - Pydantic schema
 
 
 class AnswerMode(StrEnum):

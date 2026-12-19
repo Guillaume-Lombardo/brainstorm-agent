@@ -1,7 +1,7 @@
 """Server-side invariants the interface must not be the only one to hold."""
 
 import asyncio
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 
 import pytest
 from fastapi import FastAPI

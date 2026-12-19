@@ -3,7 +3,7 @@
 import asyncio
 import json
 import os
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 
 import pytest
 from fastapi import FastAPI
@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 from brainstorm_agent.api.main import create_app
 from brainstorm_agent.core.enums import LLMMode, Stage
 from brainstorm_agent.core.models import INVALIDATED, PendingHumanReview, StageState
-from brainstorm_agent.core.research import Benchmark  # noqa: TC001
+from brainstorm_agent.core.research import Benchmark  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.persistence.repositories import SessionRepository
 from brainstorm_agent.persistence.session import upgrade_database
 from brainstorm_agent.services.research import execute_research
 from brainstorm_agent.services.search import SearchProviderName
-from brainstorm_agent.services.session_service import SessionService  # noqa: TC001
+from brainstorm_agent.services.session_service import SessionService  # ruff: ignore[typing-only-first-party-import]
 from brainstorm_agent.settings import Settings
 
 

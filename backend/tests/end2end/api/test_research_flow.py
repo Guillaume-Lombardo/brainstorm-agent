@@ -1,7 +1,7 @@
 """Real fake-mode research through stage 2 context."""
 
 import asyncio
-from pathlib import Path  # noqa: TC003
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import]
 from unittest.mock import AsyncMock, patch
 
 import pytest

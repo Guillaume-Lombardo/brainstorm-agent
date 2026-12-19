@@ -2,13 +2,13 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator  # noqa: TC003
+from collections.abc import AsyncIterator  # ruff: ignore[typing-only-standard-library-import]
 from uuid import uuid4
 
 import httpx
 import pytest
 from mcp import Client
-from mcp.types import CallToolResult  # noqa: TC002
+from mcp.types import CallToolResult  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.application import TURN_LOCKED_MESSAGE
 from brainstorm_agent.mcp_server import create_server
@@ -86,7 +86,7 @@ def test_start_session(call):
     assert result.structured_content["message"] == "Bonjour"
 
 
-async def _fragmented_stream(stream: str) -> AsyncIterator[bytes]:  # noqa: RUF029
+async def _fragmented_stream(stream: str) -> AsyncIterator[bytes]:  # ruff: ignore[unused-async]
     # Split both CRLF and multibyte UTF-8 characters across reads.
     for byte in stream.encode():
         yield bytes([byte])
@@ -236,7 +236,7 @@ def test_turn_error_discards_untrusted_detail(call, caplog, payload, expected):
     assert "local-test-key" not in caplog.text
 
 
-async def _interrupted_stream(failure) -> AsyncIterator[bytes]:  # noqa: RUF029
+async def _interrupted_stream(failure) -> AsyncIterator[bytes]:  # ruff: ignore[unused-async]
     started = {"type": "turn.started", "turn_id": TURN_ID, "stage": PITCH}
     yield f"event: turn.started\ndata: {json.dumps(started)}\n\n".encode()
     if failure:

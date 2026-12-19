@@ -62,7 +62,7 @@ def _contract_owners(slices: list[DeliverySlice]) -> dict[str, str]:
     for item in slices:
         for contract in item.provided_contracts:
             if contract.id in owners:
-                raise ValueError("Each contract must have exactly one owner.")  # noqa: TRY003 - actionable domain rejection
+                raise ValueError("Each contract must have exactly one owner.")  # ruff: ignore[raise-exception-with-message] - actionable domain rejection
             owners[contract.id] = item.id
     return owners
 
@@ -81,18 +81,18 @@ def dependency_graph(slices: list[DeliverySlice]) -> dict[str, set[str]]:
     """
     graph = {s.id: set(s.dependencies) for s in slices}
     if len(graph) != len(slices):
-        raise ValueError("Slice ids must be unique.")  # noqa: TRY003 - actionable domain rejection
+        raise ValueError("Slice ids must be unique.")  # ruff: ignore[raise-exception-with-message] - actionable domain rejection
     owners = _contract_owners(slices)
     for item in slices:
         if item.id != "slice-0" and "slice-0" in graph:
             graph[item.id].add("slice-0")
         for contract in item.consumed_contracts:
             if contract not in owners:
-                raise ValueError("Consumed contract has no owner.")  # noqa: TRY003 - actionable domain rejection
+                raise ValueError("Consumed contract has no owner.")  # ruff: ignore[raise-exception-with-message] - actionable domain rejection
             if owners[contract] != item.id:
                 graph[item.id].add(owners[contract])
         if not graph[item.id] <= graph.keys():
-            raise ValueError("Unknown slice dependency.")  # noqa: TRY003 - actionable domain rejection
+            raise ValueError("Unknown slice dependency.")  # ruff: ignore[raise-exception-with-message] - actionable domain rejection
     return graph
 
 
@@ -113,7 +113,7 @@ def delivery_waves(slices: list[DeliverySlice]) -> list[list[str]]:
     while graph:
         ready = sorted(key for key, dependencies in graph.items() if not dependencies)
         if not ready:
-            raise ValueError("Slice dependencies must be acyclic.")  # noqa: TRY003 - actionable domain rejection
+            raise ValueError("Slice dependencies must be acyclic.")  # ruff: ignore[raise-exception-with-message] - actionable domain rejection
         waves.append(ready)
         graph = {key: dependencies - set(ready) for key, dependencies in graph.items() if key not in ready}
     return waves

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator  # noqa: TC003
+from collections.abc import AsyncIterator  # ruff: ignore[typing-only-standard-library-import]
 
 import pytest
-from pytest_mock import MockerFixture  # noqa: TC002
+from pytest_mock import MockerFixture  # ruff: ignore[typing-only-third-party-import]
 
 from brainstorm_agent.core.answer_text import (
     CLICK_REPLY,
@@ -452,7 +452,7 @@ def test_the_confirmation_typed_alone_is_told_as_its_click(mocker: MockerFixture
     typed = PROPOSAL_QUESTION.options[Language.EN][0]
     state = _click_turn(previous, [])
     state.update({"user_message": typed, "user_text": typed, "typed_text": typed})
-    state.update(proposal_turn_input(typed, previous, []))
+    state.update(**proposal_turn_input(typed, previous, []))
     renderer = mocker.Mock()
     renderer.render.return_value = "# Document"
 

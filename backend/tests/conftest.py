@@ -19,7 +19,7 @@ def _mark_tests_by_directory(
     for item in items:
         try:
             path = Path(str(item.fspath)).resolve()
-        except Exception:  # noqa: S112
+        except Exception:  # ruff: ignore[try-except-continue]
             continue
 
         if path == target_dir or target_dir in path.parents:

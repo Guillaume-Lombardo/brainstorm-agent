@@ -311,7 +311,7 @@ async def run_scenario(
     }
 
 
-async def evaluate(  # noqa: PLR0913 - explicit CLI options
+async def evaluate(  # ruff: ignore[too-many-parameters] - explicit CLI options
     *,
     settings: Settings,
     models: list[str],
@@ -334,7 +334,7 @@ async def evaluate(  # noqa: PLR0913 - explicit CLI options
         bool: All scenarios passed for every target.
     """
     scenarios = load_scenarios(scenarios_dir)
-    reports = []
+    reports: list[dict[str, Any]] = []
     for model in models:
         target = settings.model_copy(update={"model_name": model})
         client = None

@@ -12,7 +12,7 @@ from brainstorm_agent.exceptions import LockAcquisitionError
 from brainstorm_agent.logging import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from redis import Redis
     from redis.lock import Lock
@@ -39,7 +39,7 @@ class NoopSessionLockManager:
         self._enabled = False
 
     @contextmanager
-    def lock(self, session_id: str) -> Iterator[None]:
+    def lock(self, session_id: str) -> Generator[None]:
         """Yield a no-op lock context.
 
         Args:
@@ -78,7 +78,7 @@ class RedisSessionLockManager:
         self.lease_seconds = min(lease_seconds, timeout_seconds)
 
     @contextmanager
-    def lock(self, session_id: str) -> Iterator[None]:
+    def lock(self, session_id: str) -> Generator[None]:
         """Acquire a Redis session lock, renew it while held and release it.
 
         Args:
