@@ -151,6 +151,8 @@ Keep separate modules for:
 
 ## Quality Gates
 
+- Never use Anthropic models for tests, including through LiteLLM or other proxies.
+  Prefer `GLM-5.3-Flash` for tests that require a live model. Never fall back to Anthropic.
 - Unit tests are the default local feedback loop.
 - Integration tests must cover persistence and boundary behavior.
 - End-to-end tests must cover the major user-visible conversation flow.
